@@ -1290,6 +1290,16 @@ export interface SiteLanguageResource {
 }
 
 /** A site's language registry. */
+/** Result of `tm.translateItem` (#1164): translated values for one language, not saved. */
+export interface ItemTranslationResource {
+  from: string;
+  to: string;
+  values: Record<string, unknown>;
+  skipped: Array<{ field: string; reason: "not_translatable" | "empty" | "not_text" | "unknown_field" }>;
+  provider: string;
+  texts: { memory: number; provider: number };
+}
+
 export interface LanguageRegistryResource {
   version: number;
   defaultLanguage: string;
