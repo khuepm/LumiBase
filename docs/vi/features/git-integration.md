@@ -1,14 +1,14 @@
 ---
 title: Git Integration (GitHub / GitLab)
-version: 4
-lastUpdated: 2026-12-18T21:53:16.890Z
+version: 5
+lastUpdated: 2026-12-18T22:26:36.431Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 23a194f0d548c640
+sourceHash: baa6802b2a81d18e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T21:53:16.890Z
-codeVerifiedHash: 23a194f0d548c640
+codeVerified: 2026-12-18T22:26:36.431Z
+codeVerifiedHash: baa6802b2a81d18e
 codeVerifiedClaims: 10
 ---
 
@@ -93,6 +93,40 @@ autonomy nào tự apply thay đổi schema từ Git.
 
 `POST /:id/gitops/schema/plan?ref=` trả về cùng diff và đánh giá đó mà không ghi
 gì.
+
+### 5b. Ghi ngược về repo dưới dạng pull request
+
+`POST /:id/gitops/export` (Studio: GitOps sync → **Export to repository**)
+serialize site thành chính các file mà lượt sync đọc lại, rồi đề xuất chúng
+bằng một pull request:
+
+| File | Nội dung |
+|------|---------|
+| `lumibase/schema.json` | config manifest, phạm vi schema (collection, field, relation) |
+| `lumibase/intents.json` | content intent, sắp theo tên |
+| `lumibase/access.json` | role, policy và liên kết role→policy (chỉ export; sync không đọc file này) |
+
+- **Tất định:** key và mảng được sắp xếp, JSON thụt hai dấu cách, có dòng mới
+  cuối file, không có timestamp. Site không đổi sẽ export ra file giống hệt từng
+  byte, nên lần export không có thay đổi trả `no_changes` và không mở gì.
+- **Không có secret:** không webhook hay setting, không API key, không liên kết
+  user hay API key.
+- **Không bao giờ ghi nhánh mặc định:** thay đổi được commit lên nhánh
+  `lumibase/sync-<timestamp>` (thêm hậu tố số khi tên đã tồn tại) và PR nhắm vào
+  nhánh mặc định, hoặc `base` trong body. Khi PR của lần export trước còn mở, lần
+  export sau commit lên nhánh đó thay vì mở PR mới (`sync_config.lastExport`).
+- **Credential:** token đã lưu của integration, do provider factory resolve. Lỗi
+  từ provider chỉ nêu đường dẫn API và status, không bao giờ nêu token; metadata
+  audit chỉ chứa đường dẫn file, nhánh và số PR.
+- **Khứ hồi:** merge PR rồi chạy `gitops/sync` không thay đổi gì — diff schema
+  sạch và các intent không đổi báo `unchanged`.
+
+**Auto-export (opt-in).** Khi integration đang kết nối có
+`sync_config.autoExport: true`, mỗi lần ghi schema thành công dưới `/collections`
+hoặc `/relations` sẽ lên lịch một lượt export chạy nền dưới dạng PR **draft**,
+với điều kiện grant autonomy của role `git-sync` cho `git:pr` tối thiểu là L1
+(PROPOSE). Grant được seed ở L1 khi kết nối; đặt về L0 để dừng PR tự động. Mỗi
+lượt chạy được audit với actor `system`.
 
 ## 6. Môi trường preview (opt-in)
 

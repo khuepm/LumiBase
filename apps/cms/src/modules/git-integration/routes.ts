@@ -41,6 +41,7 @@ import { getOrFetchLog } from './ci-log-store';
 import { validatePullRequest } from './validation';
 import { queryProvenance, recordProvenance } from './provenance';
 import { syncFromRepo } from './gitops';
+import { runGitOpsExport } from './gitops-export-runner';
 import {
   GitOpsApprovalStore,
   GitOpsSchemaError,
@@ -569,6 +570,59 @@ gitRouter.post('/:id/gitops/approvals/:approvalId/decide', async (c) => {
     return c.json({ data });
   } catch (err) {
     return schemaError(c, err);
+  }
+});
+
+// ── GitOps write-back (#349) ───────────────────────────────────────────────
+
+const GitOpsExportSchema = z
+  .object({
+    base: z.string().min(1).max(255).optional(),
+    draft: z.boolean().optional(),
+  })
+  .strict();
+
+gitRouter.post('/:id/gitops/export', async (c) => {
+  const svc = service(c, c.get('siteId'));
+  if (!svc) return notConfigured(c);
+  const row = await svc.getRow(c.req.param('id'));
+  if (!row) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+  const parsed = GitOpsExportSchema.safeParse((await c.req.json().catch(() => ({}))) ?? {});
+  if (!parsed.success) {
+    return c.json({ errors: [{ code: 'VALIDATION', message: parsed.error.message }] }, 400);
+  }
+  let provider;
+  try {
+    provider = await getProvider(row, providerDeps(c));
+  } catch (e) {
+    return c.json(
+      { errors: [{ code: 'PROVIDER_ERROR', message: (e as Error).message }] },
+      502,
+    );
+  }
+  try {
+    const result = await runGitOpsExport({
+      db: c.get('db'),
+      siteId: c.get('siteId'),
+      row,
+      provider,
+      triggeredBy: 'a Studio user',
+      base: parsed.data.base,
+      draft: parsed.data.draft,
+    });
+    await audit(c, 'git_gitops_exported', row.id, {
+      status: result.status,
+      branch: result.branch,
+      prNumber: result.prNumber,
+      files: result.status === 'no_changes' ? [] : result.files.map((f) => f.path),
+    });
+    return c.json({ data: result }, result.status === 'opened' ? 201 : 200);
+  } catch (e) {
+    // Provider errors name the API path and status only — never the token.
+    return c.json(
+      { errors: [{ code: 'PROVIDER_ERROR', message: (e as Error).message }] },
+      502,
+    );
   }
 });
 

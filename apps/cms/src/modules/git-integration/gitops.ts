@@ -19,6 +19,7 @@ import {
 import { DriftService } from '../../services/drift-service';
 import { ReconcilerService } from '../../services/reconciler-service';
 import { GITOPS_INTENTS_PATH } from './constants';
+import { serializeIntent, stableJsonText } from './gitops-export';
 import { recordProvenance } from './provenance';
 import type { GitProvider, RepoRef } from './providers/types';
 
@@ -33,7 +34,7 @@ export interface GitOpsDeps {
 
 export interface GitOpsSyncResult {
   found: boolean;
-  applied: { name: string; action: 'created' | 'updated' }[];
+  applied: { name: string; action: 'created' | 'updated' | 'unchanged' }[];
   errors: string[];
   goalsCreated: number;
 }
@@ -106,7 +107,7 @@ export async function syncFromRepo(
   for (const input of intents) {
     // Upsert by (siteId, name).
     const [existing] = await deps.db
-      .select({ id: contentIntents.id })
+      .select()
       .from(contentIntents)
       .where(
         and(
@@ -117,8 +118,15 @@ export async function syncFromRepo(
       .limit(1);
 
     let intentId: string;
+    let changed = true;
     try {
-      if (existing) {
+      if (existing && sameIntent(existing, input)) {
+        // Re-syncing an unchanged definition writes nothing (#349: a merged
+        // write-back PR followed by a sync is a no-op).
+        intentId = existing.id;
+        changed = false;
+        result.applied.push({ name: input.name, action: 'unchanged' });
+      } else if (existing) {
         const updated = await intentService.update(existing.id, input);
         intentId = updated.id;
         result.applied.push({ name: input.name, action: 'updated' });
@@ -141,6 +149,7 @@ export async function syncFromRepo(
       // scan/reconcile may be gated by feature flags or maintenance window
     }
 
+    if (!changed) continue;
     await recordProvenance(deps.db, {
       siteId: deps.siteId,
       integrationId: deps.integrationId,
@@ -150,4 +159,13 @@ export async function syncFromRepo(
   }
 
   return result;
+}
+
+function sameIntent(
+  row: typeof contentIntents.$inferSelect,
+  input: import('../../services/intent-service').IntentInput,
+): boolean {
+  const current = serializeIntent(row);
+  const next = serializeIntent({ ...input, maintenanceWindow: input.maintenanceWindow ?? null });
+  return current !== null && next !== null && stableJsonText(current) === stableJsonText(next);
 }

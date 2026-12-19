@@ -1,11 +1,11 @@
 ---
-version: 95
-lastUpdated: 2026-12-18T21:53:17.407Z
+version: 96
+lastUpdated: 2026-12-18T22:26:37.049Z
 sourceLang: en
-contentHash: abe7fa0aba72e2c0
-codeVerified: 2026-12-18T21:53:17.407Z
-codeVerifiedHash: abe7fa0aba72e2c0
-codeVerifiedClaims: 930
+contentHash: 6cb02555a06e5715
+codeVerified: 2026-12-18T22:26:37.049Z
+codeVerifiedHash: 6cb02555a06e5715
+codeVerifiedClaims: 932
 ---
 
 # Hono API Specification — LumiBase
@@ -2274,6 +2274,7 @@ admin and `ENCRYPTION_KEY` (tokens are stored encrypted, never returned).
 | `POST` | `/api/v1/integrations/git/:id/gitops/schema/plan` | Dry run: diff + risk of `lumibase/schema.json` against the site (no writes) |
 | `GET` | `/api/v1/integrations/git/:id/gitops/approvals` | Pending GitOps schema approvals (`?status=all` for history) |
 | `POST` | `/api/v1/integrations/git/:id/gitops/approvals/:approvalId/decide` | Approve/reject a schema apply; `{ decision, reason?, confirmDestructive? }` — signed-in person only |
+| `POST` | `/api/v1/integrations/git/:id/gitops/export` | Write back schema + intents + roles/policies as a PR on `lumibase/sync-<timestamp>`; `{ base?, draft? }` → `opened` / `updated` / `no_changes` |
 | `GET` | `/api/v1/integrations/git/:id/provenance` | Provenance `?collection=&itemId=` — which commit/PR changed an item |
 
 Public (no session; signature-verified or single-use state):

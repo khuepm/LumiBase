@@ -1,11 +1,11 @@
 ---
 title: Git Integration (GitHub / GitLab)
-version: 4
-lastUpdated: 2026-12-18T21:53:16.890Z
+version: 5
+lastUpdated: 2026-12-18T22:26:36.431Z
 sourceLang: en
-contentHash: 23a194f0d548c640
-codeVerified: 2026-12-18T21:53:16.890Z
-codeVerifiedHash: 23a194f0d548c640
+contentHash: baa6802b2a81d18e
+codeVerified: 2026-12-18T22:26:36.431Z
+codeVerifiedHash: baa6802b2a81d18e
 codeVerifiedClaims: 10
 ---
 
@@ -89,6 +89,41 @@ on the decision. No autonomy level auto-applies a schema change from Git.
 
 `POST /:id/gitops/schema/plan?ref=` returns the same diff and evaluation without
 writing anything.
+
+### 5b. Write-back to the repo as a pull request
+
+`POST /:id/gitops/export` (Studio: GitOps sync → **Export to repository**)
+serializes the site into the files the sync reads back and proposes them as a
+pull request:
+
+| File | Content |
+|------|---------|
+| `lumibase/schema.json` | config manifest, schema scope (collections, fields, relations) |
+| `lumibase/intents.json` | content intents, sorted by name |
+| `lumibase/access.json` | roles, policies and role→policy bindings (export only; sync does not read it) |
+
+- **Deterministic:** sorted keys and arrays, two-space JSON, trailing newline,
+  no timestamps. An unchanged site exports byte-identical files, so a no-op
+  export returns `no_changes` and opens nothing.
+- **No secrets:** no webhooks or settings, no API keys, no user or API-key
+  bindings.
+- **Never the default branch:** changes are committed to a
+  `lumibase/sync-<timestamp>` branch (a numeric suffix is added when that name
+  exists) and a PR targets the default branch, or `base` from the body. While the
+  last export's PR is open, the next export commits to its branch instead of
+  opening another (`sync_config.lastExport`).
+- **Credential:** the integration's stored token, resolved by the provider
+  factory. Provider errors name the API path and status, never the token; audit
+  metadata holds paths, branch and PR number only.
+- **Round trip:** merging the PR and running `gitops/sync` changes nothing —
+  the schema diff is clean and unchanged intents report `unchanged`.
+
+**Auto-export (opt-in).** With `sync_config.autoExport: true` on a connected
+integration, every successful schema write under `/collections` or
+`/relations` schedules an export in the background as a **draft** PR, provided
+the `git-sync` role's autonomy grant for `git:pr` is at least L1 (PROPOSE). The
+grant is seeded at L1 on connect; set it to L0 to stop autonomous PRs. Each run is
+audited with actor `system`.
 
 ## 6. Preview environments (opt-in)
 

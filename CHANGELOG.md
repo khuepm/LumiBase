@@ -10,6 +10,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **GitOps write-back as a pull request (#349).** `POST /integrations/git/:id/gitops/export` (Studio: GitOps sync →
+  Export to repository) writes `lumibase/schema.json`, `lumibase/intents.json` and `lumibase/access.json` (roles and
+  policies only) to a `lumibase/sync-<timestamp>` branch and opens a PR, or updates the open sync PR. Output is
+  deterministic, so an unchanged site opens nothing; API keys, tokens, user/key bindings, webhooks and settings are never
+  exported, and the default branch is never written. Opt-in auto-export after schema changes
+  (`sync_config.autoExport`) opens a draft PR when the `git-sync` role holds `git:pr` at L1 or above. Re-syncing an
+  unchanged intent now reports `unchanged` and writes nothing. GitHub/GitLab file reads now decode UTF-8 correctly.
 - **GitOps schema apply from the repository, behind the approval gate (#348).** `POST /integrations/git/:id/gitops/sync`
   now also reads `lumibase/schema.json` (the config manifest format) and turns a non-empty schema diff into a pending
   approval instead of applying it. A signed-in person approves it in Studio (Settings → Git repositories → GitOps

@@ -5,7 +5,7 @@
  * the repo reaches the schema without a decision here.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Check, GitPullRequestCreate, RefreshCw, X } from 'lucide-react';
 import { useState } from 'react';
 import type { GitIntegrationResource } from '@lumibase/contracts/schemas';
 import {
@@ -164,6 +164,17 @@ export function GitOpsDrawer({
     onError: (e) => setMessage((e as Error).message),
   });
 
+  const exportMutation = useMutation({
+    mutationFn: () => gitApi.gitopsExport(integration.id),
+    onSuccess: (r) =>
+      setMessage(
+        r.status === 'no_changes'
+          ? 'The repository already matches the site; nothing to export.'
+          : `${r.status === 'opened' ? 'Opened' : 'Updated'} pull request #${r.prNumber} on ${r.branch} (${(r.files ?? []).map((f) => f.path).join(', ')}).`,
+      ),
+    onError: (e) => setMessage((e as Error).message),
+  });
+
   const pending = approvals.data ?? [];
 
   return (
@@ -182,6 +193,15 @@ export function GitOpsDrawer({
             >
               <RefreshCw className={`h-3 w-3 ${sync.isPending ? 'animate-spin' : ''}`} />
               Sync from repository
+            </button>
+            <button
+              onClick={() => exportMutation.mutate()}
+              disabled={exportMutation.isPending}
+              title="Open a pull request with the site's schema, intents and roles/policies"
+              className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+            >
+              <GitPullRequestCreate className="h-3 w-3" />
+              Export to repository
             </button>
             <button onClick={onClose} className="hover:text-destructive" aria-label="Close">
               <X className="h-5 w-5" />

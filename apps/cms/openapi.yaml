@@ -30,6 +30,18 @@ components:
       schema: { type: string }
       description: Active tenant id. Required for every authenticated endpoint.
   schemas:
+    GitOpsExportResult:
+      type: object
+      properties:
+        status: { type: string, enum: [no_changes, opened, updated] }
+        base: { type: string }
+        branch: { type: string, nullable: true }
+        prNumber: { type: integer, nullable: true }
+        url: { type: string, nullable: true }
+        commitSha: { type: string }
+        files:
+          type: array
+          items: { type: object, properties: { path: { type: string }, change: { type: string, enum: [created, updated] } } }
     GitOpsSchemaApproval:
       type: object
       properties:
@@ -8145,6 +8157,42 @@ paths:
                           approvalId: { type: string }
                           duplicate: { type: boolean }
                           errors: { type: array, items: { type: string } }
+  /integrations/git/{id}/gitops/export:
+    post:
+      tags: [Git Integration]
+      summary: Write back schema, intents and roles/policies to the repo as a pull request
+      description: Commits to a lumibase/sync-<timestamp> branch (never the default branch) and opens a PR, or updates the open sync PR. No secrets are exported.
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                base: { type: string, description: Target branch; defaults to the repo default branch. }
+                draft: { type: boolean }
+      responses:
+        '200':
+          description: Updated the open sync PR, or nothing to export
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/GitOpsExportResult' }
+        '201':
+          description: Opened a pull request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/GitOpsExportResult' }
+        '502': { description: PROVIDER_ERROR }
   /integrations/git/{id}/gitops/schema/plan:
     post:
       tags: [Git Integration]

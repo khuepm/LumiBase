@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-18T21:53:17.156Z
+version: 4
+lastUpdated: 2026-12-18T22:26:36.750Z
 sourceLang: vi
-contentHash: 4ab6a4b24570d66d
-codeVerified: 2026-12-18T21:53:17.156Z
-codeVerifiedHash: 4ab6a4b24570d66d
+contentHash: 658f44d5383c86ee
+codeVerified: 2026-12-18T22:26:36.750Z
+codeVerifiedHash: 658f44d5383c86ee
 codeVerifiedClaims: 6
 ---
 
@@ -70,6 +70,7 @@ codeVerifiedClaims: 6
 - `syncFromRepo`: đọc `lumibase/intents.json` → `content_intents` (upsert) → drift scan + reconcile (`content_drifts` + `agent_goal`). Route `POST /:id/gitops/sync`.
 - Agent role `git-sync` thêm vào `ROLE_LIBRARY` + autonomy baseline L1 (seed on-connect).
 - Schema apply từ repo (#348): `lumibase/schema.json` → dry run (phạm vi schema) → approval pending trong `lumibase_ai_approvals` → người quyết định → apply + provenance `schema`. Thay đổi phá hủy cần `confirmDestructive`; không mức autonomy nào tự apply. Route `POST /:id/gitops/schema/plan`, `GET /:id/gitops/approvals`, `POST /:id/gitops/approvals/:approvalId/decide`.
+- Ghi ngược về repo (#349): `POST /:id/gitops/export` → `lumibase/{schema,intents,access}.json` tất định lên nhánh `lumibase/sync-<timestamp>` + PR (cập nhật PR đang mở); không secret, không ghi nhánh mặc định; auto-export opt-in (`sync_config.autoExport`) khi `git-sync` có `git:pr` ≥ L1.
 - **Follow-up:** vòng lặp thực thi agent `git-sync`; auto-trigger khi merge `main`; YAML config.
 
 ## Kịch bản kết hợp với GitHub/GitLab log
