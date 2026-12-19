@@ -42,6 +42,19 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `confirmDestructive`, the diff must still match the site (`PLAN_STALE` otherwise), and each touched collection gets a
   `schema` provenance row for the commit. `webhooks` and `settings` in the file are ignored. `POST
   /integrations/git/:id/gitops/schema/plan` is the dry run.
+- **Studio data tables (#1256).** The collection table stores its sort, filters, columns and column order in saved
+  views (user > role > global; opening a list never writes one). Headers sort by type with an `id` tie-breaker and
+  `aria-sort`; columns are added, hidden and reordered by mouse or keyboard; a manual-sort collection gets an Order
+  column with drag handles and Alt+↑/↓ (enabled under Data model → Display → Manual order); a search box and
+  type-aware filter operators and inputs; relation columns (`author.name`, to-many with a count) read with the list
+  request through `deep`. The other Studio list tables (users, roles, policies, API keys, collections, activity) share
+  the sortable header. See `docs/en/features/bookmarks-presets.md`.
+- **Sort and filter through a many-to-one relation** on item lists: `sort=author.name`,
+  `filter[author.name][_starts_with]=Ad`, one level deep. The related collection's field and row permissions and the
+  requested `publicationState` apply; an unreadable related field is refused with `403 FIELD_FORBIDDEN` before any
+  query runs, exactly like a hidden field (#1256).
+- **`GET /api/v1/activity?sort=`** sorts the activity log on the server (`created_at`, `user_id`, `action`,
+  `collection`, `ip`, `-` for descending); the SDK's `client.activity.list` takes `sort` (#1256).
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
   that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
   with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.
@@ -179,6 +192,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Config import `replace-managed` now deletes the collections its diff reports.** A managed collection missing from
   the manifest was shown as a deletion in the dry run but kept on apply. It is now deleted, still only with
   `allowDestructive`.
+- Item lists sorted by the manual-order column (`sort=sort`) now break ties by creation time and id, so paging through
+  items that share a `sort` value shows each one exactly once (#1256).
+- Saving a user's default list view now removes that user's older default rows for the collection, left over from
+  when Studio inserted a new default on every change. The newest one already won, so nothing visible changes (#1256).
 - **Backend templates and relation fields in Studio.** A template installed under a prefix or a name map now points its relation pickers and relation displays (`options.collection`, `displayOptions.collection`) at the renamed collections; before, a prefixed install offered the items of the unprefixed collection. The many-to-one picker shows the name of a saved value at once, including a value that is not on the first page of options; it showed the first characters of the id until it was opened. Item forms and list headers show a field's label when it has one. In a collection that has its own `status` field, the list names the system column `publication`, so the two are told apart. Install a template again to get the corrected picker targets: installed backends are not changed.
 - **Official backend template `wordpress-alike` 1.0.1** replaces 1.0.0 in the bundle. Its relation fields use the `relation-m2o` picker and the `relation` display; 1.0.0 declared `select-dropdown-m2o`, an interface Studio does not have, so those fields were a text box holding an id. Collections, fields, relations and the demo pack are otherwise the same. Requests that name `version: "1.0.0"` of the official template now answer not found: use `1.0.1`. A backend installed from 1.0.0 is not changed; set the interface of its relation fields in Data model, or install 1.0.1 under a prefix.
 - **SCIM writes are audited again.** Each successful SCIM write was logged with `user_id = 'scim'`, which fails the
