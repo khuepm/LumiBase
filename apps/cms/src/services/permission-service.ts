@@ -23,6 +23,7 @@ import {
 } from '@lumibase/runtime';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { isIP } from 'node:net';
+import { policyBindingsOfRoles } from './role-flag-policy';
 import { resolveRoleAncestry, type RoleNode } from './role-inheritance';
 import {
   applyFieldMask,
@@ -89,7 +90,7 @@ export interface CompiledPermission {
 }
 
 export interface PermissionBundle {
-  /** True if the principal has admin-bypass (any role with `admin_access`). */
+  /** True if an active, directly held policy carries `admin_access` (#358). */
   admin: boolean;
   /** True if the principal can sign in to Studio via at least one active policy. */
   appAccess: boolean;
@@ -451,12 +452,8 @@ export class PermissionService {
     const inheritedBundle = inheritedRoles.length ? { inheritedRoles } : {};
 
     // Collect policy ids from role bindings + direct user/API-key policies.
-    const rolePolicyRows = roleIds.length
-      ? await db
-          .select({ policyId: rolePolicies.policyId, priority: rolePolicies.priority })
-          .from(rolePolicies)
-          .where(inArray(rolePolicies.roleId, roleIds))
-      : [];
+    // Directly held roles: bindings plus each role's managed flag policy (#358).
+    const rolePolicyRows = await policyBindingsOfRoles(db, ctx.siteId, roleIds);
     const inheritedPolicyRows = inheritedRoleIds.length
       ? await db
           .select({
@@ -522,9 +519,11 @@ export class PermissionService {
     if (!policyIds.length) {
       ctx.roles = roleRows.map((r) => r.id);
       ctx.policies = [];
+      // No policy, no elevation: a role's flags live on its managed policy
+      // (#358), so a principal without any policy is neither admin nor staff.
       return {
-        admin: roleRows.some((r) => r.adminAccess),
-        appAccess: roleRows.some((r) => r.appAccess),
+        admin: false,
+        appAccess: false,
         tfaRequired: false,
         byKey: {},
         roles: roleRows,
@@ -553,16 +552,15 @@ export class PermissionService {
     ctx.roles = roleRows.map((r) => r.id);
     ctx.policies = allowedPolicyIds;
 
-    // Elevation flags come from what the principal holds DIRECTLY. An ancestor
-    // role's column and an inherited policy's flag are both ignored: inherited
-    // admin is the escalation shape ADR-357 rules out.
-    const directActive = activePolicies.filter((p) => !inheritedFrom.has(p.id));
-    const admin =
-      roleRows.some((r) => r.adminAccess) ||
-      directActive.some((p) => p.adminAccess);
-    const appAccess =
-      roleRows.some((r) => r.appAccess) ||
-      directActive.some((p) => p.appAccess);
+    // The ONE place elevation is decided (#358): the active policies the
+    // principal holds directly. `roles.admin_access` / `roles.app_access` are
+    // not read here. The trigger `lumibase_roles_flag_policy_sync` mirrors
+    // them onto the role's managed policy, which arrives through
+    // `role_policies` like any other, so there is no second source to OR in.
+    // An inherited policy's flag is ignored (ADR-357).
+    const { admin, appAccess } = effectiveElevation(
+      activePolicies.filter((p) => !inheritedFrom.has(p.id)),
+    );
     // A restriction, so it applies from every active policy, inherited or not.
     const tfaRequired = activePolicies.some((p) => p.enforceTfa);
 
@@ -720,6 +718,22 @@ interface PolicyGuardRow {
   ipAllow?: unknown;
   ipDeny?: unknown;
   rules?: unknown;
+}
+
+/**
+ * Effective elevation flags of a set of ACTIVE, directly held policies.
+ *
+ * The single definition of "admin" and "Studio access" (#358). Exported for
+ * the property test that pins it; callers outside this file read
+ * `bundle.admin` / `bundle.appAccess`.
+ */
+export function effectiveElevation(
+  activeDirectPolicies: ReadonlyArray<{ adminAccess: boolean; appAccess: boolean }>,
+): { admin: boolean; appAccess: boolean } {
+  return {
+    admin: activeDirectPolicies.some((p) => p.adminAccess),
+    appAccess: activeDirectPolicies.some((p) => p.appAccess),
+  };
 }
 
 /** Strips the cache-only marker so it never reaches callers or responses. */

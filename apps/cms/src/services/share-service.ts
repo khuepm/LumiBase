@@ -356,9 +356,8 @@ export class ShareService {
       .where(and(scopeSite(roles.siteId, siteId), eq(roles.id, roleId)))
       .limit(1);
     if (!role) throw new ShareServiceError('VALIDATION', 'Share role not found.', 400);
-    if (role.adminAccess || role.appAccess) {
-      throw new ShareServiceError('VALIDATION', 'Share role must not have admin or Studio access.', 400);
-    }
+    // Elevation is read from the compiled bundle below and nowhere else: the
+    // role's own flags arrive there through its managed policy (#358).
 
     const service = new PermissionService({
       db: this.deps.db,
@@ -367,7 +366,7 @@ export class ShareService {
     });
     const bundle = await service.bundle();
     if (bundle.admin || bundle.appAccess) {
-      throw new ShareServiceError('VALIDATION', 'Share role policies must not grant admin or Studio access.', 400);
+      throw new ShareServiceError('VALIDATION', 'Share role must not have admin or Studio access.', 400);
     }
     const read = await service.canAccess(collection, 'read');
     if (!read) {
