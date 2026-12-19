@@ -1,14 +1,14 @@
 ---
-version: 9
-lastUpdated: 2026-12-19T03:52:18.159Z
+version: 10
+lastUpdated: 2026-12-19T03:58:46.701Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: a3ee8500dde0da13
+sourceHash: fe6955f8f10fc440
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T03:52:18.159Z
-codeVerifiedHash: a3ee8500dde0da13
-codeVerifiedClaims: 40
+codeVerified: 2026-12-19T03:58:46.701Z
+codeVerifiedHash: fe6955f8f10fc440
+codeVerifiedClaims: 46
 ---
 
 # Translations & i18n
@@ -171,12 +171,25 @@ The three built-in providers in `apps/cms/src/services/translation-memory.ts` (D
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/v1/translations` | Filter with `?namespace=ui&language=vi`. |
+| `GET` | `/api/v1/translations` | Filter with `?namespace=ui&language=vi`. Add `fallback=true` to take missing keys from the language's fallback chain. `?missing=vi` lists the strings that language lacks. |
+| `POST` | `/api/v1/translations/bulk` | Create or update up to 2000 strings in one call. |
+| `GET` | `/api/v1/translations/export` | Returns every string as one `json` or `csv` document (`?format=`). |
+| `POST` | `/api/v1/translations/import` | Upserts the strings of a `json` or `csv` document. |
 | `POST` | `/api/v1/translations` | Create one string. |
 | `PATCH` | `/api/v1/translations/:id` | Change one string. |
 | `DELETE` | `/api/v1/translations/:id` | Delete one string. |
 
 The namespace is `ui`, `field` or `content`. Every string has a `status`: `missing`, `machine`, `draft`, `review` or `approved`.
+
+- **Fallback**: with `language=pt-BR&fallback=true`, a key that `pt-BR` does not have, or has as a blank value, is taken from the next language in the registry's fallback chain, and last from the default language. Each row keeps its own `language`, so the client can tell which rows are fallbacks. `meta` returns `language` and `fallback`. Without `fallback`, the list holds only the strings of the language asked for.
+- **Missing**: `?missing=vi` returns the keys that have a string in another language but that `vi` lacks, has as a blank value, or has with status `missing`. Each row is the string to translate from, the default language's when there is one.
+- **Bulk upsert**: the body is `{ "entries": [{ "language", "namespace", "key", "value", "status" }] }`. A string is identified by `language` + `namespace` + `key`. An entry without `status` keeps the status of the existing string. One invalid entry refuses the whole call and nothing is written. The response is `{ created, updated, total }`.
+- **Export**: the response is `{ format, filename, count, content }`. The `json` form is grouped by language, then namespace. The `csv` form has the columns `namespace,key,language,value,status`.
+- **Import**: the body is `{ "format": "json" | "csv", "content": "…", "dryRun": false }`. Nested JSON under a namespace becomes dotted keys. `dryRun: true` validates and counts without writing. When a row is wrong, the `400` response names the row numbers and nothing is imported. XLIFF is not supported yet.
+
+```json
+{ "vi": { "ui": { "save": "Lưu", "nav.home": "Trang chủ" } } }
+```
 
 ## 6. Studio
 
@@ -186,7 +199,7 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 - The item editor shows a flagged field with the field's own interface, one language at a time, with one tab for each language of the site. Fields inside blocks and repeaters are shown the same way.
 - **Language of the item**: a language switcher for the whole item sits above the form. Picking a language there, or on the tab of any field, moves every `translatable` field to that language. Each language shows the percentage of `translatable` fields that have a value, counted over every field type. A field's input area uses the text direction (`ltr` or `rtl`) the registry gives the selected language.
 - **Opening language**: an item opens in the site's default language. The "Open items in my language" option opens items in the person's Studio interface language when that language is in the site's registry. A link with `?locale=` always wins. This choice, and the choice to open a collection on Translation mode, are stored in the browser, not on the server.
-- The **Translations** module: the list of translation strings by namespace and language, the Translation memory page and the Locale generator page. The **Content** tab is the item × language matrix of one collection: each cell is the percentage of the item's `translatable` fields that have a value in that language, and opens the item editor on that language when selected.
+- The **Translations** module: the list of translation strings by namespace and language, with a "Missing only" filter that shows just the strings the selected language lacks and lets each be translated, buttons to export JSON and CSV, and a button to import a file; the Translation memory page and the Locale generator page. The **Content** tab is the item × language matrix of one collection: each cell is the percentage of the item's `translatable` fields that have a value in that language, and opens the item editor on that language when selected.
 - The item editor: Translation mode shows the source and the target language side by side, with suggestions from translation memory and a completion percentage.
 - Every language list in Studio is read from the site's registry. Studio has no built-in list of languages.
 - The interface supports right-to-left scripts, see [RTL layout](./studio-rtl-layout.md).
@@ -195,7 +208,7 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 
 - Translation mode and translation memory work only with fields whose value is a string. The percentage inside Translation mode counts only those fields too.
 - `locale` on preview and export. Those APIs still return the whole per-language map.
-- Bulk upsert, import and export of translation strings.
+- Import and export of translation strings as XLIFF.
 - Real machine-translation providers and a translate button in the item editor.
 - Per-language status and write permissions for content.
 - The completion badge in a collection's list view. The matrix in the Translations module shows the same figures.
