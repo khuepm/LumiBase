@@ -10,7 +10,9 @@
  * else compares the interface id.
  */
 
-import { isLanguageCode } from './languages';
+// From the dependency-free module, so `@lumibase/contracts/field` can re-export
+// this file without pulling the Zod schemas into a client bundle.
+import { isLanguageCode } from '../field/language-code';
 
 /** Interface that renders a translatable string. Fields using it predate the flag. */
 export const TRANSLATABLE_TEXT_INTERFACE = 'translatable-text';
