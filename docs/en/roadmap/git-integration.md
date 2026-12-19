@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-18T22:26:36.750Z
+version: 5
+lastUpdated: 2026-12-19T02:41:02.124Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 658f44d5383c86ee
+sourceHash: 48d8a6b03da1f72d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T22:26:36.750Z
-codeVerifiedHash: 658f44d5383c86ee
+codeVerified: 2026-12-19T02:41:02.124Z
+codeVerifiedHash: 48d8a6b03da1f72d
 codeVerifiedClaims: 6
 ---
 
@@ -74,7 +74,8 @@ codeVerifiedClaims: 6
 - The `git-sync` agent role added to `ROLE_LIBRARY` with an L1 autonomy baseline (seeded on connect).
 - Schema apply from the repo (#348): `lumibase/schema.json` → dry run (schema scope) → pending approval in `lumibase_ai_approvals` → a person decides → apply + `schema` provenance. Destructive changes need `confirmDestructive`; no autonomy level auto-applies. Routes `POST /:id/gitops/schema/plan`, `GET /:id/gitops/approvals`, `POST /:id/gitops/approvals/:approvalId/decide`.
 - Write-back to the repo (#349): `POST /:id/gitops/export` → deterministic `lumibase/{schema,intents,access}.json` on a `lumibase/sync-<timestamp>` branch + PR (an open one is updated); no secrets, never the default branch; opt-in auto-export (`sync_config.autoExport`) when `git-sync` holds `git:pr` ≥ L1.
-- **Follow-up:** the `git-sync` agent execution loop; auto-trigger on merge to `main`; YAML config.
+- Auto-reconcile on merge (#350): a push/merged PR to the tracked branch (verified webhook) → intent sync + a schema approval requested by `git-sync` at that commit; coalesced per integration, skipped when frozen, commit status `lumibase/gitops-reconcile`. On by default, opt out with `sync_config.autoSync: false`. Config files accept `.json`/`.yaml`/`.yml`.
+- **Follow-up:** the `git-sync` agent execution loop.
 
 ## Scenarios built on GitHub/GitLab logs
 

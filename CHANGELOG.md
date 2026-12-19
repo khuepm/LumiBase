@@ -10,6 +10,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **GitOps auto-reconcile on merge (#350).** A verified push or merged PR/MR to the tracked branch now runs the GitOps
+  sync in the background at that commit: intents are reconciled, schema changes become a pending approval requested by
+  the `git-sync` agent (never applied), and the result is posted as the `lumibase/gitops-reconcile` commit status.
+  Triggers are coalesced per integration and skipped while agents are frozen. **On by default** for connected
+  integrations — opt out with `sync_config.autoSync: false`; `sync_config.branch` picks the tracked branch.
+- **YAML GitOps config (#350).** `lumibase/intents` and `lumibase/schema` may be `.json`, `.yaml` or `.yml`. YAML is
+  parsed with the JSON schema only (no aliases or custom tags); two variants of the same file are an error.
 - **GitOps write-back as a pull request (#349).** `POST /integrations/git/:id/gitops/export` (Studio: GitOps sync →
   Export to repository) writes `lumibase/schema.json`, `lumibase/intents.json` and `lumibase/access.json` (roles and
   policies only) to a `lumibase/sync-<timestamp>` branch and opens a PR, or updates the open sync PR. Output is
