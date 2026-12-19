@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 9
-lastUpdated: 2026-12-18T22:14:23.687Z
+version: 10
+lastUpdated: 2026-12-19T02:37:12.537Z
 translatedFrom: en
-sourceHash: 14eedd31c331fee9
+sourceHash: 99ad4021c3c7dd28
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T22:14:23.687Z
-codeVerifiedHash: 14eedd31c331fee9
-codeVerifiedClaims: 44
+codeVerified: 2026-12-19T02:37:12.537Z
+codeVerifiedHash: 99ad4021c3c7dd28
+codeVerifiedClaims: 48
 ---
 
 # Cùng chỉnh sửa field
@@ -230,7 +230,8 @@ một tài liệu mà họ vốn được sửa là rủi ro được chấp nh�
 ## Studio
 
 - Field được cùng chỉnh sửa có một dòng trạng thái dưới editor: đã lưu, đang
-  lưu, offline (thay đổi được giữ và sẽ đồng bộ), tạm dừng vì server yêu cầu
+  lưu, đã lưu nhưng cập nhật trực tiếp tạm dừng (socket đang kết nối lại),
+  offline (thay đổi được giữ và sẽ đồng bộ), tạm dừng vì server yêu cầu
   chậm lại (gửi lại sau khoảng chờ nó đưa trong `Retry-After`), đã bị thay ở nơi
   khác, chưa lưu được vì item từ chối các thay đổi, quá lớn để cùng chỉnh sửa
   (được lưu cùng item), hoặc chưa lưu được.
@@ -241,7 +242,32 @@ một tài liệu mà họ vốn được sửa là rủi ro được chấp nh�
   đều được giữ, cũ nhất trước. Không có gì bị bỏ: khi có 10 phiên bản chưa quyết
   định, field ngừng nhận nhập liệu cho tới khi người sửa áp dụng hoặc bỏ một
   phiên bản.
-- Con trỏ và vùng chọn của mỗi người khác hiện kèm tên và một màu.
+- Con trỏ và vùng chọn của mỗi người khác hiện kèm tên và một màu. Con trỏ là
+  một vạch mảnh và tên treo phía trên nó, ngoài dòng chữ, nên con trỏ của người
+  khác không bao giờ đẩy đoạn văn bạn đang đọc. Đó là vị trí tương đối theo văn
+  bản, nên nó vẫn ở đúng ký tự khi ai đó chèn chữ phía trước.
+- Cùng chỉnh sửa cần kênh realtime, và Studio xử lý việc thiếu nó theo hai cách
+  (`apps/studio/src/modules/content/coedit.tsx`):
+  - **Kênh không bao giờ mở.** Nếu socket chưa mở sau 8 giây kể từ field cùng
+    chỉnh sửa đầu tiên (`REALTIME_GRACE_MS`: proxy hoặc native host chặn
+    WebSocket, CMS không có realtime hub), mọi field rich-text quay về cách lưu
+    bình thường với optimistic lock (`If-Match` và bước gộp bản nháp cũ). Những
+    gì đã gõ trong lúc đó nằm trong form, và một dòng dưới field cho biết cùng
+    chỉnh sửa trực tiếp không khả dụng.
+  - **Kênh rớt sau khi đã mở.** Field vẫn được cùng chỉnh sửa. Thay đổi của bạn
+    vẫn được lưu khi bạn gõ, còn thay đổi của người khác được lấy qua HTTP mỗi
+    5 giây cho tới khi socket trở lại; dòng trạng thái cho biết cập nhật trực
+    tiếp đang tạm dừng. Khi mất mạng hoàn toàn, trạng thái là offline, và mọi
+    thứ được gộp khi kết nối lại.
+- Field cùng chỉnh sửa được miễn [soft lock](./editorial-ux.md): huy hiệu focus
+  vẫn cho biết ai đang ở trong field, nhưng field không bao giờ thành chỉ-đọc vì
+  người khác đang gõ, và gõ vào nó không lấy lock nào. Khi cùng chỉnh sửa đang
+  hoạt động, banner "cũng đang làm việc trên item này" nói rằng các field
+  rich-text được gộp và chỉ các field khác mới có thể ghi đè lên nhau.
+- Trong native host desktop hoặc mobile không có gì khác: các lời gọi HTTP và
+  realtime ticket đi qua `getApiClient()`, và địa chỉ socket lấy từ
+  `getApiBaseUrl()` (`apps/studio/src/lib/coedit/socket.ts`). Webview không mở
+  được socket sẽ dùng cơ chế dự phòng ở trên.
 - **Save** lưu các field khác như trước và checkpoint các field cùng chỉnh sửa.
   Một checkpoint chỉ đổi field cùng chỉnh sửa không làm hiện banner "đã bị người
   khác thay đổi" cho các field còn lại.
@@ -351,7 +377,8 @@ Kiểm chứng bằng `apps/cms/src/services/__tests__/coedit-service.db.integra
 `apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` và, với hai
 người tham gia có quyền khác nhau,
 `apps/cms/src/routes/__tests__/coedit-permissions.db.integration.test.ts` trên PostgreSQL,
-và đầu-cuối, với hai trình duyệt cùng gõ vào một field của một CMS thật, bằng
-`apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
+và đầu-cuối, với hai trình duyệt cùng gõ vào một field của một CMS thật (gộp,
+vị trí con trỏ của người khác, 10 giây offline, và dự phòng khi không có
+WebSocket), bằng `apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
 với một CMS chạy với `LUMIBASE_RELEASE_FLAGS=co-editing=on`; đặt
 `COEDIT_E2E_CMS` là URL của nó).

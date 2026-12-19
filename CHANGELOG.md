@@ -151,6 +151,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
 
 ### Fixed
+- **Co-editing in the Studio item editor** (#917, epic #854). A co-edited rich-text field became read-only for the
+  second editor as soon as the first one typed, because the soft lock of editorial UX applied to it; co-edited fields
+  are now exempt from soft locks, and the "also working on this item" banner says which fields merge. Remote carets
+  had no styles (the name label sat inside the text and pushed it apart); the caret is now a thin line with the name
+  above it. When the realtime socket never opens (8 s), rich-text fields fall back to the normal save with its
+  optimistic lock; when it drops mid-session the field keeps merging over HTTP every 5 s and says so.
 - **Backend templates and relation fields in Studio.** A template installed under a prefix or a name map now points its relation pickers and relation displays (`options.collection`, `displayOptions.collection`) at the renamed collections; before, a prefixed install offered the items of the unprefixed collection. The many-to-one picker shows the name of a saved value at once, including a value that is not on the first page of options; it showed the first characters of the id until it was opened. Item forms and list headers show a field's label when it has one. In a collection that has its own `status` field, the list names the system column `publication`, so the two are told apart. Install a template again to get the corrected picker targets: installed backends are not changed.
 - **Official backend template `wordpress-alike` 1.0.1** replaces 1.0.0 in the bundle. Its relation fields use the `relation-m2o` picker and the `relation` display; 1.0.0 declared `select-dropdown-m2o`, an interface Studio does not have, so those fields were a text box holding an id. Collections, fields, relations and the demo pack are otherwise the same. Requests that name `version: "1.0.0"` of the official template now answer not found: use `1.0.1`. A backend installed from 1.0.0 is not changed; set the interface of its relation fields in Data model, or install 1.0.1 under a prefix.
 - **SCIM writes are audited again.** Each successful SCIM write was logged with `user_id = 'scim'`, which fails the
