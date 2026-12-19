@@ -126,6 +126,11 @@ export const fields = pgTable(
     hidden: boolean('hidden').default(false).notNull(),
     encrypted: boolean('encrypted').default(false).notNull(),
     /**
+     * The field stores one value per language: `data[field][languageCode]`
+     * (ADR-1164 §2). `type` describes the value of ONE language.
+     */
+    translatable: boolean('translatable').default(false).notNull(),
+    /**
      * Data sensitivity classification (Req 5): `none|internal|pii|phi`.
      * `pii|phi` require `encrypted=true`, are masked by default unless the
      * caller has `read_decrypted`, and their decrypted reads are audited.

@@ -52,6 +52,8 @@ export interface FieldDefinition<TOptions = unknown> {
   readonly?: boolean;
   hidden?: boolean;
   encrypted?: boolean;
+  /** The field stores one value per language: `data[field][languageCode]` (ADR-1164 §2). */
+  translatable?: boolean;
   /** Data sensitivity classification (defaults to `none`). */
   classification?: FieldClassification;
   versioned?: boolean;
