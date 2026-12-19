@@ -1,6 +1,6 @@
 import { patchSchema } from '../utils/patch-schema';
 import { presets, scopeSite } from '@lumibase/database';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull, lt, type SQL } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
@@ -84,6 +84,32 @@ presetsRouter.get('/', async (c) => {
   const rows = await q;
   return c.json({ data: rows });
 });
+
+/**
+ * Older default views of the same user and collection than `row` (#1256).
+ * Studio once inserted a new user default on every change; the newest one
+ * wins, so the older rows are never shown. Saving the default again removes
+ * them, so they do not pile up. `null` unless `row` is a user default.
+ */
+export function olderUserDefaults(row: {
+  id: string;
+  siteId: string;
+  collection: string;
+  bookmark: string | null;
+  userId: string | null;
+  roleId: string | null;
+  createdAt: Date;
+}): SQL | null {
+  if (row.bookmark !== null || !row.userId || row.roleId) return null;
+  return and(
+    eq(presets.siteId, row.siteId),
+    eq(presets.collection, row.collection),
+    isNull(presets.bookmark),
+    eq(presets.userId, row.userId),
+    isNull(presets.roleId),
+    lt(presets.createdAt, row.createdAt),
+  )!;
+}
 
 // Get a single preset
 presetsRouter.get('/:id', async (c) => {
@@ -191,6 +217,8 @@ presetsRouter.post('/', async (c) => {
       refreshInterval: input.refreshInterval,
     })
     .returning();
+  const older = row ? olderUserDefaults(row) : null;
+  if (older) await db.delete(presets).where(older);
 
   return c.json({ data: row });
 });
@@ -233,6 +261,8 @@ presetsRouter.patch('/:id', async (c) => {
     })
     .where(and(eq(presets.id, id), scopeSite(presets.siteId, siteId)))
     .returning();
+  const older = row ? olderUserDefaults(row) : null;
+  if (older) await db.delete(presets).where(older);
 
   return c.json({ data: row });
 });
