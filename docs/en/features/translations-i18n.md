@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-19T02:49:30.637Z
+version: 5
+lastUpdated: 2026-12-19T02:59:18.828Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: df503cd4b0c73c69
+sourceHash: f6d913af752836fd
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:49:30.637Z
-codeVerifiedHash: df503cd4b0c73c69
+codeVerified: 2026-12-19T02:59:18.828Z
+codeVerifiedHash: f6d913af752836fd
 codeVerifiedClaims: 30
 ---
 
@@ -31,6 +31,10 @@ The `translatable` column of `lumibase_fields` marks a field that stores one val
 - Turning the flag on wraps every existing value as `{ [defaultLanguage]: value }`. Turning it off keeps the default-language value and drops the other languages; the preview reports the number of items that hold other languages in `losingTranslations`. Soft-deleted items are converted too. Saved revisions keep the shape they were saved with.
 - Turning the flag off on a `translatable-text` field changes the field to the `input` interface and the `string` type.
 - A field update through `PUT /api/v1/collections/:name/fields/:field` with a `translatable` value different from the stored one also converts the data, in the same transaction. A rename and a flag change cannot go in the same update (`409 TRANSLATABLE_CHANGE_WITH_RENAME`).
+- `required` on a flagged field asks for a non-empty value in the default language. Set `options.translatableRequired` to `all` to ask for every enabled language; the default is `default`. The error code is `required`.
+- `unique` on a flagged field is checked per language: two items cannot hold the same value in the same language, but the same value in two different languages is allowed. The error is `409 RECORD_NOT_UNIQUE`.
+- A write of a value in a language that is not in the site's registry is refused with the code `locale_not_supported`. A disabled language can still be written. An empty value for a language outside the registry is dropped from the map.
+- When a write is refused, the error entry also carries an `issues` array; each entry has `field`, `code`, `message`, and `locale` when the problem belongs to one language. Studio uses `locale` to open and mark the right language tab.
 - On an item write, the value of a flagged field must be an object keyed by language code, or `null`. The type, rules and options of the field are checked on each language. A flat value is refused with the code `translatable_map_expected`, a key that is not a language code is refused with the code `invalid_language_code`. A field inside a block is checked the same way.
 - Export, item duplication, typegen, OpenAPI, promotion between environments and the locale generator recognise the field by the flag. Typegen emits `Partial<Record<Locale, T>>` where `T` is the type of one language. The locale generator translates only fields whose value is a string.
 
@@ -119,7 +123,6 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 
 ## 7. Not there yet (epic #1164)
 
-- `required` and `unique` checks per language. Today `required` only asks for the map.
 - Translation mode, translation memory and the completion percentage in the item editor count only fields whose value is a string.
 - The `locale` and `fallback` parameters on read APIs. Today the API always returns the whole per-language map.
 - Per-language search.
