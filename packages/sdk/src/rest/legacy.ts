@@ -80,6 +80,10 @@ import {
   PreviewTokenSecretResult,
   PresetResource,
   TranslationResource,
+  TranslationEntryInput,
+  TranslationBulkResult,
+  TranslationExportResource,
+  TranslationFileFormat,
   ContentVersion,
   VersionCompare,
   TmEntry,
@@ -719,13 +723,41 @@ export function legacyRest() {
     };
 
     const translations = {
-      list: (params?: { namespace?: string; language?: string }) => {
+      /**
+       * List translation strings. `fallback: true` (with `language`) fills the keys
+       * the language lacks from its fallback chain; each row keeps its own
+       * `language`. `missing: "<language>"` lists the strings that language lacks.
+       */
+      list: (params?: { namespace?: string; language?: string; fallback?: boolean; missing?: string }) => {
         const qs = new URLSearchParams();
         if (params?.namespace) qs.set("namespace", params.namespace);
         if (params?.language) qs.set("language", params.language);
+        if (params?.fallback) qs.set("fallback", "true");
+        if (params?.missing) qs.set("missing", params.missing);
         const s = qs.toString();
         return client.rawRequest<TranslationResource[]>(`/api/v1/translations${s ? `?${s}` : ""}`);
       },
+      /** Insert or update up to 2000 strings, keyed by language + namespace + key. */
+      bulkUpsert: (entries: TranslationEntryInput[]) =>
+        client.rawRequest<TranslationBulkResult>("/api/v1/translations/bulk", {
+          method: "POST",
+          body: JSON.stringify({ entries }),
+        }),
+      /** The site's strings as one JSON or CSV document. */
+      export: (params?: { format?: TranslationFileFormat; namespace?: string; language?: string }) => {
+        const qs = new URLSearchParams();
+        if (params?.format) qs.set("format", params.format);
+        if (params?.namespace) qs.set("namespace", params.namespace);
+        if (params?.language) qs.set("language", params.language);
+        const s = qs.toString();
+        return client.rawRequest<TranslationExportResource>(`/api/v1/translations/export${s ? `?${s}` : ""}`);
+      },
+      /** Upsert the strings of a JSON or CSV document. `dryRun` validates and counts without writing. */
+      import: (input: { format: TranslationFileFormat; content: string; dryRun?: boolean }) =>
+        client.rawRequest<TranslationBulkResult & { dryRun: boolean }>("/api/v1/translations/import", {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
       get: (id: string) => client.rawRequest<TranslationResource>(`/api/v1/translations/${id}`),
       create: (input: Partial<TranslationResource> & { language: string; namespace: string; key: string; value: string }) =>
         client.rawRequest<TranslationResource>("/api/v1/translations", {

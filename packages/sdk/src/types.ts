@@ -1243,6 +1243,31 @@ export interface TranslationResource {
   updatedAt: string;
 }
 
+/** One string of a bulk upsert (`POST /api/v1/translations/bulk`). */
+export interface TranslationEntryInput {
+  language: string;
+  namespace: string;
+  key: string;
+  value: string;
+  /** Omit to keep the status of a string that already exists. */
+  status?: "missing" | "machine" | "draft" | "review" | "approved";
+}
+
+export interface TranslationBulkResult {
+  created: number;
+  updated: number;
+  total: number;
+}
+
+export type TranslationFileFormat = "json" | "csv";
+
+export interface TranslationExportResource {
+  format: TranslationFileFormat;
+  filename: string;
+  count: number;
+  content: string;
+}
+
 export interface SettingResource {
   id: string;
   siteId: string;
