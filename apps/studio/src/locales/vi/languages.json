@@ -83,5 +83,32 @@
       "TRANSLATABLE_ENCRYPTED": "Field mã hoá và pii/phi không dịch được.",
       "TRANSLATABLE_PRIMARY_KEY": "Field hệ thống không dịch được."
     }
+  },
+  "editor": {
+    "switcherLabel": "Ngôn ngữ của item này",
+    "languageTitle": "{{name}}: đã điền {{pct}}% field dịch được",
+    "default": "mặc định",
+    "disabled": "tắt",
+    "openInMine": "Mở item bằng ngôn ngữ của tôi ({{code}})",
+    "openInMineUnavailable": "Ngôn ngữ Studio của bạn không phải ngôn ngữ của site này",
+    "splitDefault": "Mở collection này ở chế độ Translation"
+  },
+  "matrix": {
+    "tabStrings": "Chuỗi",
+    "tabMatrix": "Nội dung",
+    "intro": "Mỗi ô là tỉ lệ field dịch được của item đã có giá trị ở ngôn ngữ đó. Chọn một ô để mở item ở ngôn ngữ đó.",
+    "collection": "Collection",
+    "noCollections": "Collection này không có field dịch được.",
+    "noCollectionsHint": "Đánh dấu field là dịch được ở Data model → Fields → Translations.",
+    "noCollectionsOption": "Không có collection",
+    "noLanguages": "Site này chưa có ngôn ngữ nào. Thêm ở Settings → Languages.",
+    "loading": "Đang tải item…",
+    "loadError": "Không tải được item.",
+    "empty": "Collection này chưa có item nào.",
+    "item": "Item",
+    "cell": "{{item}}, {{language}}: {{pct}}%",
+    "showing": "Đang hiện {{shown}} trên {{total}} item.",
+    "previous": "Trước",
+    "next": "Sau"
   }
 }

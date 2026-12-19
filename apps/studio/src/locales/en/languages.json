@@ -83,5 +83,32 @@
       "TRANSLATABLE_ENCRYPTED": "Encrypted and pii/phi fields cannot be translated.",
       "TRANSLATABLE_PRIMARY_KEY": "System fields cannot be translated."
     }
+  },
+  "editor": {
+    "switcherLabel": "Language of this item",
+    "languageTitle": "{{name}}: {{pct}}% of translatable fields filled",
+    "default": "default",
+    "disabled": "off",
+    "openInMine": "Open items in my language ({{code}})",
+    "openInMineUnavailable": "Your Studio language is not a language of this site",
+    "splitDefault": "Open this collection on the Translation view"
+  },
+  "matrix": {
+    "tabStrings": "Strings",
+    "tabMatrix": "Content",
+    "intro": "Each cell is the share of an item's translatable fields that have a value in that language. Select a cell to open the item in that language.",
+    "collection": "Collection",
+    "noCollections": "This collection has no translatable fields.",
+    "noCollectionsHint": "Mark fields as translatable in Data model → Fields → Translations.",
+    "noCollectionsOption": "No collection",
+    "noLanguages": "This site has no languages yet. Add one in Settings → Languages.",
+    "loading": "Loading items…",
+    "loadError": "Could not load the items.",
+    "empty": "This collection has no items yet.",
+    "item": "Item",
+    "cell": "{{item}}, {{language}}: {{pct}}%",
+    "showing": "Showing {{shown}} of {{total}} items.",
+    "previous": "Previous",
+    "next": "Next"
   }
 }
