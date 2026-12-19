@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-11-15T19:31:38.009Z
+version: 4
+lastUpdated: 2026-12-19T11:22:57.886Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 7a98f61c28cbf540
+sourceHash: f2af2d27b616c540
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T19:31:38.009Z
-codeVerifiedHash: 7a98f61c28cbf540
+codeVerified: 2026-12-19T11:22:57.886Z
+codeVerifiedHash: f2af2d27b616c540
 codeVerifiedClaims: 12
 ---
 
@@ -184,9 +184,9 @@ Config: `docker/prometheus/prometheus.yml`, `docker/grafana/provisioning/`, `doc
 }
 ```
 
-`GET /health/live` returns `200` without probing any dependency, so use it for liveness (the Docker image HEALTHCHECK and the Helm chart's liveness/startup probes). `GET /health` always returns `200` but waits on the dependency probes: with the database or queue down it takes up to 3 s, so keep it for diagnostics. `GET /health/ready` returns `503` when any dependency probe is unhealthy, so orchestrators can use it for readiness.
+`GET /health/live` returns `200` without probing any dependency, so use it for liveness (the Docker image HEALTHCHECK and the Helm chart's liveness/startup probes). `GET /health` always returns `200` but waits on the dependency probes: with the database, queue or search down it takes up to 3 s, so keep it for diagnostics. `GET /health/ready` returns `503` when any dependency probe is unhealthy, so orchestrators can use it for readiness.
 
-Probe timeout: 750ms per dependency.
+Probe timeout: 3000ms for the database, queue and search (services that may sit across a network hop — Meilisearch over the internet or a Cloudflare Tunnel often takes 0.5–1.7 s while healthy); 750ms for storage and cache. The probes run in parallel, so `/health/ready` waits at most about 3 s.
 
 ## Alerting
 

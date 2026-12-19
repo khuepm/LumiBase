@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { AppEnv } from '../../env';
 import { healthRouter } from '../health';
@@ -9,6 +9,8 @@ function buildApp(options?: {
   cacheValues?: Record<string, string>;
   realtimeState?: 'connected' | 'disconnected';
   realtimeTransport?: 'redis' | 'postgres' | 'in-process';
+  /** Delay before the search probe answers; `'hang'` never answers. */
+  searchDelayMs?: number | 'hang';
 }) {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
@@ -33,6 +35,10 @@ function buildApp(options?: {
       },
       search: {
         getIndex: async () => {
+          if (options?.searchDelayMs === 'hang') await new Promise(() => {});
+          if (typeof options?.searchDelayMs === 'number') {
+            await new Promise((resolve) => setTimeout(resolve, options.searchDelayMs as number));
+          }
           if (options?.unhealthy) throw new Error('connection refused');
           throw new Error('index_not_found');
         },
@@ -228,5 +234,38 @@ describe('health routes', () => {
     expect(await res.json()).toEqual({ status: 'ok' });
     expect(Date.now() - started).toBeLessThan(200);
     expect(touched).toEqual([]);
+  });
+
+  describe('search probe budget (slow remote Meilisearch)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function readyAfter(app: ReturnType<typeof buildApp>, ms: number) {
+      const pending = app.request('/health/ready');
+      await vi.advanceTimersByTimeAsync(ms);
+      return pending;
+    }
+
+    it('keeps readiness at 200 when search answers slowly but answers (1.5 s over a tunnel)', async () => {
+      vi.useFakeTimers();
+      const res = await readyAfter(buildApp({ searchDelayMs: 1500 }), 1500);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ status: 'healthy' });
+    });
+
+    it('still marks search unhealthy and readiness 503 when search never answers', async () => {
+      vi.useFakeTimers();
+      const res = await readyAfter(buildApp({ searchDelayMs: 'hang' }), 3000);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ status: 'degraded' });
+    });
+
+    it('/health/live answers without waiting on a hung search probe', async () => {
+      vi.useFakeTimers();
+      const res = await buildApp({ searchDelayMs: 'hang' }).request('/health/live');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ status: 'ok' });
+    });
   });
 });
