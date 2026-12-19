@@ -46,6 +46,13 @@ export const siteSkills = pgTable(
     collections: jsonb('collections').$type<string[]>().default([]).notNull(),
     /** Capabilities the caller must hold for the skill to be offered. */
     requiredCapabilities: jsonb('required_capabilities').$type<string[]>().default([]).notNull(),
+    /** Arguments of an MCP prompt template (#345); `{{name}}` in the body. */
+    arguments: jsonb('arguments')
+      .$type<Array<{ name: string; description: string; required: boolean }>>()
+      .default([])
+      .notNull(),
+    /** Who an MCP prompt is offered to: `admin` (default) | `capability`. */
+    audience: text('audience').default('admin').notNull(),
     /** Markdown playbook body (current version). */
     body: text('body').notNull(),
     /** Current version number; matches the newest `site_skill_versions` row. */

@@ -122,6 +122,44 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
     requiredCapabilities: ['items:read'],
   },
 
+  getCollection: {
+    name: 'getCollection',
+    description: 'Reads one collection definition together with its fields.',
+    parameters: {
+      type: 'object',
+      properties: {
+        collection: { type: 'string', description: 'The name of the collection to read.' },
+      },
+      required: ['collection'],
+    },
+    requiredCapabilities: ['schema:read'],
+  },
+
+  getItem: {
+    name: 'getItem',
+    description: 'Reads one item of a collection by id (fields the caller may not read are masked).',
+    parameters: {
+      type: 'object',
+      properties: {
+        collection: { type: 'string', description: 'The collection the item belongs to.' },
+        id: { type: 'string', description: 'The item id.' },
+      },
+      required: ['collection', 'id'],
+    },
+    requiredCapabilities: ['items:read'],
+  },
+
+  getActiveConstitution: {
+    name: 'getActiveConstitution',
+    description: 'Reads the version and hash of the site’s active constitution.',
+    parameters: {
+      type: 'object',
+      properties: {},
+      required: [],
+    },
+    requiredCapabilities: ['items:read'],
+  },
+
   createItem: {
     name: 'createItem',
     description: 'Inserts a new data record into a specified collection.',
