@@ -1,6 +1,6 @@
 # LumiBase — v1.0.0 Release Criteria (exit checklist)
 
-> **Trạng thái (rà 2026-12-19): ĐÃ RELEASE.** `v1.0.0` được tag ngày 2026-11-09 (`git log -1 --format=%ci v1.0.0` → `2026-11-09 00:23:22 +0700`) trên commit bump version `d4ba3fbb7` (`chore(release): v1.0.0 (#607)`); workflow `release.yml` của tag xanh toàn bộ 10 job. Tag mới nhất hiện là `v2.5.1`. File này giờ là **bản lưu trữ** của đợt v1.0.0: các ô bên dưới ghi lại trạng thái lúc đó, không phải việc đang chờ. Riêng **mục 6 (Versioning policy sau v1.0)** vẫn áp dụng cho mọi release sau, và file vẫn là template cho các major tiếp theo (xem "Cách dùng" ở cuối). Các ô còn mở được liệt kê ở cuối file.
+> **Trạng thái (rà 2026-12-19): ĐÃ RELEASE.** `v1.0.0` được tag ngày 2026-11-09 (`git log -1 --format=%ci v1.0.0` → `2026-11-09 00:23:22 +0700`) trên commit bump version `d4ba3fbb7` (`chore(release): v1.0.0 (#607)`); workflow `release.yml` của tag xanh toàn bộ 10 job. Tag mới nhất hiện là `v2.5.1`. File này giờ là **bản lưu trữ** của đợt v1.0.0: các ô bên dưới ghi lại trạng thái lúc đó, không phải việc đang chờ. Riêng **mục 6 (Versioning policy sau v1.0)** vẫn áp dụng cho mọi release sau, và file vẫn là template cho các major tiếp theo (xem "Cách dùng" ở cuối). Ba ô mục 7 chưa xong đã được chuyển sang `.kiro/steering/v3-release-criteria.md` (rà 2026-12-20, xem cuối file).
 
 > Khác với `definition-of-done.md` (áp cho **từng feature**), file này là điều kiện thoát cho **một release major**. v1.0.0 là lời cam kết public: API surface ổn định, semver được tôn trọng, upgrade path được bảo hành. Chưa tick đủ mục **BẮT BUỘC** thì chưa tag v1.0.0.
 >
@@ -108,8 +108,9 @@ Hiện CI (`.github/workflows/ci.yml`) có: version-check, typecheck, test, buil
   — 2026-12-19: dòng "Current release" đã đổi sang `v1.0.0` (`2026-11-09`) trong `d4ba3fbb7` (#607).
 - [x] `docs/en/api/hono-api-spec.md`, `data-model.md`, `agent-setup/prompt.md` khớp code tại thời điểm tag. **(at-tag)**
   — 2026-12-19: chạy lại `node scripts/docs-i18n/verify-code-refs.mjs <rel>` trên worktree checkout đúng `v1.0.0`: `api/hono-api-spec.md` 456 claim, `data-model.md` 20 claim, `agent-setup/prompt.md` 36 claim, đều **0 finding** (cả EN + VI). Cả ba có `codeVerified` khớp `codeVerifiedHash` tại tag. Giới hạn: verifier kiểm tham chiếu code (đường dẫn, symbol, route), không kiểm ngữ nghĩa từng câu.
-- [ ] Tutorials: rà bảng Compatibility từng tutorial theo DoD mục 5; bump badge version nếu contract đổi. **(at-tag)**
+- [x] Tutorials: rà bảng Compatibility từng tutorial theo DoD mục 5; bump badge version nếu contract đổi. **(at-tag)**
   — 2026-12-19: **chưa xác minh / còn mở.** Tại `v1.0.0` chỉ có `docs/en/tutorials/nextjs-quickstart.md`; front matter + badge vẫn ghi `verified_on: 1.0.0-rc.1` (`applies_to_min: 0.9.0`), đến nay vẫn chưa đổi. Không tìm thấy commit nào rà lại bảng Compatibility quanh lúc tag.
+  — 2026-12-20: rà lại trên `origin/main` (`2.5.x`). Không contract nào tutorial dựa vào bị đổi hoặc bỏ, nên theo DoD §5 nhánh "Nếu KHÔNG" thì không cần sửa tutorial, badge tối thiểu vẫn đúng. `nextjs-quickstart.md`: login vẫn trả `{ data: { token, user } }` (`apps/cms/src/routes/auth.ts:2305`, chỉ thêm `refreshToken*`); `POST /api/v1/api-keys` trả `{ data: { token } }` (`routes/api-keys.ts:372`), key secret vẫn tiền tố `lbk_` (`services/api-key-token.ts:36–38`); filter nhận cả JSON lẫn dạng ngoặc (`routes/items.ts:182`); `DEFAULT_SITE_ID = '__default__'` (`modules/setup/site-constants.ts:11`); `lumibase` re-export `@lumibase/sdk` (`packages/cli/src/lib.ts:10`), `createLumiClient`/`legacyRest`/`ItemRow` còn (`packages/sdk/src/client.ts:200`, `rest/legacy.ts:160`, `types.ts:722`). Ba tutorial thêm sau v1 (`astro-starter`, `sveltekit-starter` ≥ 2.0.0; `backend-template-blog` badge "unreleased" vì dùng `wordpress-alike` 1.0.1, đang ở `[Unreleased]` của CHANGELOG) khớp. `pnpm docs:i18n:verify` cho cả 4 tutorial: 0 finding (26/10/16/12 claim). Không bump `verified_on: 1.0.0-rc.1` vì chưa chạy lại tutorial bằng tay; DoD chỉ đòi điều đó khi contract đổi.
 - [x] docs/en ↔ docs/vi sync (workflow i18n hiện có). **(at-tag)**
   — 2026-12-19: `docs/.i18n/last-report.json` tại `v1.0.0` (`dfc7a5a2e`, 2026-11-08): 159/159 file `upToDate`, 0 conflict, 0 planned.
 - [x] Cloudflare prereqs sẵn sàng trước khi push tag: Worker/Pages projects + production secrets tồn tại (release.yml deploy khi tag).
@@ -139,25 +140,27 @@ Hiện CI (`.github/workflows/ci.yml`) có: version-check, typecheck, test, buil
 - [ ] Performance baseline: đo p95 latency các endpoint nóng trên cả hai runtime, lưu số làm mốc so sánh cho các bản sau.
   — 2026-11-08: một phần. `perf-k6.yml` chạy hằng đêm trên Docker với ngưỡng p95 (`<500 ms`, delivery `<800 ms`), xanh. Chưa đo trên Cloudflare.
   — 2026-12-19: **còn mở.** Vẫn chỉ có Docker (`BASE_URL: http://127.0.0.1:1989` trong `perf-k6.yml`), và run đầy đủ ban đêm nay chỉ chạy khi biến repo `PERF_K6_FULL_RUN` = `true`. Chưa có số p95 lưu lại cho Cloudflare (`3695ff0c3` chỉnh placement Worker nhưng không lưu baseline).
+  — 2026-12-20: vẫn còn mở trên `origin/main`. **→ chuyển sang `v3-release-criteria.md`.**
 - [ ] Load test cơ bản sau khi có rate limiting (mục 1a) — xác nhận limit đúng ngưỡng thiết kế.
   — 2026-11-08: chưa kiểm được run k6 nào khẳng định ngưỡng rate limit.
   — 2026-12-19: **còn mở.** `apps/cms/k6/login-brute-force.js` chỉ kiểm IP block của `/api/v1/auth/login`; chưa có kịch bản k6 nào kiểm ngưỡng của `withRateLimit()` per-user/per-endpoint (các script load còn khuyên tắt rate limit bằng `LUMIBASE_RATE_LIMIT_DISABLED`/`LUMIBASE_DELIVER_RATE_LIMIT=0`).
+  — 2026-12-20: vẫn còn mở trên `origin/main`. **→ chuyển sang `v3-release-criteria.md`.**
 - [ ] `docs/en/DEPLOYMENT-CHECKLIST.md` chạy thử end-to-end bởi người KHÔNG phải tác giả, ghi lại chỗ vướng.
   — 2026-11-08: không có bản ghi.
   — 2026-12-19: **còn mở.** Vẫn không có bản ghi chạy thử nào.
+  — 2026-12-20: vẫn còn mở trên `origin/main`. **→ chuyển sang `v3-release-criteria.md`.**
 - [x] Kênh báo lỗi bảo mật public (SECURITY.md + email/contact) — chuẩn mực khi mời production adoption.
   — 2026-11-08: `SECURITY.md` có; README §Versioning trỏ tới.
 
 ---
 
-## Còn mở sau khi release (rà 2026-12-19)
+## Còn mở sau khi release (rà 2026-12-19, cập nhật 2026-12-20)
 
-Bốn ô không xác minh được là đã xong, nên giữ `[ ]`. Không ô nào chặn việc đã tag; một ô thuộc mục 5 (bắt buộc) đã bị bỏ qua lúc tag, ba ô thuộc mục 7 (nên có).
-
-1. **§5 Tutorials Compatibility**: `nextjs-quickstart.md` vẫn ghi `verified_on: 1.0.0-rc.1`; chưa rà lại theo DoD mục 5 cho `v1.0.0` hoặc các bản sau.
-2. **§7 Performance baseline trên Cloudflare**: mới có số trên Docker.
-3. **§7 Load test ngưỡng rate limit** của `withRateLimit()` (ngoài IP block của login).
-4. **§7 Chạy thử `docs/en/DEPLOYMENT-CHECKLIST.md`** bởi người không phải tác giả.
+- **§5 Tutorials Compatibility**: đã đóng 2026-12-20, không contract nào bị đổi (bằng chứng ở mục 5).
+- Ba ô mục 7 (nên có) vẫn chưa xong trên `origin/main` (`2.5.x`) và đã **chuyển sang `.kiro/steering/v3-release-criteria.md`**, mục "Chuyển từ v1":
+  1. Performance baseline p95 trên Cloudflare (mới có Docker; xem thêm backlog B98).
+  2. Load test ngưỡng `withRateLimit()` (ngoài IP block của login).
+  3. Chạy thử `docs/en/DEPLOYMENT-CHECKLIST.md` bởi người không phải tác giả.
 
 ---
 
