@@ -20,6 +20,9 @@ import { AutonomyService } from '../../../services/autonomy-service';
 import { decryptSecretValue } from '../crypto';
 import { getGitConfig } from '../config';
 import { PreviewEnvManager } from '../preview';
+import { runDetached } from '../../../lib/detached';
+import { runMergeTrigger } from '../gitops-trigger';
+import { getProvider } from '../providers/factory';
 import { processEvent, type ProcessEventResult } from './processor';
 import type { WebhookProvider } from './verify';
 import {
@@ -155,6 +158,32 @@ export async function handleWebhook(c: Context<AppEnv>): Promise<Response> {
       outcome,
       requestId: c.get('requestId') ?? null,
     });
+    // Merge/push to the tracked branch → auto-reconcile (#350). Detached: a
+    // reconcile reads the repo and may take longer than the provider waits.
+    const cache = c.get('runtime').cache;
+    runDetached(
+      c,
+      runMergeTrigger({
+        db,
+        cache,
+        siteId,
+        row: integration,
+        provider,
+        event: result.event ?? 'unknown',
+        payload,
+        requestId: c.get('requestId') ?? null,
+        resolveProvider: (row) =>
+          getProvider(row, {
+            encryptionKey: cfg.encryptionKey ?? '',
+            cache,
+            githubApp: cfg.githubApp,
+          }),
+      }).catch((err: unknown) => {
+        console.warn('[gitops-trigger] reconcile failed', {
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }),
+    );
     await db
       .update(gitWebhookEvents)
       .set({ processed: true, processedAt: new Date() })
