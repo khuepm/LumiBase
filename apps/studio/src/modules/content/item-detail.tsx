@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Check, ChevronDown, Copy, Eye, Lock, Pin, Save, Share2, Star, Trash2, X } from 'lucide-react';
 import type { SaveAction } from '@lumibase/contracts/schemas';
 import { useSaveAction, saveActionLabel } from './use-save-action';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { FieldResource, ItemRow, PermissionAction, RevisionRow } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -35,6 +35,18 @@ import {
 import { TranslationMode } from './translation-mode';
 import { translatableFields, tmLearnEntries } from './translatable-fields';
 import { useSiteLocalesState } from './use-site-locales';
+import { useTranslation } from 'react-i18next';
+import {
+  ItemLanguageContext,
+  ItemLanguageSwitcher,
+  openingLanguage,
+  readOpeningPreference,
+  readSplitViewDefault,
+  writeOpeningPreference,
+  writeSplitViewDefault,
+  type OpeningLanguagePreference,
+} from './item-language';
+import { useLanguagesT } from '../settings/languages-i18n';
 import {
   FieldRevealContext,
   localeNoticeMessage,
@@ -137,8 +149,30 @@ function ItemEditor({
   const [mergeNote, setMergeNote] = useState<MergeResult | null>(null);
   // Translation mode (translation-memory-ui): the site's default is the source
   // locale; the user picks a target to translate into.
-  const { locales, isLoaded: localesLoaded, defaultLanguage } = useSiteLocalesState();
+  const { locales, isLoaded: localesLoaded, defaultLanguage, languages: siteLanguages = [] } = useSiteLocalesState();
   const [targetLocale, setTargetLocale] = useState<string | null>(null);
+  // Item-level language (#1164 LM8): one language for every translatable field.
+  const { i18n: uiI18n } = useTranslation();
+  const languagesT = useLanguagesT();
+  const [openingPreference, setOpeningPreference] = useState<OpeningLanguagePreference>(readOpeningPreference);
+  const [pickedLanguage, setPickedLanguage] = useState<string | null>(null);
+  const itemLanguage = useMemo(
+    () => ({
+      language:
+        pickedLanguage && locales.includes(pickedLanguage)
+          ? pickedLanguage
+          : openingLanguage({
+              requested: intentLocale,
+              preference: openingPreference,
+              uiLanguage: uiI18n?.language,
+              codes: locales,
+              defaultLanguage,
+            }),
+      setLanguage: setPickedLanguage,
+    }),
+    [pickedLanguage, locales, intentLocale, openingPreference, uiI18n?.language, defaultLanguage],
+  );
+  const [splitDefault, setSplitDefault] = useState(() => readSplitViewDefault(collection));
   // Translatable fields the user set by hand (or applied a human TM match) in
   // this session — learned into TM on save when `translations.learnTm` is on.
   const [learnFields, setLearnFields] = useState<Set<string>>(() => new Set());
@@ -334,6 +368,15 @@ function ItemEditor({
     setTab(plan.tab);
     if (plan.targetLocale) setTargetLocale(plan.targetLocale);
   }, [intentLocale, intentField, localePlan, editorReady, localesLoaded, locales, translatableEditable]);
+  // A collection can open on the side-by-side Translation view (per browser).
+  const splitApplied = useRef(false);
+  useEffect(() => {
+    if (splitApplied.current || !editorReady || !localesLoaded) return;
+    splitApplied.current = true;
+    if (!intentLocale && readSplitViewDefault(collection) && translatableEditable.length > 0 && locales.length > 1) {
+      setTab('translation');
+    }
+  }, [editorReady, localesLoaded, intentLocale, collection, translatableEditable, locales]);
   const fieldFocus = useIntentFieldFocus({
     field: intentField,
     fields: tab === 'translation' ? translatableEditable : editable,
@@ -898,6 +941,22 @@ function ItemEditor({
         <section className="rounded-lg border bg-background p-4">
           {tab === 'fields' && (
             <CoEditBoundary controller={coEdit}>
+            <ItemLanguageContext.Provider value={itemLanguage}>
+            <ItemLanguageSwitcher
+              fields={editable}
+              data={draft}
+              languages={siteLanguages}
+              defaultLanguage={defaultLanguage}
+              language={itemLanguage.language}
+              onLanguageChange={setPickedLanguage}
+              uiLanguage={uiI18n?.language}
+              preference={openingPreference}
+              onPreferenceChange={(value) => {
+                writeOpeningPreference(value);
+                setOpeningPreference(value);
+                setPickedLanguage(null);
+              }}
+            />
             <TranslatableErrorsContext.Provider value={errorLocales}>
             <FieldsTab
               fields={editable}
@@ -912,6 +971,7 @@ function ItemEditor({
               presence={fieldPresence}
             />
             </TranslatableErrorsContext.Provider>
+            </ItemLanguageContext.Provider>
             </CoEditBoundary>
           )}
           {tab === 'translation' && draft && targetLocale && (
@@ -934,6 +994,17 @@ function ItemEditor({
                       </option>
                     ))}
                 </select>
+                <label className="ms-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={splitDefault}
+                    onChange={(e) => {
+                      writeSplitViewDefault(collection, e.target.checked);
+                      setSplitDefault(e.target.checked);
+                    }}
+                  />
+                  {languagesT('editor.splitDefault')}
+                </label>
               </div>
               <TranslationMode
                 fields={editable}

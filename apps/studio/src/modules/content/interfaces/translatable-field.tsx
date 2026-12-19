@@ -4,6 +4,7 @@ import type { FieldResource } from '@lumibase/sdk';
 import { isEmptyTranslation, isLocaleMap } from '@lumibase/contracts/field';
 import { cn } from '@/lib/cn';
 import { useSiteLanguages } from '../use-site-locales';
+import { useItemLanguage } from '../item-language';
 import type { InterfaceComponent, InterfaceProps } from './types';
 
 /**
@@ -32,14 +33,22 @@ export function createTranslatableField(
 ): InterfaceComponent<unknown> {
   return function TranslatableField({ field, value, onChange, disabled }: InterfaceProps<unknown>) {
     const { languages, defaultLanguage, isLoaded, isError } = useSiteLanguages();
-    const [picked, setPicked] = useState<string | null>(null);
+    const [ownLanguage, setOwnLanguage] = useState<string | null>(null);
+    // In an item form the language belongs to the form (#1164 LM8): every
+    // translatable field shows it, and picking one here changes them all.
+    const item = useItemLanguage();
+    const picked = item ? item.language : ownLanguage;
+    const setItemLanguage = item?.setLanguage;
+    const setPicked = setItemLanguage ?? setOwnLanguage;
     const errorLocales = useErrorLocales(field.name);
     const firstError = errorLocales[0] ?? null;
     // A refused save opens the language that has the problem.
     useEffect(() => {
-      if (firstError) setPicked(firstError);
-    }, [firstError]);
+      if (firstError) (setItemLanguage ?? setOwnLanguage)(firstError);
+    }, [firstError, setItemLanguage]);
     const active = picked && languages.some((l) => l.code === picked) ? picked : (defaultLanguage ?? languages[0]?.code ?? null);
+    // The registry says how the language is written; the editor follows it.
+    const direction = languages.find((l) => l.code === active)?.direction ?? 'ltr';
 
     // A value saved before the field was translatable is the default-language value.
     const map: Record<string, unknown> = isLocaleMap(value)
@@ -94,6 +103,7 @@ export function createTranslatableField(
           })}
         </div>
         {/* Remount per language so an editor with internal state (rich text) does not carry it across. */}
+        <div dir={direction} lang={active} data-translatable-language={active}>
         <Inner
           key={active}
           field={{ ...field, translatable: false }}
@@ -102,6 +112,7 @@ export function createTranslatableField(
           locale={active}
           onChange={(next) => onChange({ ...map, [active]: next })}
         />
+        </div>
       </div>
     );
   };

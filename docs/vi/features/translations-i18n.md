@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-12-19T03:26:09.675Z
+version: 8
+lastUpdated: 2026-12-19T03:40:29.862Z
 sourceLang: vi
-contentHash: 62dd773b2026071a
-codeVerified: 2026-12-19T03:26:09.675Z
-codeVerifiedHash: 62dd773b2026071a
+contentHash: 07d962f3df522ae0
+codeVerified: 2026-12-19T03:40:29.862Z
+codeVerifiedHash: 07d962f3df522ae0
 codeVerifiedClaims: 40
 ---
 
@@ -159,16 +159,18 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 - **Settings → Languages**: thêm ngôn ngữ từ danh sách gợi ý có tìm kiếm hoặc bằng mã BCP-47, kéo thả hoặc dùng nút mũi tên để sắp xếp, bật và tắt, chọn ngôn ngữ mặc định, sửa chuỗi fallback, xóa. Mỗi dòng hiển thị mức hoàn thành nội dung. Trước khi xóa, màn hình báo số item và số translation string đang dùng ngôn ngữ đó. Sau khi thêm ngôn ngữ, màn hình gợi ý chạy locale generator. Người không phải site admin chỉ xem được.
 - **Data Model → Fields → Translations**: chọn nhiều field của một collection để bật hoặc tắt bản dịch trong một lần. Field không bật được bị làm mờ kèm lý do. Bước xem lại hiển thị số item bị ghi lại và cảnh báo khi có bản dịch bị xoá, trước khi ghi.
 - Trình sửa item hiển thị field có cờ bằng interface của chính field đó, mỗi lần một ngôn ngữ, với một tab cho mỗi ngôn ngữ của site. Field trong block và repeater dùng cùng cách hiển thị.
-- Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, trang Translation memory và trang Locale generator.
+- **Ngôn ngữ của item**: phía trên form có một bộ chọn ngôn ngữ cho cả item. Chọn một ngôn ngữ ở đó, hoặc ở tab của bất kỳ field nào, sẽ đổi mọi field `translatable` sang ngôn ngữ đó. Mỗi ngôn ngữ hiển thị phần trăm field `translatable` đã có giá trị, tính trên mọi kiểu field. Vùng nhập của field dùng hướng chữ (`ltr` hoặc `rtl`) của ngôn ngữ đang chọn theo danh mục.
+- **Ngôn ngữ khi mở item**: mặc định là ngôn ngữ mặc định của site. Tùy chọn "Open items in my language" mở item bằng ngôn ngữ giao diện Studio của người dùng khi ngôn ngữ đó thuộc danh mục của site. Link có `?locale=` luôn thắng. Lựa chọn này và lựa chọn mở sẵn chế độ Translation cho từng collection được lưu trong trình duyệt, không lưu trên server.
+- Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, trang Translation memory và trang Locale generator. Tab **Content** là ma trận item × ngôn ngữ của một collection: mỗi ô là phần trăm field `translatable` của item đã có giá trị ở ngôn ngữ đó, và mở trình sửa item ở ngôn ngữ đó khi được chọn.
 - Trình sửa item: chế độ Translation hiển thị ngôn ngữ nguồn và ngôn ngữ đích cạnh nhau, có gợi ý từ translation memory và phần trăm hoàn thành.
 - Mọi danh sách ngôn ngữ trong Studio đọc từ danh mục của site. Studio không có danh sách ngôn ngữ dựng sẵn.
 - Giao diện hỗ trợ chữ viết từ phải sang trái, xem [bố cục RTL](./studio-rtl-layout.md).
 
 ## 7. Chưa có (epic #1164)
 
-- Chế độ Translation, translation memory và phần trăm hoàn thành ở trình sửa item chỉ tính field có giá trị là chuỗi.
+- Chế độ Translation và translation memory chỉ làm việc với field có giá trị là chuỗi. Phần trăm trong chế độ Translation cũng chỉ tính các field đó.
 - `locale` trên preview và export. Các API đó vẫn trả về toàn bộ map theo ngôn ngữ.
 - Upsert hàng loạt, import và export translation string.
 - Provider dịch máy thật và nút dịch trong trình sửa item.
 - Trạng thái và quyền ghi theo từng ngôn ngữ của nội dung.
-- Ma trận item × ngôn ngữ và badge hoàn thành ở list view.
+- Badge hoàn thành ở list view của collection. Ma trận ở module Translations hiển thị cùng số liệu.

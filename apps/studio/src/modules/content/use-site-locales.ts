@@ -45,9 +45,14 @@ export function useSiteLanguages(): SiteLanguagesState {
 }
 
 /** Registered language codes plus whether the registry has been read yet. */
-export function useSiteLocalesState(): { locales: string[]; isLoaded: boolean; defaultLanguage: string | null } {
-  const { locales, isLoaded, defaultLanguage } = useSiteLanguages();
-  return { locales, isLoaded, defaultLanguage };
+export function useSiteLocalesState(): {
+  locales: string[];
+  isLoaded: boolean;
+  defaultLanguage: string | null;
+  languages: SiteLanguageResource[];
+} {
+  const { locales, isLoaded, defaultLanguage, languages } = useSiteLanguages();
+  return { locales, isLoaded, defaultLanguage, languages };
 }
 
 /** Registered language codes for the current site (see {@link useSiteLanguages}). */

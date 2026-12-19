@@ -12,6 +12,8 @@ vi.mock('@/lib/api', () => ({ getApiClient: () => ({ languages: { get } }) }));
 
 import { resolveInterface } from '../interfaces/registry';
 import { TranslatableErrorsContext } from '../interfaces/translatable-field';
+import { ItemLanguageContext } from '../item-language';
+import { useState } from 'react';
 import { validationLocalesFrom } from '../form-layout-state';
 import { translatableFields, allTranslatableFields } from '../translatable-fields';
 
@@ -131,5 +133,54 @@ describe('errors per language (#1164 LM5)', () => {
     expect(en.getAttribute('data-invalid')).toBe('true');
     expect(en.textContent).toContain('has an error');
     expect(screen.getByRole('tab', { name: /vi/i }).getAttribute('data-invalid')).toBeNull();
+  });
+});
+
+describe('item-level language (#1164 LM8)', () => {
+  function Form({ initial }: { initial: string }) {
+    const [language, setLanguage] = useState<string | null>(initial);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const Title = resolveInterface(field({ translatable: true }));
+    const Summary = resolveInterface(field({ id: 'f_summary', name: 'summary', translatable: true }));
+    return (
+      <QueryClientProvider client={client}>
+        <ItemLanguageContext.Provider value={{ language, setLanguage }}>
+          <Title field={field({ translatable: true })} value={{ en: 'Hello', ar: 'مرحبا' }} onChange={() => {}} />
+          <Summary
+            field={field({ id: 'f_summary', name: 'summary', translatable: true })}
+            value={{ en: 'Short', ar: 'قصير' }}
+            onChange={() => {}}
+          />
+        </ItemLanguageContext.Provider>
+      </QueryClientProvider>
+    );
+  }
+
+  beforeEach(() => {
+    get.mockResolvedValue({ data: registryOf(['en', 'ar'], 'en') });
+  });
+
+  it('every translatable field shows the form language, and picking one on a field changes them all', async () => {
+    render(<Form initial="en" />);
+    await screen.findAllByRole('tab', { name: /ar/i });
+    expect(screen.getAllByRole('textbox').map((el) => (el as HTMLInputElement).value)).toEqual(['Hello', 'Short']);
+
+    fireEvent.click(screen.getAllByRole('tab', { name: /ar/i })[0]!);
+    expect(screen.getAllByRole('textbox').map((el) => (el as HTMLInputElement).value)).toEqual(['مرحبا', 'قصير']);
+    for (const tab of screen.getAllByRole('tab', { name: /ar/i })) {
+      expect(tab.getAttribute('aria-selected')).toBe('true');
+    }
+  });
+
+  it('the editor follows the direction of the language in the registry', async () => {
+    render(<Form initial="ar" />);
+    await screen.findAllByRole('tab', { name: /ar/i });
+    const wrappers = document.querySelectorAll('[data-translatable-language]');
+    expect(Array.from(wrappers).map((el) => [el.getAttribute('dir'), el.getAttribute('lang')])).toEqual([
+      ['rtl', 'ar'],
+      ['rtl', 'ar'],
+    ]);
+    fireEvent.click(screen.getAllByRole('tab', { name: /en/i })[0]!);
+    expect(document.querySelector('[data-translatable-language]')?.getAttribute('dir')).toBe('ltr');
   });
 });
