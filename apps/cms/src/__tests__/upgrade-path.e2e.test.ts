@@ -21,7 +21,7 @@ import {
  * Upgrade-path E2E gate (v1 release criteria §4).
  *
  * Roles of a pre-policy (0.6.x-shape) instance carry `admin_access` /
- * `app_access` as columns only. Since migration 0086 (#358) the evaluator reads
+ * `app_access` as columns only. Since migration 0088 (#358) the evaluator reads
  * those flags from policies only, and the database gives every flagged role a
  * flag-only "managed" policy with the exact same values. This test is the
  * evidence for that contract against a real Postgres:
@@ -161,7 +161,7 @@ describe('Upgrade path 0.6.x → 1.0: role flags reach the evaluator through man
 
   it('restores a deleted managed policy, so the old manual rollback cannot strip access', async () => {
     if (!canConnect) return;
-    // The pre-0086 rollback deleted every flag policy by key; any delete now heals.
+    // The pre-0088 rollback deleted every flag policy by key; any delete now heals.
     await db.delete(policies).where(and(eq(policies.siteId, SITE), isNotNull(policies.managedRoleId)));
     expect(ours(await findUnbackfilledRoles(db))).toHaveLength(0);
     expect(await managedPoliciesInSite()).toHaveLength(5);
@@ -480,7 +480,7 @@ describe('Real 0.18.0 (0000_lumibase_init) → 1.0 (0023) schema + data migratio
       `,
     ).rejects.toThrow(/agent_runs_one_active_per_goal_idx/);
 
-    // ── 6. Migration 0086 moved the role flags into managed policies ─────────
+    // ── 6. Migration 0088 moved the role flags into managed policies ─────────
     // No manual step: the post-check is already clean and the repair is a no-op.
     expect(await findUnbackfilledRoles(upgDb)).toHaveLength(0);
     const backfillResult = await backfillRolePolicyFlags(upgDb);

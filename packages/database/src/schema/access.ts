@@ -96,7 +96,7 @@ export const policies = pgTable(
     /**
      * Set on the one flag-only policy that carries a role's
      * `admin_access` / `app_access` (#358). The trigger
-     * `lumibase_roles_flag_policy_sync` (migration 0086) creates, updates and
+     * `lumibase_roles_flag_policy_sync` (migration 0088) creates, updates and
      * removes that policy whenever the role columns are written, so the policy
      * layer is the single source the evaluator reads while the role columns
      * stay writable. Managed: routes refuse to edit, re-attach or delete it.

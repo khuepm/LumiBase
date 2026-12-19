@@ -1,10 +1,10 @@
 ---
-version: 52
-lastUpdated: 2026-12-19T09:16:57.125Z
+version: 53
+lastUpdated: 2026-12-19T09:55:12.763Z
 sourceLang: en
-contentHash: 39dbf58dff867590
-codeVerified: 2026-12-19T09:16:57.125Z
-codeVerifiedHash: 39dbf58dff867590
+contentHash: d5bf0857281db309
+codeVerified: 2026-12-19T09:55:12.763Z
+codeVerifiedHash: d5bf0857281db309
 codeVerifiedClaims: 22
 ---
 
@@ -32,6 +32,7 @@ Schema files are split by domain:
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
+| `realtime.ts` | `lumibase_realtime_permission_groups`, `lumibase_realtime_relay` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
@@ -275,12 +276,12 @@ SDK generation uses this manifest to emit base collection interfaces and `Collec
 ### `roles`
 - `id`, `siteId`, `name`, `description`, `icon`, `parentId`, `adminAccess` boolean, `appAccess` boolean.
 - `parentId` (no foreign key) makes the role inherit the permission rows of its ancestors' policies; elevation flags never inherit. See [ADR-357](./architecture/decisions/adr-357-role-inheritance.md).
-- Note: `adminAccess/appAccess` are where a role's flags are set; the evaluator does not read them. Since migration `0086` the database mirrors them into the role's managed policy (below), which is what grants access. See [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
+- Note: `adminAccess/appAccess` are where a role's flags are set; the evaluator does not read them. Since migration `0088` the database mirrors them into the role's managed policy (below), which is what grants access. See [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
 
 ### `policies`
 - `id`, `siteId`, `name`, `description`, `rules jsonb`. A standalone policy can be attached to many roles/users.
 - Explicit flags: `adminAccess`, `appAccess`, `enforceTfa`, `ipAllow`, `ipDeny`, `validFrom`, `validUntil`. These are the only source of admin/app/TFA/IP/time guards.
-- `managedRoleId` (FK `roles`, cascade, unique when set): marks the flag-only policy the database keeps for that role's `adminAccess/appAccess` (triggers `lumibase_roles_flag_policy_sync` and `lumibase_policies_managed_heal`, migration `0086`). Read-only through the API.
+- `managedRoleId` (FK `roles`, cascade, unique when set): marks the flag-only policy the database keeps for that role's `adminAccess/appAccess` (triggers `lumibase_roles_flag_policy_sync` and `lumibase_policies_managed_heal`, migration `0088`). Read-only through the API.
 
 ### `role_policies` / `user_policies`
 - Many-to-many with `priority`. `user_policies` allows attaching a policy straight to a user (overriding the role).
@@ -409,6 +410,15 @@ Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 - `lumibase_coedit_documents`: one row per co-edited rich-text field. `id`, `siteId`, `collectionId`, `itemId`, `versionKey` (`''` = the item), `field`, `locale` (`''` = not localized), `generation`, `state bytea` (Yjs state at the last checkpoint), `projectedHash` (hash of the value that checkpoint stored), `createdAt`, `updatedAt`. Unique `(siteId, itemId, versionKey, field, locale)`; `(siteId, itemId) → items (siteId, id)` (cascade).
 - `lumibase_coedit_updates`: updates acknowledged since the last checkpoint. `id`, `siteId`, `documentId` (cascade), `generation`, `updateId` (unique per document: a retried request is stored once), `update bytea`, `userId → users (set null)`, `createdAt`.
 - Both are under `site_isolation` RLS (migration 0074). Cursors and selections are not persisted: they are only relayed by the realtime room. See [Field co-editing](./features/co-editing.md).
+
+### `realtime_permission_groups` (realtime fan-out masking, #353)
+- `lumibase_realtime_permission_groups`: one row per permission group and collection. `id`, `siteId`, `groupKey` (fingerprint of a principal's read permissions, carried by the studio realtime ticket), `collection` (name), `permVersion` (site permission version the group was compiled under), `rule jsonb` (row rule with principal-bound variables resolved; `null` = every row), `fields jsonb` (field whitelist), `createdAt`, `lastSeenAt`. Unique `(siteId, groupKey, collection, permVersion)`; index `(siteId, collection, permVersion)`.
+- Written when a studio ticket is issued, read by the item write path to mask each realtime event per group. Rows two or more permission versions behind, or not seen for 30 days, are pruned on the next ticket.
+- Under `site_isolation` RLS (migration 0086). See [Realtime / WebSocket](./features/websockets-realtime.md).
+
+### `realtime_relay` (realtime between Docker replicas, #354)
+- `lumibase_realtime_relay`: bodies of cross-replica realtime messages too large for a Postgres `NOTIFY` payload (8000 bytes). `id` (random UUID from the transport), `siteId`, `origin` (node id of the publishing hub), `body text` (the wire message), `createdAt`. Index `(siteId, createdAt)`. `UNLOGGED`, no foreign keys; rows are removed about a minute later.
+- Used only by the Postgres `LISTEN/NOTIFY` transport of the Docker runtime. Under `site_isolation` RLS (migration 0087).
 
 ## 10. AI Copilot and Agent Harness (`ai.ts`)
 

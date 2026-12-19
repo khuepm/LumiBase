@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-19T09:16:58.303Z
+version: 11
+lastUpdated: 2026-12-19T09:55:21.596Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 98fdcd4e42e0d16a
+sourceHash: b82897ef3f2fc376
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T09:16:58.303Z
-codeVerifiedHash: 98fdcd4e42e0d16a
+codeVerified: 2026-12-19T09:55:21.596Z
+codeVerifiedHash: b82897ef3f2fc376
 codeVerifiedClaims: 28
 ---
 
@@ -39,7 +39,7 @@ Realm (staff / subscriber / public / integration)   ← authentication boundary
 - **Policy**: a reusable unit, attachable to multiple roles/users, with a priority order (lower `priority` = runs first, higher ones override later).
 - **Permission**: a specific `(collection, action)` rule with `permissions`, `validation`, `presets`, `fields`.
 
-> Design note 2026-06-03: Directus v11 moved `admin_access`, `app_access`, `enforce_tfa`, `ip_access` off the role and onto the policy. Since migration `0086` (#358) LumiBase does too: the permission evaluator reads the flags from policies only. `roles.adminAccess/appAccess` stay writable but are only where the flags are set: the database keeps one flag-only managed policy (`managedRoleId`) per flagged role and refuses hand edits to it (`409 ROLE_FLAG_POLICY_MANAGED`). For details see [Migrating role flags to policy flags](./role-policy-flag-migration.md).
+> Design note 2026-06-03: Directus v11 moved `admin_access`, `app_access`, `enforce_tfa`, `ip_access` off the role and onto the policy. Since migration `0088` (#358) LumiBase does too: the permission evaluator reads the flags from policies only. `roles.adminAccess/appAccess` stay writable but are only where the flags are set: the database keeps one flag-only managed policy (`managedRoleId`) per flagged role and refuses hand edits to it (`409 ROLE_FLAG_POLICY_MANAGED`). For details see [Migrating role flags to policy flags](./role-policy-flag-migration.md).
 
 > **Role inheritance (`roles.parentId`).** A child role gets the permission rows of every policy attached to its ancestor roles, in addition to its own (additive, never an override). `adminAccess`/`appAccess` are **not** inherited, from an ancestor's role column or from its policies; the `public` role never inherits. A cycle or a chain deeper than 8 levels makes the role inherit nothing (fail-closed). Details: [ADR-357](../architecture/decisions/adr-357-role-inheritance.md).
 

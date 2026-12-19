@@ -106,6 +106,12 @@ import { WriteCoalescer } from './load-guard-service';
 import type { CompiledField, PrimaryKeyType, StorageMode } from './schema-service';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import {
+  RealtimePermissionGroupStore,
+  buildMaskedVariants,
+  type CollectionGroup,
+  type RealtimeItemImage,
+} from '../realtime/permission-groups';
+import {
   dispatchItemRevalidation,
   invalidateItemsTag,
 } from './content-invalidation';
@@ -949,6 +955,11 @@ export class ItemService {
   private writeCoalescer: WriteCoalescer | null = null;
   /** Memoized per-site envelope-write decision (resolved at most once). */
   private envelopeWritePromise: Promise<boolean> | null = null;
+  /** Realtime permission groups per collection, memoized for this instance (#353). */
+  private readonly realtimeGroupCache = new Map<
+    string,
+    { at: number; value: Promise<{ permVersion: number; groups: CollectionGroup[] }> }
+  >();
 
   constructor(private readonly deps: ItemServiceDeps) {
     this.provenance = deps.provenance ?? { authorType: 'human' };
@@ -1667,7 +1678,7 @@ export class ItemService {
     // integrity policy sends back to draft is never announced as published.
     await this.contentIntegrityGate(collectionName, row, row.status === 'published');
     await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData);
-    await this.publishRealtimeEvent(collectionName, 'create', row.id);
+    await this.publishRealtimeEvent(collectionName, 'create', row.id, { after: toRealtimeImage(row) });
     await this.dispatchFirebaseSync(collectionName, 'create', row.id, row.data as Record<string, unknown>);
     await this.dispatchFlowEvent(collectionName, 'create', row.id, row.data as Record<string, unknown>);
     await this.writeCdcEvent(collectionName, 'create', row.id, row.data as Record<string, unknown>);
@@ -1919,7 +1930,11 @@ export class ItemService {
       rawRow.firstPublishedAt == null && row.firstPublishedAt != null,
     );
     await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData);
-    await this.publishRealtimeEvent(collectionName, 'update', row.id);
+    await this.publishRealtimeEvent(collectionName, 'update', row.id, {
+      // The row rule reads the values as the write path saw them (decrypted).
+      before: toRealtimeImage({ ...rawRow, data: currentData }),
+      after: toRealtimeImage(row),
+    });
     await this.dispatchFirebaseSync(collectionName, 'update', row.id, row.data as Record<string, unknown>);
     await this.dispatchFlowEvent(collectionName, 'update', row.id, row.data as Record<string, unknown>);
     await this.writeCdcEvent(
@@ -2066,16 +2081,18 @@ export class ItemService {
         .returning({ id: items.id });
       if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
     }
+    // The rows as they were, for the realtime row-rule decision (#353).
+    const deletedImages = await this.loadRealtimeImages(coll.id, [id, ...cascaded]);
     // Descendants removed by a `cascade` tree delete get the same side effects.
     for (const childId of cascaded) {
       await this.writeActivity('delete', coll.name, childId, { cascadedFrom: id });
       await this.deindexItem(collectionName, childId);
-      await this.publishRealtimeEvent(collectionName, 'delete', childId);
+      await this.publishRealtimeEvent(collectionName, 'delete', childId, { before: deletedImages.get(childId) });
       await this.writeCdcEvent(collectionName, 'delete', childId, null);
     }
     await this.writeActivity('delete', coll.name, id, {});
     await this.deindexItem(collectionName, id);
-    await this.publishRealtimeEvent(collectionName, 'delete', id);
+    await this.publishRealtimeEvent(collectionName, 'delete', id, { before: deletedImages.get(id) });
     await this.dispatchFirebaseSync(collectionName, 'delete', id, {});
     await this.dispatchFlowEvent(collectionName, 'delete', id, {});
     await this.writeCdcEvent(collectionName, 'delete', id, null);
@@ -2344,7 +2361,10 @@ export class ItemService {
     await this.writeActivity('update', coll.name, id, {
       move: { from: result.from, to: input.parentId, position: input.position ?? null },
     });
-    await this.publishRealtimeEvent(collectionName, 'update', id);
+    // A move changes position only, so one image stands for both sides of the
+    // row-rule decision (#353).
+    const movedImage = (await this.loadRealtimeImages(coll.id, [id])).get(id);
+    await this.publishRealtimeEvent(collectionName, 'update', id, { before: movedImage, after: movedImage });
     await this.writeCdcEvent(collectionName, 'update', id, null, ['parent_id', 'path', 'sort']);
     await this.afterWriteInvalidation(collectionName);
     return {
@@ -2710,7 +2730,7 @@ export class ItemService {
       );
       row.data = decrypted;
       await this.indexItem(collectionName, row.id, decrypted, storedData);
-      await this.publishRealtimeEvent(collectionName, 'create', row.id);
+      await this.publishRealtimeEvent(collectionName, 'create', row.id, { after: toRealtimeImage(row) });
       await this.dispatchFirebaseSync(collectionName, 'create', row.id, decrypted);
       await this.dispatchFlowEvent(collectionName, 'create', row.id, decrypted);
       await this.writeCdcEvent(collectionName, 'create', row.id, decrypted);
@@ -3274,36 +3294,109 @@ export class ItemService {
   }
 
   /**
-   * Publish an item mutation event to SiteRoom for realtime fan-out.
+   * Permission groups subscribed principals of `collection` belong to, with
+   * the permission version they are served under. Memoized briefly, so a bulk
+   * write does not query once per row.
+   */
+  private realtimeGroupsFor(collection: string): Promise<{ permVersion: number; groups: CollectionGroup[] }> {
+    const cached = this.realtimeGroupCache.get(collection);
+    // Short-lived: a subscriber that connects mid-instance (a long import, a
+    // background worker) must start receiving within seconds.
+    if (cached && Date.now() - cached.at < REALTIME_GROUP_MEMO_MS) return cached.value;
+    const value = (async () => {
+      const permVersion = await PermissionService.currentVersion(this.deps.cache, this.deps.siteId);
+      const groups = await new RealtimePermissionGroupStore(this.deps.db, this.deps.siteId).forCollection(
+        collection,
+        permVersion,
+      );
+      return { permVersion, groups };
+    })();
+    this.realtimeGroupCache.set(collection, { at: Date.now(), value });
+    // A failed load must not poison later publishes of this instance.
+    value.catch(() => this.realtimeGroupCache.delete(collection));
+    return value;
+  }
+
+  /**
+   * Item images for the realtime row-rule decision, by id (soft-deleted rows
+   * included — a delete is evaluated against the row as it was). `data` is as
+   * stored; encrypted fields never reach the wire (withheld by the publisher).
+   */
+  private async loadRealtimeImages(collectionId: string, ids: string[]): Promise<Map<string, RealtimeItemImage>> {
+    const out = new Map<string, RealtimeItemImage>();
+    if (ids.length === 0 || (!this.deps.realtime && !this.deps.realtimeNamespace)) return out;
+    try {
+      const rows = await this.deps.db
+        .select({
+          id: items.id,
+          data: items.data,
+          status: items.status,
+          sort: items.sort,
+          userCreated: items.userCreated,
+          userUpdated: items.userUpdated,
+          createdAt: items.createdAt,
+          updatedAt: items.updatedAt,
+        })
+        .from(items)
+        .where(and(scopeSite(items.siteId, this.deps.siteId), eq(items.collectionId, collectionId), inArray(items.id, ids)));
+      for (const row of rows) out.set(row.id, toRealtimeImage(row));
+    } catch (err) {
+      // No image → restricted groups get nothing for these ids (fail-closed).
+      console.error('[item-service] realtime image load failed', { err: formatSafeError(err) });
+    }
+    return out;
+  }
+
+  /**
+   * Publish an item mutation event to the realtime hub.
    * Non-critical: errors are caught and logged, never blocking the main response.
    *
-   * SECURITY (spec realtime-subscriptions Req 2, §fan-out): a studio
-   * collection-broadcast reaches every session subscribed to `collection`,
-   * whose per-collection read grant and field mask are NOT re-evaluated at the
-   * hub. So the event carries ONLY the change signal (`collection`/`action`/
-   * `itemId`) — never `row.data`. The Studio client treats it as an
-   * invalidation trigger and re-fetches through the permission-enforced
-   * `/items` API, which applies row RBAC + field masking. This makes
-   * fan-out masking correct by construction: no row content ever crosses the
-   * wire (or sits in hub/DO memory) without going through authorization.
+   * SECURITY (#353, spec realtime-subscriptions Req 2): a studio collection
+   * broadcast reaches every session subscribed to `collection`, and the hub
+   * cannot evaluate permissions. So the envelope itself carries NO row
+   * content (`payload: null`); what a subscriber receives is the variant
+   * `buildMaskedVariants` computed for its permission group — the row rule
+   * evaluated against the item before and after this write, the payload
+   * masked with the group's field whitelist, encrypted fields withheld. A
+   * group that may not see the row gets nothing, not even the item id.
+   *
+   * `change` supplies the item images. Without the image a decision needs,
+   * only groups with no row rule receive a data-free signal. If the groups
+   * cannot be loaded, nothing is published (fail-closed).
    */
   private async publishRealtimeEvent(
     collection: string,
     action: 'create' | 'update' | 'delete',
     itemId: string,
+    change: { before?: RealtimeItemImage | null; after?: RealtimeItemImage | null } = {},
   ): Promise<void> {
-    const event = {
-      type: 'event' as const,
-      plane: 'studio' as const,
-      collection,
-      action,
-      itemId,
-      // Empty payload: subscribers re-fetch under their own RBAC (see doc-block).
-      // Never `row.data` — that would bypass per-subscriber field masking.
-      payload: null,
-      actorUserId: this.deps.userId ?? undefined,
-    };
+    if (!this.deps.realtime && !this.deps.realtimeNamespace) return;
     try {
+      // Nothing is listening (e.g. Cloudflare without the SITE_ROOM binding).
+      if (this.deps.realtime && this.deps.realtime.isAvailable?.() === false) return;
+      const { permVersion, groups } = await this.realtimeGroupsFor(collection);
+      const compiled = await this.schemaService.getCompiled(collection);
+      const masked = buildMaskedVariants({
+        siteId: this.deps.siteId,
+        permVersion,
+        action,
+        before: change.before ?? null,
+        after: change.after ?? null,
+        knownFields: compiled?.fields.map((f) => f.name) ?? [],
+        withheldFields: new Set(compiled?.fields.filter((f) => f.encrypted).map((f) => f.name) ?? []),
+        groups,
+      });
+      const event = {
+        type: 'event' as const,
+        plane: 'studio' as const,
+        collection,
+        action,
+        itemId,
+        // Row content travels only inside `masked.variants`, per group.
+        payload: null,
+        actorUserId: this.deps.userId ?? undefined,
+        masked,
+      };
       // Preferred path (ADR-002): runtime-agnostic provider.
       if (this.deps.realtime) {
         await this.deps.realtime.publish(this.deps.siteId, event);
@@ -4050,6 +4143,32 @@ function generateUuid(): string {
     throw new ItemServiceError('UNSUPPORTED_PRIMARY_KEY', 'UUID generation requires Web Crypto randomUUID support.', 500);
   }
   return runtimeCrypto.randomUUID();
+}
+
+/** How long one service instance reuses a collection's realtime groups. */
+const REALTIME_GROUP_MEMO_MS = 2_000;
+
+/** Reduce an item row to what the realtime row-rule decision reads (#353). */
+function toRealtimeImage(row: {
+  id: string;
+  data: unknown;
+  status: string;
+  sort?: number | null;
+  userCreated?: string | null;
+  userUpdated?: string | null;
+  createdAt?: Date | null;
+  updatedAt?: Date | null;
+}): RealtimeItemImage {
+  return {
+    id: row.id,
+    data: (row.data ?? {}) as Record<string, unknown>,
+    status: row.status,
+    sort: row.sort ?? null,
+    userCreated: row.userCreated ?? null,
+    userUpdated: row.userUpdated ?? null,
+    createdAt: row.createdAt ?? null,
+    updatedAt: row.updatedAt ?? null,
+  };
 }
 
 export function buildPermissionSnapshot(input: {

@@ -1,11 +1,11 @@
 ---
-version: 50
-lastUpdated: 2026-12-19T02:49:21.990Z
+version: 51
+lastUpdated: 2026-12-19T09:55:20.990Z
 sourceLang: en
-contentHash: a1e6a11aa60bfee5
-codeVerified: 2026-12-19T02:49:21.990Z
-codeVerifiedHash: a1e6a11aa60bfee5
-codeVerifiedClaims: 164
+contentHash: f7ecb806819cdffa
+codeVerified: 2026-12-19T09:55:20.990Z
+codeVerifiedHash: f7ecb806819cdffa
+codeVerifiedClaims: 170
 ---
 
 # Environment Variables Reference
@@ -147,6 +147,9 @@ For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `REDIS_URL` | Docker only | Redis connection string (e.g., `redis://localhost:6379`) |
+| `LUMIBASE_REALTIME_TRANSPORT` | ✗ | Docker only. How realtime events reach the other replicas: `auto` (default: Redis pub/sub when `REDIS_URL` is set, else Postgres `LISTEN/NOTIFY`, else in-process), `redis`, `postgres`, or `memory` (in-process, single replica). See [Multiple Docker replicas](../features/websockets-realtime.md#multiple-docker-replicas). |
+| `LUMIBASE_REALTIME_CHANNEL_PREFIX` | ✗ | Docker only. Channel prefix of the realtime transport (default: `lumi:realtime:site:`). Set a distinct one when two deployments share one Redis or one database. |
+| `LUMIBASE_REALTIME_DATABASE_URL` | ✗ | Docker only, Postgres realtime transport. A direct connection string for `LISTEN/NOTIFY` (it does not work through a transaction-mode pooler). Default: `DATABASE_SYSTEM_URL`, then `DATABASE_URL`. |
 | `CACHE_TTL_SCHEMA` | ✗ | Schema cache TTL in seconds (default: `60`) |
 | `CACHE_TTL_PERMISSIONS` | ✗ | Permission cache TTL in seconds (default: `300`) |
 | `CACHE_TTL_SETTINGS` | ✗ | Settings cache TTL in seconds (default: `60`) |

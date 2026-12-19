@@ -4,7 +4,7 @@
  * The elevation flags have ONE source, the policy. A role that carries a flag
  * in its `roles.admin_access` / `roles.app_access` column has a flag-only
  * "managed" policy with the same two values, written by the database trigger
- * `lumibase_roles_flag_policy_sync` (migration 0086) on every write to the
+ * `lumibase_roles_flag_policy_sync` (migration 0088) on every write to the
  * role, by any writer. The role columns stay as the way to SET the flags of a
  * role for one more minor; nothing decides access by reading them.
  *

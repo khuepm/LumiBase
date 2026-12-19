@@ -4,6 +4,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
+import { emitSettingEvent } from '../modules/cdc/change-feed/settings-events';
 import { invalidateSiteReleaseValues } from '../modules/release-flags/service';
 import { RELEASE_FLAGS, siteSettingsKeysOf } from '../modules/release-flags/registry';
 import { redactSettingRow } from '../services/settings-redaction';
@@ -98,6 +99,13 @@ settingsRouter.post('/', async (c) => {
     throw err;
   }
 
+  // Only to name the feed event: `settings.create` or `settings.update`.
+  const [existing] = await db
+    .select({ id: settings.id })
+    .from(settings)
+    .where(and(eq(settings.key, input.key), scopeSite(settings.siteId, siteId)))
+    .limit(1);
+
   const [row] = await db
     .insert(settings)
     .values({
@@ -119,6 +127,12 @@ settingsRouter.post('/', async (c) => {
   if (RELEASE_FLAG_SETTINGS_KEYS.has(input.key)) {
     await invalidateSiteReleaseValues(c.get('runtime')?.cache, siteId);
   }
+  emitSettingEvent(c, {
+    key: input.key,
+    operation: existing ? 'update' : 'create',
+    value: input.value,
+    scope: row?.scope ?? input.scope,
+  });
   return c.json({ data: row });
 });
 
@@ -140,5 +154,6 @@ settingsRouter.delete('/:key', async (c) => {
   if (RELEASE_FLAG_SETTINGS_KEYS.has(key)) {
     await invalidateSiteReleaseValues(c.get('runtime')?.cache, siteId);
   }
+  emitSettingEvent(c, { key, operation: 'delete' });
   return c.json({ data: null });
 });

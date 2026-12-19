@@ -4,11 +4,11 @@ import type { Database } from '../client';
 /**
  * RBAC role-flag → policy-flag check and repair (#358).
  *
- * Since migration 0086 the permission evaluator reads `admin_access` /
+ * Since migration 0088 the permission evaluator reads `admin_access` /
  * `app_access` from policies only. Every role that carries a flag has one
  * flag-only "managed" policy (`policies.managed_role_id`) with exactly the same
  * two values, kept in step by the trigger `lumibase_roles_flag_policy_sync`;
- * migration 0086 creates them for existing roles. Nothing here is needed for a
+ * migration 0088 creates them for existing roles. Nothing here is needed for a
  * normal upgrade. These helpers are the operator's check and repair:
  *
  * - `findUnbackfilledRoles` is the post-check: it MUST return no row. A row is
@@ -17,10 +17,10 @@ import type { Database } from '../client';
  * - `backfillRolePolicyFlags` re-runs the sync trigger for every role, which
  *   repairs both cases. Idempotent; never changes a role row.
  *
- * Both need the schema of migration 0086.
+ * Both need the schema of migration 0088.
  *
  * Policies of the retired manual backfill keep the key prefix below. Migration
- * 0086 adopted the ones still pristine as managed policies; one an operator had
+ * 0088 adopted the ones still pristine as managed policies; one an operator had
  * edited or re-used is an ordinary policy now and is left alone.
  */
 

@@ -21,6 +21,17 @@ export interface ConfigServiceDeps {
   environmentLimits?: EnvironmentLimits;
   /** Instance env (Worker bindings / process env): checks a captcha secret's site binding on write. */
   env?: Record<string, unknown>;
+  /**
+   * Called after a setting is written or deleted, with the value as written.
+   * The caller publishes the Change Feed event; this service stays free of the
+   * feed. Must not throw.
+   */
+  onSettingChange?: (change: {
+    key: string;
+    operation: 'create' | 'update' | 'delete';
+    value?: Record<string, unknown>;
+    scope?: string | null;
+  }) => void;
 }
 
 export class ConfigService {
@@ -40,6 +51,13 @@ export class ConfigService {
       limits: this.deps.environmentLimits,
       captchaBinding: this.deps.env ? { siteId: this.deps.siteId, env: this.deps.env } : undefined,
     });
+    const [existing] = this.deps.onSettingChange
+      ? await this.deps.db
+          .select({ id: settings.id })
+          .from(settings)
+          .where(and(eq(settings.key, input.key), scopeSite(settings.siteId, this.deps.siteId)))
+          .limit(1)
+      : [];
     const [row] = await this.deps.db
       .insert(settings)
       .values({ siteId: this.deps.siteId, key: input.key, value: input.value, scope: input.scope })
@@ -48,14 +66,22 @@ export class ConfigService {
         set: { value: input.value, scope: input.scope, updatedAt: new Date() },
       })
       .returning();
+    this.deps.onSettingChange?.({
+      key: input.key,
+      operation: existing ? 'update' : 'create',
+      value: input.value,
+      scope: row?.scope ?? input.scope,
+    });
     return row;
   }
 
   async deleteSetting(key: string) {
     assertSettingWritable(key, undefined, { deleting: true });
-    await this.deps.db
+    const removed = await this.deps.db
       .delete(settings)
-      .where(and(eq(settings.key, key), scopeSite(settings.siteId, this.deps.siteId)));
+      .where(and(eq(settings.key, key), scopeSite(settings.siteId, this.deps.siteId)))
+      .returning({ id: settings.id });
+    if (removed.length > 0) this.deps.onSettingChange?.({ key, operation: 'delete' });
     return { deleted: true, key };
   }
 

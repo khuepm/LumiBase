@@ -2,7 +2,7 @@
 /**
  * RBAC role-flag → policy-flag check and repair (#358).
  *
- * Migration 0086 makes policies the one source of `admin_access` /
+ * Migration 0088 makes policies the one source of `admin_access` /
  * `app_access` and creates a managed flag-only policy for every flagged role;
  * a database trigger keeps them in step. A normal upgrade needs nothing from
  * this script. It is the operator's post-check, and a repair for a database
@@ -15,7 +15,7 @@
  *
  * There is no `rollback` command any more: the managed policies are restored
  * by the database as soon as they are deleted. The rollback of the migration
- * itself is the SQL in the header of `drizzle/0086_role_flag_policies.sql`.
+ * itself is the SQL in the header of `drizzle/0088_role_flag_policies.sql`.
  */
 import { createDb } from '../src/client';
 import { backfillRolePolicyFlags, findUnbackfilledRoles } from '../src/backfill/role-policies';
@@ -34,7 +34,7 @@ function parseCommand(argv: string[]): Command {
     case 'rollback':
       console.error(
         'Error: "rollback" was removed. Managed role-flag policies are restored by the database when deleted; ' +
-          'to roll the migration back, run the SQL in the header of drizzle/0086_role_flag_policies.sql.',
+          'to roll the migration back, run the SQL in the header of drizzle/0088_role_flag_policies.sql.',
       );
       process.exit(1);
     // eslint-disable-next-line no-fallthrough

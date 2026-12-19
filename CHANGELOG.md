@@ -29,7 +29,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   gains an "Inherits from" panel. **Upgrade note:** until now the evaluator ignored `parent_id`. If a site set it as
   grouping metadata, members of the child role gain the ancestors' permission rows after upgrading. Review
   `SELECT site_id, id, name, parent_id FROM lumibase_roles WHERE parent_id IS NOT NULL;` first. No migration.
-- **Policies are the only source of Admin access / App access (#358, migration `0086`).** The permission evaluator
+- **Policies are the only source of Admin access / App access (#358, migration `0088`).** The permission evaluator
   no longer ORs `roles.admin_access`/`app_access` into the result. Every role that carries a flag gets one flag-only
   managed policy (`policies.managedRoleId`) with the exact same values and no guard; the database keeps it in step on
   every write to the role (trigger `lumibase_roles_flag_policy_sync`) and restores it if any writer deletes or edits
@@ -39,8 +39,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   policy a role confers. **Upgrade note:** no manual step and no change in who has access. Policies from the old
   manual `backfill:role-policies` run (`legacy_role_flags_*`) are adopted when untouched. `backfill:role-policies`
   is now `verify` (post-check, must return no row) and repair; its `rollback` command is gone, because deleted managed
-  policies come back. To undo the migration use the SQL in the header of `0086_role_flag_policies.sql`. `0086` may be
-  renumbered when the epic merges.
+  policies come back. To undo the migration use the SQL in the header of `0088_role_flag_policies.sql`.
 - Permission rows of one principal now merge in policy order (ancestors first, then `priority`), so `presets` and
   `validation` from a later policy reliably override an earlier one; the order used to follow the database's row order.
 - **MCP `subscriptions/listen`** (revision 2026-07-28): a modern POST whose response is an SSE stream —
@@ -94,6 +93,36 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   query runs, exactly like a hidden field (#1256).
 - **`GET /api/v1/activity?sort=`** sorts the activity log on the server (`created_at`, `user_id`, `action`,
   `collection`, `ip`, `-` for descending); the SDK's `client.activity.list` takes `sort` (#1256).
+- **`settings.*` Change Feed events and a push transport** (#355). A write to a site setting now appends
+  `settings.create` / `settings.update` / `settings.delete` to the Change Feed (`collection` `settings:site`, `itemId`
+  = the key), from `POST`/`DELETE /settings`, the `upsertSetting`/`deleteSetting` agent skills and the dedicated config
+  endpoints (upload policy, DAM, OpenAPI, preview, envelope encryption). Secret values never reach the outbox: fields
+  named like a secret or a key, PEM blocks and URLs with credentials are stored as `[redacted]`. New
+  `GET /api/v1/cdc/stream` serves the same feed over Server-Sent Events — cursor-resumable through `Last-Event-ID`,
+  at-least-once, same filters, guard and retention as the pull API. `@lumibase/sdk` adds `followCdcEvents`, which
+  streams and falls back to long-polling on its own. Consumers with an empty `collections` filter start receiving
+  `settings.*` events.
+- **Realtime across Docker replicas** (#354). The Node realtime hubs of all replicas (and worker processes) now fan
+  out to each other, so a client on one replica receives mutations made on another: over Redis pub/sub when `REDIS_URL`
+  is set, otherwise over Postgres `LISTEN/NOTIFY`. Each subscriber gets an event exactly once (node-id skip-echo),
+  channels are per site, permission filtering runs on the receiving replica, and presence, field focus and soft locks
+  are shared across replicas. While the transport is down, cross-replica publishes are dropped and counted, never
+  buffered; after a reconnect each affected session gets one `resync` message so the client refetches. The Postgres
+  transport sends messages over the 8000-byte `NOTIFY` limit by reference through the new table
+  `lumibase_realtime_relay` (migration `0087`; re-apply `rls-policies.sql`) and needs a direct connection
+  (`LUMIBASE_REALTIME_DATABASE_URL`, default `DATABASE_SYSTEM_URL` then `DATABASE_URL`). `GET /health` reports
+  `realtime` and turns `degraded` while the link is down. New optional `LUMIBASE_REALTIME_TRANSPORT`
+  (`auto`|`redis`|`postgres`|`memory`) and `LUMIBASE_REALTIME_CHANNEL_PREFIX`. Cloudflare (`SiteRoom`) is unchanged.
+  See [Multiple Docker replicas](docs/en/features/websockets-realtime.md#multiple-docker-replicas).
+- **Realtime: per-subscriber masking on fan-out** (#353). A studio realtime event now carries the item
+  (`payload: { id, status, data }`) reduced to what the subscriber may read: the row rule is evaluated against the item
+  before and after the write and the fields are masked with the REST read's own mask, per permission group. A
+  subscriber who cannot see a row receives nothing for it (not even its id); a row that leaves a subscriber's view
+  arrives as a data-free `delete`; encrypted fields are never sent. After a role, policy or permission change, sessions
+  still on the old permission version get `PERMISSIONS_CHANGED` and are closed with WebSocket code `4403`
+  (`RealtimeClient` reconnects by itself). New table `lumibase_realtime_permission_groups` (migration `0086`; re-apply
+  `rls-policies.sql`). Before this, studio events were signal-only (`payload: null`) and were sent for every row of a
+  subscribed collection regardless of row rules.
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
   that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
   with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.

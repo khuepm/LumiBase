@@ -5,7 +5,7 @@ import postgres from 'postgres';
 import { nanoid } from 'nanoid';
 
 /**
- * Migration 0086 (#358) on an install from before it: role flags are
+ * Migration 0088 (#358) on an install from before it: role flags are
  * materialised as managed flag-only policies so the evaluator can read
  * policies alone.
  *
@@ -17,10 +17,10 @@ import { nanoid } from 'nanoid';
  *   - nobody LOSES it
  */
 
-const migration = readFileSync(new URL('../../drizzle/0086_role_flag_policies.sql', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../../drizzle/0088_role_flag_policies.sql', import.meta.url), 'utf8');
 const url = process.env.DATABASE_URL;
 
-/** The subset of the 0084 schema that 0086 touches. */
+/** The subset of the 0084 schema that 0088 touches. */
 const LEGACY = `
 CREATE TABLE lumibase_sites (id text PRIMARY KEY);
 INSERT INTO lumibase_sites (id) VALUES ('s1'), ('s2');
@@ -47,7 +47,7 @@ CREATE TABLE lumibase_permissions (id text PRIMARY KEY, site_id text NOT NULL, p
 `;
 
 /**
- * Effective flags of every role, by the rule before 0086 (`legacy`: role
+ * Effective flags of every role, by the rule before 0088 (`legacy`: role
  * column OR an attached policy) and by the rule after it (`policyOnly`).
  * Guards are ignored on both sides: no seeded policy has one except where a
  * case says so, and that case asserts on rows directly.
@@ -63,7 +63,7 @@ LEFT JOIN lumibase_role_policies rp ON rp.role_id = r.id
 LEFT JOIN lumibase_policies p ON p.id = rp.policy_id
 GROUP BY r.id ORDER BY r.id`;
 
-describe.skipIf(!url)('role flag policies migration 0086 (real PostgreSQL)', () => {
+describe.skipIf(!url)('role flag policies migration 0088 (real PostgreSQL)', () => {
   async function inSchema(run: (tx: postgres.TransactionSql) => Promise<void>) {
     const db = postgres(url!, { max: 1, onnotice: () => undefined });
     const namespace = `role_flags_${nanoid(12).replace(/[^a-zA-Z0-9]/g, '_')}`;

@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { emitSettingSaved } from '../modules/cdc/change-feed/settings-events';
 import type { Context } from 'hono';
 import {
   UPLOAD_TYPE_CATALOGUE,
@@ -8,7 +9,7 @@ import {
 import { formatSafeError } from '@lumibase/contracts/utils';
 import type { AppEnv } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
-import { resolveUploadPolicy, saveUploadPolicy } from '../services/upload-policy-service';
+import { resolveUploadPolicy, saveUploadPolicy, UPLOAD_POLICY_SETTINGS_KEY } from '../services/upload-policy-service';
 
 /**
  * /uploads — upload policy configuration surface.
@@ -72,6 +73,7 @@ uploadsRouter.put('/config', requireSiteAdmin(), async (c) => {
 
   try {
     const saved = await saveUploadPolicy({ ...deps, db: deps.db, siteId: deps.siteId }, next);
+    emitSettingSaved(c, UPLOAD_POLICY_SETTINGS_KEY, deps.siteId);
     return c.json({
       data: {
         ...saved,

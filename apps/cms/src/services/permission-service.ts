@@ -196,6 +196,24 @@ async function readPermissionVersion(cache: CacheProvider, siteId: string): Prom
   }
 }
 
+/**
+ * Apply a compiled permission's field whitelist to a loaded item (mutates and
+ * returns `item`). The one masking rule for every read surface: REST reads go
+ * through {@link PermissionService.maskItem}, which delegates here, and the
+ * realtime fan-out (#353) calls it with a stored permission group instead of a
+ * request's bundle. `null` permission = no mask (callers gate access first).
+ */
+export function maskItemForPermission<T extends { data?: Record<string, unknown> }>(
+  perm: Pick<CompiledPermission, 'fields'> | null,
+  item: T,
+  knownFields: string[],
+): T {
+  if (!perm) return item;
+  if (perm.fields.length === 1 && perm.fields[0] === '*') return item;
+  const allowed = applyFieldMask(knownFields, perm.fields);
+  return maskItemData(item, allowed);
+}
+
 export class PermissionService {
   private compiled: PermissionBundle | null = null;
   private bundleSwr: SwrCache<CachedPermissionBundle> | null = null;
@@ -250,6 +268,14 @@ export class PermissionService {
     if (this.deps.ctx.userId) parts.push(`user:${this.deps.ctx.userId}`);
     if (this.deps.ctx.roleId) parts.push(`role:${this.deps.ctx.roleId}`);
     return parts.length > 0 ? parts.join('|') : 'anon';
+  }
+
+  /**
+   * The magic context rules are evaluated under. Hydrated (`user`, `roles`,
+   * `policies`) once {@link bundle} has resolved, so read it afterwards.
+   */
+  get magicContext(): MagicContext {
+    return this.deps.ctx;
   }
 
   /** Resolve and memoise the bundle for the request's principal. */
@@ -326,10 +352,16 @@ export class PermissionService {
     item: T,
     knownFields: string[],
   ): T {
-    if (!perm) return item;
-    if (perm.fields.length === 1 && perm.fields[0] === '*') return item;
-    const allowed = applyFieldMask(knownFields, perm.fields);
-    return maskItemData(item, allowed);
+    return maskItemForPermission(perm, item, knownFields);
+  }
+
+  /**
+   * The site's current permission version (the pointer `bumpVersion` moves).
+   * `1` when no cache is wired or the pointer was never written.
+   */
+  static async currentVersion(cache: CacheProvider | null | undefined, siteId: string): Promise<number> {
+    if (!cache || !siteId) return 1;
+    return readPermissionVersion(cache, siteId);
   }
 
   /** Substitute magic vars inside a presets object before persisting. */

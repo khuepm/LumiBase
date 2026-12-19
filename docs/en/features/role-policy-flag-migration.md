@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-19T09:16:56.815Z
+version: 5
+lastUpdated: 2026-12-19T09:55:11.691Z
 sourceLang: en
-contentHash: 2ce2b28e818001e0
-codeVerified: 2026-12-19T09:16:56.815Z
-codeVerifiedHash: 2ce2b28e818001e0
+contentHash: 32f65ab7a14ae773
+codeVerified: 2026-12-19T09:55:11.691Z
+codeVerifiedHash: 32f65ab7a14ae773
 codeVerifiedClaims: 14
 ---
 
@@ -14,7 +14,7 @@ codeVerifiedClaims: 14
 
 ## 1. Current State
 
-- Since migration `0086_role_flag_policies`, the permission evaluator reads `admin_access` and `app_access` from **active policies only** (`effectiveElevation` in `apps/cms/src/services/permission-service.ts`). It no longer ORs the role columns in.
+- Since migration `0088_role_flag_policies`, the permission evaluator reads `admin_access` and `app_access` from **active policies only** (`effectiveElevation` in `apps/cms/src/services/permission-service.ts`). It no longer ORs the role columns in.
 - Every role that carries a flag has one flag-only **managed policy**: `lumibase_policies.managed_role_id` names its role, it holds exactly the role's two flag values, and it has no permission rows, no IP guard, no validity window and `enforce_tfa=false`.
 - The role columns `roles.admin_access` / `roles.app_access` stay writable for one more minor. They are how you SET a role's flags (Studio toggles, `PATCH /api/v1/roles/:id`, seeds, imports); nothing in the evaluator decides access by reading them.
 - Realm and audience screens (sign-in realm checks, identity pools, account deletion, marketplace, content-integrity digest) still read the role columns. They agree with the managed policy by construction; moving them is Phase E.
@@ -34,7 +34,7 @@ The evaluator read `role flags OR active policy flags`. Shipped through `2.5.x`.
 
 ### Phase B: materialize role flags (done, automatic)
 
-Migration `0086` does it, no manual step:
+Migration `0088` does it, no manual step:
 
 - Trigger `lumibase_roles_flag_policy_sync` (AFTER INSERT OR UPDATE OF `admin_access`, `app_access`, `site_id`, `name` on `lumibase_roles`) keeps the managed policy in step on every write to a role: a role with a flag has its managed policy, attached through `role_policies` with priority 5, with the same values and no guard; a role with neither flag has none.
 - Trigger `lumibase_policies_managed_heal` (AFTER UPDATE OR DELETE on `lumibase_policies`) restores a managed policy that some writer deleted or edited.
@@ -65,7 +65,7 @@ Only after a clear release boundary:
 
 ## 4. Idempotent SQL Strategy
 
-> **Implementation:** `packages/database/drizzle/0086_role_flag_policies.sql`, tested by `packages/database/src/__tests__/role-flag-policies-migration.integration.test.ts` and `apps/cms/src/__tests__/upgrade-path.e2e.test.ts`. Check and repair: `packages/database/src/backfill/role-policies.ts`.
+> **Implementation:** `packages/database/drizzle/0088_role_flag_policies.sql`, tested by `packages/database/src/__tests__/role-flag-policies-migration.integration.test.ts` and `apps/cms/src/__tests__/upgrade-path.e2e.test.ts`. Check and repair: `packages/database/src/backfill/role-policies.ts`.
 
 The migration is safe to re-run: `IF NOT EXISTS` / `duplicate_object` guards, `CREATE OR REPLACE`, and a backfill that changes no row on a second run. The backfill names the column to fire the trigger without changing the role:
 
@@ -109,7 +109,7 @@ Behavior tests (in CI):
 
 ## 6. Rollback
 
-The role columns were never changed, and the previous app version reads them, so rolling back the application needs nothing. To roll back the migration itself, run the SQL in the header of `0086_role_flag_policies.sql`:
+The role columns were never changed, and the previous app version reads them, so rolling back the application needs nothing. To roll back the migration itself, run the SQL in the header of `0088_role_flag_policies.sql`:
 
 ```sql
 DROP TRIGGER IF EXISTS lumibase_policies_managed_heal ON lumibase_policies;
