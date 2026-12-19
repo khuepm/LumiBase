@@ -38,7 +38,7 @@ import { TextInterface, TextMultilineInterface } from './text';
 import { ToggleInterface } from './toggle';
 import { TranslatableText } from './translatable-text';
 import { createTranslatableField } from './translatable-field';
-import { TRANSLATABLE_TEXT_INTERFACE, isTranslatableField } from '@lumibase/contracts/schemas';
+import { TRANSLATABLE_TEXT_INTERFACE, isTranslatableField } from '@lumibase/contracts/field';
 import { RichTextInterface } from './richtext';
 import { WysiwygInterface } from './wysiwyg';
 import type { InterfaceComponent } from './types';

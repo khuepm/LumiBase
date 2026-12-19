@@ -2,7 +2,7 @@ import { useId, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Languages, X } from 'lucide-react';
 import type { FieldResource, TranslatableChangeInput, TranslatableChangeResource } from '@lumibase/sdk';
-import { isTranslatableField, translatableRefusal } from '@lumibase/contracts/schemas';
+import { isTranslatableField, translatableRefusal } from '@lumibase/contracts/field';
 import { getApiClient } from '@/lib/api';
 import { useLanguagesT } from '../settings/languages-i18n';
 

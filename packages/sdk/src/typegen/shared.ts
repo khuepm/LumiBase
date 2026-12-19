@@ -1,4 +1,4 @@
-import { TRANSLATABLE_TEXT_INTERFACE, resolveTranslatableFlag } from '@lumibase/contracts/schemas';
+import { TRANSLATABLE_TEXT_INTERFACE, resolveTranslatableFlag } from '@lumibase/contracts/field';
 import type { TypegenCollection, TypegenField, TypegenManifest, TypegenRelation } from './types';
 
 /** Interface id of a per-locale text map (`{ en: 'Hi', vi: 'Chào' }`). Fields using it predate the `translatable` flag. */
