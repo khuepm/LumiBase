@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-12-19T03:26:09.675Z
+version: 8
+lastUpdated: 2026-12-19T03:40:29.862Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 62dd773b2026071a
+sourceHash: 07d962f3df522ae0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T03:26:09.675Z
-codeVerifiedHash: 62dd773b2026071a
+codeVerified: 2026-12-19T03:40:29.862Z
+codeVerifiedHash: 07d962f3df522ae0
 codeVerifiedClaims: 40
 ---
 
@@ -162,16 +162,18 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 - **Settings → Languages**: add a language from a searchable list of suggestions or by BCP-47 code, reorder by drag and drop or with the arrow buttons, enable and disable, pick the default language, edit the fallback chain, remove. Every row shows content completeness. Before a removal the screen reports how many items and translation strings use the language. After a language is added the screen suggests running the locale generator. People who are not site admins can only view it.
 - **Data Model → Fields → Translations**: pick several fields of a collection to turn translations on or off in one step. A field that cannot be translated is greyed out with the reason. The review step shows the number of items rewritten, and warns when translations are deleted, before anything is written.
 - The item editor shows a flagged field with the field's own interface, one language at a time, with one tab for each language of the site. Fields inside blocks and repeaters are shown the same way.
-- The **Translations** module: the list of translation strings by namespace and language, the Translation memory page and the Locale generator page.
+- **Language of the item**: a language switcher for the whole item sits above the form. Picking a language there, or on the tab of any field, moves every `translatable` field to that language. Each language shows the percentage of `translatable` fields that have a value, counted over every field type. A field's input area uses the text direction (`ltr` or `rtl`) the registry gives the selected language.
+- **Opening language**: an item opens in the site's default language. The "Open items in my language" option opens items in the person's Studio interface language when that language is in the site's registry. A link with `?locale=` always wins. This choice, and the choice to open a collection on Translation mode, are stored in the browser, not on the server.
+- The **Translations** module: the list of translation strings by namespace and language, the Translation memory page and the Locale generator page. The **Content** tab is the item × language matrix of one collection: each cell is the percentage of the item's `translatable` fields that have a value in that language, and opens the item editor on that language when selected.
 - The item editor: Translation mode shows the source and the target language side by side, with suggestions from translation memory and a completion percentage.
 - Every language list in Studio is read from the site's registry. Studio has no built-in list of languages.
 - The interface supports right-to-left scripts, see [RTL layout](./studio-rtl-layout.md).
 
 ## 7. Not there yet (epic #1164)
 
-- Translation mode, translation memory and the completion percentage in the item editor count only fields whose value is a string.
+- Translation mode and translation memory work only with fields whose value is a string. The percentage inside Translation mode counts only those fields too.
 - `locale` on preview and export. Those APIs still return the whole per-language map.
 - Bulk upsert, import and export of translation strings.
 - Real machine-translation providers and a translate button in the item editor.
 - Per-language status and write permissions for content.
-- The item × language matrix and the completion badge in the list view.
+- The completion badge in a collection's list view. The matrix in the Translations module shows the same figures.
