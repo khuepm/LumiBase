@@ -1,14 +1,14 @@
 ---
-version: 2
+version: 3
 sourceLang: en
-lastUpdated: 2026-11-15T16:50:32.627Z
+lastUpdated: 2026-12-19T08:01:05.014Z
 translatedFrom: en
-sourceHash: 3e952805b2b9d3e6
+sourceHash: d7fe243f4b8c730f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T16:50:32.627Z
-codeVerifiedHash: 3e952805b2b9d3e6
-codeVerifiedClaims: 20
+codeVerified: 2026-12-19T08:01:05.014Z
+codeVerifiedHash: d7fe243f4b8c730f
+codeVerifiedClaims: 26
 ---
 
 # Bố cục phải-sang-trái (RTL) trong Studio
@@ -35,6 +35,22 @@ Ngôn ngữ xác định gần nhất được ghi nhớ trong trình duyệt (k
 
 `ar`, `he` và `fa` được hỗ trợ cho **bố cục**. Studio không đóng gói sẵn bản dịch tiếng Ả Rập, Do Thái hay Farsi (`BUNDLED_UI_LANGUAGES` là `en` và `vi`): chuỗi nào chưa có bản dịch trong namespace `ui` do CMS quản lý (**Settings → Translations**) sẽ dùng tiếng Anh, hiển thị trong bố cục đã lật. Chuỗi không bao giờ được dịch máy tự động.
 
+### Thêm một ngôn ngữ giao diện
+
+Chuỗi giao diện của Studio nằm trong `apps/studio/src/locales/<code>/`, mỗi namespace một file JSON. `en` là bản tham chiếu. Để thêm một ngôn ngữ:
+
+1. Thêm mã của nó vào `UI_LANGUAGES` trong `apps/studio/src/lib/ui-language.ts`, và vào `BUNDLED_UI_LANGUAGES` khi nó có bản dịch đóng gói sẵn. Thêm tên của nó bằng chính ngôn ngữ đó vào `UI_LANGUAGE_LABELS` trong `apps/studio/src/components/ui-language-picker.tsx`.
+2. Tạo `apps/studio/src/locales/<code>/` với mọi file namespace của `locales/en`, cùng các key và cùng các `{{placeholders}}`.
+3. Đăng ký các file mới trong loader của từng namespace. Mỗi loader import các ngôn ngữ của nó theo tên, ví dụ `apps/studio/src/lib/shell-i18n.ts` và `apps/studio/src/modules/settings/languages-i18n.ts`.
+4. Với ngôn ngữ viết từ phải sang trái, kiểm tra mã của nó có trong `RTL_LANGUAGES` (`apps/studio/src/lib/text-direction.ts`).
+5. Chạy `pnpm studio-locales:check`.
+
+### Kiểm tra key còn thiếu
+
+`pnpm studio-locales:check` (`scripts/check-studio-locales.mjs`) so sánh mọi thư mục ngôn ngữ với `locales/en` và báo lỗi khi thiếu file namespace, thiếu key, có key mà `en` không có, hoặc có chuỗi với `{{placeholders}}` khác. Các dạng số nhiều (`_one`, `_other`, ...) được tính là một key, vì mỗi ngôn ngữ có các dạng khác nhau. Kiểm tra này chạy trong CI ở workflow `Studio RTL layout` trên mọi pull request có đụng tới `apps/studio`.
+
+Nó bao phủ các chuỗi nằm trong một namespace. Các màn hình Studio còn viết chuỗi tiếng Anh ngay trong component chưa được bao phủ cho đến khi chúng được chuyển vào một namespace.
+
 ## Cách xác định hướng
 
 `directionOf(tag)` trả về `rtl` hoặc `ltr` từ một bảng cố định, không dùng `Intl.Locale#getTextInfo()` vì Firefox và WebKit cũ (shell desktop trên macOS/Linux) không có:
@@ -42,6 +58,8 @@ Ngôn ngữ xác định gần nhất được ghi nhớ trong trình duyệt (k
 - subtag chữ viết (script) tường minh quyết định: `az-Arab` là RTL, `ks-Deva` là LTR;
 - nếu không có thì theo ngôn ngữ gốc: `ar`, `arc`, `ckb`, `dv`, `fa`, `he`, `iw`, `ks`, `mzn`, `pnb`, `ps`, `sd`, `syr`, `ug`, `ur` và `yi` là RTL;
 - mọi trường hợp khác, kể cả tag thiếu hoặc sai dạng, là LTR.
+
+Người dùng có thể ghi đè hướng bằng bộ chọn **Text direction** trên thanh trên cùng: tự động (theo ngôn ngữ giao diện, là mặc định), trái sang phải, hoặc phải sang trái. Lựa chọn được lưu thành `preferences.textDirection` (`auto`, `ltr` hoặc `rtl`) qua `PATCH /api/v1/me/preferences` và được ghi nhớ trong trình duyệt (khóa `localStorage` `lumibase.text-direction`). Nó chỉ đổi `dir` trên `<html>`; `lang` vẫn theo ngôn ngữ giao diện, và các field nội dung giữ hướng riêng của chúng.
 
 `applyDocumentLanguage(lang)` ghi cả `lang` và `dir` lên `<html>`. Hàm chạy trước lần render đầu tiên (`main.tsx`), ở mỗi sự kiện `languageChanged` của i18next (`lib/i18n.ts`) và sau khi `SiteLanguageSync` xác định ngôn ngữ của người dùng đã đăng nhập.
 
