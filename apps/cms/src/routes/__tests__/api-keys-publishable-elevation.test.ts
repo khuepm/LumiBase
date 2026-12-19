@@ -55,7 +55,15 @@ type Written = { table: unknown };
  * projections, and order-sensitivity would make these tests fragile.
  */
 function stubDb(scenario: Scenario, written: Written[]) {
-  const boundPolicies = scenario.rolePolicies ?? [];
+  // A role that carries a flag has a managed flag policy with the same values
+  // (trigger `lumibase_roles_flag_policy_sync`, migration 0088): the screen
+  // reads elevation from policies alone (#358), so the stub models the state
+  // the database is actually in.
+  const managedPolicy =
+    scenario.role.adminAccess || scenario.role.appAccess
+      ? [{ id: 'role_flags_role_1', managedRoleId: 'role_1', ...scenario.role }]
+      : [];
+  const boundPolicies = [...managedPolicy, ...(scenario.rolePolicies ?? [])];
 
   return {
     select(projection?: Record<string, unknown>) {
@@ -71,8 +79,15 @@ function stubDb(scenario: Scenario, written: Written[]) {
           // `{ id }` is the existence check.
           return fields.has('adminAccess') ? [scenario.role] : [{ id: 'role_1' }];
         }
-        if (table === rolePolicies) return boundPolicies.map((p) => ({ policyId: p.id }));
-        if (table === policies) return boundPolicies;
+        if (table === rolePolicies) {
+          return boundPolicies.map((p) => ({ roleId: 'role_1', policyId: p.id, priority: 100 }));
+        }
+        // `{ roleId, policyId }` is the managed-policy lookup by role.
+        if (table === policies) {
+          return fields.has('roleId')
+            ? managedPolicy.map((p) => ({ roleId: 'role_1', policyId: p.id }))
+            : boundPolicies;
+        }
         return [];
       };
       const chain: any = {
@@ -138,7 +153,7 @@ describe('POST /api-keys/:id/roles — publishable key elevation screen', () => 
     ['adminAccess', { name: 'Admin', adminAccess: true, appAccess: false }, 'adminAccess'],
     ['appAccess', { name: 'Studio user', adminAccess: false, appAccess: true }, 'appAccess'],
   ])(
-    'refuses a role whose own %s column is set, even with no policies attached',
+    'refuses a role whose own %s flag is set, even with no other policy attached',
     async (_label, role, flag) => {
       const { res, written } = await attachRole({ keyPrefix: PUBLISHABLE, role });
 

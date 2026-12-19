@@ -1,10 +1,10 @@
 ---
-version: 52
-lastUpdated: 2026-12-19T09:17:59.161Z
+version: 53
+lastUpdated: 2026-12-19T09:55:12.763Z
 sourceLang: en
-contentHash: d26a308ce817cb3e
-codeVerified: 2026-12-19T09:17:59.161Z
-codeVerifiedHash: d26a308ce817cb3e
+contentHash: d5bf0857281db309
+codeVerified: 2026-12-19T10:15:13.818Z
+codeVerifiedHash: d5bf0857281db309
 codeVerifiedClaims: 22
 ---
 
@@ -274,12 +274,14 @@ SDK generation uses this manifest to emit base collection interfaces and `Collec
 ## 3. Permissions (`access.ts`)
 
 ### `roles`
-- `id`, `siteId`, `name`, `description`, `icon`, `adminAccess` boolean, `appAccess` boolean.
-- Note: `adminAccess/appAccess` are legacy compatibility flags. New RBAC work migrates these flags to policies so roles remain grouping units. See [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
+- `id`, `siteId`, `name`, `description`, `icon`, `parentId`, `adminAccess` boolean, `appAccess` boolean.
+- `parentId` (no foreign key) makes the role inherit the permission rows of its ancestors' policies; elevation flags never inherit. See [ADR-357](./architecture/decisions/adr-357-role-inheritance.md).
+- Note: `adminAccess/appAccess` are where a role's flags are set; the evaluator does not read them. Since migration `0088` the database mirrors them into the role's managed policy (below), which is what grants access. See [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
 
 ### `policies`
 - `id`, `siteId`, `name`, `description`, `rules jsonb`. A standalone policy can be attached to many roles/users.
-- Explicit flags: `adminAccess`, `appAccess`, `enforceTfa`, `ipAllow`, `ipDeny`, `validFrom`, `validUntil`. These are the new source of truth for admin/app/TFA/IP/time guards.
+- Explicit flags: `adminAccess`, `appAccess`, `enforceTfa`, `ipAllow`, `ipDeny`, `validFrom`, `validUntil`. These are the only source of admin/app/TFA/IP/time guards.
+- `managedRoleId` (FK `roles`, cascade, unique when set): marks the flag-only policy the database keeps for that role's `adminAccess/appAccess` (triggers `lumibase_roles_flag_policy_sync` and `lumibase_policies_managed_heal`, migration `0088`). Read-only through the API.
 
 ### `role_policies` / `user_policies`
 - Many-to-many with `priority`. `user_policies` allows attaching a policy straight to a user (overriding the role).

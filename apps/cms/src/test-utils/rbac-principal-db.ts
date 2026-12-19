@@ -94,6 +94,24 @@ export function memberRbac(
  * Merge it into an existing fake: `{ ...existing, select: selectForRbac(rbac) }`.
  */
 export function selectForRbac(rbac: FakePrincipalRbac) {
+  // Production keeps one flag-only "managed" policy per flagged role, written
+  // by the `lumibase_roles_flag_policy_sync` trigger (migration 0088), and the
+  // evaluator reads elevation from policies alone (#358). A fake that declares
+  // `roles: [{ adminAccess: true }]` therefore gets the same policy here, or
+  // it would model a state the database cannot be in.
+  const managed = (rbac.roles ?? [])
+    .filter((role) => role.adminAccess || role.appAccess)
+    .map((role) => ({
+      id: `role_flags_${role.id}`,
+      name: `Role flags: ${role.name}`,
+      key: `role_flags_${role.id}`,
+      adminAccess: role.adminAccess,
+      appAccess: role.appAccess,
+      enforceTfa: false,
+      managedRoleId: role.id,
+    }));
+  const managedBindings = managed.map((policy) => ({ policyId: policy.id, priority: 5 }));
+
   const rowsFor = (tables: string[]): unknown[] => {
     const primary = tables[0] ?? '';
     const joined = tables.slice(1);
@@ -124,9 +142,11 @@ export function selectForRbac(rbac: FakePrincipalRbac) {
       primary === 'lumibase_user_policies' ||
       primary === 'lumibase_api_key_policies'
     ) {
-      return primary === 'lumibase_role_policies' ? (rbac.policyBindings ?? []) : [];
+      return primary === 'lumibase_role_policies'
+        ? [...managedBindings, ...(rbac.policyBindings ?? [])]
+        : [];
     }
-    if (primary === 'lumibase_policies') return rbac.policies ?? [];
+    if (primary === 'lumibase_policies') return [...managed, ...(rbac.policies ?? [])];
     if (primary === 'lumibase_permissions') return rbac.permissions ?? [];
     return [];
   };

@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 50
-lastUpdated: 2026-12-18T22:24:31.444Z
+version: 51
+lastUpdated: 2026-12-19T09:55:20.990Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1b2f04ff616ee915
+sourceHash: f7ecb806819cdffa
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T22:24:31.444Z
-codeVerifiedHash: 1b2f04ff616ee915
-codeVerifiedClaims: 166
+codeVerified: 2026-12-19T09:55:20.990Z
+codeVerifiedHash: f7ecb806819cdffa
+codeVerifiedClaims: 170
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -404,6 +404,8 @@ Mọi operation GraphQL đều được validate trước khi chạy, đối chi
 | `LUMIBASE_GQL_MAX_COST` | ✗ | `1000` | Chi phí tĩnh tối đa chấp nhận cho mỗi operation. |
 | `LUMIBASE_GQL_DEFAULT_LIST_SIZE` | ✗ | `20` | Hệ số nhân chi phí cho một list field không có argument phân trang literal (hoặc là variable). |
 | `LUMIBASE_GQL_MAX_LIST_MULTIPLIER` | ✗ | `100` | Trần clamp cho hệ số nhân chi phí của một list field bất kỳ. |
+| `LUMIBASE_GQL_PUBLIC_MAX_COST` | ✗ | `300` | Chi phí tĩnh tối đa cho một operation ẩn danh (realm public). |
+| `LUMIBASE_GQL_PUBLIC_MAX_DEPTH` | ✗ | `8` | Độ sâu field tối đa cho một operation ẩn danh (realm public). |
 
 ---
 <!-- check-parity: allow inline-code -->

@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 8
-lastUpdated: 2026-12-17T12:59:00.570Z
+version: 9
+lastUpdated: 2026-12-19T02:49:22.357Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3c3489cbf2b42c72
+sourceHash: a7e4708bbfc696c8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T12:59:00.570Z
-codeVerifiedHash: 3c3489cbf2b42c72
+codeVerified: 2026-12-19T02:49:22.357Z
+codeVerifiedHash: a7e4708bbfc696c8
 codeVerifiedClaims: 82
 ---
 
@@ -218,7 +218,10 @@ lập trong database để một `.where()` bị thiếu không làm rò rỉ d�
   với argument phân trang (`LUMIBASE_GQL_DEFAULT_LIST_SIZE` khi vắng mặt/variable,
   clamp về `LUMIBASE_GQL_MAX_LIST_MULTIPLIER`). Cả hai chạy ở mọi môi trường,
   validate trước mọi resolver; introspection bị tắt khi `LUMIBASE_ENV` là
-  `production`. Xem [`graphql-api-spec.md`](../api/graphql-api-spec.md#chống-lạm-dụng).
+  `production`. Caller ẩn danh (realm public) nhận schema chỉ đọc gồm các
+  collection được đọc, độ sâu 8 và chi phí 300 (`LUMIBASE_GQL_PUBLIC_MAX_*`),
+  không introspection trừ khi site mở, và không gợi ý field. Xem
+  [`graphql-api-spec.md`](../api/graphql-api-spec.md#chống-lạm-dụng).
 - **Phân trang** — các query list clamp kích thước trang (vd
   `Math.min(params.limit ?? 25, 200)` trong `item-service.ts`; `PANEL_MAX_LIMIT`,
   CDC feed `max(500)`), nên caller không thể yêu cầu trang không giới hạn.

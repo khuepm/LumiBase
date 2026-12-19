@@ -1,271 +1,131 @@
 ---
-version: 2
-lastUpdated: 2026-08-02T19:21:22.343Z
+version: 5
+lastUpdated: 2026-12-19T09:55:11.691Z
 sourceLang: en
-contentHash: c1ca4ca739543cc9
-codeVerified: 2026-08-02T19:21:22.343Z
-codeVerifiedHash: c1ca4ca739543cc9
-codeVerifiedClaims: 4
+contentHash: 32f65ab7a14ae773
+codeVerified: 2026-12-19T09:55:11.691Z
+codeVerifiedHash: 32f65ab7a14ae773
+codeVerifiedClaims: 14
 ---
 
 # Role Flag to Policy Flag Migration
 
-<!-- verify-code-refs: planned LUMIBASE_RBAC_LEGACY_ROLE_FLAGS -->
-
-> Scope: backward-compatible migration design from `roles.admin_access/app_access` to policy-level `admin_access/app_access/enforce_tfa/ip_allow/ip_deny/valid_from/valid_until`.
+> Scope: how `admin_access` / `app_access` moved from roles to policies (#358), what the database keeps in step, and how to check and roll it back.
 
 ## 1. Current State
 
-- The `policies` schema already has `admin_access`, `app_access`, `enforce_tfa`, `ip_allow`, `ip_deny`, `valid_from`, and `valid_until`.
-- The `roles` schema still has `admin_access` and `app_access` for compatibility.
-- `PermissionService` currently computes effective access with a compatibility fallback: legacy role flags OR active policy flags.
-- An earlier migration (`0010_loud_the_renegades.sql`, since squashed into `0000_lumibase_init`) added policy flags, but it did not materialize existing role flags into policy rows.
-
-Conclusion: the migration can be safe if legacy role flags are not removed or disabled immediately. Policy flags become the new source of truth, while role flags stay as fallback for one release window.
+- Since migration `0088_role_flag_policies`, the permission evaluator reads `admin_access` and `app_access` from **active policies only** (`effectiveElevation` in `apps/cms/src/services/permission-service.ts`). It no longer ORs the role columns in.
+- Every role that carries a flag has one flag-only **managed policy**: `lumibase_policies.managed_role_id` names its role, it holds exactly the role's two flag values, and it has no permission rows, no IP guard, no validity window and `enforce_tfa=false`.
+- The role columns `roles.admin_access` / `roles.app_access` stay writable for one more minor. They are how you SET a role's flags (Studio toggles, `PATCH /api/v1/roles/:id`, seeds, imports); nothing in the evaluator decides access by reading them.
+- Realm and audience screens (sign-in realm checks, identity pools, account deletion, marketplace, content-integrity digest) still read the role columns. They agree with the managed policy by construction; moving them is Phase E.
 
 ## 2. Goals
 
-1. Preserve current admin/app access for every role/user/site.
-2. Move `adminAccess`, `appAccess`, `enforceTfa`, IP guards, and time windows to policy level.
-3. Keep roles as grouping/assignment units, not security guard containers.
-4. Prepare for `policy_admin`, `policy_studio_self`, `lumibase.access@v1`, app access enforcement, and TFA enforcement.
-5. Keep rollback safe.
+1. Preserve current admin/app access for every role/user/site: no principal gains access and none silently loses admin.
+2. One place decides elevation: the policy.
+3. Keep every writer correct, including ones that do not know about policies (manual SQL, an older app version during a rolling upgrade).
+4. Keep rollback safe.
 
 ## 3. Migration Phases
 
-### Phase A: compatibility window
+### Phase A: compatibility window (done)
 
-This is the current implementation shape.
+The evaluator read `role flags OR active policy flags`. Shipped through `2.5.x`.
 
-- Keep `roles.admin_access/app_access`.
-- Compile effective flags as `role flags OR active policy flags`.
-- Mark role-level toggles in Studio as deprecated/read-only or show a warning.
-- Policy Detail owns the new flags.
-- Import/export should prefer policy flags; role flags are legacy metadata only when needed for debugging.
+### Phase B: materialize role flags (done, automatic)
 
-### Phase B: materialize legacy role flags
+Migration `0088` does it, no manual step:
 
-Create one legacy policy for every role where `admin_access=true` or `app_access=true`.
+- Trigger `lumibase_roles_flag_policy_sync` (AFTER INSERT OR UPDATE OF `admin_access`, `app_access`, `site_id`, `name` on `lumibase_roles`) keeps the managed policy in step on every write to a role: a role with a flag has its managed policy, attached through `role_policies` with priority 5, with the same values and no guard; a role with neither flag has none.
+- Trigger `lumibase_policies_managed_heal` (AFTER UPDATE OR DELETE on `lumibase_policies`) restores a managed policy that some writer deleted or edited.
+- The backfill at the end of the migration runs the sync trigger for every existing role.
+- Policies created by the retired manual backfill (`legacy_role_flags_<key>_<role id>`) are adopted as the managed policy when still pristine (same flags, no guard, attached to that one role only, no permission rows). One an operator edited or re-used is left alone as an ordinary policy.
+- Key of a new managed policy: `role_flags_<role id>`; name `Role flags: <role name>`. The public role never has one (`roles_public_least_privilege` pins its flags to false).
 
-Contract:
+Exact flag values are copied; there is no `admin_access => app_access` inference, so API-only admin roles and app-only roles keep their behavior.
 
-- Policy key: `legacy_role_flags_<stable_role_key>_<role_id>`. The role id suffix is required: the readable `<stable_role_key>` is a lossy normalization (`content-editor` and `Content Editor` both collapse to `content_editor`), so two distinct roles in one site can derive the same readable key. Without the id suffix they would share one policy row and a low-privilege role could inherit a colliding admin role's flags. The id guarantees a 1:1 role↔policy mapping.
-- Name: `Legacy role flags: <role name>`.
-- `admin_access` = current role value.
-- `app_access` = current role value.
-- `enforce_tfa=false`.
-- `ip_allow=[]`, `ip_deny=[]`.
-- `valid_from=null`, `valid_until=null`.
-- Do not create permission rows for the legacy policy; it only carries access flags.
-- Attach the legacy policy to its role through `role_policies`.
-- Do not mutate role flags in this phase.
+### Phase C: policy-first API and UI (done)
 
-Preserve exact flag values instead of inferring `admin_access => app_access`. Existing data may contain API-only admin roles or app-only roles, and the migration must preserve current effective behavior.
+- `PATCH`/`DELETE /api/v1/policies/:id`, adding permission rows or users to it, attaching it to another role or an API key, and detaching it from its role all answer `409 ROLE_FLAG_POLICY_MANAGED`.
+- Studio shows a managed policy read-only, with a link to its role; the role page lists it as "Managed" with no detach button and leaves it out of "Attach an existing policy".
+- Access export (`lumibase.access@v1`) leaves managed policies out; import writes the role flags and lets the trigger create the policy. The conflict report and environment forks ignore them.
 
-### Phase C: switch UI and seed to policy-first
+### Phase D: shadow verify (done)
 
-- Role Detail no longer edits `adminAccess/appAccess`; it can offer quick actions that create or attach policies.
-- Policy Detail owns `adminAccess`, `appAccess`, `enforceTfa`, `ipAllow`, `ipDeny`, `validFrom`, and `validUntil`.
-- New seeds should not set role flags unless compatibility with older versions is required.
-- Minimum seed:
-  - `role_administrator`
-  - `policy_admin` with `adminAccess=true`, `appAccess=true`, `enforceTfa=true`
-  - attach `policy_admin` to `role_administrator`
-  - `policy_studio_self` with `appAccess=true` and minimal self-service permissions
-  - `policy_public` with `adminAccess=false`, `appAccess=false`
+Replaced by the trigger: the post-check below must return zero rows, and CI checks it.
 
-### Phase D: shadow verify and disable fallback
-
-Before disabling role fallback, run a report comparing:
-
-- effective admin/app from legacy role flags
-- effective admin/app from attached active policies
-- roles that still have legacy flags but no matching policy
-
-Only after the report is clean should this config be enabled:
-
-```text
-LUMIBASE_RBAC_LEGACY_ROLE_FLAGS=false
-```
-
-When the flag is false, `PermissionService` uses only policy flags. Role flag columns should remain for at least one additional release to preserve rollback.
-
-### Phase E: drop legacy columns
+### Phase E: drop legacy columns (planned)
 
 Only after a clear release boundary:
 
-- no code reads role flags
-- no Studio control writes role flags
-- export/import does not need legacy metadata
+- realm/audience readers read policies instead of the role columns
+- Studio and the API set flags on policies directly
+- the triggers and `managed_role_id` are removed
 - production migration verification has passed
 
 ## 4. Idempotent SQL Strategy
 
-> **Implementation:** `packages/database/src/backfill/role-policies.ts` (run via `pnpm --filter @lumibase/database backfill:role-policies`), tested end-to-end in `apps/cms/src/__tests__/upgrade-path.e2e.test.ts`. The pseudo-SQL below documents the intended shape; the shipped code uses a Drizzle transaction and `nanoid()` IDs.
+> **Implementation:** `packages/database/drizzle/0088_role_flag_policies.sql`, tested by `packages/database/src/__tests__/role-flag-policies-migration.integration.test.ts` and `apps/cms/src/__tests__/upgrade-path.e2e.test.ts`. Check and repair: `packages/database/src/backfill/role-policies.ts`.
 
-This is pseudo-SQL, not the final migration. The implementation should use a Drizzle/SQL transaction and the same ID generator as the rest of the project.
+The migration is safe to re-run: `IF NOT EXISTS` / `duplicate_object` guards, `CREATE OR REPLACE`, and a backfill that changes no row on a second run. The backfill names the column to fire the trigger without changing the role:
 
 ```sql
-WITH legacy_roles AS (
-  SELECT
-    id AS role_id,
-    site_id,
-    name,
-    admin_access,
-    app_access,
-    lower(
-      regexp_replace(
-        coalesce(system_key, key, id),
-        '[^a-zA-Z0-9]+',
-        '_',
-        'g'
-      )
-    ) AS role_key
-  FROM lumibase_roles
-  WHERE admin_access = true OR app_access = true
-),
-upserted_policies AS (
-  INSERT INTO lumibase_policies (
-    id,
-    site_id,
-    key,
-    name,
-    description,
-    admin_access,
-    app_access,
-    enforce_tfa,
-    ip_allow,
-    ip_deny,
-    valid_from,
-    valid_until,
-    rules
-  )
-  SELECT
-    gen_lumibase_id(),
-    site_id,
-    'legacy_role_flags_' || role_key,
-    'Legacy role flags: ' || name,
-    'Backfilled from roles.admin_access/app_access. Do not edit manually after policy migration is complete.',
-    admin_access,
-    app_access,
-    false,
-    '[]'::jsonb,
-    '[]'::jsonb,
-    null,
-    null,
-    '{}'::jsonb
-  FROM legacy_roles
-  ON CONFLICT (site_id, key) DO UPDATE SET
-    admin_access = excluded.admin_access,
-    app_access = excluded.app_access,
-    enforce_tfa = excluded.enforce_tfa,
-    ip_allow = excluded.ip_allow,
-    ip_deny = excluded.ip_deny,
-    valid_from = excluded.valid_from,
-    valid_until = excluded.valid_until
-  RETURNING id, site_id, key
-)
-INSERT INTO lumibase_role_policies (role_id, policy_id, priority)
-SELECT lr.role_id, p.id, 5
-FROM legacy_roles lr
-JOIN upserted_policies p
-  ON p.site_id = lr.site_id
- AND p.key = 'legacy_role_flags_' || lr.role_key
-ON CONFLICT DO NOTHING;
+UPDATE lumibase_roles SET admin_access = admin_access
+WHERE admin_access OR app_access
+   OR EXISTS (SELECT 1 FROM lumibase_policies p WHERE p.managed_role_id = lumibase_roles.id);
 ```
-
-Implementation notes:
-
-- If the database does not expose `gen_lumibase_id()`, generate IDs from the application migration.
-- `priority=5` is only a convention. A flag-only policy has no permission rows, so it does not affect permission row merging.
-- `ON CONFLICT (site_id, key)` requires `policies_site_key_unique`.
 
 ## 5. Verification Checklist
 
-Pre-check:
-
-```sql
-SELECT site_id, count(*) AS role_count
-FROM lumibase_roles
-WHERE admin_access = true OR app_access = true
-GROUP BY site_id;
-```
-
-Post-check:
+Post-check (run by `pnpm --filter @lumibase/database backfill:role-policies verify`):
 
 ```sql
 SELECT r.id, r.site_id, r.name, r.admin_access, r.app_access
 FROM lumibase_roles r
-WHERE (r.admin_access = true OR r.app_access = true)
-AND NOT EXISTS (
-  SELECT 1
-  FROM lumibase_role_policies rp
-  JOIN lumibase_policies p ON p.id = rp.policy_id
-  WHERE rp.role_id = r.id
-    AND p.admin_access = r.admin_access
-    AND p.app_access = r.app_access
+WHERE (
+  (r.admin_access OR r.app_access)
+  AND NOT EXISTS (
+    SELECT 1 FROM lumibase_policies p
+    WHERE p.managed_role_id = r.id AND p.site_id = r.site_id
+      AND p.admin_access = r.admin_access AND p.app_access = r.app_access
+      AND p.enforce_tfa = false AND p.ip_allow = '[]'::jsonb AND p.ip_deny = '[]'::jsonb
+      AND p.valid_from IS NULL AND p.valid_until IS NULL
+  )
+) OR (
+  NOT (r.admin_access OR r.app_access)
+  AND EXISTS (SELECT 1 FROM lumibase_policies p WHERE p.managed_role_id = r.id)
 );
 ```
 
-Expected result: zero rows.
+Expected result: zero rows. A row means the triggers were bypassed (disabled, or rows restored by hand); `backfill:role-policies` without `verify` repairs it.
 
-Behavior tests:
+Behavior tests (in CI):
 
 - Legacy admin role is still admin after migration.
-- Legacy app-only role can still enter Studio after migration.
+- Legacy app-only role can still enter Studio; an API-only admin role still cannot.
 - Role without app access still cannot enter Studio.
-- Role without admin access still cannot bypass permission rows.
-- Disabling `LUMIBASE_RBAC_LEGACY_ROLE_FLAGS` on a backfilled fixture does not change effective results.
-- Rollback can delete `legacy_role_flags_` policies without losing access because role flags remain intact.
+- An unflagged role, or a role whose key normalizes like an admin role's, gains nothing.
+- Deleting or editing a managed policy by any path does not strip the role's access.
 
 ## 6. Rollback
 
-Safe rollback during the compatibility window:
+The role columns were never changed, and the previous app version reads them, so rolling back the application needs nothing. To roll back the migration itself, run the SQL in the header of `0088_role_flag_policies.sql`:
 
 ```sql
-DELETE FROM lumibase_role_policies
-WHERE policy_id IN (
-  SELECT id FROM lumibase_policies WHERE key LIKE 'legacy_role_flags_%'
-);
-
-DELETE FROM lumibase_policies
-WHERE key LIKE 'legacy_role_flags_%';
+DROP TRIGGER IF EXISTS lumibase_policies_managed_heal ON lumibase_policies;
+DROP FUNCTION IF EXISTS lumibase_policies_managed_heal();
+DROP TRIGGER IF EXISTS lumibase_roles_flag_policy_sync ON lumibase_roles;
+DROP FUNCTION IF EXISTS lumibase_roles_flag_policy_sync();
+DELETE FROM lumibase_policies WHERE managed_role_id IS NOT NULL;
+DROP INDEX IF EXISTS policies_managed_role_unique;
+ALTER TABLE lumibase_policies DROP COLUMN IF EXISTS managed_role_id;
 ```
 
-Do not delete or reset `roles.admin_access/app_access` in the same migration. This is the core backward-compatible safety mechanism.
+Do not run the `DELETE` while the current app version is serving: it reads policies only, and the heal trigger is what keeps a deleted managed policy from taking a role's access with it.
 
 ## 7. Impact on Upcoming Features
 
-App access enforcement:
-
-- Studio must check `effective.appAccess=true` from active policies.
-- During the compatibility window, role flags are still OR-ed into the result.
-- API keys are always blocked from Studio, even if an attached policy has `appAccess=true`.
-
-TFA enforcement:
-
-- Backfilled legacy policies set `enforceTfa=false` because old role flags had no equivalent meaning.
-- New `policy_admin` seed should set `enforceTfa=true`.
-- API keys attached to a policy with `enforceTfa=true` must produce a blocking conflict or strong warning because API keys cannot enroll TFA.
-
-IP/time guards:
-
-- Backfilled legacy policies set `ipAllow=[]`, `ipDeny=[]`, `validFrom=null`, and `validUntil=null`.
-- New guards are added only through Policy Detail, seeds, or import manifests.
-
-Import/export:
-
-- `lumibase.access@v1` exports policy flags as the source of truth.
-- Legacy role flags must not create new access rights in target environments.
-- If migration traceability is needed, export legacy role flags under `metadata.legacyRoleFlags`, not the primary contract.
-
-Studio deprecation:
-
-- Role page shows legacy flags as read-only during the migration window.
-- Saving a role should not write `adminAccess/appAccess`.
-- Editing access flags should route to Policy Detail or create and attach a new policy.
-
-System seeding:
-
-- New seeds use `policy_admin`, `policy_studio_self`, and `policy_public`.
-- Do not seed role-level access flags for new environments unless older versions still need compatibility.
+- App access enforcement: Studio checks `effective.appAccess=true` from active policies. API keys are always blocked from Studio, even if an attached policy has `appAccess=true`.
+- TFA enforcement: managed policies set `enforceTfa=false`, because role flags never carried that meaning. Put TFA on an ordinary policy attached to the role.
+- IP/time guards: managed policies carry none; add guards through an ordinary policy.
+- Role inheritance ([ADR-357](../architecture/decisions/adr-357-role-inheritance.md)): `adminAccess`/`appAccess` never inherit, so an ancestor's managed policy does not elevate a child role.

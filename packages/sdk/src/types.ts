@@ -773,6 +773,19 @@ export interface RoleResource {
 export interface RoleDetail extends RoleResource {
   policies: Array<{ policyId: string; priority: number }>;
   users: Array<{ userId: string }>;
+  /**
+   * Ancestor roles reached through `parentId`, nearest first, with the
+   * policies each one contributes. Members inherit the permission rows of
+   * those policies; `adminAccess` / `appAccess` never inherit.
+   */
+  inherited?: Array<{
+    roleId: string;
+    name: string;
+    depth: number;
+    policies: Array<{ policyId: string; priority: number }>;
+  }>;
+  /** `ok`, or why the role inherits nothing (the evaluator fails closed). */
+  inheritance?: { status: 'ok' | 'cycle' | 'too_deep' | 'public_role' };
 }
 
 export interface PolicyResource {
@@ -791,6 +804,12 @@ export interface PolicyResource {
   validUntil: string | null;
   /** Top-level guardrails: time window, IP allow/deny. */
   rules: Record<string, unknown>;
+  /**
+   * Set on the flag-only policy the database keeps for a role's Admin access /
+   * App access flags (#358). Read-only: the API answers 409
+   * `ROLE_FLAG_POLICY_MANAGED` to edits; change the flags on the role.
+   */
+  managedRoleId?: string | null;
   createdAt?: string;
 }
 

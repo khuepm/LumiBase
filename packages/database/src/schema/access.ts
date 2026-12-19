@@ -11,6 +11,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { nanoid } from 'nanoid';
 import { items } from './cms';
@@ -92,11 +93,25 @@ export const policies = pgTable(
     validUntil: timestamp('valid_until'),
     /** Top-level policy guardrails: time window, IP allow/deny, custom flags. */
     rules: jsonb('rules').default({}).notNull(),
+    /**
+     * Set on the one flag-only policy that carries a role's
+     * `admin_access` / `app_access` (#358). The trigger
+     * `lumibase_roles_flag_policy_sync` (migration 0088) creates, updates and
+     * removes that policy whenever the role columns are written, so the policy
+     * layer is the single source the evaluator reads while the role columns
+     * stay writable. Managed: routes refuse to edit, re-attach or delete it.
+     */
+    managedRoleId: text('managed_role_id').references((): AnyPgColumn => roles.id, {
+      onDelete: 'cascade',
+    }),
     createdAt: createdAt(),
   },
   (t) => ({
     siteIdx: index('policies_site_idx').on(t.siteId),
     siteKeyUnique: uniqueIndex('policies_site_key_unique').on(t.siteId, t.key),
+    managedRoleUnique: uniqueIndex('policies_managed_role_unique')
+      .on(t.managedRoleId)
+      .where(sql`${t.managedRoleId} is not null`),
     /**
      * Companion to `roles_public_least_privilege`: the flags Directus v11 moved
      * onto the policy live here, so the canonical `public` policy needs the

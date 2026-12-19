@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { getTableColumns, type Table } from 'drizzle-orm';
-import { identityPools, refreshTokens, roles, sites, userSites, users, type Database } from '@lumibase/database';
+import { identityPools, policies, refreshTokens, roles, sites, userSites, users, type Database } from '@lumibase/database';
 import type { AuthEvent, IdentityService } from '@lumibase/contracts/platform';
 import type { AppEnv } from '../../env';
 import { WhereMemoryDb, type MemoryRow } from '../../test-utils/where-memory-db';
@@ -203,6 +203,8 @@ beforeEach(() => {
   h.beforeFindByEmail = null;
   memory.seed(roles, { id: 'subscriber-site-a', siteId: 'site-a', appAccess: false });
   memory.seed(roles, { id: 'editor-a', siteId: 'site-a', appAccess: true });
+  // What the role-flag trigger (migration 0088) writes for a flagged role.
+  memory.seed(policies, { id: 'role_flags_editor-a', siteId: 'site-a', managedRoleId: 'editor-a', adminAccess: false, appAccess: true });
   memory.seed(roles, { id: 'member-a', siteId: 'site-a', appAccess: false });
 });
 

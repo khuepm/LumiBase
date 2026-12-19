@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { FileLock2, Plus, Trash2 } from 'lucide-react';
+import { FileLock2, Lock, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { PolicyResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
@@ -87,6 +87,11 @@ export function PoliciesListPage() {
                     >
                       {p.name}
                     </Link>
+                    {p.managedRoleId && (
+                      <span className="ms-2 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        <Lock className="h-3 w-3" /> Managed by role
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-2 text-xs text-muted-foreground">
                     {p.description ?? '—'}
@@ -95,6 +100,7 @@ export function PoliciesListPage() {
                     <GuardSummary rules={p.rules} />
                   </td>
                   <td className="px-2 py-2">
+                    {!p.managedRoleId && (
                     <button
                       type="button"
                       aria-label={`Delete policy ${p.name}`}
@@ -105,6 +111,7 @@ export function PoliciesListPage() {
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
+                    )}
                   </td>
                 </tr>
               ))}

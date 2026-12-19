@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-11-19T05:02:45.072Z
+version: 10
+lastUpdated: 2026-12-19T09:55:13.801Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a4c30b1685cd00ee
+sourceHash: 98cee10d6af2ee82
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T05:02:45.072Z
-codeVerifiedHash: a4c30b1685cd00ee
+codeVerified: 2026-12-19T09:55:13.801Z
+codeVerifiedHash: 98cee10d6af2ee82
 codeVerifiedClaims: 22
 ---
 
@@ -204,7 +204,7 @@ Chạy migration có chủ đích và xác minh cả schema lẫn hành vi ứng
 | Từ | Đường lên 1.0.0 | Ghi chú |
 |------|---------------|-------|
 | `0.18.x` – `0.26.x`, `1.0.0-rc.x` | Trực tiếp. | Table prefix và mô hình RBAC đã khớp 1.0. Chạy [migration checklist](#migration-checklist) và [kiểm tra trước 0017](#kiểm-tra-trước-migration-0017); ngoài ra không có bước dữ liệu thủ công. Migration trong dải này thêm bảng, cột và index (`IF NOT EXISTS`), không bao giờ xoá hay đổi tên bảng hoặc cột. Ba migration đổi constraint: `0012` thêm constraint `CHECK` (xem [rollback](#rollback-từ-10)), `0013` bỏ `NOT NULL` khỏi `lumibase_flow_runs.flow_id` và `started_at`, còn `0017` thêm một unique index có thể fail trên dữ liệu đang có. |
-| `0.6.x` – `0.17.x` | Trực tiếp, **kèm RBAC backfill bên dưới**. | Migration schema là cộng dồn và idempotent. Bước thủ công duy nhất là backfill role→policy (xem [RBAC backfill role→policy](#rbac-backfill-rolepolicy)). |
+| `0.6.x` – `0.17.x` | Trực tiếp, **kèm RBAC post-check bên dưới**. | Migration schema là cộng dồn và idempotent. Migration `0088` chuyển cờ role sang policy; bước kiểm tra thủ công duy nhất là post-check của nó (xem [RBAC backfill role→policy](#rbac-backfill-rolepolicy)). |
 | Trước `0.17.0` (bảng chưa có prefix) | **Không hỗ trợ nâng cấp tại chỗ.** | Thay đổi table-prefix ở `0.17.x` chỉ áp dụng cho fresh-install. Instance tạo trước `0.17.0` phải export dữ liệu (collections, items, files, roles/policies/permissions, flows, webhooks) và re-import vào một bản `1.0.0` mới. Không có migration tiến lên cho schema chưa prefix. |
 | Trước `0.6.0` | Qua một bản trung gian `0.17.x` – `0.26.x` trước. | Nâng lên một bản `0.x` gần đây (bản này áp dụng RBAC backfill và xử lý prefix), verify, rồi nâng lên `1.0.0`. Không nhảy thẳng. |
 
@@ -212,35 +212,20 @@ Xác định version hiện tại qua `/api/v1/system/version` trước khi ch�
 
 ### RBAC backfill role→policy
 
-`1.0.0` coi **policy** là nguồn sự thật cho `admin_access` và `app_access` (cùng `enforce_tfa`, IP guard, và time window). Instance có trước mô hình policy lưu các cờ này trên **role**. Trong compatibility window, `PermissionService` vẫn đọc `role flags OR active policy flags`, nên access không vỡ khi nâng cấp — nhưng trước `1.0.0` bạn nên materialize cờ role legacy thành policy row để riêng lớp policy là authoritative.
+Từ migration `0088_role_flag_policies` (#358), **policy** là nguồn duy nhất của `admin_access` và `app_access` cho bộ đánh giá quyền. Instance có từ trước mô hình policy lưu các cờ này trên **role**; migration cấp cho mỗi role mang cờ một managed policy chỉ chứa cờ (`lumibase_policies.managed_role_id`) với đúng các giá trị đó, và hai trigger của database giữ nó đồng bộ với role từ đó về sau. Không còn bước backfill thủ công, và cột cờ của role không bao giờ bị sửa.
 
-Backfill là idempotent và **không** sửa cờ role (chúng giữ nguyên làm mỏ neo rollback). Với mỗi role có `admin_access` hoặc `app_access` bằng true, nó tạo một policy chỉ chứa cờ — key `legacy_role_flags_<role_key>_<role_id>` (hậu tố role id giữ các role có key normalize ra giống nhau trên những policy riêng biệt), tên `Legacy role flags: <role name>`, copy đúng giá trị cờ, với `enforce_tfa=false`, IP guard rỗng, và time window null — rồi attach vào role qua `role_policies`. Hợp đồng đầy đủ: [Role Flag to Policy Flag Migration](../features/role-policy-flag-migration.md).
+Policy do bản backfill thủ công trước đây tạo (`legacy_role_flags_<role_key>_<role_id>`) được nhận làm managed policy nếu còn nguyên vẹn; policy đã bị sửa thì vẫn là policy thường. Hợp đồng đầy đủ: [Role Flag to Policy Flag Migration](../features/role-policy-flag-migration.md).
 
-Chạy nó bằng script có sẵn (lệnh apply cũng chạy post-check và thoát khác 0 nếu post-check fail):
+Script đi kèm giờ là công cụ kiểm tra và sửa (sửa cũng chạy post-check và thoát với mã khác 0 nếu lỗi):
 
 ```bash
-DATABASE_URL=postgresql://... pnpm --filter @lumibase/database backfill:role-policies          # apply + verify
 DATABASE_URL=postgresql://... pnpm --filter @lumibase/database backfill:role-policies verify   # post-check only
-DATABASE_URL=postgresql://... pnpm --filter @lumibase/database backfill:role-policies rollback # compat-window rollback
+DATABASE_URL=postgresql://... pnpm --filter @lumibase/database backfill:role-policies          # repair + verify
 ```
 
-Chạy trên staging trước, rồi verify. Post-check phải trả về **không dòng nào** — mọi role mang cờ legacy đều phải có policy tương ứng:
+Sau khi nâng cấp, post-check phải trả về **không dòng nào** — mọi role mang cờ có managed policy cùng cờ và không guard, và không role nào không mang cờ lại có policy đó. SQL nằm ở [§5 của tài liệu migration](../features/role-policy-flag-migration.md#5-verification-checklist). Có dòng nghĩa là trigger đã bị bỏ qua (bị tắt, hoặc dữ liệu được khôi phục bằng tay); lệnh sửa sẽ khắc phục.
 
-```sql
-SELECT r.id, r.site_id, r.name, r.admin_access, r.app_access
-FROM lumibase_roles r
-WHERE (r.admin_access = true OR r.app_access = true)
-AND NOT EXISTS (
-  SELECT 1
-  FROM lumibase_role_policies rp
-  JOIN lumibase_policies p ON p.id = rp.policy_id
-  WHERE rp.role_id = r.id
-    AND p.admin_access = r.admin_access
-    AND p.app_access = r.app_access
-);
-```
-
-Rồi xác nhận effective access không đổi: role admin legacy vẫn là admin, role chỉ-app legacy vẫn vào được Studio, và role không có app access vẫn không vào được. Toàn bộ đường này — fixture pre-policy → backfill → post-check không dòng nào → chạy lại idempotent → rollback — được chạy tự động trong CI bởi `apps/cms/src/__tests__/upgrade-path.e2e.test.ts` (job `e2e-golden-path`), nên một build xanh chính là bằng chứng cho release gate. Cột cờ role vẫn giữ nguyên qua 1.0 để rollback; chúng chỉ được lên lịch xoá ở một bản sau khi `LUMIBASE_RBAC_LEGACY_ROLE_FLAGS=false` đã ship và được verify.
+Rồi xác nhận effective access không đổi: role admin legacy vẫn là admin, role chỉ-app legacy vẫn vào được Studio, và role không có app access vẫn không vào được. Đường này — các dạng role pre-policy → managed policy → post-check không dòng nào → policy bị xóa tự quay lại → lệnh sửa hội tụ — chạy trong CI ở `apps/cms/src/__tests__/upgrade-path.e2e.test.ts` (job `e2e-golden-path`), nên một build xanh chính là bằng chứng cho release gate. Cột cờ role được giữ thêm một bản minor; chúng bị bỏ ở Phase E.
 
 ### Kiểm tra trước migration 0017
 
@@ -262,7 +247,7 @@ Với mỗi nhóm, giữ run mới nhất và chuyển các run còn lại sang 
 - **Hai constraint cần biết:** migration `0012_public_role_least_privilege` thêm hai constraint `CHECK` — `roles_public_least_privilege` trên `lumibase_roles` (`system_key = 'public'` ⇒ `admin_access` và `app_access` đều false) và `policies_public_least_privilege` trên `lumibase_policies` (`key = 'public'` ⇒ hai cờ đó cộng `enforce_tfa` false). Một cờ elevation trên realm ẩn danh chính là unauthenticated admin bypass, nên nó được ghim ở tầng database chứ không chỉ ở service layer. Chúng từ chối ghi, không xoá gì, và rollback không có gì phải hoàn tác: role public ship *cùng* `0.25.0`, nên không bản nào trước đó tạo ra role vi phạm. Hai hệ quả cần biết:
   - Postgres validate một `CHECK` với các dòng đang có ngay khi thêm, nên nếu một operator từng tự tạo policy key `public` với cờ elevation trước khi nâng cấp thì migration **fail** thay vì âm thầm nới lỏng. Xoá cờ trên dòng đó rồi chạy lại.
   - App version đã rollback nếu cố cấp elevated access cho role public sẽ nhận constraint violation thay vì thành công. Đó là constraint đang làm việc, không phải lỗi rollback.
-- **RBAC backfill:** có thể đảo ngược riêng trong compatibility window — xoá các policy `legacy_role_flags_%` và các dòng `role_policies` của chúng (cờ role không đụng đến, nên access được bảo toàn). Xem [§6 Rollback](../features/role-policy-flag-migration.md#6-rollback).
+- **Cờ role RBAC:** cột cờ của role không bị đụng đến, nên rollback ứng dụng vẫn giữ quyền. Đừng xóa managed policy khi bản hiện tại đang phục vụ; để hoàn tác chính migration `0088` xem [§6 Rollback](../features/role-policy-flag-migration.md#6-rollback).
 - **Đường re-import pre-0.17:** không có rollback về schema chưa prefix cũ; giữ instance nguồn chạy read-only cho tới khi bản cài 1.0 được verify.
 
 ## Rollback app
