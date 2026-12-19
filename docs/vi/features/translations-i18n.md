@@ -1,11 +1,11 @@
 ---
-version: 11
-lastUpdated: 2026-12-19T07:33:19.685Z
+version: 12
+lastUpdated: 2026-12-19T07:53:00.605Z
 sourceLang: vi
-contentHash: eb718ddfd40c2999
-codeVerified: 2026-12-19T07:33:19.685Z
-codeVerifiedHash: eb718ddfd40c2999
-codeVerifiedClaims: 46
+contentHash: f13e5e1b32cc7fb8
+codeVerified: 2026-12-19T07:53:00.605Z
+codeVerifiedHash: f13e5e1b32cc7fb8
+codeVerifiedClaims: 50
 ---
 
 # Translations & i18n
@@ -150,6 +150,26 @@ Các điểm cần biết:
 - **Search.** `GET /api/v1/search?locale=vi` tìm và trả về field `translatable` theo một ngôn ngữ, xem [Search](./search.md).
 - **Typegen.** Với mỗi collection có field `translatable`, `lumibase types` sinh thêm kiểu `<Collection>Localized`, trong đó field `translatable` là một giá trị. Truyền kiểu đó khi đọc có `locale`: `list<PostsLocalized>({ locale: "vi" })`. Field `translatable` nằm trong block vẫn giữ kiểu map trong kiểu sinh ra.
 
+### Quyền ghi theo ngôn ngữ
+
+Một dòng permission `create` hoặc `update` có thể giới hạn các ngôn ngữ được ghi trong field `translatable` bằng `locales`, ví dụ `["vi", "fr"]`. `null` hoặc không có nghĩa là mọi ngôn ngữ. Việc đọc không bao giờ bị giới hạn theo ngôn ngữ, nên một translator đọc được ngôn ngữ nguồn và chỉ ghi được ngôn ngữ được giao.
+
+- Server so sánh dữ liệu trước và sau lần ghi. Thay đổi hoặc xóa giá trị của một ngôn ngữ ngoài danh sách bị từ chối với `403 LOCALE_FORBIDDEN`, kèm `issues` nêu field và ngôn ngữ. Gửi lại nguyên giá trị của ngôn ngữ khác không bị coi là ghi.
+- Quy tắc nằm trong lớp item dùng chung, nên REST, GraphQL và các tool MCP áp dụng như nhau.
+- Quyền cộng dồn: nếu một policy khác của người dùng cấp cùng action mà không giới hạn ngôn ngữ thì giới hạn không còn.
+- Đặt `locales` qua `POST` hoặc `PATCH /api/v1/policies/:id/permissions`, hoặc ô "Writable languages" trên dòng permission trong Studio.
+
+### Trạng thái của bản dịch
+
+Mỗi giá trị của một field `translatable` có một trạng thái: `missing`, `machine`, `draft`, `review` hoặc `approved`. Trạng thái được lưu cạnh dữ liệu của item, không nằm trong map `{ "<code>": value }`.
+
+- `missing` (ngôn ngữ chưa có giá trị) và `draft` (có giá trị, chưa có trạng thái nào được đặt) được suy ra, không được lưu. Item có từ trước đọc ra là `draft`.
+- Khi một giá trị thay đổi, trạng thái của nó trở về `draft`. Một lần duyệt không bao giờ đi theo văn bản khác.
+- `GET /api/v1/items/:collection/:id/translation-status` trả về `fields` (theo field và ngôn ngữ), `languages` (một trạng thái cho mỗi ngôn ngữ: trạng thái thấp nhất trong các giá trị của nó) và `writableLanguages` (`null` là mọi ngôn ngữ).
+- `PATCH /api/v1/items/:collection/:id/translation-status` với `{ language, status, fields? }` đặt trạng thái cho các giá trị đang có của một ngôn ngữ. Cần quyền `update` trên item và quyền ghi ngôn ngữ đó. Dữ liệu và version của item không đổi.
+- Đọc với `locale` và `translations=approved` chỉ trả về bản dịch đã `approved`: giá trị khác được coi như thiếu và đi theo chuỗi fallback. Tham số này dùng được trên API items và delivery, và là một phần của cache key. Giá trị nằm trong blocks không có trạng thái và không bị lọc.
+- Revision của một lần ghi có `delta.locales`: các ngôn ngữ mà lần ghi đó thay đổi.
+
 ### Multi-tenancy
 
 Danh mục là một dòng `lumibase_settings` theo từng site. Mọi truy vấn đọc, ghi và đếm đều lọc theo `site_id`. Không có tài nguyên nào dùng chung giữa các site. Kiểm chứng: `apps/cms/src/services/__tests__/language-registry.db.integration.test.ts` tạo hai site và xác nhận thay đổi ở site này không xuất hiện ở site kia.
@@ -204,6 +224,7 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 - **Ngôn ngữ khi mở item**: mặc định là ngôn ngữ mặc định của site. Tùy chọn "Open items in my language" mở item bằng ngôn ngữ giao diện Studio của người dùng khi ngôn ngữ đó thuộc danh mục của site. Link có `?locale=` luôn thắng. Lựa chọn này và lựa chọn mở sẵn chế độ Translation cho từng collection được lưu trong trình duyệt, không lưu trên server.
 - Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, có bộ lọc "Missing only" để chỉ xem chuỗi ngôn ngữ đang chọn còn thiếu và dịch từng chuỗi, nút export JSON và CSV, nút import một file; trang Translation memory và trang Locale generator. Tab **Content** là ma trận item × ngôn ngữ của một collection: mỗi ô là phần trăm field `translatable` của item đã có giá trị ở ngôn ngữ đó, và mở trình sửa item ở ngôn ngữ đó khi được chọn.
 - Trình sửa item: chế độ Translation hiển thị ngôn ngữ nguồn và ngôn ngữ đích cạnh nhau, có gợi ý từ translation memory và phần trăm hoàn thành.
+- Trình sửa item hiển thị trạng thái của ngôn ngữ đang sửa và cho người có quyền ghi chuyển nó sang `review` hoặc `approved`. Ngôn ngữ không được ghi hiển thị ở chế độ chỉ đọc. Giá trị do "Translate with AI" điền và được lưu nguyên vẹn nhận trạng thái `machine`.
 - Mọi danh sách ngôn ngữ trong Studio đọc từ danh mục của site. Studio không có danh sách ngôn ngữ dựng sẵn.
 - Giao diện hỗ trợ chữ viết từ phải sang trái, xem [bố cục RTL](./studio-rtl-layout.md).
 
@@ -212,5 +233,4 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 - Chế độ Translation và translation memory chỉ làm việc với field có giá trị là chuỗi. Phần trăm trong chế độ Translation cũng chỉ tính các field đó.
 - `locale` trên preview và export. Các API đó vẫn trả về toàn bộ map theo ngôn ngữ.
 - Import và export translation string ở định dạng XLIFF.
-- Trạng thái và quyền ghi theo từng ngôn ngữ của nội dung.
 - Badge hoàn thành ở list view của collection. Ma trận ở module Translations hiển thị cùng số liệu.

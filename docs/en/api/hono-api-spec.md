@@ -1,11 +1,11 @@
 ---
-version: 100
-lastUpdated: 2026-12-19T07:33:20.569Z
+version: 101
+lastUpdated: 2026-12-19T07:53:04.031Z
 sourceLang: en
-contentHash: 869e51e951e1ee3e
-codeVerified: 2026-12-19T07:33:20.569Z
-codeVerifiedHash: 869e51e951e1ee3e
-codeVerifiedClaims: 944
+contentHash: 7bccf493531103ba
+codeVerified: 2026-12-19T07:53:04.031Z
+codeVerifiedHash: 7bccf493531103ba
+codeVerifiedClaims: 946
 ---
 
 # Hono API Specification — LumiBase
@@ -984,6 +984,8 @@ active `siteId`.
 | `POST` | `/api/v1/items/:collection/:id/reorder` | Manual ordering on a `meta.manualSort` collection: `{ after: id \| null }` or `{ before: id }` ([Editorial UX](../features/editorial-ux.md#manual-ordering)) |
 | `POST` | `/api/v1/items/:collection/:id/duplicate` | Save-as-copy: a `draft` copy with unique fields suffixed (`relations` in the body; see below) |
 | `POST` | `/api/v1/items/:collection/:id/move` | Move an item and its subtree in a tree collection; list with `?tree=children\|subtree\|ancestors` ([Hierarchical collections](../features/hierarchical-collections.md)) |
+| `GET` | `/api/v1/items/:collection/:id/translation-status` | Status of the item's translations per field and language, one status per language, and `writableLanguages` (`null` = all) |
+| `PATCH` | `/api/v1/items/:collection/:id/translation-status` | `{ language, status, fields? }` → marks the existing values of one language as `machine`, `draft`, `review` or `approved`. `403 LOCALE_FORBIDDEN` for a language the caller may not write |
 | `GET` | `/api/v1/items/:collection/:id/revisions` | List revisions |
 | `POST` | `/api/v1/items/:collection/:id/revert` | Revert to revision |
 | `GET` | `/api/v1/items/:collection/:id/revisions/compare?from=&to=` | Field-level comparison of two snapshots: `from` = revision id or `empty` (default), `to` = revision id or `current` (default); read-masked ([Editorial UX](../features/editorial-ux.md#comparing-revisions)) |

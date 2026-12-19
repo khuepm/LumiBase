@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 99
-lastUpdated: 2026-12-19T07:33:20.569Z
+version: 100
+lastUpdated: 2026-12-19T07:53:04.031Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 869e51e951e1ee3e
+sourceHash: 7bccf493531103ba
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T07:33:20.569Z
-codeVerifiedHash: 869e51e951e1ee3e
-codeVerifiedClaims: 944
+codeVerified: 2026-12-19T07:53:04.031Z
+codeVerifiedHash: 7bccf493531103ba
+codeVerifiedClaims: 946
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -887,6 +887,8 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 | `POST` | `/api/v1/items/:collection/:id/reorder` | Sắp xếp thủ công trên collection có `meta.manualSort`: `{ after: id \| null }` hoặc `{ before: id }` ([Editorial UX](../features/editorial-ux.md#sắp-xếp-thủ-công)) |
 | `POST` | `/api/v1/items/:collection/:id/duplicate` | Lưu thành bản sao: một bản sao `draft` với trường duy nhất được thêm hậu tố (`relations` trong body; xem bên dưới) |
 | `POST` | `/api/v1/items/:collection/:id/move` | Di chuyển một item cùng cây con của nó trong collection dạng cây; liệt kê với `?tree=children\|subtree\|ancestors` ([Collection phân cấp](../features/hierarchical-collections.md)) |
+| `GET` | `/api/v1/items/:collection/:id/translation-status` | Trạng thái bản dịch của item theo field và ngôn ngữ, một trạng thái cho mỗi ngôn ngữ, và `writableLanguages` (`null` = tất cả) |
+| `PATCH` | `/api/v1/items/:collection/:id/translation-status` | `{ language, status, fields? }` → đánh dấu các giá trị đang có của một ngôn ngữ là `machine`, `draft`, `review` hoặc `approved`. `403 LOCALE_FORBIDDEN` với ngôn ngữ mà người gọi không được ghi |
 | `GET` | `/api/v1/items/:collection/:id/revisions` | Liệt kê các bản sửa đổi (revisions) |
 | `POST` | `/api/v1/items/:collection/:id/revert` | Khôi phục lại một bản sửa đổi |
 | `GET` | `/api/v1/items/:collection/:id/revisions/compare?from=&to=` | So sánh theo trường giữa hai snapshot: `from` = id revision hoặc `empty` (mặc định), `to` = id revision hoặc `current` (mặc định); che theo quyền đọc ([Editorial UX](../features/editorial-ux.md#so-sánh-revision)) |
