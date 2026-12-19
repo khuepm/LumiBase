@@ -536,8 +536,24 @@ describe('items list — relation columns (#1256 TB06)', () => {
     expect(headers()).toContain('Author › email');
     await waitFor(() => expect(lastParams().deep).toEqual({ author: { fields: ['email', 'id', 'name'] } }));
     await waitFor(() => expect(screen.getByText('a@x')).toBeTruthy());
-    // Not sortable through the relation (yet): a plain header.
-    expect(screen.queryByRole('button', { name: 'Author › email' })).toBeNull();
+    // Sortable through the m2o relation (TB07).
+    fireEvent.click(screen.getByRole('button', { name: 'Author › email' }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: ['author.email'] })));
+  });
+
+  it('filters through an m2o relation and never offers a to-many one', async () => {
+    renderPage([m2oField, f('f2', 'title')]);
+    await waitFor(() => expect(lastParams().deep).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    const select = screen.getByRole('combobox', { name: 'Field' }) as HTMLSelectElement;
+    await waitFor(() => expect([...select.options].map((o) => o.value)).toContain('author.name'));
+    expect([...select.options].map((o) => o.value)).not.toContain('tags.label');
+    fireEvent.change(select, { target: { value: 'author.name' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'Ad' } });
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ filter: { 'author.name': { _contains: 'Ad' } } })));
+    // The filtered relation field gets its column (decision 3).
+    expect(headers()).toContain('Author › Name');
   });
 
   it('shows a to-many relation as a short list with a count', async () => {

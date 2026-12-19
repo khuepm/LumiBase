@@ -37,7 +37,7 @@ import {
   type RelationSource,
 } from './relation-columns';
 import { FilterBuilder, compileFilter, type FilterCondition } from './filter-builder';
-import { andFilters, filterFieldOptions, searchFilter, searchableFields, syncFilterColumns } from './filter-types';
+import { andFilters, filterFieldOptions, filterKindOf, isFilterableField, searchFilter, searchableFields, syncFilterColumns } from './filter-types';
 import { MapLayout, geopointFields } from './geo/map-layout';
 import { ListLayoutToggle, type ListLayout } from './geo/list-layout-toggle';
 import { CollectionTreeView } from './tree-view';
@@ -369,6 +369,22 @@ export function ItemsListPage() {
   }, [relatedCollections, perms, ...relatedFieldQueries.map((q) => q.data)]);
   const sourceByBase = useMemo(() => new Map(relationSourcesList.map((s) => [s.base, s])), [relationSourcesList]);
   /** Field of a relation column (`author.name` → the related `name` field). */
+  // Filters through an m2o relation (TB07): the related collection's readable,
+  // filterable fields, checked again by the API's guard.
+  const allFilterOptions = useMemo(
+    () => [
+      ...filterOptions,
+      ...relationSourcesList
+        .filter((s) => !s.many)
+        .flatMap((s) => {
+          const baseLabel = fieldByName.get(s.base)?.label || s.base;
+          return (relatedFields.get(s.related) ?? [])
+            .filter(isFilterableField)
+            .map((f) => ({ name: `${s.base}.${f.name}`, label: `${baseLabel} › ${f.label || f.name}`, ...filterKindOf(f) }));
+        }),
+    ],
+    [filterOptions, relationSourcesList, relatedFields, fieldByName],
+  );
   const relationColumn = (key: string): { source: RelationSource; field: FieldResource } | null => {
     const parts = splitRelationKey(key);
     if (!parts) return null;
@@ -778,7 +794,7 @@ export function ItemsListPage() {
       {showFilters && (
         <div className="rounded-lg border bg-muted/20 p-3">
           <FilterBuilder
-            options={filterOptions}
+            options={allFilterOptions}
             value={filters}
             onChange={(next) => {
               touch();
@@ -882,7 +898,10 @@ export function ItemsListPage() {
                     // (JSON, rich text, geopoint, encrypted), nor on a field
                     // named `status`: the API resolves that sort key to the
                     // system column.
-                    const sortable = system || (f !== undefined && isSortableField(f));
+                    // Through an m2o relation the API sorts too (TB07); a to-many column never sorts.
+                    const rel = system || f ? null : relationColumn(key);
+                    const sortable =
+                      system || (f !== undefined && isSortableField(f)) || (rel !== null && !rel.source.many && isSortableField(rel.field));
                     const label = system
                       ? systemLabel(key)
                       : (f?.label || columnOptions.find((o) => o.key === key)?.label || columnFieldName(key));
