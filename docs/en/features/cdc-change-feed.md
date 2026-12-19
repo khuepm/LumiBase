@@ -1,18 +1,18 @@
 ---
-version: 4
-lastUpdated: 2026-12-12T20:29:50.651Z
+version: 5
+lastUpdated: 2026-12-19T02:42:16.187Z
 sourceLang: en
-contentHash: bf222ad31e963fba
-codeVerified: 2026-12-12T20:29:50.651Z
-codeVerifiedHash: bf222ad31e963fba
-codeVerifiedClaims: 10
+contentHash: 94f1ce4331ae971a
+codeVerified: 2026-12-19T02:42:16.187Z
+codeVerifiedHash: 94f1ce4331ae971a
+codeVerifiedClaims: 16
 ---
 
 # Change Feed (CDC Extension Integration)
 
 > Spec: `.kiro/specs/cdc-extension-integration/` · Module: `apps/cms/src/modules/cdc/change-feed/`
 
-A first-party **transactional outbox + relay** over LumiBase content mutations. Every item create/update/delete appends one immutable change event; consumers read them through a cursor-paginated pull API, HMAC-signed webhooks, or sandboxed extension subscribers — reliably, in order, with replay.
+A first-party **transactional outbox + relay** over LumiBase content mutations. Every item create/update/delete appends one immutable change event; consumers read them through a cursor-paginated pull API, a Server-Sent Events stream, HMAC-signed webhooks, or sandboxed extension subscribers — reliably, in order, with replay.
 
 This is distinct from the ClickHouse CDC control plane (`docs/en/cdc/`), which provisions **external** Postgres→ClickHouse replication for analytics. The Change Feed is about *your* content changes reaching *your* integrations.
 
@@ -54,7 +54,8 @@ ItemService mutation ──(same request)──▶ lumibase_cdc_change_events (o
 ```
 
 - `payloadMode: 'reference'` (default) omits `data` — the consumer re-fetches `GET /items/:collection/:id` with its own token, so its RBAC decides what it sees. `snapshot` inlines the post-mutation record with `pii`/`phi` fields already replaced by `[masked]` **before** the event was stored.
-- **Resource kinds**: `items.*` are content-row changes (the default). Schema DDL emits `collections.*` (with `collection`/`itemId` = the collection name) and `fields.*` (`collection` = owning collection, `itemId` = field name); their `data` is the definition, stored verbatim (schema metadata carries no per-field pii/phi classification, so masking is item-only). A consumer that only wants content changes filters on the `items.` prefix. (`settings.*` is a planned follow-up — see `.kiro/specs/cdc-feed-roadmap/`.)
+- **Resource kinds**: `items.*` are content-row changes (the default). Schema DDL emits `collections.*` (with `collection`/`itemId` = the collection name) and `fields.*` (`collection` = owning collection, `itemId` = field name); their `data` is the definition, stored verbatim (schema metadata carries no per-field pii/phi classification, so masking is item-only). A consumer that only wants content changes filters on the `items.` prefix.
+- **Settings events**: a write to a site setting emits `settings.create`, `settings.update` or `settings.delete`, with `collection` = `settings:site` and `itemId` = the setting key. They come from `POST`/`DELETE /api/v1/settings`, the `upsertSetting`/`deleteSetting` agent skills, and the dedicated config endpoints for upload policy, DAM, OpenAPI, preview and envelope encryption. `data` is `{ key, scope, value }`, and **the value never carries a secret**: before the event is stored, every field whose name suggests one (`secret`, `token`, `password`, any name containing `key`, hashes, salts, signatures, certificates, connection strings) is replaced by `[redacted]`, and so is any string that looks like a PEM block or a URL with embedded credentials. This is stricter than the settings read API on purpose: an event is stored for the retention window and sent to webhooks. Platform-owned keys (`environment.*`) emit the key alone. To get the current value, read `GET /api/v1/settings/:key`. An empty `collections` filter includes settings events; name `settings:site` to receive only them. Not emitted: settings written by setup, by forking a Content Environment, by a restore, and the instance-wide password policy.
 - **Auth events** (`auth.user.created`, `auth.user.login`, `auth.session.revoked`, …) have `collection` = `auth:<event>` and `itemId` = the user id; `data` carries ids only, never an address or a token. They are opt-in: an empty `collections` filter means all content and schema, not these. A consumer receives them only by listing them, e.g. `collections: ["auth:user.created"]`. See [Auth events](../architecture/platform-extension-points.md#auth-events).
 - Versioning: additive fields keep `schemaVersion: 1`; renames/removals bump it, and the previous version stays serializable for at least one minor release. `EventEnvelopeSchema` in `@lumibase/contracts/schemas` is the source of truth.
 
@@ -91,6 +92,72 @@ for (;;) {
 }
 await client.request(ackCdcSubscription(subId, cursor!)); // durable checkpoint
 ```
+
+### 3.1 Stream consumers (Server-Sent Events)
+
+`GET /api/v1/cdc/stream` is the pull API with the connection left open: the same reader, the same keyset order, filters, 2s safety lag and retention floor, the same `cdc:subscribe` guard. The server pushes each event as it becomes readable, so a consumer does not poll.
+
+```bash
+curl -N -H "Authorization: Bearer lbk_…" -H "X-Lumi-Site: s_abc" \
+  "https://cms.example.com/api/v1/cdc/stream?collections=posts&from=now"
+```
+
+```
+retry: 2000
+
+id: MTc1MT…
+event: change
+data: {"id":"V1StGXR8_Z5jdHi6B-myT","type":"items.update",…,"cursor":"MTc1MT…"}
+
+: keep-alive
+
+event: end
+data: {"reason":"max_duration","cursor":"MTc1MT…"}
+```
+
+| Query | Default | Meaning |
+|---|---|---|
+| `cursor` | — | Resume after this cursor. The `Last-Event-ID` header takes precedence |
+| `from` | `earliest` | Without a cursor: `earliest` replays the retained feed first, `now` delivers only later events |
+| `collections`, `operations` | all | Same CSV filters as the pull API |
+| `payload` | `snapshot` | `snapshot` carries the masked row in `data`; `reference` omits it |
+| `heartbeat` | `15` | Seconds between keep-alive comments while idle (5–60) |
+
+- **Resume**: the SSE `id` of each `change` event is that event's cursor. After a disconnect, send the last one as `Last-Event-ID` (or `cursor`). Nothing is stored per stream; for a durable checkpoint, ack a `pull` subscription with the same cursor.
+- **Semantics are unchanged**: at-least-once, in order, replayable inside retention. An event written to a connection that died can arrive again after the reconnect; dedupe on `event.id`.
+- **Lifetime**: the server ends a stream after five minutes with `event: end`; reconnect at once. A bad or expired cursor is answered before the stream opens (400, or 410 `CURSOR_EXPIRED` with `earliestCursor`); the same condition during a stream arrives as `event: error`.
+- **Auth**: the stream needs the `Authorization` header, so a browser `EventSource` cannot open it. It is a server-to-server transport, like the rest of the feed.
+- **Cost**: each open stream holds one connection and reads the outbox once a second. Use a webhook subscription when you have many consumers.
+
+`followCdcEvents` in `@lumibase/sdk` wraps this. It streams, reconnects from the last cursor, and falls back to long-polling on its own when the stream is not available (an older server, a proxy that buffers event streams):
+
+```ts
+import { followCdcEvents } from '@lumibase/sdk';
+
+const controller = new AbortController();
+for await (const event of followCdcEvents({
+  collections: ['posts', 'settings:site'],
+  cursor: await loadCursor(),
+  onCursor: saveCursor, // resume point, after the events before it were yielded
+  signal: controller.signal,
+})(client)) {
+  await handle(event); // dedupe on event.id
+}
+```
+
+### 3.2 Change Feed or realtime?
+
+They are two planes with different contracts. Do not use one for the other's job.
+
+| | Change Feed (`/cdc/events`, `/cdc/stream`, webhooks) | Realtime (`/realtime`, WebSocket) |
+|---|---|---|
+| For | Integrations and sinks that must not miss a change | Live UI: lists and editors that refresh |
+| Delivery | At-least-once, ordered, cursor resume, replay within retention | Best-effort signal; a gap is announced with `resync`, not replayed |
+| Storage | Outbox table, kept for `cdc_feed.retentionDays` | None |
+| Audience | API keys and staff with `cdc:subscribe` | Studio sessions and end users, masked per subscriber's permissions |
+| Payload | Envelope with `event.id` and `cursor` | `{ id, status, data }` per permission group |
+
+See [WebSockets & realtime](./websockets-realtime.md) for the realtime plane.
 
 ## 4. Webhook consumers
 

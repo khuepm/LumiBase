@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 93
-lastUpdated: 2026-12-17T14:48:02.126Z
+version: 94
+lastUpdated: 2026-12-19T02:42:16.444Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ca06dc1cc34c8651
+sourceHash: ca260b072383efb1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T14:48:02.126Z
-codeVerifiedHash: ca06dc1cc34c8651
+codeVerified: 2026-12-19T02:42:16.444Z
+codeVerifiedHash: ca260b072383efb1
 codeVerifiedClaims: 924
 ---
 
@@ -2277,7 +2277,8 @@ Gửi `X-Lumi-API-Version: 1` để ghim tới một phiên bản API cụ thể
 
 | Phương thức | Đường dẫn | Bảo vệ (Guard) | Mô tả |
 |---|---|---|---|
-| GET | `/cdc/events` | capability `cdc:subscribe` (admin mặc định có) | Sự kiện thay đổi được phân trang theo keyset. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (giây long-poll ≤25 — giữ lượt đọc đầu tiên rỗng cho đến khi có sự kiện). Trả về `{ data, meta: { nextCursor, hasMore } }`. Phong bì `type` là `<resource>.<operation>` (`items.*` nội dung, `collections.*`/`fields.*` schema). 400 cursor sai định dạng; 410 `CURSOR_EXPIRED` + `earliestCursor` vượt quá thời gian lưu trữ. |
+| GET | `/cdc/events` | capability `cdc:subscribe` (admin mặc định có) | Sự kiện thay đổi được phân trang theo keyset. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (giây long-poll ≤25 — giữ lượt đọc đầu tiên rỗng cho đến khi có sự kiện). Trả về `{ data, meta: { nextCursor, hasMore } }`. Phong bì `type` là `<resource>.<operation>` (`items.*` nội dung, `collections.*`/`fields.*` schema, `settings.*` setting của site với secret đã được che). 400 cursor sai định dạng; 410 `CURSOR_EXPIRED` + `earliestCursor` vượt quá thời gian lưu trữ. |
+| GET | `/cdc/stream` | capability `cdc:subscribe` (admin mặc định có) | Cùng feed đó qua Server-Sent Events. Query: `cursor` (hoặc header `Last-Event-ID`), `from` (`earliest`\|`now`), `collections` (CSV), `operations` (CSV), `payload` (`snapshot`\|`reference`), `heartbeat` (giây, 5–60). Sự kiện: `change` (data = phong bì, `id` SSE = cursor của nó), `end` sau năm phút (kết nối lại), `error`. At-least-once; tiếp tục bằng id cuối. 400 cursor sai định dạng; 410 `CURSOR_EXPIRED` + `earliestCursor` trước khi stream mở. |
 | GET/POST | `/cdc/subscriptions` | site admin | Liệt kê (với độ trễ từng đăng ký) / tạo (tối đa 50 mỗi site → 403; trùng tên → 409; `kind=webhook` yêu cầu một webhook **có secret** → 400). |
 | GET/PATCH/DELETE | `/cdc/subscriptions/:id` | site admin | Chi tiết / cập nhật bộ lọc + tạm dừng/tiếp tục (chuyển trạng thái không hợp lệ → 409) / xóa (có audit). |
 | POST | `/cdc/subscriptions/:id/ack` | capability `cdc:subscribe` | Commit một checkpoint pull. Chỉ tiến lên — lùi lại → 409 `ACK_REGRESSION`. |

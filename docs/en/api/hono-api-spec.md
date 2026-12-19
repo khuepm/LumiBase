@@ -1,10 +1,10 @@
 ---
-version: 94
-lastUpdated: 2026-12-17T14:48:02.126Z
+version: 95
+lastUpdated: 2026-12-19T02:42:16.444Z
 sourceLang: en
-contentHash: ca06dc1cc34c8651
-codeVerified: 2026-12-17T14:48:02.126Z
-codeVerifiedHash: ca06dc1cc34c8651
+contentHash: ca260b072383efb1
+codeVerified: 2026-12-19T02:42:16.444Z
+codeVerifiedHash: ca260b072383efb1
 codeVerifiedClaims: 924
 ---
 
@@ -2529,7 +2529,8 @@ Mounted on the authenticated `api` app BEFORE the ClickHouse CDC control-plane r
 
 | Method | Path | Guard | Description |
 |---|---|---|---|
-| GET | `/cdc/events` | capability `cdc:subscribe` (admin implies) | Keyset-paginated change events. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (long-poll seconds ≤25 — holds an empty first read until an event arrives). Returns `{ data, meta: { nextCursor, hasMore } }`. Envelope `type` is `<resource>.<operation>` (`items.*` content, `collections.*`/`fields.*` schema). 400 malformed cursor; 410 `CURSOR_EXPIRED` + `earliestCursor` past retention. |
+| GET | `/cdc/events` | capability `cdc:subscribe` (admin implies) | Keyset-paginated change events. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (long-poll seconds ≤25 — holds an empty first read until an event arrives). Returns `{ data, meta: { nextCursor, hasMore } }`. Envelope `type` is `<resource>.<operation>` (`items.*` content, `collections.*`/`fields.*` schema, `settings.*` site settings with secrets redacted). 400 malformed cursor; 410 `CURSOR_EXPIRED` + `earliestCursor` past retention. |
+| GET | `/cdc/stream` | capability `cdc:subscribe` (admin implies) | The same feed over Server-Sent Events. Query: `cursor` (or header `Last-Event-ID`), `from` (`earliest`\|`now`), `collections` (CSV), `operations` (CSV), `payload` (`snapshot`\|`reference`), `heartbeat` (seconds, 5–60). Events: `change` (data = envelope, SSE `id` = its cursor), `end` after five minutes (reconnect), `error`. At-least-once; resume with the last id. 400 malformed cursor; 410 `CURSOR_EXPIRED` + `earliestCursor` before the stream opens. |
 | GET/POST | `/cdc/subscriptions` | site admin | List (with per-subscription lag) / create (max 50 per site → 403; duplicate name → 409; `kind=webhook` requires a webhook **with a secret** → 400). |
 | GET/PATCH/DELETE | `/cdc/subscriptions/:id` | site admin | Detail / update filters + pause/resume (invalid transition → 409) / delete (audited). |
 | POST | `/cdc/subscriptions/:id/ack` | capability `cdc:subscribe` | Commit a pull checkpoint. Forward-only — rewind → 409 `ACK_REGRESSION`. |
