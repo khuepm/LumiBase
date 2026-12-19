@@ -42,6 +42,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type postgres from 'postgres';
 import type { RealtimeTransportStatus } from '../../interfaces/realtime';
+import { setSiteScopeInTransaction } from '../../scoped-sql';
 import type { RealtimeEnvelope, RealtimeTransport, RealtimeTransportSink } from './realtime';
 
 export const DEFAULT_PG_REALTIME_CHANNEL_PREFIX = 'lumi:realtime:site:';
@@ -235,7 +236,7 @@ export class PostgresRealtimeTransport implements RealtimeTransport {
     const reference = JSON.stringify({ v: 1, o: this.nodeId, s: siteId, k: kind, ref: id } satisfies WireMessage);
     const channel = this.channelOf(siteId);
     await this.sql.begin(async (tx) => {
-      await tx`select set_config('app.site_id', ${siteId}, true)`;
+      await setSiteScopeInTransaction(tx, siteId);
       await tx`delete from ${tx(RELAY_TABLE)} where site_id = ${siteId} and created_at < now() - make_interval(secs => ${PG_RELAY_TTL_SECONDS})`;
       await tx`insert into ${tx(RELAY_TABLE)} (id, site_id, origin, body) values (${id}, ${siteId}, ${this.nodeId}, ${body})`;
       await tx`select pg_notify(${channel}, ${reference})`;
@@ -318,7 +319,7 @@ export class PostgresRealtimeTransport implements RealtimeTransport {
   /** Load the stored body a reference points at; `null` when gone or invalid. */
   private async resolveReference(siteId: string, reference: WireMessage): Promise<WireMessage | null> {
     const rows = await this.sql.begin(async (tx) => {
-      await tx`select set_config('app.site_id', ${siteId}, true)`;
+      await setSiteScopeInTransaction(tx, siteId);
       return tx<{ body: string }[]>`select body from ${tx(RELAY_TABLE)} where id = ${reference.ref ?? ''} and site_id = ${siteId} limit 1`;
     });
     const body = rows[0]?.body;
