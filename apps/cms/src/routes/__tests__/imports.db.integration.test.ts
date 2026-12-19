@@ -99,6 +99,10 @@ describe.skipIf(!hasDbIntegrationUrl)('background imports — DB integration', (
       id: SITE,
       name: 'Import IT',
     });
+    // The site translates into en + vi; nothing is implied without a registry (#1164).
+    await db.execute(
+      sql`INSERT INTO lumibase_settings (id, site_id, key, value) VALUES ('set_import_it_loc', ${SITE}, 'locales', ${JSON.stringify({ supported: ['en', 'vi'] })}::jsonb)`,
+    );
     for (const [id, email] of [[ADMIN, 'import-admin@x.dev'], [EDITOR, 'import-editor@x.dev']] as const) {
       await db.insert(users).values({ id, email, status: 'active' }).onConflictDoNothing();
     }
