@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 49
-lastUpdated: 2026-12-14T15:17:01.401Z
+version: 50
+lastUpdated: 2026-12-18T22:24:31.444Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 85567b8ee74ec688
+sourceHash: 1b2f04ff616ee915
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T15:17:01.401Z
-codeVerifiedHash: 85567b8ee74ec688
-codeVerifiedClaims: 160
+codeVerified: 2026-12-18T22:24:31.444Z
+codeVerifiedHash: 1b2f04ff616ee915
+codeVerifiedClaims: 166
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -153,6 +153,9 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
 | `REDIS_URL` | Chỉ Docker | Chuỗi kết nối Redis (vd `redis://localhost:6379`) |
+| `LUMIBASE_REALTIME_TRANSPORT` | ✗ | Chỉ Docker. Cách event realtime tới các replica khác: `auto` (mặc định: Redis pub/sub khi có `REDIS_URL`, nếu không thì Postgres `LISTEN/NOTIFY`, nếu không thì trong process), `redis`, `postgres`, hoặc `memory` (trong process, một replica). Xem [Nhiều replica Docker](../features/websockets-realtime.md#nhiều-replica-docker). |
+| `LUMIBASE_REALTIME_CHANNEL_PREFIX` | ✗ | Chỉ Docker. Tiền tố channel của transport realtime (mặc định: `lumi:realtime:site:`). Đặt giá trị khác nhau khi hai deployment dùng chung một Redis hoặc một database. |
+| `LUMIBASE_REALTIME_DATABASE_URL` | ✗ | Chỉ Docker, transport realtime Postgres. Chuỗi kết nối trực tiếp cho `LISTEN/NOTIFY` (không hoạt động qua pooler ở transaction mode). Mặc định: `DATABASE_SYSTEM_URL`, rồi `DATABASE_URL`. |
 | `CACHE_TTL_SCHEMA` | ✗ | TTL cache schema, đơn vị giây (mặc định: `60`) |
 | `CACHE_TTL_PERMISSIONS` | ✗ | TTL cache permission, đơn vị giây (mặc định: `300`) |
 | `CACHE_TTL_SETTINGS` | ✗ | TTL cache settings, đơn vị giây (mặc định: `60`) |

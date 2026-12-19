@@ -15,6 +15,7 @@
  */
 
 import { Hono } from 'hono';
+import { emitSettingSaved } from '../modules/cdc/change-feed/settings-events';
 import type { Context } from 'hono';
 import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';
@@ -26,6 +27,7 @@ import { verifyPassword } from '../services/auth/password';
 import {
   readEnvelopeSetting,
   writeEnvelopeSetting,
+  ENVELOPE_SETTINGS_KEY,
 } from '../services/crypto/envelope-settings';
 import {
   ENVELOPE_MIGRATION_QUEUE,
@@ -231,6 +233,7 @@ adminEncryptionRouter.post('/envelope', async (c) => {
     enabled,
     migration: { direction, status: 'running', cursor: null, processed: 0, startedAt: now, updatedAt: now },
   });
+  emitSettingSaved(c, ENVELOPE_SETTINGS_KEY, siteId);
 
   const auth = c.get('auth');
   await new AuditLogger({ db, siteId }).write({

@@ -511,3 +511,5 @@ export function generateAgentApp(input: AgentGenerateAppInput) {
     return res.data;
   };
 }
+
+export { createSseParser, followCdcEvents, type CdcFollowParams } from "./cdc-stream";

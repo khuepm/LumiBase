@@ -2802,6 +2802,47 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /cdc/stream:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+    get:
+      summary: Follow the change feed over Server-Sent Events
+      description: |
+        The pull API with the connection left open: same reader, keyset order,
+        filters, 2s safety lag and retention floor. Each `change` event's SSE `id`
+        is that event's cursor; reconnect with it in `Last-Event-ID` (or `cursor`)
+        to resume. Delivery is at-least-once; `event.id` is the idempotency key.
+        The server ends a stream after five minutes with an `end` event; the client
+        reconnects. Requires the `cdc:subscribe` capability (admin implies).
+      parameters:
+        - { name: Last-Event-ID, in: header, required: false, schema: { type: string }, description: Cursor of the last event received. Takes precedence over the cursor query parameter. }
+        - { name: cursor, in: query, required: false, schema: { type: string }, description: Resume after this cursor. }
+        - { name: from, in: query, required: false, schema: { type: string, enum: [earliest, now], default: earliest }, description: Where to start without a cursor. }
+        - { name: collections, in: query, required: false, schema: { type: string }, description: CSV collection filter. }
+        - { name: operations, in: query, required: false, schema: { type: string }, description: 'CSV of create,update,delete.' }
+        - { name: payload, in: query, required: false, schema: { type: string, enum: [snapshot, reference], default: snapshot } }
+        - { name: heartbeat, in: query, required: false, schema: { type: integer, minimum: 5, maximum: 60, default: 15 }, description: Seconds between keep-alive comments while idle. }
+      responses:
+        '200':
+          description: An event stream of `change` events (data is an EventEnvelope), ended by `end` or `error`
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400':
+          description: Malformed cursor or query
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: Requires the cdc:subscribe capability (or frontend-realm token rejected)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '410':
+          description: Cursor expired past retention (body carries earliestCursor)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /cdc/subscriptions:
     parameters:
       - $ref: '#/components/parameters/SiteHeader'
