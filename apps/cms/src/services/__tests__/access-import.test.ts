@@ -31,11 +31,13 @@ function emptyDb(): Database {
 }
 
 function transactionalEmptyDb(state: { transactions: number }): Database {
+  // `execute` is the role-flag resync that closes every import (#358).
   return {
     ...emptyDb(),
+    execute: async () => [],
     transaction: async (cb: (tx: Database) => Promise<unknown>) => {
       state.transactions += 1;
-      return cb(emptyDb());
+      return cb({ ...emptyDb(), execute: async () => [] } as unknown as Database);
     },
   } as unknown as Database;
 }
@@ -78,6 +80,7 @@ function makeStatefulImportDb(state: ImportDbState): Database {
     insert: (table: unknown) => insertBuilder(state, table),
     update: (table: unknown) => updateBuilder(state, table),
     delete: (table: unknown) => deleteBuilder(state, table),
+    execute: async () => [],
     transaction: async (cb: (tx: Database) => Promise<unknown>) => {
       state.transactions += 1;
       return cb(makeStatefulImportDb(state));

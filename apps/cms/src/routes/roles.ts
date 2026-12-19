@@ -1,3 +1,4 @@
+import { managedPolicyRefusal, managedRoleOf } from '../services/role-flag-policy';
 import { patchSchema } from '../utils/patch-schema';
 import {
   rolePolicies,
@@ -18,6 +19,13 @@ import {
   isPublicRole,
   screenPolicyForPublicRole,
 } from '../services/auth/public-role';
+import {
+  ancestorChain,
+  checkParentAssignment,
+  PARENT_REFUSAL_MESSAGES,
+  type RoleNode,
+} from '../services/role-inheritance';
+import type { Database } from '@lumibase/database';
 import {
   pooledStudioRoleConflict,
   pooledStudioRoleResponse,
@@ -53,6 +61,30 @@ const publicElevationError = (flags: string[]) => ({
  */
 
 export const rolesRouter = new Hono<AppEnv>();
+
+/**
+ * Refusal for a `parentId` the role tree cannot take (ADR-357), or null.
+ *
+ * The parent must be a role of the same site; the result must be acyclic and
+ * within the depth limit; the public role takes no parent. Checked at write
+ * time so an operator sees the refusal — the evaluator fails closed on the
+ * same conditions regardless, for rows written another way.
+ */
+async function parentRefusal(
+  db: Database,
+  siteId: string,
+  roleId: string | null,
+  parentId: string,
+  role?: { systemKey?: string | null },
+) {
+  const rows = await db
+    .select({ id: roles.id, parentId: roles.parentId, systemKey: roles.systemKey })
+    .from(roles)
+    .where(scopeSite(roles.siteId, siteId));
+  const nodes = new Map<string, RoleNode>(rows.map((r) => [r.id, r]));
+  const code = checkParentAssignment(roleId, parentId, nodes, role);
+  return code ? { errors: [{ code, message: PARENT_REFUSAL_MESSAGES[code] }] } : null;
+}
 
 export const roleCreate = z.object({
   key: z.string().min(1).max(96).optional(),
@@ -94,6 +126,10 @@ rolesRouter.post('/', async (c) => {
     const flags = elevationFlags(parsed.data);
     if (flags.length) return c.json(publicElevationError(flags), 400);
   }
+  if (parsed.data.parentId) {
+    const refusal = await parentRefusal(db, c.get('siteId'), null, parsed.data.parentId, parsed.data);
+    if (refusal) return c.json(refusal, 400);
+  }
   const [row] = await db
     .insert(roles)
     .values({ ...parsed.data, siteId: c.get('siteId') })
@@ -131,7 +167,44 @@ rolesRouter.get('/:id', async (c) => {
       .where(and(eq(userSites.siteId, c.get('siteId')), eq(userSites.roleId, id))),
   ]);
 
-  return c.json({ data: { ...row, policies: policiesAttached, users: members } });
+  // What the evaluator would inherit for this role (ADR-357), so Studio can
+  // show which ancestor contributes which policy. Same walk, same refusals.
+  const siteRoles = await db
+    .select({ id: roles.id, name: roles.name, parentId: roles.parentId, systemKey: roles.systemKey })
+    .from(roles)
+    .where(scopeSite(roles.siteId, c.get('siteId')));
+  const nodes = new Map<string, RoleNode>(siteRoles.map((r) => [r.id, r]));
+  const names = new Map(siteRoles.map((r) => [r.id, r.name]));
+  const walk = ancestorChain(id, nodes);
+  const chain = walk.ok ? walk.chain : [];
+  const inheritedPolicies = chain.length
+    ? await db
+        .select({
+          roleId: rolePolicies.roleId,
+          policyId: rolePolicies.policyId,
+          priority: rolePolicies.priority,
+        })
+        .from(rolePolicies)
+        .where(inArray(rolePolicies.roleId, chain))
+    : [];
+  const inherited = chain.map((roleId, index) => ({
+    roleId,
+    name: names.get(roleId) ?? roleId,
+    depth: index + 1,
+    policies: inheritedPolicies
+      .filter((p) => p.roleId === roleId)
+      .map((p) => ({ policyId: p.policyId, priority: p.priority })),
+  }));
+
+  return c.json({
+    data: {
+      ...row,
+      policies: policiesAttached,
+      users: members,
+      inherited,
+      inheritance: { status: walk.ok ? ('ok' as const) : walk.reason },
+    },
+  });
 });
 
 rolesRouter.patch('/:id', async (c) => {
@@ -149,6 +222,31 @@ rolesRouter.patch('/:id', async (c) => {
   // Studio access — pooled accounts are never staff.
   if (parsed.data.appAccess === true && (await roleHasPooledMembers(db, c.get('siteId'), id))) {
     return pooledStudioRoleResponse(c);
+  }
+  if (parsed.data.parentId) {
+    // `systemKey` from the payload wins: a PATCH that renames the role into
+    // the public realm and gives it a parent in one call is refused too.
+    const refusal = await parentRefusal(
+      db,
+      c.get('siteId'),
+      id,
+      parsed.data.parentId,
+      parsed.data.systemKey ? { systemKey: parsed.data.systemKey } : undefined,
+    );
+    if (refusal) return c.json(refusal, 400);
+  } else if (parsed.data.systemKey === PUBLIC_SYSTEM_KEY) {
+    // Becoming the public role while keeping an existing parent.
+    const [current] = await db
+      .select({ parentId: roles.parentId })
+      .from(roles)
+      .where(and(scopeSite(roles.siteId, c.get('siteId')), eq(roles.id, id)))
+      .limit(1);
+    if (current?.parentId && parsed.data.parentId !== null) {
+      return c.json(
+        { errors: [{ code: 'ROLE_PARENT_PUBLIC', message: PARENT_REFUSAL_MESSAGES.ROLE_PARENT_PUBLIC }] },
+        400,
+      );
+    }
   }
   const [row] = await db
     .update(roles)
@@ -191,6 +289,12 @@ rolesRouter.delete('/:id', async (c) => {
   if (deleted.length === 0) {
     return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Role not found.' }] }, 404);
   }
+  // `parent_id` has no foreign key: detach the children so no row keeps
+  // pointing at an id a later role could never reuse but an import might.
+  await db
+    .update(roles)
+    .set({ parentId: null })
+    .where(and(scopeSite(roles.siteId, c.get('siteId')), eq(roles.parentId, id)));
   await bumpPermissionVersion(c);
   return c.body(null, 204);
 });
@@ -204,6 +308,10 @@ rolesRouter.post('/:id/policies', async (c) => {
   }
   const db = c.get('db');
   const roleId = c.req.param('id');
+  // A managed flag policy belongs to one role; attached elsewhere it would
+  // hand that role's Admin/App access to another and change with it.
+  const managedRole = await managedRoleOf(db, c.get('siteId'), parsed.data.policyId);
+  if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
   // Screened before the generic conflict report: an elevated policy on the
   // public role is not a mergeable conflict, it is a refusal.
   if (await isPublicRole(db, c.get('siteId'), roleId)) {
@@ -257,6 +365,10 @@ rolesRouter.post('/:id/policies', async (c) => {
 
 rolesRouter.delete('/:id/policies/:pid', async (c) => {
   const db = c.get('db');
+  // Detaching the managed flag policy would not revoke anything (the
+  // evaluator finds it by its role), so say how to revoke instead.
+  const managedRole = await managedRoleOf(db, c.get('siteId'), c.req.param('pid'));
+  if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
   await db
     .delete(rolePolicies)
     .where(

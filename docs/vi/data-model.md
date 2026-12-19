@@ -1,13 +1,13 @@
 ---
-version: 52
-lastUpdated: 2026-12-19T09:17:59.161Z
+version: 53
+lastUpdated: 2026-12-19T09:55:12.763Z
 sourceLang: en
 translatedFrom: en
-sourceHash: d26a308ce817cb3e
+sourceHash: d5bf0857281db309
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T09:17:59.161Z
-codeVerifiedHash: d26a308ce817cb3e
+codeVerified: 2026-12-19T09:55:12.763Z
+codeVerifiedHash: d5bf0857281db309
 codeVerifiedClaims: 22
 ---
 
@@ -278,12 +278,14 @@ Quá trình sinh SDK dùng manifest này để phát ra interface collection cơ
 ## 3. Permissions (`access.ts`)
 
 ### `roles`
-- `id`, `siteId`, `name`, `description`, `icon`, `adminAccess` boolean, `appAccess` boolean.
-- Lưu ý: `adminAccess/appAccess` là flag tương thích cũ. Công việc RBAC mới chuyển các flag này sang policy để role chỉ còn là đơn vị nhóm. Xem [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
+- `id`, `siteId`, `name`, `description`, `icon`, `parentId`, `adminAccess` boolean, `appAccess` boolean.
+- `parentId` (không có khoá ngoại) khiến role kế thừa permission row từ policy của các role tổ tiên; cờ nâng cấp không bao giờ kế thừa. Xem [ADR-357](./architecture/decisions/adr-357-role-inheritance.md).
+- Lưu ý: `adminAccess/appAccess` là nơi đặt cờ của role; bộ đánh giá không đọc chúng. Từ migration `0088`, database sao chúng sang managed policy của role (bên dưới), và chính policy đó cấp quyền. Xem [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
 
 ### `policies`
 - `id`, `siteId`, `name`, `description`, `rules jsonb`. Policy độc lập có thể attach vào nhiều roles/users.
-- Flag tường minh: `adminAccess`, `appAccess`, `enforceTfa`, `ipAllow`, `ipDeny`, `validFrom`, `validUntil`. Đây là source of truth mới cho các guard admin/app/TFA/IP/thời gian.
+- Flag tường minh: `adminAccess`, `appAccess`, `enforceTfa`, `ipAllow`, `ipDeny`, `validFrom`, `validUntil`. Đây là nguồn duy nhất cho các guard admin/app/TFA/IP/thời gian.
+- `managedRoleId` (FK `roles`, cascade, unique khi có giá trị): đánh dấu policy chỉ chứa cờ mà database giữ cho `adminAccess/appAccess` của role đó (trigger `lumibase_roles_flag_policy_sync` và `lumibase_policies_managed_heal`, migration `0088`). Chỉ đọc qua API.
 
 ### `role_policies` / `user_policies`
 - Many-to-many với `priority`. `user_policies` cho phép gán policy trực tiếp user (override role).

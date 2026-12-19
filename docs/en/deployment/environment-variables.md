@@ -1,11 +1,11 @@
 ---
-version: 50
-lastUpdated: 2026-12-18T22:24:31.444Z
+version: 51
+lastUpdated: 2026-12-19T09:55:20.990Z
 sourceLang: en
-contentHash: 1b2f04ff616ee915
-codeVerified: 2026-12-18T22:24:31.444Z
-codeVerifiedHash: 1b2f04ff616ee915
-codeVerifiedClaims: 166
+contentHash: f7ecb806819cdffa
+codeVerified: 2026-12-19T09:55:20.990Z
+codeVerifiedHash: f7ecb806819cdffa
+codeVerifiedClaims: 170
 ---
 
 # Environment Variables Reference
@@ -389,6 +389,8 @@ Every GraphQL operation is validated before it runs against a depth limit and a 
 | `LUMIBASE_GQL_MAX_COST` | ✗ | `1000` | Max static cost accepted per operation. |
 | `LUMIBASE_GQL_DEFAULT_LIST_SIZE` | ✗ | `20` | Cost multiplier for a list field with no literal pagination argument (or a variable one). |
 | `LUMIBASE_GQL_MAX_LIST_MULTIPLIER` | ✗ | `100` | Upper clamp on any single list field's cost multiplier. |
+| `LUMIBASE_GQL_PUBLIC_MAX_COST` | ✗ | `300` | Max static cost for an anonymous (public-realm) operation. |
+| `LUMIBASE_GQL_PUBLIC_MAX_DEPTH` | ✗ | `8` | Max field depth for an anonymous (public-realm) operation. |
 
 ---
 

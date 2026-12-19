@@ -311,6 +311,10 @@ export interface Bindings {
   LUMIBASE_STUDIO_FRAME_SRC?: string;
   /** Max static cost accepted per GraphQL operation (default 1000). */
   LUMIBASE_GQL_MAX_COST?: string;
+  /** Max static cost for an anonymous (public-realm) GraphQL operation (default 300, #356). */
+  LUMIBASE_GQL_PUBLIC_MAX_COST?: string;
+  /** Max field depth for an anonymous (public-realm) GraphQL operation (default 8, #356). */
+  LUMIBASE_GQL_PUBLIC_MAX_DEPTH?: string;
   /** List multiplier for GraphQL list fields lacking a literal pagination arg (default 20). */
   LUMIBASE_GQL_DEFAULT_LIST_SIZE?: string;
   /** Upper clamp on a GraphQL list field's cost multiplier (default 100). */

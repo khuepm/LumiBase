@@ -617,6 +617,13 @@
       "when": 1799654400000,
       "tag": "0087_realtime_relay",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1799654400001,
+      "tag": "0088_role_flag_policies",
+      "breakpoints": true
     }
   ]
 }

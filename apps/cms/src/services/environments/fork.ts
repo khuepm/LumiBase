@@ -264,7 +264,10 @@ async function forkAccess(deps: ForkDeps, env: EnvironmentRow, cursor: ForkCurso
   const child = env.environmentSiteId;
   await deps.db.transaction(async (tx) => {
     // Idempotency marker: a copied access model leaves a policy in the child.
-    const [already] = await tx.select({ id: policies.id }).from(policies).where(eq(policies.siteId, child)).limit(1);
+    // A role's managed flag policy (#358) does not count: the child's own
+    // system roles have one from the moment they are provisioned.
+    const [already] = await tx.select({ id: policies.id }).from(policies)
+      .where(and(eq(policies.siteId, child), isNull(policies.managedRoleId))).limit(1);
     if (already) return;
 
     const childRoles = await tx.select().from(roles).where(eq(roles.siteId, child));
@@ -280,7 +283,10 @@ async function forkAccess(deps: ForkDeps, env: EnvironmentRow, cursor: ForkCurso
       const { id, siteId: _s, createdAt: _c, parentId, ...rest } = r;
       await tx.insert(roles).values({ ...rest, id: roleMap.get(id)!, siteId: child, parentId: parentId ? roleMap.get(parentId) ?? null : null });
     }
-    const originPolicies = await tx.select().from(policies).where(eq(policies.siteId, origin));
+    // Managed flag policies are not copied: inserting the role above already
+    // created the child's own (trigger `lumibase_roles_flag_policy_sync`).
+    const originPolicies = await tx.select().from(policies)
+      .where(and(eq(policies.siteId, origin), isNull(policies.managedRoleId)));
     const policyMap = new Map(originPolicies.map((p) => [p.id, nanoid()]));
     for (const p of originPolicies) {
       const { id, siteId: _s, createdAt: _c, ...rest } = p;

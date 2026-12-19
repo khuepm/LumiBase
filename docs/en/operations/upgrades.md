@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-11-19T05:02:45.072Z
+version: 10
+lastUpdated: 2026-12-19T09:55:13.801Z
 sourceLang: en
-contentHash: a4c30b1685cd00ee
-codeVerified: 2026-11-19T05:02:45.072Z
-codeVerifiedHash: a4c30b1685cd00ee
+contentHash: 98cee10d6af2ee82
+codeVerified: 2026-12-19T09:55:13.801Z
+codeVerifiedHash: 98cee10d6af2ee82
 codeVerifiedClaims: 22
 ---
 
@@ -204,7 +204,7 @@ Run migrations deliberately and verify both schema and application behavior:
 | From | Path to 1.0.0 | Notes |
 |------|---------------|-------|
 | `0.18.x` – `0.26.x`, `1.0.0-rc.x` | Direct. | Table prefix and RBAC model already match 1.0. Run the [migration checklist](#migration-checklist) and the [0017 preflight](#preflight-for-migration-0017); no other manual data step. Migrations in this range add tables, columns and indexes (`IF NOT EXISTS`) and never drop or rename a table or column. Three change constraints: `0012` adds `CHECK` constraints (see [rollback](#rollback-from-10)), `0013` drops `NOT NULL` from `lumibase_flow_runs.flow_id` and `started_at`, and `0017` adds a unique index that can fail on existing data. |
-| `0.6.x` – `0.17.x` | Direct, **with the RBAC backfill below**. | Schema migrations are cumulative and idempotent. The one manual verification is the role→policy backfill (see [RBAC role→policy backfill](#rbac-rolepolicy-backfill)). |
+| `0.6.x` – `0.17.x` | Direct, **with the RBAC post-check below**. | Schema migrations are cumulative and idempotent. Migration `0088` moves the role flags into policies; the one manual verification is its post-check (see [RBAC role→policy backfill](#rbac-rolepolicy-backfill)). |
 | Before `0.17.0` (unprefixed tables) | **Not supported as an in-place upgrade.** | The `0.17.x` table-prefix change is fresh-install-only. Instances created before `0.17.0` must export their data (collections, items, files, roles/policies/permissions, flows, webhooks) and re-import into a fresh `1.0.0` install. There is no forward migration for the unprefixed schema. |
 | Before `0.6.0` | Via an intermediate `0.17.x` – `0.26.x` release first. | Upgrade to a recent `0.x` (which applies the RBAC backfill and any prefix handling), verify, then upgrade to `1.0.0`. Do not skip directly. |
 
@@ -212,35 +212,20 @@ Determine your current version from `/api/v1/system/version` before choosing a r
 
 ### RBAC role→policy backfill
 
-`1.0.0` treats **policies** as the source of truth for `admin_access` and `app_access` (plus `enforce_tfa`, IP guards, and time windows). Instances that predate the policy model stored these as flags on **roles**. During the compatibility window `PermissionService` still reads `role flags OR active policy flags`, so access does not break on upgrade — but before `1.0.0` you should materialize the legacy role flags into policy rows so the policy layer alone is authoritative.
+Since migration `0088_role_flag_policies` (#358), **policies** are the only source of `admin_access` and `app_access` for the permission evaluator. Instances that predate the policy model stored these as flags on **roles**; the migration gives every flagged role one flag-only managed policy (`lumibase_policies.managed_role_id`) with the exact same values, and two database triggers keep it in step with the role from then on. There is no manual backfill step any more, and role flag columns are never mutated.
 
-The backfill is idempotent and does **not** mutate role flags (they remain intact as the rollback anchor). For each role where `admin_access` or `app_access` is true it creates one flag-only policy — key `legacy_role_flags_<role_key>_<role_id>` (the role id suffix keeps roles whose keys normalize identically on separate policies), name `Legacy role flags: <role name>`, copying the exact flag values, with `enforce_tfa=false`, empty IP guards, and null time windows — and attaches it to the role via `role_policies`. Full contract: [Role Flag to Policy Flag Migration](../features/role-policy-flag-migration.md).
+Policies made by the earlier manual backfill (`legacy_role_flags_<role_key>_<role_id>`) are adopted as the managed policy when still pristine; an edited one stays an ordinary policy. Full contract: [Role Flag to Policy Flag Migration](../features/role-policy-flag-migration.md).
 
-Run it with the bundled script (apply also runs the post-check and exits non-zero if it fails):
+The bundled script is now a check and a repair (repair also runs the post-check and exits non-zero if it fails):
 
 ```bash
-DATABASE_URL=postgresql://... pnpm --filter @lumibase/database backfill:role-policies          # apply + verify
 DATABASE_URL=postgresql://... pnpm --filter @lumibase/database backfill:role-policies verify   # post-check only
-DATABASE_URL=postgresql://... pnpm --filter @lumibase/database backfill:role-policies rollback # compat-window rollback
+DATABASE_URL=postgresql://... pnpm --filter @lumibase/database backfill:role-policies          # repair + verify
 ```
 
-Run it against staging first, then verify. The post-check must return **zero rows** — every role that carries a legacy flag must have a matching policy:
+After the upgrade the post-check must return **zero rows** — every flagged role has a managed policy with the same flags and no guard, and no unflagged role has one. The SQL is in [§5 of the migration doc](../features/role-policy-flag-migration.md#5-verification-checklist). A row means the triggers were bypassed (disabled, or rows restored by hand); the repair fixes it.
 
-```sql
-SELECT r.id, r.site_id, r.name, r.admin_access, r.app_access
-FROM lumibase_roles r
-WHERE (r.admin_access = true OR r.app_access = true)
-AND NOT EXISTS (
-  SELECT 1
-  FROM lumibase_role_policies rp
-  JOIN lumibase_policies p ON p.id = rp.policy_id
-  WHERE rp.role_id = r.id
-    AND p.admin_access = r.admin_access
-    AND p.app_access = r.app_access
-);
-```
-
-Then confirm effective access is unchanged: a legacy admin role is still admin, a legacy app-only role can still enter Studio, and a role without app access still cannot. This whole path — pre-policy fixture → backfill → zero-row post-check → idempotent re-run → rollback — is exercised automatically in CI by `apps/cms/src/__tests__/upgrade-path.e2e.test.ts` (the `e2e-golden-path` job), so a green build is the release-gate evidence. Role flag columns stay in place through 1.0 for rollback; they are only scheduled to drop in a later release after `LUMIBASE_RBAC_LEGACY_ROLE_FLAGS=false` has shipped and been verified.
+Then confirm effective access is unchanged: a legacy admin role is still admin, a legacy app-only role can still enter Studio, and a role without app access still cannot. This path — pre-policy role shapes → managed policies → zero-row post-check → a deleted policy comes back → repair converges — runs in CI in `apps/cms/src/__tests__/upgrade-path.e2e.test.ts` (the `e2e-golden-path` job), so a green build is the release-gate evidence. Role flag columns stay for one more minor; they drop in Phase E.
 
 ### Preflight for migration 0017
 
@@ -262,7 +247,7 @@ For each group, keep the newest run and settle the others as `cancelled` with an
 - **The two constraints to know about:** migration `0012_public_role_least_privilege` adds `CHECK` constraints — `roles_public_least_privilege` on `lumibase_roles` (`system_key = 'public'` ⇒ `admin_access` and `app_access` both false) and `policies_public_least_privilege` on `lumibase_policies` (`key = 'public'` ⇒ those two plus `enforce_tfa` false). An elevation flag on the anonymous realm is an unauthenticated admin bypass, so it is pinned in the database rather than only in the service layer. They reject writes, they delete nothing, and a rollback has nothing to undo: the public role ships *with* `0.25.0`, so no earlier release created one to violate them. Two consequences worth knowing:
   - Postgres validates a `CHECK` against existing rows when it is added, so if an operator hand-created a policy keyed `public` with elevated flags before upgrading, the migration **fails** rather than silently relaxing. Clear the flags on that row, then re-run.
   - A rolled-back app version that tries to grant the public role elevated access gets a constraint violation instead of succeeding. That is the constraint working, not a rollback defect.
-- **RBAC backfill:** it is separately reversible during the compatibility window — delete the `legacy_role_flags_%` policies and their `role_policies` rows (role flags are untouched, so access is preserved). See [§6 Rollback](../features/role-policy-flag-migration.md#6-rollback).
+- **RBAC role flags:** role flag columns are untouched, so an app rollback keeps access. Do not delete managed policies while the current version serves; to undo migration `0088` itself see [§6 Rollback](../features/role-policy-flag-migration.md#6-rollback).
 - **Pre-0.17 re-import path:** there is no rollback to the old unprefixed schema; keep the source instance running read-only until the 1.0 install is verified.
 
 ## Rollback app

@@ -1,11 +1,11 @@
 ---
-version: 96
-lastUpdated: 2026-12-19T09:17:53.327Z
+version: 98
+lastUpdated: 2026-12-19T09:55:17.431Z
 sourceLang: en
-contentHash: 700a3279db0b5298
-codeVerified: 2026-12-19T09:17:53.327Z
-codeVerifiedHash: 700a3279db0b5298
-codeVerifiedClaims: 924
+contentHash: d424fee1b3b3f26b
+codeVerified: 2026-12-19T09:55:17.431Z
+codeVerifiedHash: d424fee1b3b3f26b
+codeVerifiedClaims: 926
 ---
 
 # Hono API Specification — LumiBase
@@ -1288,8 +1288,8 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET` | `/api/v1/permissions/me` | Effective permission matrix for current user |
 | `POST` | `/api/v1/permissions/check` | Debug: evaluate a policy rule |
-| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | Role CRUD |
-| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | Policy CRUD |
+| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | Role CRUD. `parentId` makes the role inherit its ancestors' permission rows ([ADR-357](../architecture/decisions/adr-357-role-inheritance.md)); a parent that is the role itself, is not in the site, closes a cycle, exceeds 8 levels or is set on the public role answers `400` with `ROLE_PARENT_SELF` / `ROLE_PARENT_NOT_FOUND` / `ROLE_PARENT_CYCLE` / `ROLE_PARENT_TOO_DEEP` / `ROLE_PARENT_PUBLIC`. `GET /api/v1/roles/:id` adds `inherited` and `inheritance.status` |
+| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | Policy CRUD. A policy with `managedRoleId` carries a role's Admin access / App access flags and is kept by the database: editing or deleting it, adding permission rows or users, attaching it to another role or an API key, or detaching it from its role answers `409 ROLE_FLAG_POLICY_MANAGED` |
 | `GET/POST/DELETE` | `/api/v1/policies/:id/permissions` | Permission rules in a policy |
 | `POST` | `/api/v1/policies/:id/attach` | Attach policy to a role, user, or team |
 

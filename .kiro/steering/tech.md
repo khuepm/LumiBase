@@ -50,7 +50,7 @@ pnpm db:migrate:preflight  # inspect pending migrations
 pnpm db:migrate:dry-run
 pnpm db:studio
 pnpm db:seed-dev
-pnpm -F @lumibase/database backfill:role-policies   # apply | verify | rollback
+pnpm -F @lumibase/database backfill:role-policies   # apply (repair) | verify
 
 # repo hygiene gates (also enforced in CI)
 pnpm version:check         # root version vs package versions

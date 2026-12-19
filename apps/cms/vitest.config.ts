@@ -23,5 +23,10 @@ export default defineConfig({
     include: ['src/**/*.{test,spec}.ts', 'src/**/*.property.test.ts', 'eval/**/*.test.ts'],
     // One file at a time only when a real DB is shared across suites.
     fileParallelism: !hasDatabase,
+    // GraphQL Yoga and envelop must load the same `graphql` module instance
+    // as our schema builder; externalised, Node picks the CJS build while Vite
+    // gives our code the ESM one, and Yoga then refuses the schema as "from
+    // another module or realm". A bundle has one copy, so this is test-only.
+    server: { deps: { inline: [/graphql-yoga/, /@graphql-yoga\//, /@envelop\//, /@graphql-tools\//] } },
   },
 });

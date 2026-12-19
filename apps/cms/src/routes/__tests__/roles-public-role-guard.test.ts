@@ -49,6 +49,14 @@ function stubDb(opts: { systemKey?: string | null; deleted?: unknown[] }) {
       };
       return chain;
     },
+    // DELETE detaches the role's children afterwards (ADR-357).
+    update() {
+      const chain: any = {
+        set: () => chain,
+        where: () => Promise.resolve(undefined),
+      };
+      return chain;
+    },
     delete() {
       const chain: any = {
         where: () => chain,
