@@ -18,6 +18,20 @@ export interface ItemLanguage {
   writableLanguages?: readonly string[] | null;
 }
 
+/**
+ * The first candidate that is an enabled language of the site (#1164 LM13).
+ * The preview service refuses any other language, so the preview is never
+ * opened in one. `null` when no candidate qualifies (the site's registry is
+ * not loaded yet, or the item has no language).
+ */
+export function pickEnabledLanguage(
+  candidates: ReadonlyArray<string | null | undefined>,
+  languages: ReadonlyArray<{ code: string; enabled: boolean }>,
+): string | null {
+  const enabled = new Set(languages.filter((l) => l.enabled).map((l) => l.code));
+  return candidates.find((code): code is string => !!code && enabled.has(code)) ?? null;
+}
+
 /** Whether `language` is writable under `writable` (`null` = no limit). */
 export function canWriteLanguage(writable: readonly string[] | null | undefined, language: string | null): boolean {
   return !writable || language === null || writable.includes(language);

@@ -1,13 +1,13 @@
 ---
-version: 12
-lastUpdated: 2026-12-19T07:53:00.605Z
+version: 13
+lastUpdated: 2026-12-19T07:56:45.711Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: f13e5e1b32cc7fb8
+sourceHash: 90cd91f892882d83
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T07:53:00.605Z
-codeVerifiedHash: f13e5e1b32cc7fb8
+codeVerified: 2026-12-19T07:56:45.711Z
+codeVerifiedHash: 90cd91f892882d83
 codeVerifiedClaims: 50
 ---
 
@@ -234,6 +234,6 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 ## 7. Not there yet (epic #1164)
 
 - Translation mode and translation memory work only with fields whose value is a string. The percentage inside Translation mode counts only those fields too.
-- `locale` on preview and export. Those APIs still return the whole per-language map.
+- `locale` on export. That API still returns the whole per-language map. Preview has a language switcher and a `{locale}` variable in the URL template, see [Visual editing](./visual-editing.md).
 - Import and export of translation strings as XLIFF.
 - The completion badge in a collection's list view. The matrix in the Translations module shows the same figures.

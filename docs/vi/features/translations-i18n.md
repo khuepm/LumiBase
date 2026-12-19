@@ -1,10 +1,10 @@
 ---
-version: 12
-lastUpdated: 2026-12-19T07:53:00.605Z
+version: 13
+lastUpdated: 2026-12-19T07:56:45.711Z
 sourceLang: vi
-contentHash: f13e5e1b32cc7fb8
-codeVerified: 2026-12-19T07:53:00.605Z
-codeVerifiedHash: f13e5e1b32cc7fb8
+contentHash: 90cd91f892882d83
+codeVerified: 2026-12-19T07:56:45.711Z
+codeVerifiedHash: 90cd91f892882d83
 codeVerifiedClaims: 50
 ---
 
@@ -231,6 +231,6 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 ## 7. Chưa có (epic #1164)
 
 - Chế độ Translation và translation memory chỉ làm việc với field có giá trị là chuỗi. Phần trăm trong chế độ Translation cũng chỉ tính các field đó.
-- `locale` trên preview và export. Các API đó vẫn trả về toàn bộ map theo ngôn ngữ.
+- `locale` trên export. API đó vẫn trả về toàn bộ map theo ngôn ngữ. Preview có bộ chọn ngôn ngữ và biến `{locale}` trong URL template, xem [Visual editing](./visual-editing.md).
 - Import và export translation string ở định dạng XLIFF.
 - Badge hoàn thành ở list view của collection. Ma trận ở module Translations hiển thị cùng số liệu.

@@ -133,6 +133,12 @@ export interface PreviewPaneProps {
   /** Changes whenever the item is saved (e.g. `updatedAt`). */
   savedMarker: string;
   locale?: string | null;
+  /**
+   * Languages the preview can be opened in (#1164 LM13): the site's enabled
+   * languages. With two or more and `onLocaleChange`, the header shows a switcher.
+   */
+  languages?: ReadonlyArray<{ code: string; name: string }>;
+  onLocaleChange?: (code: string) => void;
   versionKey?: string | null;
   onFocusField: (field: string) => void;
   onClose: () => void;
@@ -141,7 +147,7 @@ export interface PreviewPaneProps {
 type MintedPreview = { url: string; expiresAt: number };
 
 export function PreviewPane(props: PreviewPaneProps) {
-  const { collection, itemId, template, draft, savedMarker, locale, onFocusField, onClose } = props;
+  const { collection, itemId, template, draft, savedMarker, locale, languages, onLocaleChange, onFocusField, onClose } = props;
   const client = getApiClient();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [device, setDevice] = useState<DevicePresetId>('desktop');
@@ -357,6 +363,29 @@ export function PreviewPane(props: PreviewPaneProps) {
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
+          {languages && languages.length > 1 && onLocaleChange && (
+            <select
+              aria-label="Preview language"
+              title="Preview language"
+              value={locale && languages.some((l) => l.code === locale) ? locale : ''}
+              onChange={(e) => {
+                if (e.target.value) onLocaleChange(e.target.value);
+              }}
+              className="rounded border bg-background px-1.5 py-0.5 text-xs"
+              data-preview-language
+            >
+              {!(locale && languages.some((l) => l.code === locale)) && (
+                <option value="" disabled>
+                  Language
+                </option>
+              )}
+              {languages.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.name} ({l.code})
+                </option>
+              ))}
+            </select>
+          )}
           {decision?.ok && mintQuery.data && (
             <a
               href={mintQuery.data.url}
