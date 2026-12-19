@@ -233,4 +233,32 @@ describe('PreviewPane', () => {
     await new Promise((r) => setTimeout(r, 400));
     expect(posted.some((p) => (p.message as { type: string }).type === 'patch')).toBe(false);
   });
+
+  describe('preview language (#1164 LM13)', () => {
+    const LANGUAGES = [
+      { code: 'en', name: 'English' },
+      { code: 'vi', name: 'Vietnamese' },
+    ];
+
+    it('offers the given languages and reports the one picked', () => {
+      const onLocaleChange = vi.fn();
+      renderPane({ locale: 'en', languages: LANGUAGES, onLocaleChange });
+      const select = screen.getByRole('combobox', { name: 'Preview language' }) as HTMLSelectElement;
+      expect(select.value).toBe('en');
+      expect([...select.options].map((o) => o.value)).toEqual(['en', 'vi']);
+      fireEvent.change(select, { target: { value: 'vi' } });
+      expect(onLocaleChange).toHaveBeenCalledWith('vi');
+    });
+
+    it('has no switcher with a single language, and never an empty one', () => {
+      renderPane({ locale: 'en', languages: [LANGUAGES[0]!], onLocaleChange: vi.fn() });
+      expect(screen.queryByRole('combobox', { name: 'Preview language' })).toBeNull();
+      cleanup();
+      renderPane({ locale: null, languages: LANGUAGES, onLocaleChange: vi.fn() });
+      const select = screen.getByRole('combobox', { name: 'Preview language' }) as HTMLSelectElement;
+      // No language yet: a disabled prompt, then the real choices.
+      expect([...select.options].map((o) => [o.value, o.disabled])).toEqual([['', true], ['en', false], ['vi', false]]);
+    });
+  });
+
 });

@@ -11,6 +11,7 @@ import {
   readSplitViewDefault,
   writeOpeningPreference,
   writeSplitViewDefault,
+  pickEnabledLanguage,
 } from '../item-language';
 
 const field = (name: string, extra: Partial<FieldResource> = {}): FieldResource =>
@@ -147,3 +148,16 @@ describe('ItemLanguageSwitcher', () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+describe('pickEnabledLanguage (#1164 LM13)', () => {
+  const languages = [
+    { code: 'en', enabled: true },
+    { code: 'vi', enabled: true },
+    { code: 'ja', enabled: false },
+  ];
+  it('takes the first candidate that is an enabled language of the site', () => {
+    expect(pickEnabledLanguage([null, 'ja', 'vi', 'en'], languages)).toBe('vi');
+    expect(pickEnabledLanguage(['de', undefined], languages)).toBeNull();
+    expect(pickEnabledLanguage(['en'], [])).toBeNull();
+  });
+});
+

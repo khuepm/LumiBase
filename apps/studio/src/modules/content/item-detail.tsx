@@ -27,6 +27,7 @@ import { RawJsonPanel } from './raw-json-panel';
 import { VersionPanel } from './version-panel';
 import { DependentRecordsDialog, type DependentGroup } from './dependent-records-dialog';
 import { TranslateWithAiButton } from './translate-with-ai';
+import { pickEnabledLanguage } from './item-language';
 import { TranslationStatusBar, translationStatusKey } from './translation-status-bar';
 import {
   isPreconditionFailed,
@@ -154,6 +155,9 @@ function ItemEditor({
   // locale; the user picks a target to translate into.
   const { locales, isLoaded: localesLoaded, defaultLanguage, languages: siteLanguages = [] } = useSiteLocalesState();
   const [targetLocale, setTargetLocale] = useState<string | null>(null);
+  // Preview language (#1164 LM13): the one picked in the preview, else the
+  // translation target, else the language being edited. Only an enabled one.
+  const [pickedPreviewLocale, setPickedPreviewLocale] = useState<string | null>(null);
   // Per-language status and write access (#1164 LM12).
   const translationStatusQuery = useQuery({
     queryKey: translationStatusKey(collection, id),
@@ -185,6 +189,10 @@ function ItemEditor({
       writableLanguages,
     }),
     [pickedLanguage, locales, intentLocale, openingPreference, uiI18n?.language, defaultLanguage, writableLanguages],
+  );
+  const previewLocale = pickEnabledLanguage(
+    [pickedPreviewLocale, targetLocale, itemLanguage.language, defaultLanguage],
+    siteLanguages,
   );
   const [splitDefault, setSplitDefault] = useState(() => readSplitViewDefault(collection));
   // Translatable fields the user set by hand (or applied a human TM match) in
@@ -1177,7 +1185,9 @@ function ItemEditor({
                 template={previewTemplate}
                 draft={draft}
                 savedMarker={String(itemQuery.data.updatedAt)}
-                locale={targetLocale}
+                locale={previewLocale}
+                languages={siteLanguages.filter((l) => l.enabled)}
+                onLocaleChange={setPickedPreviewLocale}
                 onFocusField={focusField}
                 onClose={() => setPreviewOpen(false)}
               />
