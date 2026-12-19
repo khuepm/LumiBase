@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-18T22:01:49.724Z
+version: 4
+lastUpdated: 2026-12-18T22:24:28.876Z
 sourceLang: en
-contentHash: a849caa1332f49f5
-codeVerified: 2026-12-18T22:01:49.724Z
-codeVerifiedHash: a849caa1332f49f5
+contentHash: 735aea92fd84c981
+codeVerified: 2026-12-18T22:24:28.876Z
+codeVerifiedHash: 735aea92fd84c981
 codeVerifiedClaims: 28
 ---
 
@@ -266,7 +266,7 @@ The sections above cover the **studio plane** — admin users (`users` table) su
 Key pieces:
 
 - **Protocol** (`@lumibase/contracts` `realtime/protocol.ts`): the shared `lumibase-sync-v1` Zod schema, extended with `join`/`leave` frames, a `notification` frame, `welcome.plane`, and a targeted `RealtimeEvent` envelope `{ plane, target: { userId | subjectId | channel } }`. Studio frames are byte-compatible.
-- **Runtime provider** (`RealtimeProvider`, ADR-002): `runtime.realtime.publish(siteId, event)`. Cloudflare forwards to the `SiteRoom` DO; Docker publishes into an in-process hub backing a `ws` server (`apps/cms/src/realtime/node-hub.ts`) attached in `serve.ts`. Multi-node Docker (Postgres `LISTEN/NOTIFY` or Redis) is future work.
+- **Runtime provider** (`RealtimeProvider`, ADR-002): `runtime.realtime.publish(siteId, event)`. Cloudflare forwards to the `SiteRoom` DO; Docker publishes into an in-process hub backing a `ws` server (`apps/cms/src/realtime/node-hub.ts`) attached in `serve.ts`. With several replicas the hubs fan out to each other (#354) over Redis pub/sub (`RedisRealtimeTransport`) when `REDIS_URL` is set, otherwise over Postgres `LISTEN/NOTIFY` (`PostgresRealtimeTransport`), with node-id skip-echo, per-site channels and cross-replica presence. See [Multiple Docker replicas](../features/websockets-realtime.md#multiple-docker-replicas).
 - **Fan-out** (`apps/cms/src/realtime/fan-out.ts`, `shouldDeliver`): plane → target (userId/subjectId/channel) → collection subscription. Studio-only skip-echo. Strict plane isolation.
 - **Tickets** (`POST /api/v1/realtime/audience-ticket`): authz lives at the route via `resolveAudienceGrant` — it maps the authenticated frontend principal to a `subjectId` and a channel allowlist from verified claims. The signed ticket carries `plane:'public'`, `subjectId`, `channels`; the DO/hub trusts these and never reads identity from the client.
 - **Notifications** (`NotificationService`): persists a `notifications` row and fans it out to the recipient's sessions (`userId` for studio, `subjectId` for public), flips `pushed`, and exposes `listUndelivered`/`markPushed` for reconnect replay.

@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import type { RuntimeContext } from '@lumibase/runtime';
+import type { RealtimeTransportStatus, RuntimeContext } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { canReadObservabilityDetail } from './metrics';
 import {
@@ -29,6 +29,13 @@ export interface HealthResponse {
    * the accepted manifest in force, so it never degrades `status`.
    */
   releaseManifest: ReleaseManifestHealth;
+  /**
+   * Realtime cross-replica transport (#354), when the runtime reports one
+   * (Docker). Informational: a disconnected transport (Redis or Postgres) marks the overall
+   * status `degraded` but not unready — sessions on this replica still get
+   * their events; only cross-replica delivery is down.
+   */
+  realtime?: RealtimeTransportStatus;
 }
 
 export interface ReleaseManifestHealth extends ReleasePullHealth {
@@ -170,11 +177,20 @@ export async function collectHealth(c: Context<AppEnv>): Promise<HealthResponse>
     .filter(([name]) => name !== 'cache')
     .some(([, status]) => status === 'unhealthy');
 
+  let realtime: RealtimeTransportStatus | undefined;
+  try {
+    realtime = runtime.realtime?.transportStatus?.();
+  } catch {
+    realtime = undefined;
+  }
+  const realtimeDown = !!realtime && realtime.transport !== 'in-process' && realtime.state === 'disconnected';
+
   const response: HealthResponse = {
-    status: cacheBlocksReady || otherUnhealthy ? 'degraded' : 'healthy',
+    status: cacheBlocksReady || otherUnhealthy || realtimeDown ? 'degraded' : 'healthy',
     services: results,
     releaseManifest: await releaseManifestHealth(c, runtime),
   };
+  if (realtime) response.realtime = realtime;
 
   return response;
 }

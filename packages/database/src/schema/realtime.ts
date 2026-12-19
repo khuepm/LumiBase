@@ -52,3 +52,27 @@ export const realtimePermissionGroups = pgTable(
 );
 
 export type RealtimePermissionGroupRow = typeof realtimePermissionGroups.$inferSelect;
+
+/**
+ * Realtime relay (#354): bodies of cross-replica realtime messages too large
+ * for a Postgres `NOTIFY` payload (8000 bytes). The LISTEN/NOTIFY transport of
+ * the Docker runtime stores the body here and notifies only the row id.
+ * UNLOGGED in the migration and pruned after about a minute; no foreign key to
+ * `sites`, so the hot path takes no lock on it (rows expire on their own).
+ * `id` is a random UUID minted by the transport.
+ */
+export const realtimeRelay = pgTable(
+  'lumibase_realtime_relay',
+  {
+    id: text('id').primaryKey(),
+    siteId: text('site_id').notNull(),
+    /** Node id of the publishing hub. */
+    origin: text('origin').notNull(),
+    /** The full wire message (JSON). */
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    bySite: index('realtime_relay_site_created_idx').on(t.siteId, t.createdAt),
+  }),
+);

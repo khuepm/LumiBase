@@ -10,6 +10,18 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Realtime across Docker replicas** (#354). The Node realtime hubs of all replicas (and worker processes) now fan
+  out to each other, so a client on one replica receives mutations made on another: over Redis pub/sub when `REDIS_URL`
+  is set, otherwise over Postgres `LISTEN/NOTIFY`. Each subscriber gets an event exactly once (node-id skip-echo),
+  channels are per site, permission filtering runs on the receiving replica, and presence, field focus and soft locks
+  are shared across replicas. While the transport is down, cross-replica publishes are dropped and counted, never
+  buffered; after a reconnect each affected session gets one `resync` message so the client refetches. The Postgres
+  transport sends messages over the 8000-byte `NOTIFY` limit by reference through the new table
+  `lumibase_realtime_relay` (migration `0086`; re-apply `rls-policies.sql`) and needs a direct connection
+  (`LUMIBASE_REALTIME_DATABASE_URL`, default `DATABASE_SYSTEM_URL` then `DATABASE_URL`). `GET /health` reports
+  `realtime` and turns `degraded` while the link is down. New optional `LUMIBASE_REALTIME_TRANSPORT`
+  (`auto`|`redis`|`postgres`|`memory`) and `LUMIBASE_REALTIME_CHANNEL_PREFIX`. Cloudflare (`SiteRoom`) is unchanged.
+  See [Multiple Docker replicas](docs/en/features/websockets-realtime.md#multiple-docker-replicas).
 - **Realtime: per-subscriber masking on fan-out** (#353). A studio realtime event now carries the item
   (`payload: { id, status, data }`) reduced to what the subscriber may read: the row rule is evaluated against the item
   before and after the write and the fields are masked with the REST read's own mask, per permission group. A

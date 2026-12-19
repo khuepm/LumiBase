@@ -15,6 +15,10 @@ export {
   DockerRealtimeProvider,
   InProcessRealtimeHub,
   getSharedRealtimeHub,
+  RedisRealtimeTransport,
+  PostgresRealtimeTransport,
+  PG_NOTIFY_MAX_INLINE_BYTES,
+  createRealtimeTransportFromEnv,
   NoOpEdgeCacheProvider,
   RedisCacheProvider,
   S3StorageProvider,
@@ -25,4 +29,14 @@ export {
   ImgproxyMediaProcessor,
   NodeClamdClient,
   clamdFromEnv,
+} from './adapters/docker';
+export type {
+  RealtimeEnvelope,
+  RealtimeTransport,
+  RealtimeTransportSink,
+  RealtimePubSubClient,
+  RealtimeTransportEnvOptions,
+  PostgresRealtimeTransportOptions,
+  PeerMessageHandler,
+  SiteReadyInfo,
 } from './adapters/docker';

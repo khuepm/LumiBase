@@ -9,7 +9,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./docker": "./src/docker.ts",
-    "./node": "./src/node.ts"
+    "./node": "./src/node.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

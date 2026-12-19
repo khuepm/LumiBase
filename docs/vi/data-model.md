@@ -1,13 +1,13 @@
 ---
-version: 50
-lastUpdated: 2026-12-18T22:02:19.157Z
+version: 51
+lastUpdated: 2026-12-18T22:24:30.112Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7991c3ae6479ab75
+sourceHash: f079893296912c97
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T22:02:19.157Z
-codeVerifiedHash: 7991c3ae6479ab75
+codeVerified: 2026-12-18T22:24:30.112Z
+codeVerifiedHash: f079893296912c97
 codeVerifiedClaims: 22
 ---
 
@@ -36,7 +36,7 @@ Các file schema được chia theo domain:
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
-| `realtime.ts` | `lumibase_realtime_permission_groups` |
+| `realtime.ts` | `lumibase_realtime_permission_groups`, `lumibase_realtime_relay` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
@@ -417,6 +417,10 @@ Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 - `lumibase_realtime_permission_groups`: một dòng cho mỗi permission group và collection. `id`, `siteId`, `groupKey` (dấu vân tay các quyền đọc của một principal, nằm trong ticket realtime của studio), `collection` (tên), `permVersion` (permission version của site lúc group được biên dịch), `rule jsonb` (row rule với các biến gắn với principal đã được giải; `null` = mọi row), `fields jsonb` (danh sách field cho phép), `createdAt`, `lastSeenAt`. Unique `(siteId, groupKey, collection, permVersion)`; index `(siteId, collection, permVersion)`.
 - Được ghi khi cấp ticket studio, được đường ghi item đọc để mask từng event realtime theo group. Dòng chậm từ hai permission version trở lên, hoặc không được thấy trong 30 ngày, bị dọn ở lần cấp ticket kế tiếp.
 - Nằm dưới RLS `site_isolation` (migration 0085). Xem [Realtime / WebSocket](./features/websockets-realtime.md).
+
+### `realtime_relay` (realtime giữa các replica Docker, #354)
+- `lumibase_realtime_relay`: body của các message realtime liên replica quá lớn cho payload `NOTIFY` của Postgres (8000 byte). `id` (UUID ngẫu nhiên do transport sinh), `siteId`, `origin` (node id của hub publish), `body text` (message trên đường truyền), `createdAt`. Index `(siteId, createdAt)`. `UNLOGGED`, không có foreign key; các dòng bị xoá sau khoảng một phút.
+- Chỉ được transport Postgres `LISTEN/NOTIFY` của Docker runtime dùng. Nằm dưới RLS `site_isolation` (migration 0086).
 
 ## 10. AI Copilot và Agent Harness (`ai.ts`)
 
