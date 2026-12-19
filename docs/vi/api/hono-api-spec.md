@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 95
-lastUpdated: 2026-12-18T22:25:00.295Z
+version: 96
+lastUpdated: 2026-12-19T02:49:30.904Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4808a255f6670140
+sourceHash: fc6af108f154f4ae
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T22:25:00.295Z
-codeVerifiedHash: 4808a255f6670140
-codeVerifiedClaims: 936
+codeVerified: 2026-12-19T02:49:30.904Z
+codeVerifiedHash: fc6af108f154f4ae
+codeVerifiedClaims: 940
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -780,6 +780,8 @@ Trường nằm dưới collection của nó. Không có route `/api/v1/fields` 
 | `GET` | `/api/v1/collections/:name/fields` | Liệt kê các trường trong collection (`schema:read`) |
 | `PUT` | `/api/v1/collections/:name/fields/:field` | Tạo hoặc cập nhật một trường (`schema:update`) |
 | `DELETE` | `/api/v1/collections/:name/fields/:field` | Xóa trường (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
+| `POST` | `/api/v1/collections/:name/translatable/preview` | Việc bật hoặc tắt bản dịch sẽ làm gì (#1164): body `{ enable?, disable? }` (tên trường), trả về `{ collection, defaultLanguage, fields[{ field, action, changed, items, losingTranslations, refusal }] }`. Không ghi gì (`schema:read`) |
+| `POST` | `/api/v1/collections/:name/translatable` | Đặt hoặc bỏ cờ `translatable` trên nhiều trường và chuyển đổi giá trị đã lưu: bật thì bọc mỗi giá trị thành `{ [defaultLanguage]: value }`, tắt thì giữ giá trị của ngôn ngữ mặc định. Từ chối toàn bộ khi có một trường không dịch được (`schema:update`) |
 
 Tên trường lấy từ đường dẫn. `PUT` tạo trường khi chưa có và cập nhật khi đã
 có; gửi `renameFrom` để đổi tên một trường đang có (giá trị trong các item
