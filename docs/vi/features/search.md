@@ -1,14 +1,14 @@
 ---
-version: 4
-lastUpdated: 2026-11-17T19:26:46.796Z
+version: 5
+lastUpdated: 2026-12-19T03:26:09.474Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c5c6e58c6a908aa1
+sourceHash: 26e4440f190e6662
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-17T19:26:46.796Z
-codeVerifiedHash: c5c6e58c6a908aa1
-codeVerifiedClaims: 14
+codeVerified: 2026-12-19T03:26:09.474Z
+codeVerifiedHash: 26e4440f190e6662
+codeVerifiedClaims: 16
 ---
 
 # Full-text Search
@@ -31,12 +31,13 @@ cùng CMS, xem [Deploying MeiliSearch on AWS](../deployment/meilisearch-aws.md).
 
 ## API endpoint
 
-`GET /api/v1/search?q=...&collection=...&filter=...&sort=...&limit=...&offset=...`
+`GET /api/v1/search?q=...&collection=...&locale=...&filter=...&sort=...&limit=...&offset=...`
 
 | Param | Mô tả |
 |-------|-------|
 | `q` (bắt buộc) | Query string |
 | `collection` | Giới hạn theo một collection. **Bỏ trống để tìm cross-collection (toàn cục).** |
+| `locale` | Tìm theo một ngôn ngữ của field translatable. Xem [Tìm kiếm theo một ngôn ngữ](#tìm-kiếm-theo-một-ngôn-ngữ) |
 | `filter` | Biểu thức filter của MeiliSearch |
 | `sort` | Sort directive, phân tách bằng dấu phẩy (vd `_updatedAt:desc`) |
 | `limit` | Mặc định 20, tối đa 200 |
@@ -69,6 +70,23 @@ collection một lần search scope theo site) rồi gộp kết quả, mỗi hi
 
 Đây là nền cho command palette toàn cục của Studio (⌘K).
 
+### Tìm kiếm theo một ngôn ngữ
+
+`locale=<code>` tìm trên nội dung mà người đọc ngôn ngữ đó nhận được:
+
+- Field translatable được so khớp trên giá trị của ngôn ngữ đó. Khi item không có giá trị ở ngôn ngữ đó, giá trị lấy từ chuỗi fallback của site, rồi tới ngôn ngữ mặc định. Một từ chỉ có ở ngôn ngữ khác của một item đã có giá trị ở ngôn ngữ được yêu cầu thì không khớp.
+- Field không translatable được so khớp như thường lệ, ở mọi ngôn ngữ.
+- Mỗi hit trả về field translatable dưới dạng một giá trị văn bản của ngôn ngữ đó (hoặc `null`), và `_title` được suy ra từ các giá trị đó. Nội dung block trong hit giữ nguyên như đã lưu. Đọc item với `locale` để hiển thị.
+- `meta.locale` nhắc lại ngôn ngữ. Ngôn ngữ không có hoặc đang tắt trả về `400 LOCALE_NOT_SUPPORTED`.
+- Field có `searchable: false`, và field mà người gọi không đọc được, không được tìm.
+- Chuỗi fallback được áp dụng lúc item được index. Search không có tham số `fallback`.
+
+Không có `locale` thì không có gì thay đổi: mọi ngôn ngữ của field translatable đều được so khớp, và hit trả về map `{ "<code>": value }` đã lưu.
+
+Indexer thêm văn bản theo từng ngôn ngữ vào mỗi document của collection có nội dung translatable, tại thời điểm item được ghi. Sau khi bạn thêm hoặc bật một ngôn ngữ, đổi chuỗi fallback, hoặc đánh dấu một field là translatable, các document sẵn có chưa có văn bản đó. Cho tới khi được reindex, tìm kiếm ở ngôn ngữ đó không trả về hit nào cho collection và `meta.reindexRequired` liệt kê collection đó. Reindex bằng CLI bên dưới, hoặc từng trang qua API:
+
+`POST /api/v1/search/reindex` (site admin) với `{ "collection": "posts", "cursor": null, "limit": 200 }` trả về `{ data: { collection, indexed, nextCursor } }`. Gọi lại với `nextCursor` cho tới khi nó là `null`. `limit` tối đa 500.
+
 ### SDK
 
 ```typescript
@@ -78,6 +96,8 @@ import { search } from "@lumibase/sdk";
 const { data, meta } = await client.request(search("ha noi"));
 // Một collection
 await client.request(search("ha noi", { collection: "articles", limit: 10 }));
+// One language
+await client.request(search("ngua", { collection: "articles", locale: "vi" }));
 ```
 
 ## Hỗ trợ tiếng Việt

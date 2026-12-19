@@ -39,6 +39,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   nothing changes. Delivery cache keys and ETags use the resolved language chain. SDK: `locale` / `fallback` on
   `list`, `detail`, `readItems`, `readItem`; typegen emits `<Collection>Localized`.
   **Upgrade:** in GraphQL a field flagged `translatable` is now typed `JSON` (it holds a language map).
+  Search can run in one language (LM7): `GET /api/v1/search?locale=` matches and returns translatable fields in
+  that language, with the fallback chain applied at index time; `POST /api/v1/search/reindex` rebuilds a
+  collection page by page; `lumibase reindex` writes the per-language text.
+  **Upgrade:** run `lumibase reindex` (or the reindex endpoint) once for collections with translatable fields,
+  and again after changing languages or fallback chains; until then `meta.reindexRequired` names the collection.
   **Upgrade:** Studio and the server no longer assume English and Vietnamese when a site has no `locales` setting;
   such a site now has its default language only. Migration `0085_language_registry_backfill` writes
   `[default language, en, vi]` for every existing site without the setting, so existing sites keep the languages they

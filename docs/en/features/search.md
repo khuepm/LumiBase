@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-11-17T19:26:46.796Z
+version: 5
+lastUpdated: 2026-12-19T03:26:09.474Z
 sourceLang: en
-contentHash: c5c6e58c6a908aa1
-codeVerified: 2026-11-17T19:26:46.796Z
-codeVerifiedHash: c5c6e58c6a908aa1
-codeVerifiedClaims: 14
+contentHash: 26e4440f190e6662
+codeVerified: 2026-12-19T03:26:09.474Z
+codeVerifiedHash: 26e4440f190e6662
+codeVerifiedClaims: 16
 ---
 
 # Full-text Search
@@ -29,12 +29,13 @@ running it alongside the CMS, see
 
 ## API endpoint
 
-`GET /api/v1/search?q=...&collection=...&filter=...&sort=...&limit=...&offset=...`
+`GET /api/v1/search?q=...&collection=...&locale=...&filter=...&sort=...&limit=...&offset=...`
 
 | Param | Description |
 |-------|-------------|
 | `q` (required) | Query string |
 | `collection` | Restrict to one collection. **Omit for cross-collection (global) search.** |
+| `locale` | Search one language of translatable fields. See [Searching one language](#searching-one-language) |
 | `filter` | MeiliSearch filter expression |
 | `sort` | Sort directives, comma-separated (e.g. `_updatedAt:desc`) |
 | `limit` | Default 20, max 200 |
@@ -67,6 +68,23 @@ its `_collection`. The fan-out is capped at 20 collections per request.
 
 This powers the Studio global command palette (⌘K).
 
+### Searching one language
+
+`locale=<code>` searches the content a reader of that language gets:
+
+- A translatable field is matched on its value in that language. When the item has no value in that language, the value comes from the site's fallback chain, then the default language. A term that exists only in another language of an item that does have a value in the requested language is not matched.
+- Fields that are not translatable are matched as usual, in any language.
+- Each hit returns its translatable fields as one text value in that language (or `null`), and `_title` is derived from those values. Block content in a hit stays as stored. Read the item with `locale` to render it.
+- `meta.locale` repeats the language. An unknown or disabled language returns `400 LOCALE_NOT_SUPPORTED`.
+- A field with `searchable: false`, and a field the caller cannot read, are not searched.
+- The fallback chain is applied when the item is indexed. There is no `fallback` parameter on search.
+
+Without `locale` nothing changes: every language of a translatable field is matched, and hits return the stored `{ "<code>": value }` map.
+
+The indexer adds the per-language text to each document of a collection that has translatable content, when the item is written. After you add or enable a language, change a fallback chain, or mark a field translatable, existing documents do not have that text. Until they are reindexed, a search in that language returns no hits for the collection and `meta.reindexRequired` lists it. Reindex with the CLI below, or page by page through the API:
+
+`POST /api/v1/search/reindex` (site admin) with `{ "collection": "posts", "cursor": null, "limit": 200 }` returns `{ data: { collection, indexed, nextCursor } }`. Call it again with `nextCursor` until it is `null`. `limit` is at most 500.
+
 ### SDK
 
 ```typescript
@@ -76,6 +94,8 @@ import { search } from "@lumibase/sdk";
 const { data, meta } = await client.request(search("ha noi"));
 // Single collection
 await client.request(search("ha noi", { collection: "articles", limit: 10 }));
+// One language
+await client.request(search("ngua", { collection: "articles", locale: "vi" }));
 ```
 
 ## Vietnamese support

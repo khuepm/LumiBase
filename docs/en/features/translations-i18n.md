@@ -1,14 +1,14 @@
 ---
-version: 6
-lastUpdated: 2026-12-19T03:12:45.468Z
+version: 7
+lastUpdated: 2026-12-19T03:26:09.675Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: d6df7ccf686d75f6
+sourceHash: 62dd773b2026071a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T03:12:45.468Z
-codeVerifiedHash: d6df7ccf686d75f6
-codeVerifiedClaims: 38
+codeVerified: 2026-12-19T03:26:09.675Z
+codeVerifiedHash: 62dd773b2026071a
+codeVerifiedClaims: 40
 ---
 
 # Translations & i18n
@@ -129,6 +129,7 @@ What to know:
 - **GraphQL.** `<collection>` and `<collection>_by_id` accept two arguments, `locale: String` and `fallback: String`. They apply to the nested relations below as well. A `translatable` field has the type `JSON`: the map without `locale`, one value with it. The `_locale` field of each item returns `{ locale, fallbacks }`, or `null` when the query has no `locale`.
 - **Delivery.** `GET /api/v1/deliver/page/:site_id/:slug` accepts `locale` and `fallback`. The payload gains a `locale` key with the same structure as `meta.locale`. The cache key and the `ETag` use the resolved language chain, so `fr-ca` and `fr-CA` share one copy, and `fallback=false` is a different copy. An invalid language returns `400` with `Cache-Control: no-store` before every cache tier, so it does not create a new cache variant. The error message on this public endpoint does not list the site's languages.
 - **SDK.** `items(name).list({ locale, fallback })`, `items(name).detail(id, fields, { locale, fallback })`, `readItems` and `readItem` send both parameters. `fallback` accepts `false` or an array of language codes.
+- **Search.** `GET /api/v1/search?locale=vi` searches and returns `translatable` fields in one language, see [Search](./search.md).
 - **Typegen.** For each collection with a `translatable` field, `lumibase types` also generates a `<Collection>Localized` type, in which a `translatable` field is one value. Pass that type on a read with `locale`: `list<PostsLocalized>({ locale: "vi" })`. A `translatable` field inside a block keeps its map type in the generated type.
 
 ### Multi-tenancy
@@ -169,8 +170,7 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 ## 7. Not there yet (epic #1164)
 
 - Translation mode, translation memory and the completion percentage in the item editor count only fields whose value is a string.
-- `locale` on preview, search and export. Those APIs still return the whole per-language map.
-- Per-language search.
+- `locale` on preview and export. Those APIs still return the whole per-language map.
 - Bulk upsert, import and export of translation strings.
 - Real machine-translation providers and a translate button in the item editor.
 - Per-language status and write permissions for content.
