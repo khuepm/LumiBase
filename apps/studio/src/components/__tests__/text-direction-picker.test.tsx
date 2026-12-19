@@ -14,7 +14,7 @@ vi.mock('@/lib/api', () => ({
   }),
 }));
 
-import { TextDirectionPicker } from '../ui-language-picker';
+import { TextDirectionPicker } from '../text-direction-picker';
 
 afterEach(() => {
   cleanup();
