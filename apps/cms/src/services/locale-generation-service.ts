@@ -267,6 +267,8 @@ export interface LocaleJobDeps {
   /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
   tenantGate?: SiteWorkGate;
   providers: Map<string, MtProvider>;
+  /** Providers resolved for the job's site (its language model and quota); `providers` when absent. */
+  providersForSite?: (siteId: string) => Promise<Map<string, MtProvider>>;
   defaultProvider: string;
   config?: LocaleJobConfig;
 }
@@ -339,12 +341,13 @@ export async function runLocaleJobStep(deps: LocaleJobDeps, jobId: string): Prom
     return 'done';
   }
 
-  const providerName = job.provider ?? deps.defaultProvider;
-  if (!deps.providers.has(providerName)) {
+  const providers = deps.providersForSite ? await deps.providersForSite(job.siteId) : deps.providers;
+  const providerName = job.provider ?? (providers.has(deps.defaultProvider) ? deps.defaultProvider : ([...providers.keys()][0] ?? deps.defaultProvider));
+  if (!providers.has(providerName)) {
     await finish(db, job, owner, 'failed', `MT provider not available: ${providerName}`, counters, cursor);
     return 'done';
   }
-  const translator = new TranslationMemoryService(deps.providers, { defaultProvider: providerName, tmThreshold: TM_DEFAULT_THRESHOLD });
+  const translator = new TranslationMemoryService(providers, { defaultProvider: providerName, tmThreshold: TM_DEFAULT_THRESHOLD });
   const memory = await loadPairMemory(db, job.siteId, job.sourceLocale, job.locale);
   let lastError: string | null = null;
 

@@ -23,11 +23,22 @@ export interface TmEntry {
   context?: string | null;
 }
 
+export type MtTextFormat = 'plain' | 'markdown' | 'html';
+
 export interface MtProvider {
   /** Name used in the `translation_memory.provider` column. */
   name: string;
   /** Translate `text` from `from` → `to` (BCP-47 language tags). */
-  translate(input: { text: string; from: string; to: string; glossary?: GlossaryHit[] }): Promise<string>;
+  translate(input: {
+    text: string;
+    from: string;
+    to: string;
+    glossary?: GlossaryHit[];
+    /** How the text is written, so its structure survives. Default `plain`. */
+    format?: MtTextFormat;
+    /** The site's style guide, for providers that take instructions. */
+    styleGuide?: string | null;
+  }): Promise<string>;
 }
 
 export interface GlossaryHit {
@@ -81,47 +92,21 @@ export function bestMatch(
 }
 
 // ---------------------------------------------------------------------------
-// MT provider stubs — replace with real network calls in production.
-// ---------------------------------------------------------------------------
-
-export class DeepLProvider implements MtProvider {
-  readonly name = 'deepl';
-  constructor(private apiKey: string) {}
-
-  async translate({ text, to }: { text: string; from: string; to: string }): Promise<string> {
-    // Placeholder: real impl posts to https://api.deepl.com/v2/translate.
-    if (!this.apiKey) throw new Error('DeepL API key missing');
-    return `[deepl:${to}] ${text}`;
-  }
-}
-
-export class OpenAiProvider implements MtProvider {
-  readonly name = 'openai';
-  constructor(private apiKey: string, private model = 'gpt-4o-mini') {}
-
-  async translate({ text, from, to, glossary }: { text: string; from: string; to: string; glossary?: GlossaryHit[] }): Promise<string> {
-    if (!this.apiKey) throw new Error('OpenAI API key missing');
-    const glossaryHint = glossary?.length
-      ? ` Respect glossary: ${glossary.map((g) => `${g.term}->${g.translation}`).join(', ')}.`
-      : '';
-    return `[openai:${this.model}:${from}->${to}${glossaryHint}] ${text}`;
-  }
-}
-
-export class WorkersAiProvider implements MtProvider {
-  readonly name = 'workers-ai';
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  constructor(private aiBinding: any) {}
-
-  async translate({ text, to }: { text: string; from: string; to: string }): Promise<string> {
-    if (!this.aiBinding) throw new Error('Workers AI binding missing');
-    return `[workers-ai:${to}] ${text}`;
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Service orchestrator
 // ---------------------------------------------------------------------------
+
+/** The named provider, or any provider at all, is not configured for this call. */
+export class MtProviderUnavailableError extends Error {
+  readonly code = 'MT_NOT_CONFIGURED';
+  constructor(readonly provider: string | null) {
+    super(
+      provider
+        ? `Translation provider "${provider}" is not configured.`
+        : 'No translation provider is configured. Configure an AI provider for this site, or set DEEPL_API_KEY on the instance.',
+    );
+    this.name = 'MtProviderUnavailableError';
+  }
+}
 
 export class TranslationMemoryService {
   constructor(
@@ -142,16 +127,18 @@ export class TranslationMemoryService {
     tm: TmEntry[];
     glossary?: GlossaryHit[];
     provider?: string;
+    format?: MtTextFormat;
+    styleGuide?: string | null;
   }): Promise<{ text: string; source: 'tm' | 'mt'; provider?: string; tmScore?: number }> {
     const tmHit = bestMatch(input.text, input.tm, this.opts.tmThreshold ?? 75);
     if (tmHit) {
       return { text: tmHit.entry.targetText, source: 'tm', tmScore: tmHit.score };
     }
 
-    const providerName = input.provider ?? this.opts.defaultProvider ?? 'workers-ai';
-    const provider = this.providers.get(providerName);
+    const providerName = input.provider ?? this.opts.defaultProvider ?? [...this.providers.keys()][0];
+    const provider = providerName ? this.providers.get(providerName) : undefined;
     if (!provider) {
-      throw new Error(`MT provider not available: ${providerName}`);
+      throw new MtProviderUnavailableError(providerName ?? null);
     }
 
     const translated = await provider.translate({
@@ -159,6 +146,8 @@ export class TranslationMemoryService {
       from: input.from,
       to: input.to,
       glossary: input.glossary,
+      format: input.format,
+      styleGuide: input.styleGuide,
     });
 
     return { text: translated, source: 'mt', provider: providerName };
