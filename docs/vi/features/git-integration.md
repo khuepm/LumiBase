@@ -1,14 +1,14 @@
 ---
 title: Git Integration (GitHub / GitLab)
-version: 6
-lastUpdated: 2026-12-19T02:41:01.871Z
+version: 7
+lastUpdated: 2026-12-19T02:50:12.082Z
 sourceLang: en
 translatedFrom: en
-sourceHash: da5bc407383e95bb
+sourceHash: cc4f1ad1c3859a4d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:41:01.871Z
-codeVerifiedHash: da5bc407383e95bb
+codeVerified: 2026-12-19T02:50:12.082Z
+codeVerifiedHash: cc4f1ad1c3859a4d
 codeVerifiedClaims: 10
 ---
 
@@ -161,6 +161,47 @@ role `git-sync`) không được reconcile; commit nhận status `pending` nêu 
 Bật mặc định cho mọi integration đang kết nối. Tắt bằng
 `sync_config.autoSync: false`; đặt `sync_config.branch` để theo dõi một branch
 khác branch mặc định của repository.
+
+### 5d. Agent git-sync: đề xuất sửa khi CI lỗi (opt-in)
+
+Khi có `sync_config.ciFix: true`, một CI run lỗi đã được xác minh (GitHub
+`workflow_run` completed với `failure`; GitLab Pipeline Hook `failed`) sẽ khởi
+động agent `git-sync` chạy nền:
+
+1. **Cổng kiểm tra.** Bỏ qua khi branch lỗi là một trong các branch
+   `lumibase/fix-ci-*` của chính nó, khi run đã được xử lý, khi agent bị đóng
+   băng (kill switch), khi grant của `git-sync` cho `git:pr` dưới L1, khi ngân
+   sách ghi theo site (2 PR sửa mỗi phút) đã hết, hoặc khi site chưa cấu hình
+   model generation.
+2. **Ngữ cảnh.** CI log đã lưu (log store lấy về và giữ lại, §4) được che —
+   token của provider, khoá cloud, JWT, header `Bearer`, thông tin đăng nhập
+   trong URL, private key và các biến dạng `*_TOKEN`/`*_SECRET`/`*_PASSWORD` —
+   rồi cắt lấy phần cuối trước khi đưa vào prompt.
+3. **Vòng lặp.** Model có thể xin đọc tối đa 4 file mỗi lượt (tổng cộng 8, tại
+   commit lỗi, che theo cùng cách), sau đó đề xuất nội dung mới đầy đủ của file
+   hoặc bỏ cuộc. Một lượt chạy dừng sau 4 lượt model hoặc $0.50 chi phí model;
+   quota generation của site áp dụng thêm.
+4. **Đề xuất.** Tối đa 5 file thay đổi, commit lên một branch mới
+   `lumibase/fix-ci-<run id>` tách từ commit lỗi, kèm một PR **draft** vào
+   branch lỗi. Agent không bao giờ push lên một branch đã có.
+
+**Đầu vào không tin cậy.** Log và các file là dữ liệu: chúng được gửi như một
+lượt user có phân tách rõ, chỉ dẫn nằm ở slot system của provider, và không gì
+model trả về được thực thi. File CI và tự động hoá repository (`.github/`,
+`.gitlab-ci.yml`, `.gitlab/`, `.circleci/`, `.buildkite/`, `.husky/`,
+`CODEOWNERS`, `.git*`) cùng cấu hình LumiBase (`lumibase/`) không thể đọc hay
+sửa — branch PR trong cùng repository chạy workflow của chính nó với secret của
+repository, nên một chỉnh sửa bị prompt injection ở đó sẽ làm lộ chúng.
+
+**Lỗi lặp lại.** Sau 3 lần thử trên cùng một job (tên workflow + branch) mà
+không có lần chạy xanh nào xen giữa, agent ghi một `agent_incident` (không gắn
+capability, nên grant không bị hạ) và ngừng thử lại job đó cho đến khi nó pass.
+
+**Autonomy.** Mọi mức từ L1 trở lên hành xử như nhau — một PR draft để người
+review. Việc nâng mức đi qua trust ledger thông thường; ở đây không gì nâng
+grant. Mỗi lượt chạy được audit với actor `system`: `git_sync_fix_proposed`,
+`git_sync_fix_not_proposed`, `git_sync_fix_skipped`, `git_sync_fix_incident`,
+`git_sync_fix_failed`.
 
 ## 6. Môi trường preview (opt-in)
 

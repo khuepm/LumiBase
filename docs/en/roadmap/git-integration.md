@@ -1,13 +1,13 @@
 ---
-version: 5
-lastUpdated: 2026-12-19T02:41:02.124Z
+version: 6
+lastUpdated: 2026-12-19T02:50:12.353Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 48d8a6b03da1f72d
+sourceHash: df751aa63808ca5f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:41:02.124Z
-codeVerifiedHash: 48d8a6b03da1f72d
+codeVerified: 2026-12-19T02:50:12.353Z
+codeVerifiedHash: df751aa63808ca5f
 codeVerifiedClaims: 6
 ---
 
@@ -75,7 +75,7 @@ codeVerifiedClaims: 6
 - Schema apply from the repo (#348): `lumibase/schema.json` → dry run (schema scope) → pending approval in `lumibase_ai_approvals` → a person decides → apply + `schema` provenance. Destructive changes need `confirmDestructive`; no autonomy level auto-applies. Routes `POST /:id/gitops/schema/plan`, `GET /:id/gitops/approvals`, `POST /:id/gitops/approvals/:approvalId/decide`.
 - Write-back to the repo (#349): `POST /:id/gitops/export` → deterministic `lumibase/{schema,intents,access}.json` on a `lumibase/sync-<timestamp>` branch + PR (an open one is updated); no secrets, never the default branch; opt-in auto-export (`sync_config.autoExport`) when `git-sync` holds `git:pr` ≥ L1.
 - Auto-reconcile on merge (#350): a push/merged PR to the tracked branch (verified webhook) → intent sync + a schema approval requested by `git-sync` at that commit; coalesced per integration, skipped when frozen, commit status `lumibase/gitops-reconcile`. On by default, opt out with `sync_config.autoSync: false`. Config files accept `.json`/`.yaml`/`.yml`.
-- **Follow-up:** the `git-sync` agent execution loop.
+- `git-sync` agent loop (#351, opt-in `sync_config.ciFix`): failed CI → masked stored log → bounded read/propose loop → draft PR on `lumibase/fix-ci-*` (CI/automation files refused); 3 failed attempts per job → `agent_incident`; kill switch, `git:pr` ≥ L1 and the load-guard write budget gate every run.
 
 ## Scenarios built on GitHub/GitLab logs
 
