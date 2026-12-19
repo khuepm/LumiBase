@@ -59,8 +59,10 @@ export function TranslateWithAiButton(props: {
   onApply: (update: (draft: Draft) => Draft) => void;
   languages: SiteLanguageResource[];
   defaultLanguage: string | null;
-  /** Languages this user may write; others are shown but cannot be picked. Absent: all. */
-  writableLanguages?: readonly string[];
+  /** Languages this user may write; others are shown but cannot be picked. Absent or `null`: all. */
+  writableLanguages?: readonly string[] | null;
+  /** Called with the values a language received, so the editor can mark them as machine translated on save. */
+  onTranslated?: (language: string, values: Draft) => void;
   disabled?: boolean;
 }) {
   const t = useLanguagesT();
@@ -91,6 +93,7 @@ export function TranslateWithAiDialog({
   languages,
   defaultLanguage,
   writableLanguages,
+  onTranslated,
   onClose,
 }: Omit<Parameters<typeof TranslateWithAiButton>[0], 'disabled'> & { onClose: () => void }) {
   const t = useLanguagesT();
@@ -133,6 +136,7 @@ export function TranslateWithAiDialog({
       const res = await client.tm.translateItem({ collection, from, to, values }, { signal: controller.signal });
       const translated = res.data.values;
       onApply((current) => applyTranslatedValues(current, to, translated));
+      onTranslated?.(to, translated);
       setRuns((prev) => ({ ...prev, [to]: { status: 'done', fields: Object.keys(translated).length } }));
     } catch (err) {
       setRuns((prev) => ({

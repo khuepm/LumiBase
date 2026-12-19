@@ -177,5 +177,17 @@
     "failed": "Dịch không thành công.",
     "retry": "Thử lại {{name}}",
     "notWritable": "(bạn không được sửa ngôn ngữ này)"
+  },
+  "status": {
+    "label": "Trạng thái của {{code}}",
+    "missing": "Thiếu",
+    "machine": "Dịch máy",
+    "draft": "Bản nháp",
+    "review": "Đang duyệt",
+    "approved": "Đã duyệt",
+    "readOnly": "Bạn không được sửa ngôn ngữ này",
+    "setTo": "Đặt thành",
+    "saveFirst": "Lưu mục trước khi đổi trạng thái",
+    "failed": "Không đổi được trạng thái."
   }
 }

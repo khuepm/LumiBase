@@ -177,5 +177,17 @@
     "failed": "The translation failed.",
     "retry": "Retry {{name}}",
     "notWritable": "(you cannot edit this language)"
+  },
+  "status": {
+    "label": "Status of {{code}}",
+    "missing": "Missing",
+    "machine": "Machine translated",
+    "draft": "Draft",
+    "review": "In review",
+    "approved": "Approved",
+    "readOnly": "You cannot edit this language",
+    "setTo": "Set to",
+    "saveFirst": "Save the item before changing the status",
+    "failed": "The status could not be changed."
   }
 }

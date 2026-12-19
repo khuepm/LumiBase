@@ -4,7 +4,7 @@ import type { FieldResource } from '@lumibase/sdk';
 import { isEmptyTranslation, isLocaleMap } from '@lumibase/contracts/field';
 import { cn } from '@/lib/cn';
 import { useSiteLanguages } from '../use-site-locales';
-import { useItemLanguage } from '../item-language';
+import { canWriteLanguage, useItemLanguage } from '../item-language';
 import type { InterfaceComponent, InterfaceProps } from './types';
 
 /**
@@ -108,7 +108,7 @@ export function createTranslatableField(
           key={active}
           field={{ ...field, translatable: false }}
           value={map[active] ?? null}
-          disabled={disabled}
+          disabled={disabled || !canWriteLanguage(item?.writableLanguages, active)}
           locale={active}
           onChange={(next) => onChange({ ...map, [active]: next })}
         />
