@@ -55,7 +55,7 @@ function csv(rows: Array<{ title?: string; price?: number; vi?: string }>): stri
 describe.skipIf(!hasDbIntegrationUrl)('background imports — DB integration', () => {
   let db: Database;
   let principal = ADMIN;
-  let fieldsMeta: Array<{ name: string; type: string; interface: string }>;
+  let fieldsMeta: Array<{ name: string; type: string; interface: string; translatable?: boolean }>;
 
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
