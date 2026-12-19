@@ -99,6 +99,29 @@ describe('withAuth anonymous realm', () => {
     expect(res.status).toBe(200);
   });
 
+  // GraphQL (#356): operations arrive over POST; the handler serves a
+  // read-only schema to the anonymous principal resolved here.
+  it.each(['GET', 'POST'])('allows %s on /api/v1/graphql for the public realm', async (method) => {
+    const res = await buildApp('role_public').request('/api/v1/graphql', { method }, {});
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({ auth: { type: 'anonymous' } });
+  });
+
+  it.each(['PUT', 'PATCH', 'DELETE'])('refuses %s on /api/v1/graphql', async (method) => {
+    const res = await buildApp('role_public').request('/api/v1/graphql', { method }, {});
+    expect(res.status).toBe(401);
+  });
+
+  it('keeps /api/v1/graphql at 401 when public access is off', async () => {
+    const res = await buildApp(null).request('/api/v1/graphql', { method: 'POST' }, {});
+    expect(res.status).toBe(401);
+  });
+
+  it.each(['/api/v1/graphql/x', '/api/v1/graphqlx'])('does not widen POST to %s', async (path) => {
+    const res = await buildApp('role_public').request(path, { method: 'POST' }, {});
+    expect(res.status).toBe(401);
+  });
+
   it('does not match a path that merely shares a prefix string', async () => {
     // `/api/v1/items-admin` must NOT be treated as under `/api/v1/items`.
     const res = await buildApp('role_public').request('/api/v1/items-admin', {}, {});
