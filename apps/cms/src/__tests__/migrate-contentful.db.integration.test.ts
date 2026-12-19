@@ -10,6 +10,7 @@ import type { AppEnv } from '../env';
 import { collectionsRouter } from '../routes/collections';
 import { relationsRouter } from '../routes/relations';
 import { itemsRouter } from '../routes/items';
+import { languagesRouter } from '../routes/languages';
 import { filesRouter } from '../routes/files';
 import { connectDbIntegration, hasDbIntegrationUrl } from './helpers/db-harness';
 // The real CLI command, run in-process against the real routes (#728).
@@ -58,6 +59,7 @@ describe.skipIf(!hasDbIntegrationUrl)('lumibase migrate contentful — end to en
   app.route('/api/v1/relations', relationsRouter);
   app.route('/api/v1/items', itemsRouter);
   app.route('/api/v1/files', filesRouter);
+  app.route('/api/v1/languages', languagesRouter);
 
   const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
