@@ -94,6 +94,18 @@
       },
       "groupSystem": "Hệ thống",
       "groupFields": "Trường"
+    },
+    "manualOrder": {
+      "header": "Thứ tự",
+      "sortHint": "Sắp xếp theo cột thứ tự để kéo các dòng.",
+      "handle": "Di chuyển mục {{label}}",
+      "instructions": "Để di chuyển một dòng, nhấn Space, dùng các phím mũi tên, rồi nhấn Space lần nữa. Alt+mũi tên di chuyển một dòng.",
+      "moving": "Đang lưu thứ tự mới…",
+      "error": "Không di chuyển được mục ({{message}}). Thứ tự trước đó đã được khôi phục.",
+      "noPermission": "Bạn cần quyền cập nhật để thay đổi thứ tự.",
+      "setting": "Thứ tự thủ công",
+      "settingHelp": "Biên tập viên có thể kéo các mục theo thứ tự riêng. Danh sách và API phân phối sẽ dùng thứ tự đó trừ khi chọn cách sắp xếp khác.",
+      "settingFailed": "Lưu thất bại."
     }
   }
 }

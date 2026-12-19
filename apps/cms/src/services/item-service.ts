@@ -810,17 +810,21 @@ export function buildFilter(
 export function buildSort(sort?: string[], types?: FieldTypeMap): SQL[] {
   if (!sort?.length) return [desc(items.updatedAt), asc(items.id)];
   let sortsById = false;
-  const order = sort.map((token) => {
+  const order = sort.flatMap((token) => {
     const dir = token.startsWith('-') ? desc : asc;
     const name = token.replace(/^[-+]/, '');
     if (name === 'id') sortsById = true;
+    // The manual order (#690) breaks `sort` ties by creation, exactly like
+    // `manualSortOrder()` and the reorder service's neighbour lookup — so a
+    // row dragged "after X" in a list sorted by `sort` lands where it was shown.
+    if (name === 'sort') return [dir(items.sort), dir(items.createdAt)];
     // Cast_Rule for sort (json-field-search Req 9): only a top-level schema
     // field has a declared type; a sort token carries no value to infer from.
     const kind =
       STRUCTURAL_FIELDS.has(name) || name.includes('.') ? null : castKindForFieldType(types?.get(name));
     const base = filterExpression(name, types);
     const expr = kind && kind !== 'text' ? castExpression(base, kind) : base;
-    return dir(expr as never);
+    return [dir(expr as never)];
   });
   // Unique tie-breaker (#1256): rows with equal sort values otherwise have no
   // fixed order, so offset paging could repeat or skip them between pages.
