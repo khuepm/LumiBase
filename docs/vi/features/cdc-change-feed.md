@@ -1,14 +1,14 @@
 ---
-version: 4
-lastUpdated: 2026-12-12T20:29:50.651Z
+version: 5
+lastUpdated: 2026-12-19T02:42:16.187Z
 sourceLang: en
 translatedFrom: en
-sourceHash: bf222ad31e963fba
+sourceHash: 94f1ce4331ae971a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T20:29:50.651Z
-codeVerifiedHash: bf222ad31e963fba
-codeVerifiedClaims: 10
+codeVerified: 2026-12-19T02:42:16.187Z
+codeVerifiedHash: 94f1ce4331ae971a
+codeVerifiedClaims: 16
 ---
 
 <!-- check-parity: allow code-fences inline-code -->
@@ -18,7 +18,7 @@ codeVerifiedClaims: 10
 
 > Spec: `.kiro/specs/cdc-extension-integration/` · Module: `apps/cms/src/modules/cdc/change-feed/`
 
-Một **transactional outbox + relay** do chính LumiBase cung cấp, đặt trên các mutation nội dung. Mỗi lần create/update/delete item đều append một change event bất biến; consumer đọc chúng qua một pull API phân trang bằng cursor, các webhook được ký HMAC, hoặc các extension subscriber chạy trong sandbox — đáng tin cậy, đúng thứ tự, và replay được.
+Một **transactional outbox + relay** do chính LumiBase cung cấp, đặt trên các mutation nội dung. Mỗi lần create/update/delete item đều append một change event bất biến; consumer đọc chúng qua một pull API phân trang bằng cursor, một stream Server-Sent Events, các webhook được ký HMAC, hoặc các extension subscriber chạy trong sandbox — đáng tin cậy, đúng thứ tự, và replay được.
 
 Cái này khác với control plane của ClickHouse CDC (`docs/vi/cdc/`), thứ provision việc replicate Postgres→ClickHouse **bên ngoài** để phân tích. Change Feed nói về việc các thay đổi nội dung *của bạn* đến được các tích hợp *của bạn*.
 
@@ -60,7 +60,8 @@ ItemService mutation ──(cùng request)──▶ lumibase_cdc_change_events (
 ```
 
 - `payloadMode: 'reference'` (mặc định) bỏ `data` — consumer tự fetch lại `GET /items/:collection/:id` bằng token của chính nó, nên RBAC của nó quyết định nó thấy gì. `snapshot` nhúng thẳng record sau mutation, với các field `pii`/`phi` đã được thay bằng `[masked]` **trước khi** event được lưu.
-- **Các loại resource**: `items.*` là thay đổi ở row nội dung (mặc định). Schema DDL phát ra `collections.*` (với `collection`/`itemId` = tên collection) và `fields.*` (`collection` = collection sở hữu, `itemId` = tên field); `data` của chúng là phần định nghĩa, lưu nguyên văn (metadata schema không mang phân loại pii/phi theo từng field, nên việc mask chỉ áp cho item). Một consumer chỉ muốn thay đổi nội dung thì filter theo tiền tố `items.`. (`settings.*` là bước tiếp theo đã lên kế hoạch — xem `.kiro/specs/cdc-feed-roadmap/`.)
+- **Các loại resource**: `items.*` là thay đổi ở row nội dung (mặc định). Schema DDL phát ra `collections.*` (với `collection`/`itemId` = tên collection) và `fields.*` (`collection` = collection sở hữu, `itemId` = tên field); `data` của chúng là phần định nghĩa, lưu nguyên văn (metadata schema không mang phân loại pii/phi theo từng field, nên việc mask chỉ áp cho item). Một consumer chỉ muốn thay đổi nội dung thì filter theo tiền tố `items.`.
+- **Sự kiện settings**: một lần ghi vào setting của site phát ra `settings.create`, `settings.update` hoặc `settings.delete`, với `collection` = `settings:site` và `itemId` = key của setting. Chúng đến từ `POST`/`DELETE /api/v1/settings`, các agent skill `upsertSetting`/`deleteSetting`, và các endpoint cấu hình riêng cho upload policy, DAM, OpenAPI, preview và envelope encryption. `data` là `{ key, scope, value }`, và **value không bao giờ mang secret**: trước khi event được lưu, mọi field có tên gợi ý secret (`secret`, `token`, `password`, mọi tên chứa `key`, hash, salt, chữ ký, chứng chỉ, connection string) được thay bằng `[redacted]`, và mọi chuỗi trông như một khối PEM hoặc một URL có nhúng thông tin đăng nhập cũng vậy. Quy tắc này cố ý chặt hơn API đọc settings: một event được lưu suốt thời gian retention và được gửi tới webhook. Các key do nền tảng quản lý (`environment.*`) chỉ phát ra key. Để lấy giá trị hiện tại, hãy đọc `GET /api/v1/settings/:key`. Filter `collections` rỗng bao gồm cả sự kiện settings; nêu tên `settings:site` để chỉ nhận chúng. Không phát ra: settings được ghi bởi setup, bởi việc fork một Content Environment, bởi một lần restore, và password policy toàn instance.
 - **Sự kiện auth** (`auth.user.created`, `auth.user.login`, `auth.session.revoked`, …) có `collection` = `auth:<event>` và `itemId` = id của user; `data` chỉ mang id, không bao giờ có địa chỉ hay token. Chúng phải được chọn rõ: filter `collections` rỗng nghĩa là mọi nội dung và schema, không gồm các sự kiện này. Consumer chỉ nhận khi liệt kê tên, ví dụ `collections: ["auth:user.created"]`. Xem [Sự kiện auth](../architecture/platform-extension-points.md#sự-kiện-auth).
 - Versioning: các field thêm vào vẫn giữ `schemaVersion: 1`; việc rename/bỏ sẽ nâng nó lên, và version trước vẫn serialize được trong ít nhất một bản minor release. `EventEnvelopeSchema` trong `@lumibase/contracts/schemas` là source of truth.
 
@@ -97,6 +98,72 @@ for (;;) {
 }
 await client.request(ackCdcSubscription(subId, cursor!)); // checkpoint bền
 ```
+
+### 3.1 Stream consumer (Server-Sent Events)
+
+`GET /api/v1/cdc/stream` là pull API với kết nối được giữ mở: cùng reader, cùng thứ tự keyset, filter, safety lag 2s và sàn retention, cùng guard `cdc:subscribe`. Server đẩy từng event ngay khi nó đọc được, nên consumer không phải poll.
+
+```bash
+curl -N -H "Authorization: Bearer lbk_…" -H "X-Lumi-Site: s_abc" \
+  "https://cms.example.com/api/v1/cdc/stream?collections=posts&from=now"
+```
+
+```
+retry: 2000
+
+id: MTc1MT…
+event: change
+data: {"id":"V1StGXR8_Z5jdHi6B-myT","type":"items.update",…,"cursor":"MTc1MT…"}
+
+: keep-alive
+
+event: end
+data: {"reason":"max_duration","cursor":"MTc1MT…"}
+```
+
+| Query | Mặc định | Ý nghĩa |
+|---|---|---|
+| `cursor` | — | Tiếp tục sau cursor này. Header `Last-Event-ID` được ưu tiên hơn |
+| `from` | `earliest` | Khi không có cursor: `earliest` phát lại feed còn được giữ trước, `now` chỉ gửi các event về sau |
+| `collections`, `operations` | tất cả | Cùng các filter CSV như pull API |
+| `payload` | `snapshot` | `snapshot` mang row đã mask trong `data`; `reference` bỏ nó đi |
+| `heartbeat` | `15` | Số giây giữa các comment keep-alive khi rảnh (5–60) |
+
+- **Tiếp tục**: `id` SSE của mỗi event `change` là cursor của chính event đó. Sau khi mất kết nối, gửi cái cuối cùng làm `Last-Event-ID` (hoặc `cursor`). Không có gì được lưu theo từng stream; để có checkpoint bền, hãy ack một subscription `pull` bằng cùng cursor đó.
+- **Ngữ nghĩa không đổi**: at-least-once, đúng thứ tự, replay được trong retention. Một event đã ghi vào kết nối bị chết có thể đến lại sau khi kết nối lại; hãy dedupe theo `event.id`.
+- **Thời gian sống**: server kết thúc một stream sau năm phút bằng `event: end`; hãy kết nối lại ngay. Cursor sai hoặc hết hạn được trả lời trước khi stream mở (400, hoặc 410 `CURSOR_EXPIRED` kèm `earliestCursor`); cùng tình huống đó trong lúc stream đang chạy sẽ đến dưới dạng `event: error`.
+- **Auth**: stream cần header `Authorization`, nên `EventSource` của trình duyệt không mở được nó. Đây là transport server-to-server, như phần còn lại của feed.
+- **Chi phí**: mỗi stream đang mở giữ một kết nối và đọc outbox mỗi giây một lần. Hãy dùng subscription webhook khi bạn có nhiều consumer.
+
+`followCdcEvents` trong `@lumibase/sdk` bọc phần này. Nó stream, kết nối lại từ cursor cuối, và tự chuyển sang long-poll khi stream không dùng được (server cũ hơn, proxy buffer event stream):
+
+```ts
+import { followCdcEvents } from '@lumibase/sdk';
+
+const controller = new AbortController();
+for await (const event of followCdcEvents({
+  collections: ['posts', 'settings:site'],
+  cursor: await loadCursor(),
+  onCursor: saveCursor, // điểm tiếp tục, sau khi các event trước nó đã được yield
+  signal: controller.signal,
+})(client)) {
+  await handle(event); // dedupe theo event.id
+}
+```
+
+### 3.2 Change Feed hay realtime?
+
+Đây là hai plane với hai contract khác nhau. Đừng dùng cái này cho việc của cái kia.
+
+| | Change Feed (`/cdc/events`, `/cdc/stream`, webhook) | Realtime (`/realtime`, WebSocket) |
+|---|---|---|
+| Dành cho | Integration và sink không được phép bỏ sót thay đổi | UI trực tiếp: danh sách và editor tự làm mới |
+| Giao nhận | At-least-once, đúng thứ tự, tiếp tục bằng cursor, replay trong retention | Tín hiệu best-effort; khoảng trống được báo bằng `resync`, không phát lại |
+| Lưu trữ | Bảng outbox, giữ trong `cdc_feed.retentionDays` | Không có |
+| Đối tượng | API key và staff có `cdc:subscribe` | Phiên Studio và end user, mask theo quyền của từng subscriber |
+| Payload | Envelope có `event.id` và `cursor` | `{ id, status, data }` theo từng nhóm quyền |
+
+Xem [WebSockets & realtime](./websockets-realtime.md) về plane realtime.
 
 ## 4. Webhook consumer
 

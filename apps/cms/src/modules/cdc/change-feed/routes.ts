@@ -19,15 +19,18 @@
  */
 
 import { Hono, type Context } from 'hono';
+import { streamSSE } from 'hono/streaming';
 import { knownClientIp } from '../../login-guard/ip-extract';
 import {
   CdcAckSchema,
   CdcFeedQuerySchema,
   CdcFeedSettingsSchema,
   CdcReplaySchema,
+  CdcStreamQuerySchema,
   CdcSubscriptionCreateSchema,
   CdcSubscriptionPatchSchema,
   decodeCdcCursor,
+  encodeCdcCursor,
   type CdcOperation,
 } from '@lumibase/contracts/schemas';
 import { and, eq } from 'drizzle-orm';
@@ -43,6 +46,7 @@ import {
   type FeedPage,
 } from './feed-reader';
 import {
+  buildEnvelope,
   CdcDispatcher,
   createWebhookEnvelopeSender,
   DrizzleDeliveryLog,
@@ -77,7 +81,31 @@ export interface CdcFeedRouteServices {
   dispatchNow: (subscriptionId: string) => Promise<{ dispatched: boolean }>;
   /** Injectable delay for long-poll (tests override to run instantly). */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Cursor of the newest event of the site, or null when the feed is empty.
+   * `GET /stream?from=now` starts after it.
+   */
+  headCursor: () => Promise<string | null>;
+  /** Stream lifetime and batch size; tests shorten them. */
+  stream?: Partial<CdcStreamLimits>;
+  now?: () => number;
 }
+
+export interface CdcStreamLimits {
+  /** The server ends a stream after this long; the client reconnects with its last event id. */
+  maxSeconds: number;
+  /** Delay between reads while the feed is idle. */
+  pollMs: number;
+  /** Events read per round. */
+  batchSize: number;
+}
+
+/**
+ * Five minutes keeps a stream under common proxy and platform connection
+ * limits and bounds how long one request holds a database handle; reconnecting
+ * costs one request and loses nothing, because the cursor travels with it.
+ */
+export const CDC_STREAM_LIMITS: CdcStreamLimits = { maxSeconds: 300, pollMs: 1_000, batchSize: 200 };
 
 /** Poll cadence while a long-poll request waits for the first event. */
 export const LONG_POLL_INTERVAL_MS = 1_000;
@@ -207,6 +235,10 @@ export const defaultCdcFeedServicesFactory = (
         },
         limit,
       ),
+    headCursor: async () => {
+      const latest = await new DrizzleCdcEventStore(c.get('db')).latest(c.get('siteId'));
+      return latest ? encodeCdcCursor({ occurredAtMs: latest.occurredAt.getTime(), eventId: latest.id }) : null;
+    },
     subscriptions,
     authorizeFeedRead,
     authorizeSiteAdmin,
@@ -299,6 +331,108 @@ export function createCdcFeedRouter(servicesFactory?: CdcFeedServicesFactory): H
       if (mapped) return mapped;
       throw err;
     }
+  });
+
+  // ── Push transport: Server-Sent Events (#355) ────────────────────────
+  //
+  // The pull API with the connection left open: the same reader, keyset,
+  // filters, safety lag and retention floor, so every feed invariant holds
+  // unchanged. Each SSE event's `id` is that event's cursor; a client that
+  // reconnects sends it back as `Last-Event-ID` and resumes after it. Delivery
+  // is at-least-once: an event written to a socket that dies before the client
+  // processed it is sent again after the reconnect, and `event.id` is the
+  // idempotency key. Nothing is stored per stream.
+  router.get('/stream', async (c) => {
+    const svc = services(c);
+    const denied = await svc.authorizeFeedRead(c);
+    if (denied) return denied;
+    const parsed = CdcStreamQuerySchema.safeParse({
+      cursor: c.req.header('last-event-id') || c.req.query('cursor'),
+      from: c.req.query('from'),
+      collections: c.req.query('collections'),
+      operations: c.req.query('operations'),
+      payload: c.req.query('payload'),
+      heartbeat: c.req.query('heartbeat'),
+    });
+    if (!parsed.success) {
+      return errors(c, 400, 'VALIDATION_ERROR', 'Invalid stream query.', {
+        fields: parsed.error.issues.map((i) => i.path.join('.')),
+      });
+    }
+    const limits: CdcStreamLimits = { ...CDC_STREAM_LIMITS, ...(svc.stream ?? {}) };
+    const now = svc.now ?? (() => Date.now());
+    const sleep = svc.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const filters = { collections: parsed.data.collections, operations: parsed.data.operations };
+
+    let cursor: string | null = parsed.data.cursor ?? null;
+    let firstPage: FeedPage;
+    try {
+      if (!cursor && parsed.data.from === 'now') {
+        // An empty feed has no head: start at this instant instead, so the
+        // stream still skips nothing that is written after it opens.
+        cursor = (await svc.headCursor()) ?? encodeCdcCursor({ occurredAtMs: now(), eventId: '0' });
+      }
+      // Read once before the stream opens, so a bad or expired cursor is an
+      // ordinary 400/410 response and not an event on a 200 stream.
+      firstPage = await svc.readFeed(cursor, filters, limits.batchSize);
+    } catch (err) {
+      const mapped = mapServiceError(c, err);
+      if (mapped) return mapped;
+      throw err;
+    }
+
+    c.header('Cache-Control', 'no-cache, no-transform');
+    // Tells nginx-style proxies not to buffer the response.
+    c.header('X-Accel-Buffering', 'no');
+    return streamSSE(c, async (stream) => {
+      let open = true;
+      stream.onAbort(() => {
+        open = false;
+      });
+      const startedAt = now();
+      let lastWriteAt = startedAt;
+      let page: FeedPage | null = firstPage;
+      // The client's reconnection delay after any disconnect.
+      await stream.write('retry: 2000\n\n');
+      try {
+        while (open) {
+          page ??= await svc.readFeed(cursor, filters, limits.batchSize);
+          for (const event of page.events) {
+            if (!open) break;
+            const envelope = buildEnvelope(event, parsed.data.payload);
+            await stream.writeSSE({ id: envelope.cursor, event: 'change', data: JSON.stringify(envelope) });
+            cursor = envelope.cursor;
+            lastWriteAt = now();
+          }
+          const drained = !page.hasMore;
+          page = null;
+          if (!open) break;
+          if (now() - startedAt >= limits.maxSeconds * 1000) {
+            await stream.writeSSE({ event: 'end', data: JSON.stringify({ reason: 'max_duration', cursor }) });
+            break;
+          }
+          if (!drained) continue;
+          if (now() - lastWriteAt >= parsed.data.heartbeat * 1000) {
+            await stream.write(': keep-alive\n\n');
+            lastWriteAt = now();
+          }
+          await sleep(limits.pollMs);
+        }
+      } catch (err) {
+        if (!open) return;
+        const expired = err instanceof CursorExpiredError;
+        await stream
+          .writeSSE({
+            event: 'error',
+            data: JSON.stringify(
+              expired
+                ? { code: 'CURSOR_EXPIRED', earliestCursor: err.earliestCursor }
+                : { code: 'STREAM_FAILED' },
+            ),
+          })
+          .catch(() => undefined);
+      }
+    });
   });
 
   // ── Subscription management (site admin) ─────────────────────────────

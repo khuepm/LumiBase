@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { emitSettingEvent } from '../modules/cdc/change-feed/settings-events';
 import { noteRequestMembers } from '../modules/account-filter/service';
 import { retrievalServiceForRequest } from '../services/retrieval-request';
 import { organizations } from '@lumibase/database';
@@ -188,6 +189,7 @@ async function handleMcp(c: Context<AppEnv>) {
       siteId,
       environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
       env: c.env as unknown as Record<string, unknown>,
+      onSettingChange: (change) => emitSettingEvent(c, change, siteId, 'agent'),
     }),
     extensionsService: new ExtensionsService({
       db, siteId, userId: auth.userId ?? null, cache: runtime.cache, env: c.env,
