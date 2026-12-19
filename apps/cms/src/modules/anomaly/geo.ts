@@ -454,6 +454,27 @@ export function createMmdbLookup(mmdbPath?: string): GeoLookup {
 }
 
 /**
+ * Whether the MMDB file the detector would open is a readable file.
+ * Backs the setup wizard's GeoIP capability, so it goes through
+ * {@link resolveMmdbPath}: a second hard-coded path there would let the
+ * wizard and the detector disagree. Always `false` on Workers, which have
+ * no host filesystem.
+ */
+export async function isMmdbFileReadable(mmdbPath?: string): Promise<boolean> {
+  try {
+    const { access, constants, stat } = await import('node:fs/promises');
+    const path = resolveMmdbPath(mmdbPath);
+    // Docker creates a directory when the source of a file bind mount is
+    // missing, so existence alone is not enough.
+    if (!(await stat(path)).isFile()) return false;
+    await access(path, constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Resolve the MMDB path with the operator-friendly fallback chain.
  * Path resolution stays string-only here — `node:path` would couple
  * the module to the Node runtime, but the helper is callable from

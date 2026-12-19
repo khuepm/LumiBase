@@ -1,0 +1,15 @@
+# GeoIP overlay: enables geographic anomaly detection on sign-in.
+# Put your own MaxMind GeoLite2 Country database at
+# docker/geoip/GeoLite2-Country.mmdb (git-ignored), then pass this file LAST,
+# because docker-compose.prod.yml resets the CMS volumes declared before it:
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml \
+#     -f docker/docker-compose.geoip.yml up -d
+#
+# Setup steps: docs/en/deployment/docker.md
+
+services:
+  cms:
+    environment:
+      LUMIBASE_GEOIP_PATH: /var/lib/lumibase/geoip/GeoLite2-Country.mmdb
+    volumes:
+      - ./geoip:/var/lib/lumibase/geoip:ro
