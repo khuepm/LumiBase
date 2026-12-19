@@ -22,9 +22,14 @@ import { getGitConfig } from '../config';
 import { PreviewEnvManager } from '../preview';
 import { runDetached } from '../../../lib/detached';
 import { runMergeTrigger } from '../gitops-trigger';
+import { ciFailureFrom, ciSuccessJobKey, llmFixModel } from '../git-sync-agent';
+import { ciFixEnabled, resetFixAttempts, runGitSyncFix } from '../git-sync-runner';
+import { backgroundAiScope, resolveBudgetedConfiguredLLM } from '../../../services/ai-provider-resolution';
+import { generationBudgetForJob } from '../../../services/generation-quota';
 import { getProvider } from '../providers/factory';
 import { processEvent, type ProcessEventResult } from './processor';
 import type { WebhookProvider } from './verify';
+import type { GitProvider } from '../providers/types';
 import {
   extractRepoFullName,
   isWebhookProvider,
@@ -161,6 +166,17 @@ export async function handleWebhook(c: Context<AppEnv>): Promise<Response> {
     // Merge/push to the tracked branch → auto-reconcile (#350). Detached: a
     // reconcile reads the repo and may take longer than the provider waits.
     const cache = c.get('runtime').cache;
+    const resolveProvider = (row: typeof integration) =>
+      getProvider(row, { encryptionKey: cfg.encryptionKey ?? '', cache, githubApp: cfg.githubApp });
+    await runGitSyncSideEffects(c, {
+      db,
+      siteId,
+      integration,
+      provider,
+      event: result.event ?? 'unknown',
+      payload,
+      resolveProvider,
+    });
     runDetached(
       c,
       runMergeTrigger({
@@ -172,12 +188,7 @@ export async function handleWebhook(c: Context<AppEnv>): Promise<Response> {
         event: result.event ?? 'unknown',
         payload,
         requestId: c.get('requestId') ?? null,
-        resolveProvider: (row) =>
-          getProvider(row, {
-            encryptionKey: cfg.encryptionKey ?? '',
-            cache,
-            githubApp: cfg.githubApp,
-          }),
+        resolveProvider,
       }).catch((err: unknown) => {
         console.warn('[gitops-trigger] reconcile failed', {
           err: err instanceof Error ? err.message : String(err),
@@ -243,6 +254,68 @@ async function runCiSideEffects(args: {
   } catch {
     // audit is best-effort
   }
+}
+
+/**
+ * The git-sync agent (#351): a failed CI run starts the fix loop in the
+ * background (opt-in, gated in `runGitSyncFix`); a green run of the same job
+ * clears its failure count. Best-effort.
+ */
+async function runGitSyncSideEffects(
+  c: Context<AppEnv>,
+  args: {
+    db: Database;
+    siteId: string;
+    integration: typeof gitIntegrations.$inferSelect;
+    provider: WebhookProvider;
+    event: string;
+    payload: Record<string, unknown>;
+    resolveProvider: (row: typeof gitIntegrations.$inferSelect) => Promise<GitProvider>;
+  },
+): Promise<void> {
+  const runtime = c.get('runtime');
+  const { db, siteId, integration } = args;
+  try {
+    const green = ciSuccessJobKey(args.provider, args.event, args.payload);
+    if (green) await resetFixAttempts(runtime.cache, siteId, integration.id, green);
+  } catch {
+    // a stale counter only delays the next fix attempt
+  }
+  const failure = ciFailureFrom(args.provider, args.event, args.payload);
+  if (!failure || !ciFixEnabled(integration)) return;
+  const env = (c.env ?? {}) as unknown as Record<string, unknown>;
+  runDetached(
+    c,
+    runGitSyncFix(
+      {
+        db,
+        cache: runtime.cache,
+        storage: runtime.storage,
+        siteId,
+        row: integration,
+        resolveProvider: args.resolveProvider,
+        requestId: c.get('requestId') ?? null,
+        resolveModel: async () => {
+          const llm = await resolveBudgetedConfiguredLLM(
+            backgroundAiScope({ runtime, env, siteId, db }),
+            generationBudgetForJob({
+              db,
+              siteId,
+              cache: runtime.cache,
+              principal: null,
+              env: env as Readonly<Record<string, string | undefined>>,
+            }),
+          );
+          return llm ? llmFixModel(llm.provider, llm.pricing) : null;
+        },
+      },
+      failure,
+    ).catch((err: unknown) => {
+      console.warn('[git-sync] fix loop failed', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }),
+  );
 }
 
 const CLOSED_ACTIONS = new Set(['closed', 'close', 'merge', 'merged']);

@@ -10,6 +10,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **git-sync agent proposes CI fixes (#351, opt-in).** With `sync_config.ciFix: true`, a failed CI run starts the
+  `git-sync` agent: the stored log is secret-masked and given to the model as untrusted data, the model may read a few
+  files at the failing commit, and a valid proposal becomes a **draft** PR on a fresh `lumibase/fix-ci-<run>` branch —
+  never a push to an existing branch. CI and repository-automation files and `lumibase/` config can be neither read nor
+  changed. Bounded by turns, files and model cost; gated by the kill switch, the `git:pr` grant (≥ L1) and the
+  load-guard write budget; three failed attempts on one job open an `agent_incident` instead of retrying.
 - **GitOps auto-reconcile on merge (#350).** A verified push or merged PR/MR to the tracked branch now runs the GitOps
   sync in the background at that commit: intents are reconciled, schema changes become a pending approval requested by
   the `git-sync` agent (never applied), and the result is posted as the `lumibase/gitops-reconcile` commit status.

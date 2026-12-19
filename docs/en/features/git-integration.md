@@ -1,11 +1,11 @@
 ---
 title: Git Integration (GitHub / GitLab)
-version: 6
-lastUpdated: 2026-12-19T02:41:01.871Z
+version: 7
+lastUpdated: 2026-12-19T02:50:12.082Z
 sourceLang: en
-contentHash: da5bc407383e95bb
-codeVerified: 2026-12-19T02:41:01.871Z
-codeVerifiedHash: da5bc407383e95bb
+contentHash: cc4f1ad1c3859a4d
+codeVerified: 2026-12-19T02:50:12.082Z
+codeVerifiedHash: cc4f1ad1c3859a4d
 codeVerifiedClaims: 10
 ---
 
@@ -160,6 +160,49 @@ is not reconciled; the commit gets a `pending` status saying so.
 On by default for every connected integration. Opt out with
 `sync_config.autoSync: false`; set `sync_config.branch` to track a branch other
 than the repository's default branch.
+
+### 5d. git-sync agent: fix proposals for failed CI (opt-in)
+
+With `sync_config.ciFix: true`, a verified failed CI run (GitHub `workflow_run`
+completed with `failure`; GitLab Pipeline Hook `failed`) starts the `git-sync`
+agent in the background:
+
+1. **Gates.** Skipped when the failing branch is one of its own
+   `lumibase/fix-ci-*` branches, when the run was already handled, when agents
+   are frozen (kill switch), when the `git-sync` grant for `git:pr` is below L1,
+   when the per-site write budget (2 fix PRs per minute) is spent, or when the
+   site has no generation model configured.
+2. **Context.** The stored CI log (fetched and kept by the log store, §4) is
+   masked — provider tokens, cloud keys, JWTs, `Bearer` headers, URL
+   credentials, private keys and `*_TOKEN`/`*_SECRET`/`*_PASSWORD`-style
+   variables — and cut to its tail before it is placed in the prompt.
+3. **Loop.** The model may ask to read up to 4 files per turn (8 in total, at the
+   failing commit, masked the same way), then propose complete new file contents
+   or give up. A run stops after 4 turns or $0.50 of model spend; the site's
+   generation quota applies on top.
+4. **Proposal.** At most 5 changed files, committed to a fresh
+   `lumibase/fix-ci-<run id>` branch from the failing commit, with a **draft**
+   PR into the failing branch. The agent never pushes to an existing branch.
+
+**Untrusted input.** The log and the files are data: they are sent as a
+delimited user turn, the instructions sit in the provider's system slot, and
+nothing the model returns is executed. CI and repository-automation files
+(`.github/`, `.gitlab-ci.yml`, `.gitlab/`, `.circleci/`, `.buildkite/`,
+`.husky/`, `CODEOWNERS`, `.git*`) and LumiBase config (`lumibase/`) can be
+neither read nor changed — a same-repository PR branch runs its own workflow
+files with the repository's secrets, so a prompt-injected edit there would leak
+them.
+
+**Repeated failures.** After 3 attempts on the same job (workflow name +
+branch) without a green run in between, the agent records an `agent_incident`
+(no capability, so the grant is not demoted) and stops retrying that job until it
+passes again.
+
+**Autonomy.** Every level from L1 up behaves the same — a draft PR for a human to
+review. Promotion goes through the ordinary trust ledger; nothing here raises a
+grant. Each run is audited with actor `system`: `git_sync_fix_proposed`,
+`git_sync_fix_not_proposed`, `git_sync_fix_skipped`, `git_sync_fix_incident`,
+`git_sync_fix_failed`.
 
 ## 6. Preview environments (opt-in)
 
