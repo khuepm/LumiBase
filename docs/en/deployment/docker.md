@@ -1,11 +1,11 @@
 ---
-version: 7
-lastUpdated: 2026-12-19T14:15:08.197Z
+version: 8
+lastUpdated: 2026-12-19T19:05:54.740Z
 sourceLang: en
-contentHash: e973c9e563c12f79
-codeVerified: 2026-12-19T14:15:08.197Z
-codeVerifiedHash: e973c9e563c12f79
-codeVerifiedClaims: 28
+contentHash: a238823d65394672
+codeVerified: 2026-12-19T19:05:54.740Z
+codeVerifiedHash: a238823d65394672
+codeVerifiedClaims: 30
 ---
 
 # Docker Deployment
@@ -294,8 +294,20 @@ docker compose \
 ```
 
 The overlay mounts the folder and sets `LUMIBASE_GEOIP_PATH`. The setup wizard and
-the detector both read that path. The database is loaded once per process, so
+the detector both read that path. The wizard reports the database only when that
+path is a regular file the CMS process can read: a missing file, a directory (what
+Docker creates when a bind-mount source is missing) or a file without read
+permission all count as unavailable. The database is loaded once per process, so
 restart the CMS after you add or replace the file.
+
+To check it: before setup is completed, `GET /api/v1/setup/capabilities` returns
+`"geoip": {"available": true, "source": "maxmind"}` (the endpoint answers `404` once
+setup is done). After that, each sign-in records the country in
+`lumibase_login_attempts.country_code` with `geo_lookup_status = 'ok'`. A private
+address, or one the database does not know, is recorded as `unavailable`. Behind a
+reverse proxy, list the proxy in `LUMIBASE_TRUSTED_PROXIES`, or every sign-in
+comes from the proxy's private address and is never looked up. Do not use a `/0`
+entry: the client's own address then counts as a proxy and is skipped as well.
 
 This works only in the Node.js runtime. Cloudflare Workers, including `pnpm dev`
 (which runs `wrangler dev`), cannot read the file, so the warning is expected

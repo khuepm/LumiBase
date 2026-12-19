@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 52
-lastUpdated: 2026-12-19T14:15:08.970Z
+version: 53
+lastUpdated: 2026-12-19T19:05:55.323Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e7659d73e05c0d1c
+sourceHash: 8f2b2ea6f1da6569
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T14:15:08.970Z
-codeVerifiedHash: e7659d73e05c0d1c
+codeVerified: 2026-12-19T19:05:55.323Z
+codeVerifiedHash: 8f2b2ea6f1da6569
 codeVerifiedClaims: 172
 ---
 
@@ -65,7 +65,7 @@ trong build artifact.
 | `API_KEY_DEFAULT_TTL_DAYS` | ✗ | `90` | Thời hạn của API key tạo mà không có `expiresAt` (#994). `0` khôi phục mặc định cũ là không bao giờ hết hạn; `"expiresAt": null` tường minh luôn tạo key không hết hạn. |
 | `FILE_UPLOAD_ALLOW_UNCATALOGUED_MIME` | ✗ | tắt | `true` cho phép `FILE_UPLOAD_ALLOWED_MIME_TYPES` nhận các loại ngoài catalogue upload, vốn được nhận mà không dò nội dung (#993). `lumibase doctor --security` sẽ báo cáo. |
 | `LUMIBASE_SETUP_TOKEN` | ✗ (secret) | — | Setup token do bạn tự đặt, tối thiểu 24 ký tự (`openssl rand -base64 32`); giá trị ngắn hơn bị bỏ qua. Bắt buộc để hoàn tất setup trên **Cloudflare Workers** ở production (`wrangler secret put LUMIBASE_SETUP_TOKEN`), vì Workers không có bước khởi động để sinh token. Trên Node/Docker nó thay cho token được sinh. Xoá nó sau khi setup xong. |
-| `LUMIBASE_GEOIP_PATH` | ✗ (chỉ Node/Docker) | `data/geoip/GeoLite2-Country.mmdb` | Đường dẫn tới cơ sở dữ liệu MaxMind GeoLite2 Country dùng để phát hiện bất thường theo địa lý. Đường dẫn tương đối được tính từ thư mục làm việc của tiến trình. Setup wizard kiểm tra cùng đường dẫn này. Xem [Docker Deployment](./docker.md). |
+| `LUMIBASE_GEOIP_PATH` | ✗ (chỉ Node/Docker) | `data/geoip/GeoLite2-Country.mmdb` | Đường dẫn tới cơ sở dữ liệu MaxMind GeoLite2 Country dùng để phát hiện bất thường theo địa lý. Đường dẫn tương đối được tính từ thư mục làm việc của tiến trình. Setup wizard kiểm tra cùng đường dẫn này và chỉ báo có GeoIP khi đó là một file thường mà tiến trình đọc được. Xem [Docker Deployment](./docker.md). |
 
 Khi `LUMIBASE_REQUIRE_SETUP_TOKEN` bật, mọi tiến trình phục vụ HTTP (`LUMIBASE_PROCESS_ROLE` là `web` hoặc
 `all`) sinh token ngay lúc khởi động, trước khi nhận request, và in ra đúng một lần:

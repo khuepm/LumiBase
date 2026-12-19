@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 7
-lastUpdated: 2026-12-19T14:15:08.197Z
+version: 8
+lastUpdated: 2026-12-19T19:05:54.740Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e973c9e563c12f79
+sourceHash: a238823d65394672
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T14:15:08.197Z
-codeVerifiedHash: e973c9e563c12f79
-codeVerifiedClaims: 28
+codeVerified: 2026-12-19T19:05:54.740Z
+codeVerifiedHash: a238823d65394672
+codeVerifiedClaims: 30
 ---
 
 <!-- check-parity: allow code-fences headings -->
@@ -309,8 +309,20 @@ docker compose \
 ```
 
 Overlay này mount thư mục và đặt `LUMIBASE_GEOIP_PATH`. Setup wizard và bộ phát hiện
-cùng đọc đường dẫn đó. Cơ sở dữ liệu chỉ được nạp một lần cho mỗi tiến trình, nên hãy
+cùng đọc đường dẫn đó. Wizard chỉ báo có cơ sở dữ liệu khi đường dẫn đó là một file
+thường mà tiến trình CMS đọc được: thiếu file, một thư mục (Docker tạo thư mục khi
+nguồn của bind mount không tồn tại) hay một file không có quyền đọc đều được tính là
+không có. Cơ sở dữ liệu chỉ được nạp một lần cho mỗi tiến trình, nên hãy
 khởi động lại CMS sau khi thêm hoặc thay file.
+
+Cách kiểm tra: trước khi hoàn tất setup, `GET /api/v1/setup/capabilities` trả về
+`"geoip": {"available": true, "source": "maxmind"}` (endpoint trả `404` khi setup đã
+xong). Sau đó, mỗi lần đăng nhập ghi quốc gia vào
+`lumibase_login_attempts.country_code` với `geo_lookup_status = 'ok'`. Địa chỉ private,
+hoặc địa chỉ mà cơ sở dữ liệu không biết, được ghi là `unavailable`. Khi đứng sau
+reverse proxy, hãy liệt kê proxy trong `LUMIBASE_TRUSTED_PROXIES`, nếu không mọi lần
+đăng nhập đều đến từ địa chỉ private của proxy và không bao giờ được tra cứu. Đừng dùng
+mục `/0`: khi đó chính địa chỉ của client cũng bị coi là proxy và bị bỏ qua.
 
 Tính năng chỉ chạy trên runtime Node.js. Cloudflare Workers, gồm cả `pnpm dev` (chạy
 `wrangler dev`), không đọc được file, nên cảnh báo ở đó là bình thường và có thể bỏ qua.
