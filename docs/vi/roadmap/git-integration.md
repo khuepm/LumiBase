@@ -1,10 +1,10 @@
 ---
-version: 6
-lastUpdated: 2026-12-19T02:50:12.353Z
+version: 7
+lastUpdated: 2026-12-19T02:57:21.944Z
 sourceLang: vi
-contentHash: df751aa63808ca5f
-codeVerified: 2026-12-19T02:50:12.353Z
-codeVerifiedHash: df751aa63808ca5f
+contentHash: 99ae0dbb7e0a7f3a
+codeVerified: 2026-12-19T02:57:21.944Z
+codeVerifiedHash: 99ae0dbb7e0a7f3a
 codeVerifiedClaims: 6
 ---
 
@@ -26,7 +26,7 @@ codeVerifiedClaims: 6
 | Phần | Phân loại | Ghi chú |
 |---|---|---|
 | Kết nối repo + auth (App/OAuth/PAT), PR/CI dashboard + log viewer, webhook verify + event log, status-check ngược, provenance, notification/incident, GitOps **intents** sync | **in-v1** | Đã implement (Phase A–E + GitOps intents), DoD 2b/2c đã đóng, test xanh; cần verify DB-backed trên staging trước tag. |
-| Preview environments (ephemeral site) | **in-v1 (opt-in, mặc định off)** | `sync_config.preview`; cross-site provisioning cần verify staging. |
+| Preview environments (ephemeral site) | **in-v1 (opt-in, mặc định off)** | `sync_config.preview`; quota, hạn cứng, sweep mỗi giờ, status khi lỗi và chiến lược seed đã implement (#352); cross-site provisioning cần verify staging trước khi bật mặc định. |
 | GitOps **schema apply** (collections/fields) qua HITL harness | **post-v1** | Hiện chỉ sync intents; schema apply defer. |
 | Vòng lặp thực thi agent `git-sync`; auto-trigger GitOps khi merge `main`; YAML config; notification dispatcher đầy đủ | **post-v1** | Ghi rõ ở "Follow-up" các phase bên dưới. |
 
@@ -59,7 +59,8 @@ codeVerifiedClaims: 6
 
 ### Phase D — Preview Environments ✅
 - `PreviewEnvManager`: tạo ephemeral site theo PR, cập nhật khi push, huỷ khi đóng/merge, `expiresAt`, cách ly dữ liệu.
-- Gắn `previewUrl` vào PR + (tuỳ chọn) comment/deployment status.
+- Gắn `previewUrl` vào PR + post commit status `lumibase/preview`.
+- Bảo vệ (#352): quota đồng thời theo site (`previewMaxConcurrent`), hạn cứng 7 ngày, sweep mỗi giờ (hết hạn / PR đã đóng / site mồ côi), rollback khi provision lỗi, chiến lược seed (`previewSeed`: snapshot / subset / schema).
 
 ### Phase E — Status Check ngược + Provenance + Notification ✅
 - Validation nội dung/schema trong PR → post `lumibase/content-validation` về provider.

@@ -1,11 +1,11 @@
 ---
 title: Git Integration (GitHub / GitLab)
-version: 7
-lastUpdated: 2026-12-19T02:50:12.082Z
+version: 8
+lastUpdated: 2026-12-19T02:57:21.021Z
 sourceLang: en
-contentHash: cc4f1ad1c3859a4d
-codeVerified: 2026-12-19T02:50:12.082Z
-codeVerifiedHash: cc4f1ad1c3859a4d
+contentHash: 5a49287ccc647a5b
+codeVerified: 2026-12-19T02:57:21.021Z
+codeVerifiedHash: 5a49287ccc647a5b
 codeVerifiedClaims: 10
 ---
 
@@ -207,10 +207,35 @@ grant. Each run is audited with actor `system`: `git_sync_fix_proposed`,
 ## 6. Preview environments (opt-in)
 
 When `sync_config.preview = true`, an opened PR provisions a derived ephemeral
-site (`${siteId}__pr-${number}`) seeded with a copy of the base site's
-collections/fields/items/pages, served at
-`/api/v1/deliver/page/${ephemeralSiteId}/…`. It refreshes on push and is torn
-down (cascade-delete) on close/merge, with a TTL cleanup.
+site (`${siteId}__pr-${number}`) seeded from the base site (see *Seed*), served
+at `/api/v1/deliver/page/${ephemeralSiteId}/…`. It refreshes on push and is torn
+down (cascade-delete) on close/merge.
+
+- **Status.** The result is posted on the PR head as the `lumibase/preview`
+  commit status: `success` with the preview URL, or `failure` when the quota is
+  reached or provisioning failed.
+- **Quota.** At most `sync_config.previewMaxConcurrent` live previews per site
+  (default 5, at most 50). A PR over the limit gets no site; updating an
+  existing preview is never blocked, and closing a PR frees its slot.
+- **Hard expiry.** `expiresAt` is set to 7 days when a preview is created and is
+  not extended by later pushes.
+- **Sweep.** An hourly job (both runtimes) destroys previews past `expiresAt`,
+  previews whose PR is closed or merged (a missed webhook), and ephemeral sites
+  whose lifecycle row is no longer live (a teardown that failed half way). A site
+  is only deleted when a preview lifecycle row names it.
+- **Failure path.** A provisioning error deletes the half-built site and marks
+  the lifecycle row `error`; pushing again retries.
+- **Seed.** `sync_config.previewSeed`: `snapshot` (default — collections,
+  fields, every non-deleted item and pages), `subset` (the same with only the
+  newest `previewSeedLimit` items per collection, default 50) or `schema`
+  (collections and fields, no content). Item ids are new in the preview, so item
+  data that stores another item's id still points at the base site's id.
+- **Isolation.** Every copied row gets a new id and the preview's `site_id`;
+  writes to the preview never touch the base site.
+
+Previews stay **opt-in** until the full lifecycle has been verified on staging
+(an owner step tracked in #352); the default will then flip for new
+connections, with `sync_config.preview: false` as the opt-out.
 
 ## 7. Multi-tenancy
 

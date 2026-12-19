@@ -1,13 +1,13 @@
 ---
-version: 6
-lastUpdated: 2026-12-19T02:50:12.353Z
+version: 7
+lastUpdated: 2026-12-19T02:57:21.944Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: df751aa63808ca5f
+sourceHash: 99ae0dbb7e0a7f3a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:50:12.353Z
-codeVerifiedHash: df751aa63808ca5f
+codeVerified: 2026-12-19T02:57:21.944Z
+codeVerifiedHash: 99ae0dbb7e0a7f3a
 codeVerifiedClaims: 6
 ---
 
@@ -29,7 +29,7 @@ codeVerifiedClaims: 6
 | Area | Classification | Notes |
 |---|---|---|
 | Repo connection + auth (App/OAuth/PAT), PR/CI dashboard + log viewer, webhook verify + event log, reverse status check, provenance, notification/incident, GitOps **intents** sync | **in-v1** | Implemented (Phase A–E + GitOps intents), DoD 2b/2c closed, tests green; needs DB-backed verification on staging before tagging. |
-| Preview environments (ephemeral site) | **in-v1 (opt-in, off by default)** | `sync_config.preview`; cross-site provisioning needs staging verification. |
+| Preview environments (ephemeral site) | **in-v1 (opt-in, off by default)** | `sync_config.preview`; quota, hard expiry, hourly sweep, failure status and seed strategy implemented (#352); cross-site provisioning needs staging verification before the default flips. |
 | GitOps **schema apply** (collections/fields) through the HITL harness | **post-v1** | Only intents sync today; schema apply is deferred. |
 | The `git-sync` agent execution loop; auto-triggering GitOps on merge to `main`; YAML config; a complete notification dispatcher | **post-v1** | Called out under "Follow-up" in the phases below. |
 
@@ -62,7 +62,8 @@ codeVerifiedClaims: 6
 
 ### Phase D — Preview environments ✅
 - `PreviewEnvManager`: create an ephemeral site per PR, update it on push, tear it down on close/merge, with `expiresAt` and data isolation.
-- Attach `previewUrl` to the PR and (optionally) post a comment/deployment status.
+- Attach `previewUrl` to the PR and post the `lumibase/preview` commit status.
+- Guards (#352): per-site concurrency quota (`previewMaxConcurrent`), hard 7-day expiry, hourly sweep (expired / closed PR / orphan site), rollback on provisioning failure, seed strategy (`previewSeed`: snapshot / subset / schema).
 
 ### Phase E — Reverse status check + provenance + notification ✅
 - Content/schema validation inside the PR → post `lumibase/content-validation` back to the provider.
