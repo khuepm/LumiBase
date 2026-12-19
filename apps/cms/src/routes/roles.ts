@@ -1,3 +1,4 @@
+import { managedPolicyRefusal, managedRoleOf } from '../services/role-flag-policy';
 import { patchSchema } from '../utils/patch-schema';
 import {
   rolePolicies,
@@ -307,6 +308,10 @@ rolesRouter.post('/:id/policies', async (c) => {
   }
   const db = c.get('db');
   const roleId = c.req.param('id');
+  // A managed flag policy belongs to one role; attached elsewhere it would
+  // hand that role's Admin/App access to another and change with it.
+  const managedRole = await managedRoleOf(db, c.get('siteId'), parsed.data.policyId);
+  if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
   // Screened before the generic conflict report: an elevated policy on the
   // public role is not a mergeable conflict, it is a refusal.
   if (await isPublicRole(db, c.get('siteId'), roleId)) {
@@ -360,6 +365,10 @@ rolesRouter.post('/:id/policies', async (c) => {
 
 rolesRouter.delete('/:id/policies/:pid', async (c) => {
   const db = c.get('db');
+  // Detaching the managed flag policy would not revoke anything (the
+  // evaluator finds it by its role), so say how to revoke instead.
+  const managedRole = await managedRoleOf(db, c.get('siteId'), c.req.param('pid'));
+  if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
   await db
     .delete(rolePolicies)
     .where(
