@@ -1,4 +1,6 @@
 import { LumiClient } from "../client";
+import { appendLocale } from "./locale-query";
+import type { LocaleReadOptions } from "../types";
 import {
   DefaultSchema,
   ListItemsParams,
@@ -87,6 +89,7 @@ export function readItems<
     if (params?.offset !== undefined) qs.set("offset", String(params.offset));
     if (params?.status) qs.set("status", params.status);
     if (params?.meta) qs.set("meta", params.meta);
+    if (params) appendLocale(qs, params);
 
     const s = qs.toString();
     const query = s ? `?${s}` : "";
@@ -100,12 +103,16 @@ export function readItem<
   Schema extends DefaultSchema,
   Collection extends keyof Schema & string,
   Row = ItemRow<Schema[Collection] extends Record<string, unknown> ? Schema[Collection] : Record<string, unknown>>
->(collection: Collection, id: string, fields?: string[]) {
+>(collection: Collection, id: string, fields?: string[], options?: LocaleReadOptions) {
   return async (client: LumiClient<Schema>): Promise<Row> => {
+    const qs = new URLSearchParams();
+    if (fields?.length) qs.set("fields", fields.join(","));
+    if (options) appendLocale(qs, options);
+    const query = qs.toString();
     // The endpoint answers `{ data: Row }`; unwrap it so the runtime value
     // matches the declared `Row` (it used to hand back the envelope).
     const res = await client.rawRequest<Row>(
-      `/api/v1/items/${collection}/${id}${fields?.length ? `?fields=${fields.join(",")}` : ""}`
+      `/api/v1/items/${collection}/${id}${query ? `?${query}` : ""}`
     );
     return res.data;
   };

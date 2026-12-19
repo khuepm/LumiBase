@@ -69,3 +69,20 @@ describe("typegen — translatable fields", () => {
     expect(openapi).toContain('"title":{"type":["object","null"]');
   });
 });
+
+describe("typegen — flat types for a read with locale (#1164 LM6)", () => {
+  it("emits <Collection>Localized with one value per translatable field", () => {
+    const out = generateTypes(manifest);
+    expect(out).toContain('export type PostsLocalized = Omit<Posts, "title" | "body" | "meta" | "cover" | "legacy"> & {');
+    expect(out).toMatch(/PostsLocalized = [^}]*title\?: string \| null;/s);
+    expect(out).toMatch(/PostsLocalized = [^}]*body\?: RichTextDocument \| null;/s);
+    expect(out).toMatch(/PostsLocalized = [^}]*meta\?: unknown;/s);
+    expect(out).toContain("export interface LumibaseLocalizedCollections {\n  posts: PostsLocalized;\n}");
+  });
+
+  it("emits nothing extra when no field is translatable", () => {
+    const plain = { ...manifest, collections: [{ ...manifest.collections[0]!, fields: [manifest.collections[0]!.fields[0]!, field("plain", "string")] }] } as TypegenManifest;
+    const out = generateTypes(plain);
+    expect(out).not.toContain("Localized");
+  });
+});
