@@ -8,7 +8,7 @@ import {
 import { collections, items, scopeSite, type Database } from '@lumibase/database';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
-import { buildSearchDocument } from './search-document';
+import { buildSearchDocument, type SearchLocalization } from './search-document';
 import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { retrievalEmbeddingDeferralsTotal } from '../routes/metrics';
 import { MAX_RECONCILE_BATCH, sha256Hex, type ReconcileBatchResult, type RetrievalIndexerDeps } from './retrieval-index';
@@ -89,6 +89,12 @@ export interface SearchIndexJob {
    * `retrieval:reconcile` job for it: the retrieval index is left to that job.
    */
   retrievalBatched?: boolean;
+  /**
+   * The collection's languages at the time of the write (#1164 LM7). Present
+   * when the collection has translatable content; the document then carries
+   * per-language text.
+   */
+  l10n?: SearchLocalization;
 }
 
 export interface SearchRemoveJob {
@@ -230,7 +236,7 @@ export async function processSearchIndexJob(
   const indexName = searchIndexName(payload.siteId, payload.collection);
   await ensureConfigured(search, indexName, configured);
   await search.index(indexName, [
-    buildSearchDocument(payload.collection, payload.id, payload.data),
+    buildSearchDocument(payload.collection, payload.id, payload.data, payload.l10n),
   ]);
 }
 

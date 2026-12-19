@@ -78,6 +78,8 @@ export interface CompiledPermission {
   rule: PolicyRule | null;
   /** Field whitelist after merging, before excludes are applied. */
   fields: string[];
+  /** Languages writable in translatable fields (#1164 LM12); `null` = every language. */
+  locales?: string[] | null;
   /** Server-side presets (raw, magic vars resolved at write time). */
   presets: Record<string, unknown>;
   /** Per-action validation overrides. */
@@ -637,6 +639,7 @@ export class PermissionService {
         action: row.action as PermissionAction,
         rule: (row.permissions as PolicyRule) ?? null,
         fields: (row.fields as string[]) ?? ['*'],
+        locales: Array.isArray(row.locales) ? (row.locales as string[]) : null,
         presets: (row.presets as Record<string, unknown>) ?? {},
         validation: (row.validation as Record<string, unknown>) ?? {},
         sources: [{
@@ -947,6 +950,8 @@ function mergePermission(a: CompiledPermission, b: CompiledPermission): Compiled
     action: a.action,
     rule,
     fields,
+    // Grants add up: a row without a language limit lifts the limit of the others.
+    locales: !a.locales || !b.locales ? null : [...new Set([...a.locales, ...b.locales])],
     presets: { ...a.presets, ...b.presets },
     validation: { ...a.validation, ...b.validation },
     sources: mergePermissionSources(a.sources, b.sources),

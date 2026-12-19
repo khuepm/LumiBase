@@ -930,7 +930,7 @@ async function main() {
       55_000,
       async () => {
         await perDatabase('locale-generation-resume', (pass) =>
-          runLocaleJobTick({ ...localeJobDeps(pass.db, process.env as unknown as Bindings), tenantGate }, {
+          runLocaleJobTick({ ...localeJobDeps(pass.db, process.env as unknown as Bindings, runtime.cache), tenantGate }, {
             budgetMs: 50_000,
             scope: pass.scope,
           }),

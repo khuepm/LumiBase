@@ -12,6 +12,7 @@ on:
       - 'apps/studio/**'
       - 'packages/ui/**'
       - 'scripts/check-logical-css.mjs'
+      - 'scripts/check-studio-locales.mjs'
       - '.github/workflows/studio-rtl-e2e.yml'
       - 'scripts/e2e-tools/**'
   push:
@@ -60,6 +61,10 @@ jobs:
 
       - name: Logical-CSS guard
         run: pnpm logical-css:check
+
+      # #1164 LM14: every bundled interface language has every key of `en`.
+      - name: Studio locale keys
+        run: pnpm studio-locales:check
 
       # Playwright is not a workspace dependency; the e2e script resolves it
       # with require(), so putting it on NODE_PATH is enough. It is installed

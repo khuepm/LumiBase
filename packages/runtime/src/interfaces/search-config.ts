@@ -47,6 +47,9 @@ export const SEARCH_META_ATTRS = {
   updatedAt: '_updatedAt',
 } as const;
 
+/** Parents of the per-language search leaves: `_l10n.<language>.<field>` and `_flat.<field>`. */
+export const SEARCH_L10N_PARENT_ATTRS = ['_l10n', '_flat'] as const;
+
 /**
  * Build the default index settings for a collection. `searchableFields` are the
  * collection's own fields flagged `searchable`; the normalized `_title` is
@@ -59,7 +62,9 @@ export const SEARCH_META_ATTRS = {
  */
 export function defaultIndexSettings(searchableFields: string[] = []): SearchIndexSettings {
   return {
-    searchableAttributes: [SEARCH_META_ATTRS.title, ...searchableFields],
+    // `_l10n` / `_flat` hold the text of per-language search (#1164): a parent
+    // name here makes every leaf beneath it searchable.
+    searchableAttributes: [SEARCH_META_ATTRS.title, ...searchableFields, ...SEARCH_L10N_PARENT_ATTRS],
     filterableAttributes: [SEARCH_META_ATTRS.collection],
     sortableAttributes: [SEARCH_META_ATTRS.updatedAt],
     stopWords: [...VIETNAMESE_STOP_WORDS],

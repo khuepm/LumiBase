@@ -10,6 +10,51 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Studio interface languages** (epic #1164, LM14). A per-user **Text direction** choice (automatic, left to right, right to left) saved as `preferences.textDirection`; `pnpm studio-locales:check` fails CI when a bundled interface language lacks a key of `en`; a documented process for adding an interface language.
+- **Preview language** (epic #1164, LM13). Studio's preview pane has a language switcher limited to the site's enabled languages; the choice fills the `{locale}` variable of the collection's preview URL template and is carried in the preview token.
+- **Per-language write permissions and translation status** (epic #1164, LM12). A `create`/`update` permission row takes `locales`; a write to another language's value is refused with `403 LOCALE_FORBIDDEN` on REST, GraphQL and MCP. Every translated value has a status (`missing`, `machine`, `draft`, `review`, `approved`) read and set through `/api/v1/items/:collection/:id/translation-status`; `translations=approved` on a locale read returns approved translations only; revisions record the languages a write changed. Studio shows the status in the item editor, makes unassigned languages read-only, and has a "Writable languages" box on permission rows. Migration `0091_language_permissions_status`.
+- **Real machine translation** (epic #1164, LM11). Two providers replace the placeholders: `llm` (the site's language model, through the AI provider settings, quota and metering) and `deepl` (`DEEPL_API_KEY`). `POST /api/v1/tm/translate-item` translates an item's field values into one language without saving; rich text keeps its structure and slugs stay URL-safe. Studio's item editor has a "Translate with AI" dialog with per-language retry and cancel, Flows have a `translate` operation, and the SDK has `tm.translateItem`. **Changed:** the `echo`, `openai` and `workers-ai` provider names are gone; with no provider configured `POST /api/v1/tm/translate` answers `503 MT_NOT_CONFIGURED` instead of placeholder text.
+- **Translation strings: fallback, bulk upsert, import and export** (epic #1164, LM10). `GET /api/v1/translations` takes `fallback=true` (a key the language lacks comes from its fallback chain, then the default language) and `missing=<language>` (the strings that language lacks). New `POST /api/v1/translations/bulk` (up to 2000 strings, keyed by language + namespace + key), `GET /api/v1/translations/export` and `POST /api/v1/translations/import` (JSON and CSV, with `dryRun`). The Studio Translations page gains a "Missing only" filter, export and import. SDK: `translations.list({ fallback, missing })`, `bulkUpsert`, `export`, `import`. XLIFF is not included.
+- **Schema labels per interface language** (epic #1164, LM9). Studio shows collection names, field labels, notes, placeholders and choice labels from the `translations` of the collection or field, by the person's interface language (`pt-BR`, then `pt`, then the original text). A label can be a `$t:<key>` reference to a translation string in the `field` namespace. The raw JSON editor for `translations` in Data Model is replaced by a per-language form, for fields (Storage tab) and collections (Display template tab), with a translation-string picker on every input. API names and responses are unchanged. The stdio MCP field tools now pass `translatable`.
+- **Item-level language in the editor** (epic #1164, LM8). The item editor has one language switcher for the whole item: picking a language there or on any field's tab moves every `translatable` field, each language shows the share of translatable fields filled, and a field's input follows the language's text direction. Items open in the site's default language, or in the person's Studio language with "Open items in my language"; a collection can open on Translation mode. Both choices are stored in the browser. The Translations module gains a **Content** tab: an item × language matrix whose cells open the editor on that language. The completion badge in the collection list view is not part of this change.
+- **Language registry** (epic #1164, LM2). The site setting `locales` is now a validated registry:
+  `{ version, languages[{ code, name, direction, enabled, fallback }], supported }`, with BCP-47 codes stored in
+  canonical form, an explicit order, a per-language fallback chain (no loops, enabled targets only) and the default
+  language (`sites.default_language`) always present and enabled. New API `GET/POST /api/v1/languages`,
+  `PATCH/DELETE /api/v1/languages/:code`, `PUT /api/v1/languages/order`, `PUT /api/v1/languages/default`,
+  `GET /api/v1/languages/:code/usage` and `GET /api/v1/languages/catalog`; reads for any member, writes for site
+  admins. Removing a language never deletes content and answers `409 LANGUAGE_IN_USE` with the counts until
+  `?confirm=true`. `POST /api/v1/settings` validates the `locales` key by the same rules. SDK `client.languages`.
+  The setup wizard seeds the registry with the language chosen at install. Decisions: ADR-1164.
+  Studio gains **Settings → Languages** (LM3): searchable add, drag or arrow reorder, enable/disable, default,
+  fallback chain editor, removal with a usage report, and content completeness per language
+  (`GET /api/v1/languages/completeness`, site admin; `GET /api/v1/languages/:code/usage` is site admin too).
+  Fields gain a **`translatable` flag** (LM4, migration `0090_fields_translatable`): allowed on `string`, `text`,
+  `richtext`, `json` and `file` fields, set automatically on `translatable-text` fields. `POST
+  /api/v1/collections/:name/translatable` (+ `/preview`) turns it on or off for several fields and converts stored
+  values both ways with an affected-item count; Studio adds **Data Model → Fields → Translations** and edits any
+  flagged field one language at a time. Export, duplicate, typegen, OpenAPI, environment promotion and the locale
+  generator read the flag instead of the interface name. **Upgrade:** a write to a translatable field must send an
+  object keyed by language code; a flat value is refused (`translatable_map_expected`).
+  Translatable fields are validated **per language** (LM5): `required` asks for the default language, or every
+  enabled language with `options.translatableRequired: "all"`; `unique` is checked per language; a refused write
+  returns `issues[{ field, code, message, locale? }]` and Studio opens the language tab that has the problem.
+  **Upgrade:** a write in a language that is not in the site's registry is refused (`locale_not_supported`).
+  Reads resolve a language (LM6): `?locale=` (with `fallback=true|false|<codes>`) on items REST, GraphQL
+  (`locale` / `fallback` arguments, `_locale` field) and page delivery returns one value per translatable field,
+  filters and sorts in that language, and reports which fields fell back in `meta.locale`. Without `locale`
+  nothing changes. Delivery cache keys and ETags use the resolved language chain. SDK: `locale` / `fallback` on
+  `list`, `detail`, `readItems`, `readItem`; typegen emits `<Collection>Localized`.
+  **Upgrade:** in GraphQL a field flagged `translatable` is now typed `JSON` (it holds a language map).
+  Search can run in one language (LM7): `GET /api/v1/search?locale=` matches and returns translatable fields in
+  that language, with the fallback chain applied at index time; `POST /api/v1/search/reindex` rebuilds a
+  collection page by page; `lumibase reindex` writes the per-language text.
+  **Upgrade:** run `lumibase reindex` (or the reindex endpoint) once for collections with translatable fields,
+  and again after changing languages or fallback chains; until then `meta.reindexRequired` names the collection.
+  **Upgrade:** Studio and the server no longer assume English and Vietnamese when a site has no `locales` setting;
+  such a site now has its default language only. Migration `0089_language_registry_backfill` writes
+  `[default language, en, vi]` for every existing site without the setting, so existing sites keep the languages they
+  were shown. Data only, re-runnable. Remove a language you do not use in the registry afterwards.
 - **PR preview environments hardened (#352, still opt-in).** Per-site concurrency quota
   (`sync_config.previewMaxConcurrent`, default 5), a hard 7-day expiry, an hourly sweep on both runtimes that removes
   expired previews, previews of closed PRs and orphaned preview sites, rollback of a half-built site when provisioning

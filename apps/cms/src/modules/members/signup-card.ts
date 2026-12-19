@@ -22,6 +22,7 @@ const translatable = (name: string, label: string, sortOrder: number): FieldInpu
   label,
   type: 'json',
   interface: 'translatable-text',
+  translatable: true,
   nullable: true,
   sortOrder,
   note: 'Leave empty to use the site copy for each locale.',

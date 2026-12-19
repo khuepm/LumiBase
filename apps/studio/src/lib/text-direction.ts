@@ -76,8 +76,53 @@ export function isRtl(tag: unknown): boolean {
  * readers / hyphenation / font selection, `dir` so the layout mirrors.
  * Safe to call with no DOM (tests, SSR) — it is then a no-op.
  */
+/** The user's choice of text direction (#1164 LM14): follow the language, or force one. */
+export type DirectionPreference = 'auto' | TextDirection;
+
+export const DIRECTION_PREFERENCES: readonly DirectionPreference[] = ['auto', 'ltr', 'rtl'];
+
+/** localStorage key of the last known preference, so a cold start paints in the right direction. */
+export const DIRECTION_PREFERENCE_STORAGE_KEY = 'lumibase.text-direction';
+
+export function parseDirectionPreference(value: unknown): DirectionPreference {
+  return value === 'ltr' || value === 'rtl' ? value : 'auto';
+}
+
+let directionPreference: DirectionPreference = 'auto';
+
+/** The preference `applyDocumentLanguage` uses from now on. */
+export function setDirectionPreference(value: unknown): DirectionPreference {
+  directionPreference = parseDirectionPreference(value);
+  return directionPreference;
+}
+
+export function getDirectionPreference(): DirectionPreference {
+  return directionPreference;
+}
+
+export function readStoredDirectionPreference(): DirectionPreference {
+  try {
+    return parseDirectionPreference(globalThis.localStorage?.getItem(DIRECTION_PREFERENCE_STORAGE_KEY));
+  } catch {
+    return 'auto';
+  }
+}
+
+export function storeDirectionPreference(value: DirectionPreference): void {
+  try {
+    globalThis.localStorage?.setItem(DIRECTION_PREFERENCE_STORAGE_KEY, value);
+  } catch {
+    // Private mode / quota: the remembered direction is a convenience only.
+  }
+}
+
+/** The direction of the interface in `lang`: the forced one, else the language's own. */
+export function interfaceDirection(lang: string, preference: DirectionPreference = directionPreference): TextDirection {
+  return preference === 'auto' ? directionOf(lang) : preference;
+}
+
 export function applyDocumentLanguage(lang: string, root?: HTMLElement | null): TextDirection {
-  const dir = directionOf(lang);
+  const dir = interfaceDirection(lang);
   const el = root ?? (typeof document !== 'undefined' ? document.documentElement : null);
   if (el) {
     if (el.getAttribute('lang') !== lang) el.setAttribute('lang', lang);

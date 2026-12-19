@@ -133,6 +133,13 @@ describe('preview URL templates', () => {
       { numRuns: 300 },
     );
     expect(buildPreviewUrl('https://front.example/{slug}', {})).toBe('https://front.example/');
+    // The locale variable (#1164 LM13): in a path segment or a query value, encoded like the others.
+    expect(buildPreviewUrl('https://front.example/{locale}/blog/{slug}?t={token}', { locale: 'pt-BR', slug: 'ola', token: 'T' })).toBe(
+      'https://front.example/pt-BR/blog/ola?t=T',
+    );
+    expect(buildPreviewUrl('https://front.example/p?lang={locale}', { locale: 'zh-Hant-TW' })).toBe('https://front.example/p?lang=zh-Hant-TW');
+    // Without a locale the placeholder is empty, never the literal text.
+    expect(buildPreviewUrl('https://front.example/p?lang={locale}', {})).toBe('https://front.example/p?lang=');
     expect(previewTemplateOrigin('https://front.example:8443/x/{id}')).toBe('https://front.example:8443');
   });
 

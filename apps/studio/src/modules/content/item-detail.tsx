@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Check, ChevronDown, Copy, Eye, Lock, Pin, Save, Share2, Star, Trash2, X } from 'lucide-react';
 import type { SaveAction } from '@lumibase/contracts/schemas';
 import { useSaveAction, saveActionLabel } from './use-save-action';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { FieldResource, ItemRow, PermissionAction, RevisionRow } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -18,13 +18,17 @@ import { useExtensionUpdates } from '@/lib/extension-loader';
 import { GroupContainer, type GroupVariant } from './interfaces/group';
 import { placedFields, resolveFormVisibility, type FormLayout } from '@lumibase/contracts/form-layout';
 import { LayoutNodes } from './form-layout-renderer';
-import { checkRequired, useFormLayout, validationErrorsFrom } from './form-layout-state';
+import { checkRequired, useFormLayout, validationErrorsFrom, validationLocalesFrom } from './form-layout-state';
+import { TranslatableErrorsContext } from './interfaces/translatable-field';
 import { RawToggle } from './interfaces/raw-toggle';
 import { ProvenanceBadge } from './provenance-badge';
 import { RevisionsPanel } from './revisions-panel';
 import { RawJsonPanel } from './raw-json-panel';
 import { VersionPanel } from './version-panel';
 import { DependentRecordsDialog, type DependentGroup } from './dependent-records-dialog';
+import { TranslateWithAiButton } from './translate-with-ai';
+import { pickEnabledLanguage } from './item-language';
+import { TranslationStatusBar, translationStatusKey } from './translation-status-bar';
 import {
   isPreconditionFailed,
   saveMergingIndependentEdits,
@@ -34,6 +38,19 @@ import {
 import { TranslationMode } from './translation-mode';
 import { translatableFields, tmLearnEntries } from './translatable-fields';
 import { useSiteLocalesState } from './use-site-locales';
+import { useTranslation } from 'react-i18next';
+import {
+  ItemLanguageContext,
+  ItemLanguageSwitcher,
+  openingLanguage,
+  readOpeningPreference,
+  readSplitViewDefault,
+  writeOpeningPreference,
+  writeSplitViewDefault,
+  type OpeningLanguagePreference,
+} from './item-language';
+import { useLanguagesT } from '../settings/languages-i18n';
+import { useLocalizedFields } from '@/lib/schema-labels';
 import {
   FieldRevealContext,
   localeNoticeMessage,
@@ -136,8 +153,48 @@ function ItemEditor({
   const [mergeNote, setMergeNote] = useState<MergeResult | null>(null);
   // Translation mode (translation-memory-ui): the site's default is the source
   // locale; the user picks a target to translate into.
-  const { locales, isLoaded: localesLoaded } = useSiteLocalesState();
+  const { locales, isLoaded: localesLoaded, defaultLanguage, languages: siteLanguages = [] } = useSiteLocalesState();
   const [targetLocale, setTargetLocale] = useState<string | null>(null);
+  // Preview language (#1164 LM13): the one picked in the preview, else the
+  // translation target, else the language being edited. Only an enabled one.
+  const [pickedPreviewLocale, setPickedPreviewLocale] = useState<string | null>(null);
+  // Per-language status and write access (#1164 LM12).
+  const translationStatusQuery = useQuery({
+    queryKey: translationStatusKey(collection, id),
+    queryFn: async () => (await getApiClient().items(collection).translationStatus(id)).data,
+    enabled: locales.length > 0,
+    retry: false,
+  });
+  const writableLanguages = translationStatusQuery.data?.writableLanguages ?? null;
+  // Values "Translate with AI" put in the draft: `{ [language]: { [field]: value } }`.
+  const machineValues = useRef<Record<string, Record<string, unknown>>>({});
+  // Item-level language (#1164 LM8): one language for every translatable field.
+  const { i18n: uiI18n } = useTranslation();
+  const languagesT = useLanguagesT();
+  const [openingPreference, setOpeningPreference] = useState<OpeningLanguagePreference>(readOpeningPreference);
+  const [pickedLanguage, setPickedLanguage] = useState<string | null>(null);
+  const itemLanguage = useMemo(
+    () => ({
+      language:
+        pickedLanguage && locales.includes(pickedLanguage)
+          ? pickedLanguage
+          : openingLanguage({
+              requested: intentLocale,
+              preference: openingPreference,
+              uiLanguage: uiI18n?.language,
+              codes: locales,
+              defaultLanguage,
+            }),
+      setLanguage: setPickedLanguage,
+      writableLanguages,
+    }),
+    [pickedLanguage, locales, intentLocale, openingPreference, uiI18n?.language, defaultLanguage, writableLanguages],
+  );
+  const previewLocale = pickEnabledLanguage(
+    [pickedPreviewLocale, targetLocale, itemLanguage.language, defaultLanguage],
+    siteLanguages,
+  );
+  const [splitDefault, setSplitDefault] = useState(() => readSplitViewDefault(collection));
   // Translatable fields the user set by hand (or applied a human TM match) in
   // this session — learned into TM on save when `translations.learnTm` is on.
   const [learnFields, setLearnFields] = useState<Set<string>>(() => new Set());
@@ -269,7 +326,9 @@ function ItemEditor({
     }
   }, [itemQuery.data, draft]);
 
-  const fields = fieldsQuery.data ?? [];
+  // Labels, notes, placeholders and choice labels in the interface language (#1164 LM9).
+  const storedFields = useMemo(() => fieldsQuery.data ?? [], [fieldsQuery.data]);
+  const fields = useLocalizedFields(storedFields);
   // Field co-editing (#854): rich-text fields of a saved item edit a shared
   // document, saved continuously, when the site enables it. They leave the
   // form's save (and its If-Match conflict flow) to the shared document.
@@ -286,6 +345,8 @@ function ItemEditor({
   // Form layout (#750): tabs / groups / dividers + conditional visibility.
   const layout = useFormLayout(collection);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // Languages the last refused save complained about, per field (#1164 LM5).
+  const [errorLocales, setErrorLocales] = useState<Record<string, string[]>>({});
   // Fields the user can read at all — anything else is invisible (server
   // strips it from the payload, but we'd render an empty input otherwise).
   const editable: FieldResource[] = useMemo(
@@ -299,7 +360,7 @@ function ItemEditor({
   // Source locale = site default (first supported); target defaults to the
   // first other locale. Both derive from the same `locales` setting the
   // translatable-text interface uses, so lists never diverge.
-  const sourceLocale = locales[0] ?? 'en';
+  const sourceLocale = defaultLanguage ?? locales[0] ?? 'en';
   // Draft-review pilot (Jev J09): the panel shows only in assisted mode; the
   // session from opening this editor to the first save is timed in baseline
   // and assisted mode alike.
@@ -331,6 +392,15 @@ function ItemEditor({
     setTab(plan.tab);
     if (plan.targetLocale) setTargetLocale(plan.targetLocale);
   }, [intentLocale, intentField, localePlan, editorReady, localesLoaded, locales, translatableEditable]);
+  // A collection can open on the side-by-side Translation view (per browser).
+  const splitApplied = useRef(false);
+  useEffect(() => {
+    if (splitApplied.current || !editorReady || !localesLoaded) return;
+    splitApplied.current = true;
+    if (!intentLocale && readSplitViewDefault(collection) && translatableEditable.length > 0 && locales.length > 1) {
+      setTab('translation');
+    }
+  }, [editorReady, localesLoaded, intentLocale, collection, translatableEditable, locales]);
   const fieldFocus = useIntentFieldFocus({
     field: intentField,
     fields: tab === 'translation' ? translatableEditable : editable,
@@ -397,6 +467,7 @@ function ItemEditor({
     },
     onError: (err: Error) => {
       setFieldErrors(validationErrorsFrom(err, fields.map((f) => f.name)));
+      setErrorLocales(validationLocalesFrom(err));
     },
     onSuccess: (outcome) => {
       // The draft stays on screen after a save, so it is now based on the
@@ -417,6 +488,23 @@ function ItemEditor({
         setMergeNote(null);
       }
       setFieldErrors({});
+      // Values that are still what the translation provider returned are marked as machine translated (#1164 LM12).
+      const pending = machineValues.current;
+      machineValues.current = {};
+      const savedData = (saved?.data ?? {}) as Record<string, unknown>;
+      void Promise.all(
+        Object.entries(pending).map(([language, values]) => {
+          const fields = Object.keys(values).filter(
+            (name) => JSON.stringify((savedData[name] as Record<string, unknown> | undefined)?.[language]) === JSON.stringify(values[name]),
+          );
+          return fields.length > 0
+            ? getApiClient().items(collection).setTranslationStatus(id, { language, status: 'machine', fields })
+            : null;
+        }),
+      )
+        .catch(() => undefined)
+        .finally(() => void queryClient.invalidateQueries({ queryKey: translationStatusKey(collection, id) }));
+      setErrorLocales({});
       queryClient.invalidateQueries({ queryKey: ['item', collection, id] });
       queryClient.invalidateQueries({ queryKey: ['items', collection] });
       queryClient.invalidateQueries({ queryKey: ['revisions', collection, id] });
@@ -893,6 +981,46 @@ function ItemEditor({
         <section className="rounded-lg border bg-background p-4">
           {tab === 'fields' && (
             <CoEditBoundary controller={coEdit}>
+            <ItemLanguageContext.Provider value={itemLanguage}>
+            <ItemLanguageSwitcher
+              fields={editable}
+              data={draft}
+              languages={siteLanguages}
+              defaultLanguage={defaultLanguage}
+              language={itemLanguage.language}
+              onLanguageChange={setPickedLanguage}
+              uiLanguage={uiI18n?.language}
+              preference={openingPreference}
+              onPreferenceChange={(value) => {
+                writeOpeningPreference(value);
+                setOpeningPreference(value);
+                setPickedLanguage(null);
+              }}
+            />
+            {canUpdate && (
+              <div className="mb-3 flex justify-end">
+                <TranslateWithAiButton
+                  collection={collection}
+                  fields={editable}
+                  draft={draft ?? {}}
+                  onApply={(update) => setDraft((current) => update(current ?? {}))}
+                  languages={siteLanguages}
+                  defaultLanguage={defaultLanguage}
+                  writableLanguages={writableLanguages}
+                  onTranslated={(language, values) => {
+                    machineValues.current[language] = { ...machineValues.current[language], ...values };
+                  }}
+                />
+              </div>
+            )}
+            <TranslationStatusBar
+              collection={collection}
+              id={id}
+              language={itemLanguage.language}
+              status={translationStatusQuery.data}
+              dirty={isDirty}
+            />
+            <TranslatableErrorsContext.Provider value={errorLocales}>
             <FieldsTab
               fields={editable}
               value={draft}
@@ -905,6 +1033,8 @@ function ItemEditor({
               errors={fieldErrors}
               presence={fieldPresence}
             />
+            </TranslatableErrorsContext.Provider>
+            </ItemLanguageContext.Provider>
             </CoEditBoundary>
           )}
           {tab === 'translation' && draft && targetLocale && (
@@ -927,6 +1057,17 @@ function ItemEditor({
                       </option>
                     ))}
                 </select>
+                <label className="ms-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={splitDefault}
+                    onChange={(e) => {
+                      writeSplitViewDefault(collection, e.target.checked);
+                      setSplitDefault(e.target.checked);
+                    }}
+                  />
+                  {languagesT('editor.splitDefault')}
+                </label>
               </div>
               <TranslationMode
                 fields={editable}
@@ -1044,7 +1185,9 @@ function ItemEditor({
                 template={previewTemplate}
                 draft={draft}
                 savedMarker={String(itemQuery.data.updatedAt)}
-                locale={targetLocale}
+                locale={previewLocale}
+                languages={siteLanguages.filter((l) => l.enabled)}
+                onLocaleChange={setPickedPreviewLocale}
                 onFocusField={focusField}
                 onClose={() => setPreviewOpen(false)}
               />

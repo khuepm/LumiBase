@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { collections, items, relations, type Database } from '@lumibase/database';
 import type { CompiledField } from './schema-service';
+import { isEmptyTranslation, isTranslatableField } from '@lumibase/contracts/schemas';
 
 /**
  * Write-time data integrity for JSONB collections (B240–B242, epic #900).
@@ -31,6 +32,8 @@ export class ItemIntegrityError extends Error {
     message: string,
     readonly status: 400 | 409,
     readonly field: string,
+    /** Language of the clashing value, for a translatable field (#1164). */
+    readonly locale?: string,
   ) {
     super(message);
     this.name = 'ItemIntegrityError';
@@ -78,16 +81,43 @@ export interface IntegrityScope {
 }
 
 /** Unique fields that apply to this write: declared unique, stored, not encrypted, with a value. */
-function uniqueCandidates(scope: IntegrityScope, data: Record<string, unknown>): Array<{ field: string; value: unknown }> {
-  const out: Array<{ field: string; value: unknown }> = [];
+interface UniqueCandidate {
+  field: string;
+  value: unknown;
+  /** Set for a translatable field: the value is unique among the values of this language. */
+  locale?: string;
+}
+
+function uniqueCandidates(scope: IntegrityScope, data: Record<string, unknown>): UniqueCandidate[] {
+  const out: UniqueCandidate[] = [];
   for (const field of scope.fields) {
     if (!field.unique || !storesData(field) || (field as { encrypted?: boolean }).encrypted) continue;
     if (!Object.prototype.hasOwnProperty.call(data, field.name)) continue;
     const value = data[field.name];
     if (value === null || value === undefined) continue;
+    if (isTranslatableField(field)) {
+      // Unique per language (ADR-1164): `/en/about` and `/vi/about` may share a slug.
+      if (typeof value !== 'object' || Array.isArray(value)) continue;
+      for (const [locale, one] of Object.entries(value as Record<string, unknown>)) {
+        if (!isEmptyTranslation(one)) out.push({ field: field.name, value: one, locale });
+      }
+      continue;
+    }
     out.push({ field: field.name, value });
   }
   return out;
+}
+
+function notUnique(scope: IntegrityScope, check: UniqueCandidate): ItemIntegrityError {
+  const where = check.locale ? `${check.field}.${check.locale}` : check.field;
+  const suffix = check.locale ? ` for language "${check.locale}"` : '';
+  return new ItemIntegrityError(
+    'RECORD_NOT_UNIQUE',
+    `${where}: value must be unique in "${scope.collectionName}"${suffix}.`,
+    409,
+    check.field,
+    check.locale,
+  );
 }
 
 /**
@@ -109,16 +139,14 @@ export async function assertUniqueValues(
   // Inside the batch first: two new rows with the same value.
   const seen = new Map<string, string>();
   for (const check of checks) {
-    const key = `${check.field}\u0000${canonical(check.value)}`;
+    const key = `${check.field}\u0000${check.locale ?? ''}\u0000${canonical(check.value)}`;
     const other = seen.get(key);
-    if (other !== undefined && other !== check.id) {
-      throw new ItemIntegrityError('RECORD_NOT_UNIQUE', `${check.field}: value must be unique in "${scope.collectionName}".`, 409, check.field);
-    }
+    if (other !== undefined && other !== check.id) throw notUnique(scope, check);
     seen.set(key, check.id);
   }
 
   // Lock every (field, value) in a stable order (no lock-order deadlocks), then look.
-  const keys = [...new Set(checks.map((c) => `item-unique:${scope.siteId}:${scope.collectionId}:${c.field}:${canonical(c.value)}`))].sort();
+  const keys = [...new Set(checks.map((c) => `item-unique:${scope.siteId}:${scope.collectionId}:${c.field}:${c.locale ?? ''}:${canonical(c.value)}`))].sort();
   for (const key of keys) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
   }
@@ -132,12 +160,12 @@ export async function assertUniqueValues(
         eq(items.collectionId, scope.collectionId),
         isNull(items.deletedAt),
         ids.length === 1 ? ne(items.id, ids[0]!) : sql`${items.id} NOT IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`,
-        sql`${items.data} -> ${check.field} = ${JSON.stringify(check.value)}::jsonb`,
+        check.locale === undefined
+          ? sql`${items.data} -> ${check.field} = ${JSON.stringify(check.value)}::jsonb`
+          : sql`${items.data} -> ${check.field} -> ${check.locale} = ${JSON.stringify(check.value)}::jsonb`,
       ))
       .limit(1);
-    if (hit) {
-      throw new ItemIntegrityError('RECORD_NOT_UNIQUE', `${check.field}: value must be unique in "${scope.collectionName}".`, 409, check.field);
-    }
+    if (hit) throw notUnique(scope, check);
   }
 }
 

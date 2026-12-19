@@ -183,7 +183,7 @@ export default Sentry.withSentry(
         Promise.all([import('./services/locale-generation-service'), import('./routes/locale-generation')])
           .then(([{ runLocaleJobTick }, { localeJobDeps }]) =>
             perDatabase('locale-generation', (pass) =>
-              runLocaleJobTick({ ...localeJobDeps(pass.db, env as unknown as Bindings), tenantGate }, {
+              runLocaleJobTick({ ...localeJobDeps(pass.db, env as unknown as Bindings, runtime.cache), tenantGate }, {
                 budgetMs: 25_000,
                 scope: pass.scope,
               }), sweepDeps),

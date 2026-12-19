@@ -52,6 +52,8 @@ export interface FieldDefinition<TOptions = unknown> {
   readonly?: boolean;
   hidden?: boolean;
   encrypted?: boolean;
+  /** The field stores one value per language: `data[field][languageCode]` (ADR-1164 §2). */
+  translatable?: boolean;
   /** Data sensitivity classification (defaults to `none`). */
   classification?: FieldClassification;
   versioned?: boolean;
@@ -66,3 +68,9 @@ export * from './slug';
 // Timezone-aware datetime values (#747).
 export * from './zoned-datetime';
 export * from './geopoint';
+// Language tags and the `translatable` flag (#1164): no schema dependency.
+export * from './language-code';
+export * from '../schemas/translatable';
+// What a collection and a field are called per interface language (#1164 LM9).
+export * from './metadata-translations';
+export * from './translation-status';

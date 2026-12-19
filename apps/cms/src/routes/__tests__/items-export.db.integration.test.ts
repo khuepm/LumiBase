@@ -34,7 +34,7 @@ const STRANGER = 'usr_export_route_stranger';
 const READER = 'usr_export_route_reader';
 
 const PRODUCT_FIELDS = (collectionId: string) => [
-  { siteId: SITE, collectionId, name: 'title', type: 'json', interface: 'translatable-text' },
+  { siteId: SITE, collectionId, name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
   { siteId: SITE, collectionId, name: 'price', type: 'decimal', interface: 'input' },
   { siteId: SITE, collectionId, name: 'in_stock', type: 'boolean', interface: 'boolean' },
   { siteId: SITE, collectionId, name: 'meta', type: 'json', interface: 'input' },
@@ -80,6 +80,10 @@ describe.skipIf(!hasDbIntegrationUrl)('GET /items/:collection/export — DB inte
       id: SITE,
       name: 'Export Route IT',
     });
+    // The site translates into en + vi; nothing is implied without a registry (#1164).
+    await db.execute(
+      sql`INSERT INTO lumibase_settings (id, site_id, key, value) VALUES ('set_export_route_loc', ${SITE}, 'locales', ${JSON.stringify({ supported: ['en', 'vi'] })}::jsonb)`,
+    );
     await db.insert(users).values({ id: ADMIN, email: 'export-admin@x.dev', status: 'active' }).onConflictDoNothing();
     await db.insert(users).values({ id: STRANGER, email: 'export-stranger@x.dev', status: 'active' }).onConflictDoNothing();
     const adminRole = (

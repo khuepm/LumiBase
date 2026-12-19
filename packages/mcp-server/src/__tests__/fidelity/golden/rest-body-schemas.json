@@ -389,6 +389,9 @@
       "encrypted": {
         "type": "boolean"
       },
+      "translatable": {
+        "type": "boolean"
+      },
       "classification": {
         "type": "string",
         "enum": [
@@ -706,6 +709,9 @@
               "type": "boolean"
             },
             "encrypted": {
+              "type": "boolean"
+            },
+            "translatable": {
               "type": "boolean"
             },
             "classification": {
@@ -1121,6 +1127,9 @@
               "type": "boolean"
             },
             "encrypted": {
+              "type": "boolean"
+            },
+            "translatable": {
               "type": "boolean"
             },
             "classification": {
@@ -1569,6 +1578,22 @@
         "items": {
           "type": "string"
         }
+      },
+      "locales": {
+        "anyOf": [
+          {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 35
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -1620,6 +1645,22 @@
         "items": {
           "type": "string"
         }
+      },
+      "locales": {
+        "anyOf": [
+          {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 35
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     }
   },

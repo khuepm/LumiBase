@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-17T06:12:38.541Z
+version: 12
+lastUpdated: 2026-12-19T07:33:20.363Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: a3fd9a30c1f40985
+sourceHash: 4a83020745e09d81
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T06:12:38.541Z
-codeVerifiedHash: a3fd9a30c1f40985
+codeVerified: 2026-12-19T07:33:20.363Z
+codeVerifiedHash: 4a83020745e09d81
 codeVerifiedClaims: 16
 contentHash: a3fe5733ba13b42f
 ---
@@ -49,6 +49,7 @@ Declared in the `operations.type` column:
 - **`run-extension`** — call a mounted extension.
 - **`item.create`** / **`item.update`** / **`item.delete`** — CRUD against CMS data.
 - **`notify`** — push a notification to a user/team.
+- **`translate`** — translates the `translatable` fields of one item into other languages of the site and returns `translations` per language as the step's output; it never writes the item. Options: `collection`, `itemId`, `from`, `to`, `fields`, `provider`. See [Translations & i18n](./translations-i18n.md).
 - **`ai:decision`** — a governed decision about one item that picks the `true`/`false`/`unknown`/`error` branch (see below).
 - **`ai:apply-tags`** / **`editorial:route`** — read an upstream `ai:decision` and propose a tag or a review queue for the item; shadow by default (recorded only), and a live proposal becomes an approval (see [Jev automation](./jev-automation.md)).
 - **`drift-scan`** — one Content OS reconciliation cycle for an intent (`options.intentId`): scans for drift per the `content_intents` rules (respecting pinned fields, time-boxed via `options.timeBudgetMs`, with cursor resume), then generates reconciler goals within the `maxGoalsPerCycle` budget. Schedule one `schedule`-triggered flow per intent following the intent's cron.

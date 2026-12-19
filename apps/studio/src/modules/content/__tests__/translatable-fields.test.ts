@@ -22,6 +22,7 @@ function field(name: string, iface: string): FieldResource {
     name,
     type: 'string',
     interface: iface,
+    translatable: iface === 'translatable-text',
     required: false,
     hidden: false,
     sortOrder: 0,
@@ -35,7 +36,7 @@ const FIELDS = [
 ];
 
 describe('translatableFields', () => {
-  it('keeps only translatable-text interfaces in order', () => {
+  it('keeps only translatable fields, in order', () => {
     expect(translatableFields(FIELDS).map((f) => f.name)).toEqual(['title', 'body']);
   });
 });

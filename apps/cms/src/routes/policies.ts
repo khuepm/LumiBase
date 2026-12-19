@@ -90,6 +90,11 @@ export const permissionUpsert = z.object({
   validation: z.record(z.string(), z.unknown()).optional(),
   presets: z.record(z.string(), z.unknown()).optional(),
   fields: z.array(z.string()).optional(),
+  /**
+   * Languages writable in translatable fields (#1164 LM12). `null` or absent:
+   * every language. Only `create` and `update` rows are checked against it.
+   */
+  locales: z.array(z.string().min(2).max(35)).max(200).nullable().optional(),
 });
 
 export const permissionPatch = patchSchema(permissionUpsert);
@@ -224,6 +229,7 @@ policiesRouter.post('/:id/permissions', async (c) => {
       validation: parsed.data.validation ?? {},
       presets: parsed.data.presets ?? {},
       fields: parsed.data.fields ?? ['*'],
+      locales: parsed.data.locales ?? null,
     })
     .returning();
   await bumpPermissionVersion(c);

@@ -326,6 +326,8 @@ export const permissions = pgTable(
     presets: jsonb('presets').default({}).notNull(),
     /** Field whitelist; `["*"]` = all, `["-secret"]` = exclude. */
     fields: jsonb('fields').default(['*']).notNull(),
+    /** Languages writable in translatable fields (#1164 LM12); `null` = every language. */
+    locales: jsonb('locales').$type<string[] | null>(),
   },
   (t) => ({
     policyIdx: index('permissions_policy_idx').on(t.policyId, t.collection, t.action),

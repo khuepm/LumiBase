@@ -294,6 +294,8 @@ export interface FieldResource {
   readonly?: boolean;
   hidden: boolean;
   encrypted?: boolean;
+  /** The field stores one value per language: `data[field][languageCode]`. `type` is the type of one language. */
+  translatable?: boolean;
   versioned?: boolean;
   rawEnabled?: boolean;
   width?: "half" | "full" | "fill";
@@ -346,6 +348,8 @@ export interface FieldRenameInput extends FieldMutationOptions {
   readonly?: boolean;
   hidden?: boolean;
   encrypted?: boolean;
+  /** The field stores one value per language: `data[field][languageCode]`. `type` is the type of one language. */
+  translatable?: boolean;
   versioned?: boolean;
   rawEnabled?: boolean;
   width?: "half" | "full" | "fill";
@@ -504,6 +508,33 @@ export interface TreeMoveResult {
   sort: number;
 }
 
+/**
+ * Locale resolution on a read (#1164 LM6). With `locale`, each translatable
+ * field comes back as ONE value instead of a `{ languageCode: value }` map,
+ * and filter / sort on a translatable field use that language.
+ */
+export interface LocaleReadOptions {
+  /** A language enabled on the site, e.g. `"vi"`. Unknown or disabled: `400 LOCALE_NOT_SUPPORTED`. */
+  locale?: string;
+  /**
+   * What to return when `locale` has no value. Default `true`: the site's
+   * fallback chain, then the default language. `false`: `null`. A list of
+   * language codes replaces the chain. Needs `locale`.
+   */
+  fallback?: boolean | string[];
+  /** `"approved"`: return only translations whose status is `approved` (#1164 LM12). Needs `locale`. */
+  translations?: "all" | "approved";
+}
+
+/** `meta.locale` of a read that resolved a locale. */
+export interface LocaleReadMeta {
+  locale: string;
+  /** Languages tried after `locale`, in order. */
+  fallback: string[];
+  /** Item id → field path → the language the value came from, for values that fell back. */
+  fallbacks: Record<string, Record<string, string>>;
+}
+
 /** Options for one relation expanded with `deep` (`deep[alias][fields]`, `deep[alias][limit]`). */
 export interface DeepRelationParams {
   /** Related fields to return; default every readable field. */
@@ -512,7 +543,7 @@ export interface DeepRelationParams {
   limit?: number;
 }
 
-export interface ListItemsParams {
+export interface ListItemsParams extends LocaleReadOptions {
   fields?: string[];
   /**
    * Expand relations by alias without projecting the item itself: each row
@@ -653,6 +684,12 @@ export type SearchHit = SearchHitMeta & Record<string, unknown>;
 export interface SearchParams {
   /** Restrict to one collection. Omit for cross-collection (global) search. */
   collection?: string;
+  /**
+   * Search one language (#1164 LM7): translatable fields are matched and
+   * returned in it, with the site's fallback chain. Unknown or disabled:
+   * `400 LOCALE_NOT_SUPPORTED`.
+   */
+  locale?: string;
   /** MeiliSearch filter expression. */
   filter?: string;
   /** Sort directives, e.g. `["_updatedAt:desc"]`. */
@@ -675,6 +712,10 @@ export interface SearchResponse {
     collections?: string[];
     /** Cross-collection search: true when the collection set was capped. */
     truncated?: boolean;
+    /** The language searched, when the request named one. */
+    locale?: string;
+    /** Collections whose index has no text for that language yet: reindex them. */
+    reindexRequired?: string[];
   };
 }
 
@@ -743,7 +784,7 @@ export interface ListItemsResponse<
   T extends Record<string, unknown> = Record<string, unknown>,
 > {
   data: ItemRow<T>[];
-  meta: { total: number; limit: number; offset: number };
+  meta: { total: number; limit: number; offset: number; locale?: LocaleReadMeta };
 }
 
 /* ---------------- Access (Phase C) ---------------- */
@@ -823,6 +864,8 @@ export interface PermissionRow {
   validation: Record<string, unknown>;
   presets: Record<string, unknown>;
   fields: string[];
+  /** Languages writable in translatable fields (#1164); `null` or absent = every language. */
+  locales?: string[] | null;
 }
 
 export interface PolicyDetail extends PolicyResource {
@@ -1237,6 +1280,31 @@ export interface TranslationResource {
   updatedAt: string;
 }
 
+/** One string of a bulk upsert (`POST /api/v1/translations/bulk`). */
+export interface TranslationEntryInput {
+  language: string;
+  namespace: string;
+  key: string;
+  value: string;
+  /** Omit to keep the status of a string that already exists. */
+  status?: "missing" | "machine" | "draft" | "review" | "approved";
+}
+
+export interface TranslationBulkResult {
+  created: number;
+  updated: number;
+  total: number;
+}
+
+export type TranslationFileFormat = "json" | "csv";
+
+export interface TranslationExportResource {
+  format: TranslationFileFormat;
+  filename: string;
+  count: number;
+  content: string;
+}
+
 export interface SettingResource {
   id: string;
   siteId: string;
@@ -1244,6 +1312,96 @@ export interface SettingResource {
   value: Record<string, unknown>;
   scope: string;
   updatedAt: string;
+}
+
+/** One language of a site's language registry (`GET /api/v1/languages`). */
+export interface SiteLanguageResource {
+  /** BCP-47 tag in canonical form, e.g. `pt-BR`. */
+  code: string;
+  name: string;
+  direction: "ltr" | "rtl";
+  /** `false`: being prepared. Editors can write it; reads may not ask for it by `locale`. */
+  enabled: boolean;
+  /** Codes tried, in order, when this language has no value. The default language is always last. */
+  fallback: string[];
+}
+
+/** A site's language registry. */
+/** Result of `tm.translateItem` (#1164): translated values for one language, not saved. */
+export interface ItemTranslationResource {
+  from: string;
+  to: string;
+  values: Record<string, unknown>;
+  skipped: Array<{ field: string; reason: "not_translatable" | "empty" | "not_text" | "unknown_field" }>;
+  provider: string;
+  texts: { memory: number; provider: number };
+}
+
+/** Workflow status of one translated value (#1164). `missing` and `draft` are derived, never stored. */
+export type TranslationStatus = "missing" | "machine" | "draft" | "review" | "approved";
+
+/** Workflow status of an item's translations (#1164). */
+export interface ItemTranslationStatusResource {
+  /** `{ [field]: { [language]: status } }`. */
+  fields: Record<string, Record<string, TranslationStatus>>;
+  /** One status per language: the least advanced among its values. */
+  languages: Record<string, TranslationStatus>;
+  /** Languages the caller may write; `null` = every language. */
+  writableLanguages: string[] | null;
+}
+
+export interface LanguageRegistryResource {
+  version: number;
+  defaultLanguage: string;
+  /** Every registered language, in display order. */
+  languages: SiteLanguageResource[];
+  /** Codes of the enabled languages, in order. */
+  supported: string[];
+}
+
+/** Content held in one language: what removing it from the registry leaves stored. */
+export interface LanguageUsageResource {
+  items: number;
+  strings: number;
+}
+
+/** Fields to turn translations on and/or off for (`POST /api/v1/collections/:name/translatable`). */
+export interface TranslatableChangeInput {
+  enable?: string[];
+  disable?: string[];
+}
+
+export interface TranslatableFieldChangeResource {
+  field: string;
+  action: "enable" | "disable";
+  /** False when the field is already in the requested state, or is refused. */
+  changed: boolean;
+  /** Items whose stored value is rewritten (soft-deleted items included). */
+  items: number;
+  /** Disable only: items holding a value in a language other than the default, which is dropped. */
+  losingTranslations: number;
+  refusal: { code: string; message: string } | null;
+}
+
+export interface TranslatableChangeResource {
+  collection: string;
+  defaultLanguage: string;
+  fields: TranslatableFieldChangeResource[];
+}
+
+/** How complete the site's content is in one language (`GET /api/v1/languages/completeness`). */
+export interface LanguageCompletenessResource {
+  code: string;
+  filled: number;
+  total: number;
+  /** 0–100. 100 when the site has nothing to translate. */
+  percent: number;
+}
+
+export interface LanguageCatalogEntryResource {
+  code: string;
+  name: string;
+  nativeName: string;
 }
 
 /** A named parallel draft branch of a content item (content-versioning). */

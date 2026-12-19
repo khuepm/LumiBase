@@ -64,6 +64,7 @@
     "docs:nav:check": "node scripts/check-docs-nav.mjs",
     "docs:cmd:check": "node scripts/check-docs-commands.mjs",
     "logical-css:check": "node scripts/check-logical-css.mjs",
+    "studio-locales:check": "node scripts/check-studio-locales.mjs",
     "runtime:check": "node scripts/check-runtime-matrix.mjs",
     "check:all": "pnpm version:check && pnpm registry:check && pnpm imports:check && pnpm settings:check && pnpm drift:check && pnpm docs:nav:check && pnpm docs:cmd:check && pnpm logical-css:check && pnpm runtime:check && pnpm scripts:test",
     "scripts:test": "node --test \"scripts/__tests__/*.test.mjs\"",

@@ -99,6 +99,9 @@ describe('AI generation quota wiring (F3)', () => {
       // Intent compile: `llm` from routes/intents.ts, routes/ai.ts or routes/mcp.ts.
       'services/intent-service.ts',
       'services/llm-provider.ts',
+      // Machine translation (#1164): the provider comes from resolveBudgetedConfiguredLLM in
+      // routes/translation-memory.ts, routes/locale-generation.ts and services/flow-translate.ts.
+      'services/machine-translation.ts',
       // Synchronous Copilot turn: resolveBudgetedLLMProvider(…, generationBudget).
       'routes/ai.ts',
       // git-sync CI fix loop (#351): `llmFixModel` wraps the provider the

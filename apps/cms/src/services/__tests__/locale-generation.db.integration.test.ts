@@ -67,8 +67,8 @@ describe.skipIf(!hasDbIntegrationUrl)('locale generator — DB integration', () 
     const [posts] = await db.insert(collections).values({ siteId, name: 'posts' }).returning();
     const [tags] = await db.insert(collections).values({ siteId, name: 'tags' }).returning();
     await db.insert(fields).values([
-      { siteId, collectionId: posts!.id, name: 'title', type: 'json', interface: 'translatable-text' },
-      { siteId, collectionId: posts!.id, name: 'body', type: 'json', interface: 'translatable-text' },
+      { siteId, collectionId: posts!.id, name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
+      { siteId, collectionId: posts!.id, name: 'body', type: 'json', interface: 'translatable-text', translatable: true },
       { siteId, collectionId: posts!.id, name: 'slug', type: 'string', interface: 'input' },
       { siteId, collectionId: tags!.id, name: 'label', type: 'string', interface: 'input' },
     ]);
@@ -117,7 +117,7 @@ describe.skipIf(!hasDbIntegrationUrl)('locale generator — DB integration', () 
     const job = await createLocaleJob(db, SITE, { locale: 'pt-BR', sourceLocale: 'en', collections: ['posts'], includeUi: true }, null);
     expect(job.status).toBe('queued');
     const [row] = await db.select().from(settings).where(and(eq(settings.siteId, SITE), eq(settings.key, 'locales')));
-    expect((row!.value as { supported: string[] }).supported).toEqual(['en', 'vi', 'pt-BR']);
+    expect((row!.value as { supported: string[] }).supported).toEqual(['en', 'pt-BR']);
     await expect(createLocaleJob(db, SITE, { locale: 'pt-BR', sourceLocale: 'en', collections: ['posts'], includeUi: true }, null)).rejects.toMatchObject({ code: 'JOB_ACTIVE', status: 409 });
     // The other site is untouched.
     expect(await db.select().from(settings).where(eq(settings.siteId, OTHER))).toEqual([]);

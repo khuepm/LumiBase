@@ -26,7 +26,6 @@ import {
   glossary,
   items,
   localeGenerationJobs,
-  settings,
   translationMemory,
   translationSuggestions,
   translations,
@@ -38,8 +37,8 @@ import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import { nanoid } from 'nanoid';
 import { TranslationMemoryService, type GlossaryHit, type MtProvider, type TmEntry } from './translation-memory';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
+import { ensureLanguage } from './language-registry';
 
-export const TRANSLATABLE_INTERFACE = 'translatable-text';
 export const UI_NAMESPACE = 'ui';
 export const LOCALE_RE = /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-(?:[A-Z]{2}|\d{3}))?$/;
 export const LOCALE_JOB_TERMINAL = ['succeeded', 'failed', 'cancelled'] as const;
@@ -153,25 +152,9 @@ export function uiTargetKey(namespace: string, key: string): string {
 
 // ── Locale setting ──────────────────────────────────────────────────────────
 
-/** Adds `locale` to `settings.locales.supported` (idempotent). */
-export async function scaffoldLocaleSetting(db: Database, siteId: string, locale: string): Promise<string[]> {
-  const [row] = await db
-    .select({ value: settings.value })
-    .from(settings)
-    .where(and(eq(settings.siteId, siteId), eq(settings.key, 'locales')))
-    .limit(1);
-  const value = isPlainObject(row?.value) ? (row!.value as Record<string, unknown>) : {};
-  const current = Array.isArray(value['supported'])
-    ? (value['supported'] as unknown[]).filter((l): l is string => typeof l === 'string')
-    : ['en', 'vi'];
-  if (current.includes(locale)) return current;
-  const supported = [...current, locale];
-  const next = { ...value, supported };
-  await db
-    .insert(settings)
-    .values({ siteId, key: 'locales', value: next, scope: 'site' })
-    .onConflictDoUpdate({ target: [settings.siteId, settings.key], set: { value: next, updatedAt: new Date() } });
-  return supported;
+/** Registers `locale` in the site's language registry (idempotent, #1164). */
+export function scaffoldLocaleSetting(db: Database, siteId: string, locale: string): Promise<string[]> {
+  return ensureLanguage(db, siteId, locale);
 }
 
 // ── Create ──────────────────────────────────────────────────────────────────
@@ -210,7 +193,7 @@ export async function createLocaleJob(
     if (missing.length > 0) {
       throw new LocaleGenerationError(
         'NO_TRANSLATABLE_FIELDS',
-        `Not a collection with translatable-text fields: ${missing.join(', ')}`,
+        `Not a collection with translatable text fields: ${missing.join(', ')}`,
       );
     }
   }
@@ -263,7 +246,9 @@ async function translatableFieldsByCollection(
         eq(collections.siteId, siteId),
         eq(fields.siteId, siteId),
         inArray(collections.name, names),
-        eq(fields.interface, TRANSLATABLE_INTERFACE),
+        // Text only: the generator translates strings. Rich text and JSON maps are left to the editor.
+        eq(fields.translatable, true),
+        inArray(fields.type, ['string', 'text', 'json']),
       ),
     );
   const out = new Map<string, { id: string; fields: string[] }>();
@@ -282,6 +267,8 @@ export interface LocaleJobDeps {
   /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
   tenantGate?: SiteWorkGate;
   providers: Map<string, MtProvider>;
+  /** Providers resolved for the job's site (its language model and quota); `providers` when absent. */
+  providersForSite?: (siteId: string) => Promise<Map<string, MtProvider>>;
   defaultProvider: string;
   config?: LocaleJobConfig;
 }
@@ -354,12 +341,13 @@ export async function runLocaleJobStep(deps: LocaleJobDeps, jobId: string): Prom
     return 'done';
   }
 
-  const providerName = job.provider ?? deps.defaultProvider;
-  if (!deps.providers.has(providerName)) {
+  const providers = deps.providersForSite ? await deps.providersForSite(job.siteId) : deps.providers;
+  const providerName = job.provider ?? (providers.has(deps.defaultProvider) ? deps.defaultProvider : ([...providers.keys()][0] ?? deps.defaultProvider));
+  if (!providers.has(providerName)) {
     await finish(db, job, owner, 'failed', `MT provider not available: ${providerName}`, counters, cursor);
     return 'done';
   }
-  const translator = new TranslationMemoryService(deps.providers, { defaultProvider: providerName, tmThreshold: TM_DEFAULT_THRESHOLD });
+  const translator = new TranslationMemoryService(providers, { defaultProvider: providerName, tmThreshold: TM_DEFAULT_THRESHOLD });
   const memory = await loadPairMemory(db, job.siteId, job.sourceLocale, job.locale);
   let lastError: string | null = null;
 

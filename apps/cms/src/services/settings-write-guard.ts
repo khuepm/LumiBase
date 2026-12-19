@@ -13,6 +13,7 @@ import {
 import { FRONTEND_MFA_SETTING_KEY, validateFrontendMfaSetting } from './auth/frontend-mfa-settings';
 import { HOSTED_PAGES_SETTING_KEY, validateHostedPagesSetting } from './auth/hosted-pages-settings';
 import { ANONYMOUS_SETTING_KEY, validateAnonymousSetting } from '../modules/anonymous-auth/settings';
+import { LANGUAGE_REGISTRY_SETTING_KEY, validateLanguageRegistrySetting } from '@lumibase/contracts/schemas';
 import { CAPTCHA_SETTING_KEY, validateCaptchaSetting, type CaptchaSecretBinding } from './auth/captcha-settings';
 
 /**
@@ -68,6 +69,13 @@ export function assertSettingWritable(
   // LUMIBASE_CAPTCHA_SECRET[_X], so no other instance secret can be sent out.
   if (key === CAPTCHA_SETTING_KEY) {
     const checked = validateCaptchaSetting(value, opts.captchaBinding);
+    if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
+  }
+  // Language registry (#1164): codes are BCP-47, no repeats, no fallback loop.
+  // The dedicated `/languages` API is the normal writer; this keeps the generic
+  // store (and config import / restore) from saving a list readers would drop.
+  if (key === LANGUAGE_REGISTRY_SETTING_KEY) {
+    const checked = validateLanguageRegistrySetting(value);
     if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
   }
   // The email links follow this one; an invalid value would silently fall back.

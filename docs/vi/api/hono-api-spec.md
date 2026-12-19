@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 98
-lastUpdated: 2026-12-19T10:15:17.642Z
+version: 99
+lastUpdated: 2026-12-19T10:34:14.988Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 83b50de366cb4e2f
+sourceHash: 1860136df91ba518
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T10:15:17.642Z
-codeVerifiedHash: 83b50de366cb4e2f
-codeVerifiedClaims: 934
+codeVerified: 2026-12-19T10:34:14.988Z
+codeVerifiedHash: 1860136df91ba518
+codeVerifiedClaims: 956
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -111,7 +111,7 @@ Phản hồi lỗi:
 | `groupBy` | `groupBy=status` | Gom nhóm kết quả aggregate |
 | `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau; quan hệ to-many còn nhận `deep[tags][limit]` |
 
-> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. Xem [features/search.md](../features/search.md).
+> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. `locale=<code>` tìm và trả về field translatable theo một ngôn ngữ; `POST /api/v1/search/reindex` (site admin) dựng lại document của một collection theo từng trang. Xem [features/search.md](../features/search.md).
 
 ### Toán tử bộ lọc (Filter operators)
 
@@ -783,6 +783,8 @@ Trường nằm dưới collection của nó. Không có route `/api/v1/fields` 
 | `GET` | `/api/v1/collections/:name/fields` | Liệt kê các trường trong collection (`schema:read`) |
 | `PUT` | `/api/v1/collections/:name/fields/:field` | Tạo hoặc cập nhật một trường (`schema:update`) |
 | `DELETE` | `/api/v1/collections/:name/fields/:field` | Xóa trường (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
+| `POST` | `/api/v1/collections/:name/translatable/preview` | Việc bật hoặc tắt bản dịch sẽ làm gì (#1164): body `{ enable?, disable? }` (tên trường), trả về `{ collection, defaultLanguage, fields[{ field, action, changed, items, losingTranslations, refusal }] }`. Không ghi gì (`schema:read`) |
+| `POST` | `/api/v1/collections/:name/translatable` | Đặt hoặc bỏ cờ `translatable` trên nhiều trường và chuyển đổi giá trị đã lưu: bật thì bọc mỗi giá trị thành `{ [defaultLanguage]: value }`, tắt thì giữ giá trị của ngôn ngữ mặc định. Từ chối toàn bộ khi có một trường không dịch được (`schema:update`) |
 
 Tên trường lấy từ đường dẫn. `PUT` tạo trường khi chưa có và cập nhật khi đã
 có; gửi `renameFrom` để đổi tên một trường đang có (giá trị trong các item
@@ -876,10 +878,10 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET` | `/api/v1/items/:collection` | Liệt kê các mục (có phân trang, bộ lọc) |
+| `GET` | `/api/v1/items/:collection` | Liệt kê các mục (có phân trang, bộ lọc). `?locale=<code>&fallback=true\|false\|<code,code>` trả về mỗi field translatable dưới dạng một giá trị, lọc và sắp xếp theo ngôn ngữ đó, và thêm `meta.locale: { locale, fallback[], fallbacks: { <itemId>: { <fieldPath>: <code> } } }`; `400 LOCALE_NOT_SUPPORTED` ([Translations và i18n](../features/translations-i18n.md)) |
 | `POST` | `/api/v1/items/:collection` | Tạo mục (hoặc mảng cho hàng loạt) |
 | `GET` | `/api/v1/items/:collection/export` | Xuất collection dạng CSV hoặc JSON theo luồng ([Data export](../features/data-export.md)) |
-| `GET` | `/api/v1/items/:collection/:id` | Lấy một mục duy nhất; trả `ETag` |
+| `GET` | `/api/v1/items/:collection/:id` | Lấy một mục duy nhất; trả `ETag`. Với `?locale=` (và `fallback=` tùy chọn) field translatable là một giá trị, phản hồi thêm `meta.locale`, và không gửi `ETag` |
 | `PATCH` | `/api/v1/items/:collection/:id` | Cập nhật một phần; tôn trọng `If-Match` |
 | `PUT` | `/api/v1/items/:collection/:id` | Thay thế hoàn toàn; tôn trọng `If-Match` |
 | `DELETE` | `/api/v1/items/:collection/:id` | Xóa mục — **409 nếu bị chặn bởi phụ thuộc** |
@@ -888,6 +890,8 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 | `POST` | `/api/v1/items/:collection/:id/reorder` | Sắp xếp thủ công trên collection có `meta.manualSort`: `{ after: id \| null }` hoặc `{ before: id }` ([Editorial UX](../features/editorial-ux.md#sắp-xếp-thủ-công)) |
 | `POST` | `/api/v1/items/:collection/:id/duplicate` | Lưu thành bản sao: một bản sao `draft` với trường duy nhất được thêm hậu tố (`relations` trong body; xem bên dưới) |
 | `POST` | `/api/v1/items/:collection/:id/move` | Di chuyển một item cùng cây con của nó trong collection dạng cây; liệt kê với `?tree=children\|subtree\|ancestors` ([Collection phân cấp](../features/hierarchical-collections.md)) |
+| `GET` | `/api/v1/items/:collection/:id/translation-status` | Trạng thái bản dịch của item theo field và ngôn ngữ, một trạng thái cho mỗi ngôn ngữ, và `writableLanguages` (`null` = tất cả) |
+| `PATCH` | `/api/v1/items/:collection/:id/translation-status` | `{ language, status, fields? }` → đánh dấu các giá trị đang có của một ngôn ngữ là `machine`, `draft`, `review` hoặc `approved`. `403 LOCALE_FORBIDDEN` với ngôn ngữ mà người gọi không được ghi |
 | `GET` | `/api/v1/items/:collection/:id/revisions` | Liệt kê các bản sửa đổi (revisions) |
 | `POST` | `/api/v1/items/:collection/:id/revert` | Khôi phục lại một bản sửa đổi |
 | `GET` | `/api/v1/items/:collection/:id/revisions/compare?from=&to=` | So sánh theo trường giữa hai snapshot: `from` = id revision hoặc `empty` (mặc định), `to` = id revision hoặc `current` (mặc định); che theo quyền đọc ([Editorial UX](../features/editorial-ux.md#so-sánh-revision)) |
@@ -1255,7 +1259,8 @@ Phạm vi được suy ra từ các cột sở hữu: `userId` được đặt �
 | `PATCH` | `/api/v1/tm/:id` | Sửa target/quality/source (phạm vi siteId, 404 cross-tenant) |
 | `DELETE` | `/api/v1/tm/:id` | Xóa một mục (phạm vi siteId) |
 | `POST` | `/api/v1/tm/lookup` | Trực quan khớp mờ tốt nhất `{ query, sourceLang, targetLang, threshold? }` → `{ match }` |
-| `POST` | `/api/v1/tm/translate` | Pipeline dịch máy `{ text, from, to }` (TM → thuật ngữ → nhà cung cấp) |
+| `POST` | `/api/v1/tm/translate` | Pipeline dịch máy `{ text, from, to, provider? }` (TM → thuật ngữ → nhà cung cấp). `503 MT_NOT_CONFIGURED` khi site chưa có nhà cung cấp dịch |
+| `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → giá trị field đã dịch cho một ngôn ngữ; không có gì được lưu |
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Học-TM (Studio) upsert các bản dịch người dùng khi lưu nếu `translations.learnTm` được bật. Xem `.kiro/specs/translation-memory-ui`.
 
@@ -1584,6 +1589,11 @@ Tất cả các tuyến được gắn dưới chuỗi đã xác thực; các ro
 | `GET` | `/api/v1/agent/receipts` | Agent receipts (#713): tổng hợp chỉ-đọc về run (theo status/agent, tỉ lệ lỗi), tool call theo skill × kết cục kèm latency p50, approval (status, người duyệt, latency p50/p90/trung bình), veto, câu hỏi `askUser`, lần con người bác bỏ, chi phí token/USD, drift, incident, autonomy grant và thăng cấp, chuỗi theo ngày và các ngưỡng cảnh báo bị vượt. `?since&until` (ISO, mặc định 30 ngày gần nhất, tối đa 180 ngày; `400 VALIDATION` / `WINDOW_TOO_WIDE`). Admin (control plane). Xem [agent receipts](../features/agent-receipts.md) |
 | `GET` | `/api/v1/agent/receipts/export` | CSV (`text/csv`) của `?kind=runs` (mặc định) \| `tool_calls` \| `approvals` trong cùng cửa sổ, tối đa 10.000 dòng (`X-Export-Rows`, `X-Export-Truncated`). Không bao giờ xuất input/output của tool; ô văn bản bắt đầu bằng `= + - @` được thêm tiền tố `'` |
 | `GET/PUT` | `/api/v1/agent/receipts/alerts` | Ngưỡng cảnh báo (`maxRunFailureRate`, `maxVetoRate`, `maxOverrideRate`, `maxApprovalLatencyP90Minutes`, `maxCostUsd`, `maxTokens`, `maxOpenDrift`, `maxIncidents`); khoá vắng thì không kiểm. Lưu ở setting `agent.receipts.alerts`; khoá lạ hoặc tỉ lệ ngoài 0–1 → `400 VALIDATION` |
+| `GET` | `/api/v1/languages` | Danh mục ngôn ngữ của site (#1164): `{ version, defaultLanguage, languages[{ code, name, direction, enabled, fallback }], supported }`. Mọi thành viên của site. `GET /api/v1/languages/catalog` liệt kê ngôn ngữ gợi ý; `GET /api/v1/languages/:code/usage` trả `{ items, strings }` đang có ở ngôn ngữ đó và `GET /api/v1/languages/completeness` trả `[{ code, filled, total, percent }]` trên mọi giá trị dịch được (cả hai cần site admin) |
+| `POST` | `/api/v1/languages` | Thêm ngôn ngữ `{ code, name?, direction?, enabled?, fallback? }`; `code` là tag BCP-47, được lưu ở dạng chuẩn. `201`; `400 VALIDATION` / `LANGUAGE_FALLBACK_*`; `409 LANGUAGE_DUPLICATE`. Site admin |
+| `PATCH` | `/api/v1/languages/:code` | Sửa `name`, `direction`, `enabled`, `fallback` (khóa không gửi thì giữ nguyên). `404 LANGUAGE_NOT_FOUND`; `409 LANGUAGE_DEFAULT_DISABLED`; `400 LANGUAGE_FALLBACK_SELF` / `_UNKNOWN` / `_DISABLED` / `_CYCLE`. Site admin |
+| `PUT` | `/api/v1/languages/order` \| `/default` | `{ codes }` sắp xếp lại (phải liệt kê đủ mọi ngôn ngữ, mỗi mã một lần, nếu không `400 LANGUAGE_ORDER_MISMATCH`); `{ code }` chọn một ngôn ngữ đã đăng ký làm mặc định của site (`sites.default_language`). Site admin |
+| `DELETE` | `/api/v1/languages/:code` | Xóa khỏi danh mục. Nội dung không bao giờ bị xóa: `409 LANGUAGE_IN_USE` kèm `usage` khi còn item hoặc translation string có giá trị ở ngôn ngữ đó, cho tới khi gọi lại với `?confirm=true`; `409 LANGUAGE_IS_DEFAULT` với ngôn ngữ mặc định. Site admin. Xem [translations](../features/translations-i18n.md) |
 | `POST` | `/api/v1/locale-generation/jobs` | Trình tạo bản dịch một lần cho locale mới (#714). Body `{ locale, sourceLocale? = 'en', collections, includeUi? = true, provider? }`; thêm locale vào setting `locales` và xếp hàng một job dịch các giá trị `translatable-text` và UI string `ui` còn thiếu (translation memory → glossary → MT) vào hàng đợi review. `202` kèm job; `400` `VALIDATION` / `NO_TRANSLATABLE_FIELDS` / `PROVIDER_UNAVAILABLE`; `409 JOB_ACTIVE`. Control plane (site administrator). Xem [locale generator](../features/locale-generator.md) |
 | `GET` | `/api/v1/locale-generation/jobs[/:id]` | Danh sách job với `status`, `cursor`, `counters`; một job có thêm `review` (suggestion theo trạng thái) |
 | `POST` | `/api/v1/locale-generation/jobs/:id/cancel` \| `/resume` | Huỷ job queued/running giữa hai chunk; đưa job failed/cancelled trở lại hàng đợi tại cursor (`409` nếu không) |
@@ -2168,7 +2178,7 @@ Không cần header `Authorization`. Quyền được áp dụng qua role `publi
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET` | `/api/v1/deliver/page/:slug` | Cung cấp dữ liệu trang trong 1 roundtrip |
+| `GET` | `/api/v1/deliver/page/:slug` | Cung cấp dữ liệu trang trong 1 roundtrip. `?locale=<code>&fallback=` làm phẳng field translatable của item trong section và thêm khóa `locale` ở cấp cao nhất; khóa cache và `ETag` dùng chuỗi ngôn ngữ đã phân giải; ngôn ngữ không hỗ trợ trả về `400 LOCALE_NOT_SUPPORTED` kèm `no-store` |
 | `GET` | `/api/v1/deliver/items/:collection` | Danh sách mục công khai |
 | `GET` | `/api/v1/deliver/menu/:key` | Cấu hình menu |
 

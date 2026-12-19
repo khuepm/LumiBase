@@ -3,6 +3,7 @@
  * Acceptance for #759 at the editor level: a link with `?locale=&field=` opens
  * the real `ItemDetailPage` on the right locale and focuses the exact field.
  */
+import { registryOf } from '@/test/language-registry';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -16,7 +17,7 @@ const state = vi.hoisted(() => ({
 
 const FIELDS = [
   { id: 'f_slug', name: 'slug', type: 'string', interface: 'input', sortOrder: 1 },
-  { id: 'f_title', name: 'title', type: 'json', interface: 'translatable-text', sortOrder: 2 },
+  { id: 'f_title', name: 'title', type: 'json', interface: 'translatable-text', translatable: true, sortOrder: 2 },
 ] as unknown as FieldResource[];
 
 const ITEM = {
@@ -45,10 +46,8 @@ const client = {
     listFields: async () => ({ data: FIELDS }),
     getCollection: async () => ({ data: { meta: { editorialWorkflow: false } } }),
   },
-  settings: {
-    get: async (key: string) =>
-      key === 'locales' ? { data: { value: { supported: state.locales } } } : { data: null },
-  },
+  settings: { get: async () => ({ data: null }) },
+  languages: { get: async () => ({ data: registryOf(state.locales) }) },
   site: { get: async () => ({ data: {} }) },
   permissions: { me: async () => ({ data: { admin: true, byKey: {} } }) },
   roles: { list: async () => ({ data: [] }) },

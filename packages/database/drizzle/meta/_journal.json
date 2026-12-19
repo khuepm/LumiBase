@@ -624,6 +624,27 @@
       "when": 1799654400001,
       "tag": "0088_role_flag_policies",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1799654400002,
+      "tag": "0089_language_registry_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1799654400003,
+      "tag": "0090_fields_translatable",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1799654400004,
+      "tag": "0091_language_permissions_status",
+      "breakpoints": true
     }
   ]
 }

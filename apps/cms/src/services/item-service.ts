@@ -19,10 +19,13 @@ import {
   sameItemData,
   type PublicationState,
 } from './publication-state';
-import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gt, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import type { PgSelect } from 'drizzle-orm/pg-core';
 import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
+import { isTranslatableField, type ValidationLanguages } from '@lumibase/contracts/schemas';
+import { readLanguageRegistry } from './language-registry';
+import { flattenTranslatable, localeReadSource, localizeFilter, localizeSort, type LocaleRead } from './locale-resolution';
 import {
   ItemIntegrityError,
   applyFieldDefaults,
@@ -39,7 +42,8 @@ import {
   type QueueProvider,
   type RealtimeProvider,
 } from '@lumibase/runtime';
-import { buildSearchDocument } from './search-document';
+import { buildSearchDocument, type SearchLocalization } from './search-document';
+import { searchLocalizationFor } from './search-localization';
 import {
   RETRIEVAL_RECONCILE_JOB,
   retrievalReconcileJobs,
@@ -73,6 +77,19 @@ import { sqlInList } from './sql-in-list';
 import type { PolicyRule } from '@lumibase/contracts';
 import { diffFields, type Change } from '@lumibase/contracts';
 import { isZonedDateTimeField, normalizeZonedDateTime, ZonedDateTimeError } from '@lumibase/contracts/field';
+import {
+  changedLanguages,
+  changedTranslations,
+  forbiddenLanguages,
+  languageStatus,
+  nextTranslationStatus,
+  translationStatusOf,
+  translationStatusView,
+  type SettableTranslationStatus,
+  type TranslationStatus,
+  type TranslationStatusMap,
+} from '@lumibase/contracts/field';
+import { siteLanguageCodes } from './language-registry';
 import { CryptoService, DecryptionError, SingleKeyProvider, type CryptoContext } from './crypto-service';
 import {
   newEnvelopeRecordCipher,
@@ -185,6 +202,12 @@ export interface ListItemsParams {
    * whose data was edited after their last publish.
    */
   modifiedSincePublish?: boolean;
+  /**
+   * Resolved locale request (#1164 LM6). Translatable fields come back as one
+   * flat value, filter and sort on them use the requested language, and
+   * `locale.fallbacks` is filled with the fields that fell back.
+   */
+  locale?: LocaleRead | null;
 }
 
 export type ItemFilterOp =
@@ -257,11 +280,19 @@ export interface ItemWriteOptions {
    * recorded on the revision as `contributors`. Omit for an ordinary write.
    */
   revisionContributors?: string[];
+  /**
+   * Workflow status for translated values this write sets (#1164 LM12), for
+   * example `machine` for values a translation provider produced. A changed
+   * value without an entry here goes back to draft.
+   */
+  translationStatus?: Array<{ field: string; language: string; status: SettableTranslationStatus }>;
 }
 
 /** Out-parameter for `detail`: values the caller needs that projection may drop. */
 export interface ItemDetailMeta {
   version?: number;
+  /** In: resolved locale request (#1164 LM6); its `fallbacks` is filled by the read. */
+  locale?: LocaleRead | null;
 }
 
 /** A revision named in a comparison (#686). */
@@ -311,8 +342,32 @@ interface CryptoRecordOpts {
   wrappedDek?: string | null;
 }
 
+/** One problem of a refused write, addressed to a field and, for a translatable field, a language. */
+export interface ItemErrorIssue {
+  field: string;
+  code: string;
+  message: string;
+  locale?: string;
+}
+
+/** Workflow status of an item's translations (#1164 LM12). */
+export interface ItemTranslationStatus {
+  /** `{ [field]: { [language]: status } }` for every translatable field and site language. */
+  fields: Record<string, Record<string, TranslationStatus>>;
+  /** One status per language: the least advanced among its values. */
+  languages: Record<string, TranslationStatus>;
+  /** Languages the caller may write; `null` = every language. */
+  writableLanguages: string[] | null;
+}
+
 export class ItemServiceError extends Error {
-  constructor(public code: string, message: string, public status = 400) {
+  constructor(
+    public code: string,
+    message: string,
+    public status = 400,
+    /** Per-field detail, so a client can mark the field and the language tab (#1164). */
+    public issues?: ItemErrorIssue[],
+  ) {
     super(message);
     this.name = 'ItemServiceError';
   }
@@ -1295,6 +1350,18 @@ export class ItemService {
     // related collection's read permission. Loaded only for dotted keys.
     const hops = await this.relationHopsFor(collectionName, params.filter, params.sort);
     const permClause = this.permissions?.whereFor(perm) ?? undefined;
+    // With a locale, a condition or sort on a translatable field reads the
+    // requested language (#1164 LM6). Done after the readable-field guard, which
+    // has already checked the field names as the caller wrote them.
+    const read = params.locale ?? null;
+    if (read) {
+      const translatable = await this.translatableFieldNames(collectionName);
+      params = {
+        ...params,
+        filter: localizeFilter(params.filter, translatable, read.locale),
+        sort: localizeSort(params.sort, translatable, read.locale),
+      };
+    }
     // PostGIS is probed only when a geo operator is used (#746), once per isolate.
     const geo = filterUsesGeo(params.filter) ? await resolveGeoDialect(this.deps.db) : HAVERSINE_DIALECT;
     const treeScope = params.tree
@@ -1371,8 +1438,9 @@ export class ItemService {
       decrypted.push(r as ItemRow);
     }
     const expanded = params.fields || params.deep
-      ? await this.expandRelationFields(collectionName, decrypted, params.fields ?? [], params.deep)
+      ? await this.expandRelationFields(collectionName, decrypted, params.fields ?? [], params.deep, read)
       : decrypted;
+    if (read) await this.flattenRows(collectionName, expanded, read);
     const data = expanded.map((r) => (params.fields ? projectFields(r, params.fields) : r));
 
     return {
@@ -1471,8 +1539,13 @@ export class ItemService {
     const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
     const masked = perm && this.permissions ? this.permissions.maskItem(perm, row as ItemRow, knownFields) : row;
     masked.data = await this.processCrypto(collectionName, masked.data as Record<string, unknown>, 'decrypt', (masked as ItemRow).id, false, false, undefined, { dekWrapped: (masked as Record<string, unknown>).dekWrapped as string | null });
-    if (!fields && !deep) return masked;
-    const [expanded] = await this.expandRelationFields(collectionName, [masked as ItemRow], fields ?? [], deep);
+    const read = meta?.locale ?? null;
+    if (!fields && !deep) {
+      if (read) await this.flattenRows(collectionName, [masked as ItemRow], read);
+      return masked;
+    }
+    const [expanded] = await this.expandRelationFields(collectionName, [masked as ItemRow], fields ?? [], deep, read);
+    if (read) await this.flattenRows(collectionName, [(expanded ?? masked) as ItemRow], read);
     return fields ? projectFields(expanded ?? masked as ItemRow, fields) : expanded ?? masked;
   }
 
@@ -1529,6 +1602,8 @@ export class ItemService {
        * key type. Taken ids answer `409 ITEM_ID_EXISTS` as usual.
        */
       fixedId?: string;
+      /** See {@link ItemWriteOptions.translationStatus}. */
+      translationStatus?: ItemWriteOptions['translationStatus'];
     } = {},
   ) {
     const coll = await this.resolveCollection(collectionName);
@@ -1617,6 +1692,7 @@ export class ItemService {
       await this.assertItemIdAvailable(recordId);
     }
     const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
+    const l10n = await this.languageWrite(collectionName, perm, null, data, undefined, opts.translationStatus);
     const row = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const placement = tree
         ? await this.placeNewTreeItem(tx, coll.id, tree, recordId, {
@@ -1639,6 +1715,7 @@ export class ItemService {
           publishAt,
           unpublishAt,
           ...publicationStamps(null, { status, dataChanged: true }),
+          translationStatus: l10n.status,
           dekWrapped: cryptoOut.wrappedDek ?? null,
           userCreated: this.deps.userId ?? null,
           userUpdated: this.deps.userId ?? null,
@@ -1649,7 +1726,7 @@ export class ItemService {
         siteId: this.deps.siteId,
         collectionId: coll.id,
         itemId: inserted.id,
-        delta: { before: null, after: encryptedData },
+        delta: { before: null, after: encryptedData, ...(l10n.locales.length ? { locales: l10n.locales } : {}) },
         userId: this.deps.userId ?? null,
         authorType: this.provenance.authorType,
         createdByRunId: this.provenance.runId ?? null,
@@ -1825,6 +1902,14 @@ export class ItemService {
         )
       : null;
     const cryptoOut: CryptoRecordOpts = {};
+    const l10n = await this.languageWrite(
+      collectionName,
+      perm,
+      currentData,
+      finalData,
+      (rawRow as { translationStatus?: unknown }).translationStatus,
+      opts.translationStatus,
+    );
     const encryptedFinal = await this.processCrypto(collectionName, finalData, 'encrypt', id, true, false, undefined, cryptoOut);
 
     // Law Zero: human edits on intent-governed collections pin the fields
@@ -1853,6 +1938,7 @@ export class ItemService {
             publishRequested: patch.status === 'published',
           }),
           dekWrapped: cryptoOut.wrappedDek ?? null,
+          translationStatus: l10n.status,
           ...(effectiveWindow
             ? { publishAt: effectiveWindow.publishAt, unpublishAt: effectiveWindow.unpublishAt }
             : {}),
@@ -1887,7 +1973,11 @@ export class ItemService {
         siteId: this.deps.siteId,
         collectionId: coll.id,
         itemId: id,
-        delta: { before: rawRow.data as Record<string, unknown>, after: encryptedFinal },
+        delta: {
+          before: rawRow.data as Record<string, unknown>,
+          after: encryptedFinal,
+          ...(l10n.locales.length ? { locales: l10n.locales } : {}),
+        },
         userId: this.deps.userId ?? null,
         authorType: this.provenance.authorType,
         createdByRunId: this.provenance.runId ?? null,
@@ -1975,16 +2065,239 @@ export class ItemService {
     const blockTemplates = hasBlocksFields(compiled.fields)
       ? await resolveBlockTemplates(compiled.fields, (name) => this.schemaService.getCompiled(name))
       : undefined;
-    const result = validateItem(compiled.fields, data, { partial, layout, context, current, blockTemplates });
+    const languages = await this.validationLanguages(compiled.fields, blockTemplates);
+    const result = validateItem(compiled.fields, data, { partial, layout, context, current, blockTemplates, languages });
     if (!result.ok) {
       throw new ItemServiceError(
         'VALIDATION',
         result.issues.map((i) => `${i.field}: ${i.message}`).join('; '),
         400,
+        result.issues.map((i) => ({ field: i.field, code: i.code, message: i.message, ...(i.locale ? { locale: i.locale } : {}) })),
       );
     }
     if (partial || !layout) return result.data;
     return applyHiddenValuePolicy(compiled.fields, result.data, layout).data;
+  }
+
+  /**
+   * Per-language side of an item write (#1164 LM12). Refuses a change to a
+   * translation in a language the principal's permission does not cover
+   * (`403 LOCALE_FORBIDDEN`), and returns what the write records: the
+   * languages it changed and the status map after it.
+   */
+  private async languageWrite(
+    collectionName: string,
+    perm: CompiledPermission | null,
+    before: Record<string, unknown> | null,
+    after: Record<string, unknown>,
+    currentStatus?: unknown,
+    set?: ItemWriteOptions['translationStatus'],
+  ): Promise<{ locales: string[]; status: TranslationStatusMap }> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const changes = changedTranslations(compiled?.fields ?? [], before, after);
+    const asked = (set ?? []).filter((entry) => !changes.some((c) => c.field === entry.field && c.language === entry.language));
+    const forbidden = forbiddenLanguages([...changes, ...asked], perm?.locales);
+    if (forbidden.length > 0) {
+      throw new ItemServiceError(
+        'LOCALE_FORBIDDEN',
+        `You may not write ${forbidden.length === 1 ? 'the language' : 'the languages'} ${forbidden.map((code) => `"${code}"`).join(', ')} in "${collectionName}".`,
+        403,
+        [...changes, ...asked]
+          .filter((change) => forbidden.includes(change.language))
+          .map((change) => ({
+            field: change.field,
+            code: 'LOCALE_FORBIDDEN',
+            locale: change.language,
+            message: `Language "${change.language}" is not writable.`,
+          })),
+      );
+    }
+    return {
+      locales: changedLanguages(changes),
+      status: nextTranslationStatus((currentStatus ?? {}) as TranslationStatusMap, changes, set ?? []),
+    };
+  }
+
+  /** Per-collection languages for the search document (#1164 LM7), read once per service. */
+  private readonly searchLocalizations = new Map<string, Promise<SearchLocalization | null>>();
+
+  private searchLocalization(collectionName: string): Promise<SearchLocalization | null> {
+    let pending = this.searchLocalizations.get(collectionName);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const compiled = await this.schemaService.getCompiled(collectionName);
+          if (!compiled) return null;
+          return await searchLocalizationFor(this.deps.db, this.deps.siteId, compiled.fields, (name) => this.schemaService.getCompiled(name));
+        } catch (err) {
+          // The item is still indexed, without per-language fields, and the
+          // languages are read again on the next write.
+          this.searchLocalizations.delete(collectionName);
+          console.error('[item-service] search languages unavailable; indexing without them', { collectionName, err: formatSafeError(err) });
+          return null;
+        }
+      })();
+      this.searchLocalizations.set(collectionName, pending);
+    }
+    return pending;
+  }
+
+  /**
+   * The workflow status of an item's translations (#1164 LM12): per field and
+   * language, one status per language, and the languages this principal may
+   * write (`null` = all).
+   */
+  async translationStatus(collectionName: string, id: string): Promise<ItemTranslationStatus> {
+    const coll = await this.resolveCollection(collectionName);
+    const readPerm = await this.perm(collectionName, 'read');
+    const [row] = await this.deps.db
+      .select({ data: items.data, translationStatus: items.translationStatus })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          eq(items.id, id),
+          isNull(items.deletedAt),
+          this.permissions?.whereFor(readPerm) ?? undefined,
+        ),
+      )
+      .limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', 'Item not found.', 404);
+    return this.translationStatusOfRow(collectionName, row.data as Record<string, unknown>, row.translationStatus);
+  }
+
+  private async translationStatusOfRow(collectionName: string, data: Record<string, unknown>, stored: unknown): Promise<ItemTranslationStatus> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const languages = await siteLanguageCodes(this.deps.db, this.deps.siteId);
+    const fields = translationStatusView(compiled?.fields ?? [], data, stored as TranslationStatusMap, languages);
+    // Without a permission service (internal callers) or with admin access there is no limit.
+    const updatePerm = this.permissions ? await this.permissions.canAccess(collectionName, 'update').catch(() => null) : null;
+    return {
+      fields,
+      languages: Object.fromEntries(languages.map((language) => [language, languageStatus(fields, language)])),
+      writableLanguages: updatePerm?.locales ?? null,
+    };
+  }
+
+  /**
+   * Set the workflow status of an item's translations in one language (#1164
+   * LM12). Needs `update` on the item and write access to the language. Only
+   * values that exist are marked; the item's data and version do not change.
+   */
+  async setTranslationStatus(
+    collectionName: string,
+    id: string,
+    input: { language: string; status: SettableTranslationStatus; fields?: string[] },
+  ): Promise<ItemTranslationStatus> {
+    const coll = await this.resolveCollection(collectionName);
+    const perm = await this.perm(collectionName, 'update');
+    const where = and(
+      scopeSite(items.siteId, this.deps.siteId),
+      eq(items.collectionId, coll.id),
+      eq(items.id, id),
+      isNull(items.deletedAt),
+      this.permissions?.whereFor(perm) ?? undefined,
+    );
+    const [row] = await this.deps.db.select({ data: items.data, translationStatus: items.translationStatus }).from(items).where(where).limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', 'Item not found.', 404);
+    const languages = await siteLanguageCodes(this.deps.db, this.deps.siteId);
+    if (!languages.includes(input.language)) {
+      throw new ItemServiceError('VALIDATION', `"${input.language}" is not a language of this site.`, 400);
+    }
+    if (forbiddenLanguages([{ language: input.language }], perm?.locales).length > 0) {
+      throw new ItemServiceError('LOCALE_FORBIDDEN', `You may not write the language "${input.language}" in "${collectionName}".`, 403);
+    }
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const data = row.data as Record<string, unknown>;
+    const stored = row.translationStatus as TranslationStatusMap;
+    const set = (compiled?.fields ?? [])
+      .filter((field) => !input.fields || input.fields.includes(field.name))
+      .filter((field) => translationStatusOf(stored, data, field.name, input.language) !== 'missing')
+      .map((field) => ({ field: field.name, language: input.language, status: input.status }));
+    const next = nextTranslationStatus(stored, [], set);
+    await this.deps.db.update(items).set({ translationStatus: next }).where(where);
+    return this.translationStatusOfRow(collectionName, data, next);
+  }
+
+  /**
+   * Send a page of a collection's items to the search index again (#1164 LM7):
+   * after the site's languages or fallback chains change, or for content
+   * indexed before per-language search. Keyset-paged by id; call again with
+   * `nextCursor` until it is `null`. Not permission-checked: the route is
+   * for site admins. Soft-deleted items are skipped.
+   */
+  async reindexSearch(
+    collectionName: string,
+    opts: { cursor?: string | null; limit?: number } = {},
+  ): Promise<{ indexed: number; nextCursor: string | null }> {
+    const coll = await this.resolveCollection(collectionName);
+    const limit = Math.min(Math.max(opts.limit ?? 200, 1), 500);
+    const rows = await this.deps.db
+      .select()
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          isNull(items.deletedAt),
+          opts.cursor ? gt(items.id, opts.cursor) : undefined,
+        ),
+      )
+      .orderBy(asc(items.id))
+      .limit(limit);
+    for (const row of rows) {
+      const storedData = row.data;
+      const decrypted = await this.processCrypto(collectionName, row.data as Record<string, unknown>, 'decrypt', row.id, false, false, undefined, {
+        dekWrapped: (row as Record<string, unknown>).dekWrapped as string | null,
+      });
+      await this.indexItem(collectionName, row.id, decrypted, storedData);
+    }
+    return { indexed: rows.length, nextCursor: rows.length === limit ? rows[rows.length - 1]!.id : null };
+  }
+
+  /** Names of the collection's translatable fields (#1164 LM6). */
+  private async translatableFieldNames(collectionName: string): Promise<Set<string>> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    return new Set((compiled?.fields ?? []).filter((f) => isTranslatableField(f)).map((f) => f.name));
+  }
+
+  /**
+   * Replace each translatable value of `rows` by its value for `read`
+   * (requested language, then the fallback chain), in place. Runs after
+   * masking and decryption, so a field the caller cannot read stays absent.
+   */
+  private async flattenRows(collectionName: string, rows: ItemRow[], read: LocaleRead): Promise<void> {
+    if (rows.length === 0) return;
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    if (!compiled) return;
+    const blockTemplates = hasBlocksFields(compiled.fields)
+      ? await resolveBlockTemplates(compiled.fields, (name) => this.schemaService.getCompiled(name))
+      : undefined;
+    for (const row of rows) {
+      const source = localeReadSource(compiled.fields, row.data as Record<string, unknown>, read, (row as { translationStatus?: unknown }).translationStatus);
+      row.data = flattenTranslatable(compiled.fields, source, read, row.id, blockTemplates);
+    }
+  }
+
+  /**
+   * The site's languages, for validating translatable fields (#1164). Read
+   * only when the collection, or a block it can hold, has such a field.
+   */
+  private async validationLanguages(
+    fields: readonly CompiledField[],
+    blockTemplates?: ReadonlyMap<string, CompiledField[]>,
+  ): Promise<ValidationLanguages | undefined> {
+    const anyTranslatable =
+      fields.some((f) => isTranslatableField(f)) ||
+      [...(blockTemplates?.values() ?? [])].some((template) => template.some((f) => isTranslatableField(f)));
+    if (!anyTranslatable) return undefined;
+    const registry = await readLanguageRegistry(this.deps.db, this.deps.siteId);
+    return {
+      defaultLanguage: registry.defaultLanguage,
+      enabled: registry.languages.filter((l) => l.enabled).map((l) => l.code),
+      known: registry.languages.map((l) => l.code),
+    };
   }
 
   /**
@@ -2006,7 +2319,9 @@ export class ItemService {
       await assertManyToOneTargets(tx, scope, entries);
     } catch (err) {
       if (err instanceof ItemIntegrityError) {
-        throw new ItemServiceError(err.code, err.message, err.status);
+        throw new ItemServiceError(err.code, err.message, err.status, [
+          { field: err.field, code: err.code, message: err.message, ...(err.locale ? { locale: err.locale } : {}) },
+        ]);
       }
       throw err;
     }
@@ -2608,6 +2923,8 @@ export class ItemService {
     const knownFields = await this.getKnownWritableFields(collectionName);
 
     type Prepared = {
+      /** Languages this item's translations are written in (#1164 LM12). */
+      locales: string[];
       recordId: string;
       encryptedData: Record<string, unknown>;
       status: string;
@@ -2649,7 +2966,9 @@ export class ItemService {
       if (primaryKey.id) {
         await this.assertItemIdAvailable(primaryKey.id);
       }
+      const l10n = await this.languageWrite(collectionName, perm, null, data);
       prepared.push({
+        locales: l10n.locales,
         recordId,
         encryptedData,
         status,
@@ -2691,7 +3010,7 @@ export class ItemService {
             siteId: this.deps.siteId,
             collectionId: coll.id,
             itemId: p.recordId,
-            delta: { before: null, after: p.encryptedData },
+            delta: { before: null, after: p.encryptedData, ...(p.locales.length ? { locales: p.locales } : {}) },
             userId: this.deps.userId ?? null,
             authorType: this.provenance.authorType,
             createdByRunId: this.provenance.runId ?? null,
@@ -2950,6 +3269,7 @@ export class ItemService {
     rows: ItemRow[],
     fields: string[],
     deep?: DeepQuery,
+    read: LocaleRead | null = null,
   ): Promise<ItemRow[]> {
     const selections = parseRelationFieldSelections(fields, deep);
     if (rows.length === 0 || selections.length === 0) return rows;
@@ -2968,15 +3288,15 @@ export class ItemService {
       const selected = selections.find((selection) => selection.alias === alias);
       if (!selected) continue;
       if (rel.type === 'm2o' && rel.manyCollection === collectionName) {
-        await this.expandManyToOne(rows, rel, selected);
+        await this.expandManyToOne(rows, rel, selected, read);
         continue;
       }
       if (rel.type === 'o2m' && rel.oneCollection === collectionName) {
-        await this.expandOneToMany(rows, rel, selected);
+        await this.expandOneToMany(rows, rel, selected, read);
         continue;
       }
       if (rel.type === 'm2m' && rel.manyCollection === collectionName) {
-        await this.expandManyToMany(rows, rel, selected);
+        await this.expandManyToMany(rows, rel, selected, read);
       }
     }
     return rows;
@@ -2986,6 +3306,7 @@ export class ItemService {
     rows: ItemRow[],
     rel: RelationMetadata,
     selected: RelationFieldSelection,
+    read: LocaleRead | null = null,
   ): Promise<void> {
     const alias = relationAlias(rel);
     const foreignIds = uniqueStrings(rows.map((row) => row.data?.[rel.manyField]));
@@ -2993,7 +3314,7 @@ export class ItemService {
       assignRelation(rows, alias, () => null);
       return;
     }
-    const byId = await this.loadRelatedByIds(rel.oneCollection, foreignIds, selected.fields);
+    const byId = await this.loadRelatedByIds(rel.oneCollection, foreignIds, selected.fields, read);
     assignRelation(rows, alias, (row) => {
       const foreignId = row.data?.[rel.manyField];
       return typeof foreignId === 'string' ? byId.get(foreignId) ?? null : null;
@@ -3004,6 +3325,7 @@ export class ItemService {
     rows: ItemRow[],
     rel: RelationMetadata,
     selected: RelationFieldSelection,
+    read: LocaleRead | null = null,
   ): Promise<void> {
     const alias = relationAlias(rel);
     const parentIds = uniqueStrings(rows.map((row) => row.id));
@@ -3029,7 +3351,7 @@ export class ItemService {
         publicationStateClause(this.deps.publicationState),
       ),
     );
-    const projected = await this.projectRelatedRows(rel.manyCollection, relatedRows, relatedPerm, selected.fields);
+    const projected = await this.projectRelatedRows(rel.manyCollection, relatedRows, relatedPerm, selected.fields, read);
     const byParent = new Map<string, Record<string, unknown>[]>();
     for (const related of relatedRows) {
       const parentId = related.data?.[rel.manyField];
@@ -3046,6 +3368,7 @@ export class ItemService {
     rows: ItemRow[],
     rel: RelationMetadata,
     selected: RelationFieldSelection,
+    read: LocaleRead | null = null,
   ): Promise<void> {
     const alias = relationAlias(rel);
     if (!rel.junctionCollection || !rel.junctionManyField || !rel.junctionOneField) {
@@ -3083,7 +3406,7 @@ export class ItemService {
     );
     const targetIds = uniqueStrings(junctionRows.map((row) => row.data?.[rel.junctionOneField!]));
     const targetById = targetIds.length > 0
-      ? await this.loadRelatedByIds(rel.oneCollection, targetIds, selected.fields)
+      ? await this.loadRelatedByIds(rel.oneCollection, targetIds, selected.fields, read)
       : new Map<string, Record<string, unknown>>();
     const bySource = new Map<string, Record<string, unknown>[]>();
     for (const junction of junctionRows) {
@@ -3135,6 +3458,7 @@ export class ItemService {
     collectionName: string,
     ids: string[],
     fields: string[],
+    read: LocaleRead | null = null,
   ): Promise<Map<string, Record<string, unknown>>> {
     const relatedCollection = await this.resolveCollection(collectionName);
     const relatedPerm = await this.perm(collectionName, 'read');
@@ -3152,7 +3476,7 @@ export class ItemService {
           publicationStateClause(this.deps.publicationState),
         ),
       );
-    return this.projectRelatedRows(collectionName, relatedRows as ItemRow[], relatedPerm, fields);
+    return this.projectRelatedRows(collectionName, relatedRows as ItemRow[], relatedPerm, fields, read);
   }
 
   private async projectRelatedRows(
@@ -3160,6 +3484,7 @@ export class ItemService {
     rows: ItemRow[],
     perm: CompiledPermission | null,
     fields: string[],
+    read: LocaleRead | null = null,
   ): Promise<Map<string, Record<string, unknown>>> {
     const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
     const byId = new Map<string, Record<string, unknown>>();
@@ -3168,6 +3493,7 @@ export class ItemService {
         ? this.permissions.maskItem(perm, row, knownFields)
         : row;
       masked.data = await this.processCrypto(collectionName, masked.data as Record<string, unknown>, 'decrypt', masked.id, false, false, undefined, { dekWrapped: (masked as unknown as Record<string, unknown>).dekWrapped as string | null });
+      if (read) await this.flattenRows(collectionName, [masked], read);
       byId.set(masked.id, projectRelatedRow(masked, fields));
     }
     return byId;
@@ -3226,6 +3552,8 @@ export class ItemService {
           data,
           dataHash: await searchSnapshotHash(storedData),
         };
+        const l10n = await this.searchLocalization(collectionName);
+        if (l10n) job.l10n = l10n;
         if (this.retrievalBatch) {
           job.retrievalBatched = true;
           const ids = this.retrievalBatch.get(collectionName) ?? [];
@@ -3235,7 +3563,7 @@ export class ItemService {
         await this.deps.queue.enqueue('content-indexing', 'search:index', job);
       } else if (this.deps.search) {
         await this.deps.search.index(searchIndexName(this.deps.siteId, collectionName), [
-          buildSearchDocument(collectionName, id, data),
+          buildSearchDocument(collectionName, id, data, await this.searchLocalization(collectionName)),
         ]);
       }
     } catch (err) {
@@ -3871,7 +4199,8 @@ export class ItemService {
     const blockTemplates = hasBlocksFields(compiled.fields)
       ? await resolveBlockTemplates(compiled.fields, (name) => this.schemaService.getCompiled(name))
       : undefined;
-    const result = validateItem(compiled.fields, subject, { partial: false, layout, context: subject, blockTemplates });
+    const languages = await this.validationLanguages(compiled.fields, blockTemplates);
+    const result = validateItem(compiled.fields, subject, { partial: false, layout, context: subject, blockTemplates, languages });
     return result.ok ? [] : result.issues;
   }
 

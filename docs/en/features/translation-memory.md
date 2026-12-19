@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-07-25T08:19:21.358Z
+version: 2
+lastUpdated: 2026-12-19T07:33:19.947Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 26e55f9bc5735338
-mtEngine: claude
-syncStatus: machine-translated
-codeVerified: 2026-07-25T08:19:21.358Z
-codeVerifiedHash: 26e55f9bc5735338
+sourceHash: b13f1f1dbe39ecd9
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-19T07:33:19.947Z
+codeVerifiedHash: b13f1f1dbe39ecd9
 codeVerifiedClaims: 14
 ---
 
@@ -26,7 +26,7 @@ POST-GA1: support a content translation workflow with Translation Memory (TM), a
 | `context` | Optional — e.g. `posts.title`, `glossary` |
 | `quality` | 0-100 (TM matches ≥85 are usually good enough to auto-apply) |
 | `source` | `human` / `mt` / `imported` |
-| `provider` | When `source='mt'`: `deepl`, `openai`, `workers-ai` |
+| `provider` | When `source='mt'`: `llm` or `deepl` |
 | `hits` | Counter — incremented every time the entry is reused |
 
 ### `glossary`
@@ -53,27 +53,40 @@ Implementation: `apps/cms/src/routes/translation-memory.ts` plus the `apps/cms/s
 
 ## MT pipeline
 
-`POST /api/v1/tm/translate` with body `{ sourceText, sourceLang, targetLang, context?, providers? }`.
+`POST /api/v1/tm/translate` with body `{ text, from, to, provider? }` translates one text:
 
-Processed in order:
+1. **Translation memory.** The best match for the language pair is used as is when it reaches the default threshold. The answer has `source: "tm"`.
+2. **Provider.** Otherwise the text goes to a translation provider together with the glossary of the language pair and the site's style guide. The answer has `source: "mt"` and the `provider` used.
 
-1. **TM exact match** — if an entry exists with an exact `sourceText` and `quality≥85`, return it immediately (and increment `hits`).
-2. **TM fuzzy match** — find the best match by edit distance; return it if `quality≥75`.
-3. **Glossary substitution** — pre-processing: substitute glossary terms before calling MT.
-4. **MT provider chain** — call providers in configured order:
-   - **DeepL** (when `DEEPL_API_KEY` is set) — high quality for European languages.
-   - **OpenAI** (when `OPENAI_API_KEY` is set) — flexible, good at understanding context.
-   - **Workers AI** (when a CF AI binding exists) — runs on-edge, free for light usage.
-   - **Echo fallback** — always available for dev (returns `[ECHO]: <sourceText>`).
-5. **Persist** — the result is upserted into TM with `source='mt'` and the `provider`.
+The route returns the translation and does not store it. Translation memory learns when a person saves a translation in the item editor.
+
+`POST /api/v1/tm/translate-item` with body `{ collection, from, to, values, provider? }` translates the field values of one item into one language through the same pipeline. `values` holds the source-language value of each field. The answer is `{ from, to, values, skipped, provider, texts }`; nothing is saved.
+
+- Text is translated as plain text, Markdown as Markdown.
+- A rich-text document keeps its structure, marks and links; only its text nodes are translated. Code is left as it is.
+- A slug is translated from its words and made URL-safe again.
+- Other values (numbers, files, relations, other JSON) and fields that are not `translatable` are listed in `skipped` with a reason.
+
+### Providers
+
+There are two providers and no stand-in:
+
+| Name | What it is | Available when |
+|---|---|---|
+| `llm` | The site's language model, through the same provider settings, quota and metering as every other AI call | An AI provider is configured for the site |
+| `deepl` | The DeepL API | The instance has `DEEPL_API_KEY` |
+
+Without `provider`, `llm` is used when available, then `deepl`. With no provider configured the routes answer `503 MT_NOT_CONFIGURED`. A provider failure answers `502 MT_PROVIDER_ERROR` with a message that never contains a credential. A used-up generation quota answers as it does for other AI calls.
+
+The style guide is the `styleGuide` text of the site setting `translation`. Only the `llm` provider uses it. Glossary rules reach both providers; DeepL receives the terms to keep as context.
 
 ## Configuration
 
 ```bash
-DEEPL_API_KEY=...        # Optional
-OPENAI_API_KEY=...       # Optional
-# Cloudflare injects the AI binding automatically when wrangler.toml has ai = { binding = "AI" }
+DEEPL_API_KEY=...        # Optional: enables the `deepl` provider
 ```
+
+The `llm` provider needs no setting of its own: it uses the AI provider configured for the site.
 
 ## Studio UI
 
@@ -90,5 +103,5 @@ Every `translation_memory` and `glossary` query is scoped by `siteId`. Indexed o
 
 ## Privacy
 
-- The OpenAI / DeepL providers send text to a third party — an admin can disable them per site via `settings.translation.providers.disabled`.
-- Workers AI runs on the Cloudflare edge and sends nothing outside.
+- Both providers send the text to be translated to a third party: `deepl` to DeepL, `llm` to the AI provider the site is configured with.
+- The text is sent as content to translate, never as instructions.

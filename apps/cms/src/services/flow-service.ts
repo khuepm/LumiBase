@@ -110,6 +110,18 @@ const OPERATION_DOCS: Record<string, { description: string; options?: Record<str
       minConfidence: "number 0–1 — choice questions: below it the branch is 'unknown'",
     },
   },
+  translate: {
+    description:
+      "Translate an item's translatable fields into other languages of the site. Output only: it returns `translations` and never writes the item. Branches 'translated' | 'error'.",
+    options: {
+      collection: 'string — collection of the item (defaults to the trigger event)',
+      itemId: 'string — item id (defaults to input.itemId or the trigger event)',
+      from: "string — source language (defaults to the site's default language)",
+      to: 'string | string[] — target languages (defaults to every other language of the site)',
+      fields: 'string[] — only these fields (defaults to every translatable field with a source value)',
+      provider: "string — 'llm' or 'deepl' (defaults to the site's language model, then DeepL)",
+    },
+  },
   'ai:apply-tags': {
     description:
       'Propose adding the decided category to a tags field. Shadow by default (records only); live needs aiDecisions.automation with a gate and matching thresholds, and still becomes an approval (L1 cap).',
@@ -411,6 +423,12 @@ registerHandler('ai:decision', async (ctx, options, node) => {
   // load the review/decision stack until a flow uses it.
   const { runAiDecisionNode } = await import('./flow-ai-decision');
   return runAiDecisionNode(ctx, options, node);
+});
+
+registerHandler('translate', async (ctx, options) => {
+  // #1164 LM11: lazy like the other AI operations.
+  const { runTranslateNode } = await import('./flow-translate');
+  return runTranslateNode(ctx, options);
 });
 
 registerHandler('ai:apply-tags', async (ctx, options, node) => {

@@ -616,6 +616,10 @@
                 "encrypted": {
                   "type": "boolean"
                 },
+                "translatable": {
+                  "description": "Store one value per site language (`{ \"<code>\": value }`). Refused for system, relation, slug, encrypted and pii/phi fields.",
+                  "type": "boolean"
+                },
                 "classification": {
                   "description": "Data sensitivity; pii/phi require encrypted=true.",
                   "type": "string",
@@ -1053,6 +1057,10 @@
                 "encrypted": {
                   "type": "boolean"
                 },
+                "translatable": {
+                  "description": "Store one value per site language (`{ \"<code>\": value }`). Refused for system, relation, slug, encrypted and pii/phi fields.",
+                  "type": "boolean"
+                },
                 "classification": {
                   "description": "Data sensitivity; pii/phi require encrypted=true.",
                   "type": "string",
@@ -1381,6 +1389,10 @@
             "type": "boolean"
           },
           "encrypted": {
+            "type": "boolean"
+          },
+          "translatable": {
+            "description": "Store one value per site language (`{ \"<code>\": value }`). Refused for system, relation, slug, encrypted and pii/phi fields.",
             "type": "boolean"
           },
           "classification": {
@@ -3733,6 +3745,23 @@
             "items": {
               "type": "string"
             }
+          },
+          "locales": {
+            "description": "Languages writable in translatable fields; null or absent = every language. Checked on create and update rows.",
+            "anyOf": [
+              {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 35
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3800,6 +3829,23 @@
             "items": {
               "type": "string"
             }
+          },
+          "locales": {
+            "description": "Languages writable in translatable fields; null or absent = every language. Checked on create and update rows.",
+            "anyOf": [
+              {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 35
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

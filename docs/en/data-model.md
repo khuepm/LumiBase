@@ -1,10 +1,10 @@
 ---
-version: 53
-lastUpdated: 2026-12-19T09:55:12.763Z
+version: 54
+lastUpdated: 2026-12-19T10:34:18.898Z
 sourceLang: en
-contentHash: d5bf0857281db309
-codeVerified: 2026-12-19T10:15:13.818Z
-codeVerifiedHash: d5bf0857281db309
+contentHash: 2c214d1d5d651383
+codeVerified: 2026-12-19T10:34:18.898Z
+codeVerifiedHash: 2c214d1d5d651383
 codeVerifiedClaims: 22
 ---
 
@@ -159,6 +159,7 @@ Storage modes are intentionally explicit:
 | `display` | text | display formatter key |
 | `options`, `displayOptions`, `validation`, `conditions`, `translations` | jsonb |
 | `required`, `readonly`, `hidden`, `encrypted`, `versioned`, `rawEnabled` | boolean |
+| `translatable` | boolean, default `false` | The value is stored per language in `items.data[field][code]` |
 | `classification` | text | Data sensitivity (Req 5): `none`/`internal`/`pii`/`phi`. `pii`/`phi` must be `encrypted=true`; drives default masking, `read_decrypted` gating, and `field_access_log` audit. |
 | `sortOrder` | integer |
 | `width`, `group` | text |
@@ -187,7 +188,8 @@ Compiled schemas expose generated system fields in addition to user-defined rows
 | `id` | text | unique per site |
 | `siteId`, `collectionId` | text FK |
 | `status` | text | `draft`/`published`/`archived` |
-| `data` | jsonb | values keyed by field.name |
+| `data` | jsonb | values keyed by field.name. A `translatable` field holds a per-language map `{ "<code>": value }` |
+| `translationStatus` | jsonb, default `{}` | Status of translated values, `{ "<field>": { "<code>": "machine"\|"review"\|"approved" } }` (migration `0091`). `missing` and `draft` are derived, not stored. See [Translations & i18n](./features/translations-i18n.md) |
 | `version` | integer, default 0 | Optimistic-concurrency counter: incremented by every write that changes the item's content (data, status, pins, soft delete including tree cascade, crypto-shred, moving the item in a tree, a field rename moving its value to the new key); descendant path rebases, sibling sort renumbering and key-rotation re-encryption leave it alone. Served as the item's `ETag`; `If-Match` compares against it. |
 | `sort` | integer |
 | `userCreated`, `userUpdated` | text FK users |
@@ -287,7 +289,7 @@ SDK generation uses this manifest to emit base collection interfaces and `Collec
 - Many-to-many with `priority`. `user_policies` allows attaching a policy straight to a user (overriding the role).
 
 ### `permissions`
-- `id`, `siteId`, `policyId`, `collection`, `action` (`create`/`read`/`update`/`delete`/`share`), `permissions jsonb` (row-level rule DSL), `validation jsonb`, `presets jsonb`, `fields text[]` (field-level allow list, `*` = all).
+- `id`, `siteId`, `policyId`, `collection`, `action` (`create`/`read`/`update`/`delete`/`share`), `permissions jsonb` (row-level rule DSL), `validation jsonb`, `presets jsonb`, `fields text[]` (field-level allow list, `*` = all), `locales jsonb` (languages a `create`/`update` row may write in translatable fields; `null` = every language, migration `0091`).
 
 ### `refresh_tokens` (migration `0005`, physical `lumibase_refresh_tokens`)
 - `id`, `siteId`, `userId`, `audience` (`studio`/`frontend`), `tokenHash` (sha256, unique — plaintext never stored), `familyId` (rotation chain), `replacedBy`, `expiresAt`, `revokedAt`, `lastIp`, `lastUserAgent`, `amr` (jsonb, nullable — migration `0044`), `createdAt`.

@@ -109,3 +109,36 @@ describe('contentDirProps', () => {
     expect(contentDirProps('  ')).toEqual({ dir: 'auto' });
   });
 });
+
+describe('direction preference (#1164 LM14)', () => {
+  it('auto follows the language; ltr and rtl force the direction', async () => {
+    const mod = await import('../text-direction');
+    expect(mod.interfaceDirection('ar', 'auto')).toBe('rtl');
+    expect(mod.interfaceDirection('ar', 'ltr')).toBe('ltr');
+    expect(mod.interfaceDirection('en', 'rtl')).toBe('rtl');
+    expect(mod.parseDirectionPreference('rtl')).toBe('rtl');
+    expect(mod.parseDirectionPreference('sideways')).toBe('auto');
+    expect(mod.parseDirectionPreference(undefined)).toBe('auto');
+  });
+
+  it('applyDocumentLanguage uses the current preference and keeps lang', async () => {
+    const mod = await import('../text-direction');
+    const attrs = new Map<string, string>();
+    const root = {
+      getAttribute: (name: string) => attrs.get(name) ?? null,
+      setAttribute: (name: string, value: string) => void attrs.set(name, value),
+    } as unknown as HTMLElement;
+    try {
+      mod.setDirectionPreference('rtl');
+      expect(mod.applyDocumentLanguage('en', root)).toBe('rtl');
+      expect([attrs.get('lang'), attrs.get('dir')]).toEqual(['en', 'rtl']);
+      mod.setDirectionPreference('ltr');
+      expect(mod.applyDocumentLanguage('ar', root)).toBe('ltr');
+      expect([attrs.get('lang'), attrs.get('dir')]).toEqual(['ar', 'ltr']);
+      mod.setDirectionPreference('auto');
+      expect(mod.applyDocumentLanguage('ar', root)).toBe('rtl');
+    } finally {
+      mod.setDirectionPreference('auto');
+    }
+  });
+});

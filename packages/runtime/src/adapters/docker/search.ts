@@ -29,6 +29,7 @@ export class MeiliSearchProvider implements SearchProvider {
       limit: options?.limit ?? 20,
       offset: options?.offset ?? 0,
       attributesToRetrieve: options?.attributesToRetrieve,
+      ...(options?.attributesToSearchOn ? { attributesToSearchOn: options.attributesToSearchOn } : {}),
       ...(options?.vector ? { vector: options.vector } : {}),
       ...(options?.hybrid ? { hybrid: options.hybrid } : {}),
       ...(options?.showRankingScore ? { showRankingScore: true } : {}),

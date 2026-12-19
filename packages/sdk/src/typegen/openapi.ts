@@ -189,7 +189,7 @@ function fieldSchema(
     schema = {
       type: 'object',
       description: 'Per-locale values keyed by locale code (e.g. `{ "en": "…", "vi": "…" }`).',
-      additionalProperties: { type: 'string' },
+      additionalProperties: kind.value === 'string' ? { type: 'string' } : {},
     };
   } else if (kind.kind === 'file') {
     schema = shape === 'projection' ? { anyOf: [fileId, expandedObject] } : fileId;

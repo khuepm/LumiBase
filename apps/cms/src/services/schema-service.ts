@@ -6,13 +6,19 @@ import {
   revisions,
   scopeSite,
   schema,
+  sites,
   type Database,
 } from '@lumibase/database';
 import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { CacheProvider, EdgeCacheProvider, QueueProvider } from '@lumibase/runtime';
 import { createSwrCache, type SwrCache } from '@lumibase/runtime';
 import type { CdcOperation, CdcResource, FieldClassification } from '@lumibase/contracts';
-import { validateFieldOptions } from '@lumibase/contracts/schemas';
+import {
+  TRANSLATABLE_TEXT_INTERFACE,
+  resolveTranslatableFlag,
+  translatableRefusal,
+  validateFieldOptions,
+} from '@lumibase/contracts/schemas';
 import { validateZonedDateTimeOptions } from '@lumibase/contracts/field';
 import {
   parseFormLayout,
@@ -110,6 +116,8 @@ export interface CompiledField {
   readonly: boolean;
   hidden: boolean;
   encrypted: boolean;
+  /** Stores one value per language (`data[field][languageCode]`, ADR-1164 §2). Absent reads as false. */
+  translatable?: boolean;
   /** Data sensitivity classification (Req 5.3). */
   classification: FieldClassification;
   versioned: boolean;
@@ -181,6 +189,7 @@ export interface FieldInput {
   readonly?: boolean;
   hidden?: boolean;
   encrypted?: boolean;
+  translatable?: boolean;
   classification?: FieldClassification;
   versioned?: boolean;
   rawEnabled?: boolean;
@@ -695,9 +704,11 @@ export class SchemaService {
     if (!collection) {
       throw new SchemaServiceError('NOT_FOUND', `Collection "${collectionName}" not found.`, 404);
     }
+    const translatable = resolveTranslatableFlag(input);
+    if (translatable) assertTranslatableAllowed(input);
     const [row] = await this.deps.db
       .insert(fields)
-      .values({ ...toFieldDbInput(input), collectionId: collection.id, siteId: this.deps.siteId })
+      .values({ ...toFieldDbInput(input), translatable, collectionId: collection.id, siteId: this.deps.siteId })
       .returning();
     if (input.classification && input.classification !== 'none') {
       await this.auditClassificationChange(collectionName, input.name, null, input.classification);
@@ -760,11 +771,37 @@ export class SchemaService {
         confirmRiskyChange: input.confirmRiskyChange,
       },
     );
-    const [row] = await this.deps.db
-      .update(fields)
-      .set({ ...toFieldDbInput({ ...input, name: fieldName }), updatedAt: new Date() })
-      .where(eq(fields.id, existing.id))
-      .returning();
+    const next = nextTranslatableShape(existing, input);
+    if (next.translatable) {
+      assertTranslatableAllowed({
+        name: fieldName,
+        type: next.type,
+        interface: next.interface,
+        encrypted: nextEncrypted,
+        classification: nextClassification,
+      });
+    }
+    const flagChanged = next.translatable !== (existing.translatable === true);
+    const defaultLanguage = flagChanged ? await this.defaultLanguage() : '';
+    const row = await this.inTransaction(async (db) => {
+      const [updated] = await db
+        .update(fields)
+        .set({
+          ...toFieldDbInput({ ...input, name: fieldName }),
+          type: next.type,
+          interface: next.interface,
+          translatable: next.translatable,
+          updatedAt: new Date(),
+        })
+        .where(eq(fields.id, existing.id))
+        .returning();
+      // Turning the flag on or off changes the stored shape of every value, so
+      // the data moves in the same transaction as the definition (ADR-1164 §2).
+      if (flagChanged) {
+        await convertTranslatableData(db, this.deps.siteId, collection.id, fieldName, next.translatable, defaultLanguage);
+      }
+      return updated;
+    });
     if (nextClassification !== existingClassification) {
       await this.auditClassificationChange(
         collectionName,
@@ -855,10 +892,18 @@ export class SchemaService {
       const encryptedRows = await this.countFieldDataRows(collection.id, fieldName, { includeDeleted: true });
       assertEncryptedFieldRenameAllowed(collection.name, fieldName, encryptedRows);
     }
+    const renamed = nextTranslatableShape(existing, input);
+    if (renamed.translatable !== (existing.translatable === true)) {
+      throw new SchemaServiceError(
+        'TRANSLATABLE_CHANGE_WITH_RENAME',
+        'Rename the field and change its translatable flag in two separate updates.',
+        409,
+      );
+    }
     const row = await this.inTransaction(async (db) => {
       const [updated] = await db
         .update(fields)
-        .set({ ...toFieldDbInput(input), updatedAt: new Date() })
+        .set({ ...toFieldDbInput(input), translatable: renamed.translatable, updatedAt: new Date() })
         .where(eq(fields.id, existing.id))
         .returning();
       await moveItemDataKey(db, this.deps.siteId, collection.id, fieldName, input.name);
@@ -930,6 +975,92 @@ export class SchemaService {
     await this.invalidate(collection.name);
     await this.emitCdcSchemaEvent('field', 'delete', collection.name, fieldName, null);
     return { ok: true } as const;
+  }
+
+  /** The site's default language: the key existing values are wrapped under. */
+  private async defaultLanguage(): Promise<string> {
+    const [site] = await this.deps.db
+      .select({ defaultLanguage: sites.defaultLanguage })
+      .from(sites)
+      .where(eq(sites.id, this.deps.siteId))
+      .limit(1);
+    return site?.defaultLanguage || 'en';
+  }
+
+  /**
+   * What turning translations on or off would do, per field, without doing it
+   * (Req 3.3). Soft-deleted items are counted: they are converted too, so a
+   * restore finds the value in the current shape.
+   */
+  async previewTranslatableChange(
+    collectionName: string,
+    change: TranslatableChangeInput,
+  ): Promise<TranslatableChangeReport> {
+    const collection = await this.getCollection(collectionName);
+    if (!collection) {
+      throw new SchemaServiceError('NOT_FOUND', `Collection "${collectionName}" not found.`, 404);
+    }
+    const enable = [...new Set(change.enable ?? [])];
+    const disable = [...new Set(change.disable ?? [])];
+    const both = enable.filter((name) => disable.includes(name));
+    if (both.length > 0) {
+      throw new SchemaServiceError('VALIDATION', `Field "${both[0]}" is listed under both enable and disable.`, 400);
+    }
+    const rows = await this.deps.db
+      .select()
+      .from(fields)
+      .where(and(eq(fields.siteId, this.deps.siteId), eq(fields.collectionId, collection.id)));
+    const byName = new Map(rows.map((row) => [row.name, row]));
+    const defaultLanguage = await this.defaultLanguage();
+    const report: TranslatableFieldChange[] = [];
+    for (const [names, action] of [[enable, 'enable'], [disable, 'disable']] as const) {
+      for (const name of names) {
+        const row = byName.get(name);
+        if (!row) throw new SchemaServiceError('NOT_FOUND', `Field "${name}" not found.`, 404);
+        const isOn = row.translatable === true;
+        if ((action === 'enable') === isOn) {
+          report.push({ field: name, action, changed: false, items: 0, losingTranslations: 0, refusal: null });
+          continue;
+        }
+        const refusal =
+          action === 'enable'
+            ? translatableRefusal({
+                name,
+                type: row.type,
+                interface: row.interface,
+                encrypted: row.encrypted,
+                classification: (row as { classification?: string }).classification ?? 'none',
+              })
+            : null;
+        const counts = refusal
+          ? { items: 0, losingTranslations: 0 }
+          : await countTranslatableConversion(this.deps.db, this.deps.siteId, collection.id, name, action === 'enable', defaultLanguage);
+        report.push({ field: name, action, changed: !refusal, ...counts, refusal });
+      }
+    }
+    return { collection: collection.name, defaultLanguage, fields: report };
+  }
+
+  /**
+   * Turn translations on and/or off for several fields of one collection
+   * (Req 3.2). Every field is checked first, so nothing is written when one of
+   * them is refused; each field's definition and data then move together in
+   * their own transaction.
+   */
+  async applyTranslatableChange(
+    collectionName: string,
+    change: TranslatableChangeInput,
+  ): Promise<TranslatableChangeReport> {
+    const report = await this.previewTranslatableChange(collectionName, change);
+    const refused = report.fields.find((entry) => entry.refusal);
+    if (refused?.refusal) {
+      throw new SchemaServiceError(refused.refusal.code, refused.refusal.message, 400);
+    }
+    for (const entry of report.fields) {
+      if (!entry.changed) continue;
+      await this.updateField(collectionName, entry.field, { translatable: entry.action === 'enable' });
+    }
+    return report;
   }
 
   private async countFieldDataRows(
@@ -1630,6 +1761,7 @@ function systemField(input: {
     readonly: input.readonly,
     hidden: input.hidden,
     encrypted: false,
+    translatable: false,
     classification: 'none',
     versioned: false,
     rawEnabled: false,
@@ -1669,6 +1801,7 @@ export function compileField(f: FieldRow): CompiledField {
     readonly: f.readonly,
     hidden: f.hidden,
     encrypted: f.encrypted,
+    translatable: f.translatable === true,
     classification: ((f as { classification?: string }).classification as FieldClassification) ?? 'none',
     versioned: f.versioned,
     rawEnabled: f.rawEnabled,
@@ -1691,6 +1824,129 @@ export function assessFieldMutationRisk(
     changes,
     requiresMigrationPlan: populatedRows > 0 && changes.length > 0,
   };
+}
+
+export interface TranslatableChangeInput {
+  enable?: string[];
+  disable?: string[];
+}
+
+export interface TranslatableFieldChange {
+  field: string;
+  action: 'enable' | 'disable';
+  /** False when the field is already in the requested state, or is refused. */
+  changed: boolean;
+  /** Items whose stored value is rewritten (soft-deleted items included). */
+  items: number;
+  /** Disable only: items that hold a value in a language other than the default, which is dropped. */
+  losingTranslations: number;
+  refusal: { code: string; message: string } | null;
+}
+
+export interface TranslatableChangeReport {
+  collection: string;
+  defaultLanguage: string;
+  fields: TranslatableFieldChange[];
+}
+
+function assertTranslatableAllowed(field: {
+  name?: string;
+  type: string;
+  interface?: string | null;
+  encrypted?: boolean | null;
+  classification?: string | null;
+}): void {
+  const refusal = translatableRefusal(field);
+  if (refusal) throw new SchemaServiceError(refusal.code, refusal.message, 400);
+}
+
+/**
+ * The type, interface and flag a field ends up with after an update.
+ *
+ * A field on the `translatable-text` interface stores a map by construction,
+ * so it stays translatable unless the caller turns the flag off explicitly. In
+ * that case the interface cannot stay either: the field becomes a plain text
+ * input holding one string.
+ */
+function nextTranslatableShape(
+  existing: Pick<FieldRow, 'type' | 'interface' | 'translatable'>,
+  input: Partial<Pick<FieldInput, 'type' | 'interface' | 'translatable'>>,
+): { type: string; interface: string; translatable: boolean } {
+  const type = input.type ?? existing.type;
+  const iface = input.interface ?? existing.interface;
+  if (input.translatable === false && iface === TRANSLATABLE_TEXT_INTERFACE) {
+    return { type: type === 'json' ? 'string' : type, interface: 'input', translatable: false };
+  }
+  return {
+    type,
+    interface: iface,
+    translatable: resolveTranslatableFlag({ translatable: input.translatable ?? existing.translatable, interface: iface }),
+  };
+}
+
+/** SQL for "this language of the map holds something" — not null and not an empty string. */
+const otherLanguageHasValue = (fieldName: string, defaultLanguage: string) => sql`EXISTS (
+  SELECT 1 FROM jsonb_each(${items.data} -> ${fieldName}::text) AS entry
+  WHERE entry.key <> ${defaultLanguage}::text
+    AND jsonb_typeof(entry.value) <> 'null'
+    AND entry.value <> '""'::jsonb
+)`;
+
+/** Rows a conversion rewrites: a non-null value when wrapping, an object when unwrapping. */
+function translatableConversionScope(siteId: string, collectionId: string, fieldName: string, enable: boolean) {
+  return and(
+    scopeSite(items.siteId, siteId),
+    eq(items.collectionId, collectionId),
+    sql`${items.data} ? ${fieldName}::text`,
+    enable
+      ? sql`jsonb_typeof(${items.data} -> ${fieldName}::text) <> 'null'`
+      : sql`jsonb_typeof(${items.data} -> ${fieldName}::text) = 'object'`,
+  );
+}
+
+async function countTranslatableConversion(
+  db: Database,
+  siteId: string,
+  collectionId: string,
+  fieldName: string,
+  enable: boolean,
+  defaultLanguage: string,
+): Promise<{ items: number; losingTranslations: number }> {
+  const [row] = await db
+    .select({
+      items: sql<number>`count(*)::int`,
+      losing: enable
+        ? sql<number>`0`
+        : sql<number>`(count(*) FILTER (WHERE ${otherLanguageHasValue(fieldName, defaultLanguage)}))::int`,
+    })
+    .from(items)
+    .where(translatableConversionScope(siteId, collectionId, fieldName, enable));
+  return { items: row?.items ?? 0, losingTranslations: row?.losing ?? 0 };
+}
+
+/**
+ * Rewrite the stored value of one field for every item of the collection.
+ * Enabling wraps a value as `{ [defaultLanguage]: value }`; disabling keeps
+ * the default-language value and drops the others (ADR-1164 §2).
+ */
+async function convertTranslatableData(
+  db: Database,
+  siteId: string,
+  collectionId: string,
+  fieldName: string,
+  enable: boolean,
+  defaultLanguage: string,
+): Promise<void> {
+  const value = enable
+    ? sql`jsonb_build_object(${defaultLanguage}::text, ${items.data} -> ${fieldName}::text)`
+    : sql`COALESCE(${items.data} -> ${fieldName}::text -> ${defaultLanguage}::text, 'null'::jsonb)`;
+  await db
+    .update(items)
+    .set({
+      data: sql`jsonb_set(${items.data}, ARRAY[${fieldName}::text], ${value})`,
+      version: nextItemVersion(),
+    })
+    .where(translatableConversionScope(siteId, collectionId, fieldName, enable));
 }
 
 export function assertFieldMutationAllowed(
@@ -1975,6 +2231,7 @@ const FIELD_DIFF_KEYS = [
   'readonly',
   'hidden',
   'encrypted',
+  'translatable',
   // A classification change (pii → none) is a security change: `diff_schema`
   // must preview it, not report the field unchanged (#716 review).
   'classification',

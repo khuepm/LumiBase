@@ -1,10 +1,11 @@
-import { useQuery } from '@tanstack/react-query';
 import type { FieldResource } from '@lumibase/sdk';
-import { getApiClient } from '@/lib/api';
+import { useSiteLanguages } from '../use-site-locales';
 import { cn } from '@/lib/cn';
 import { contentDirProps } from '@/lib/text-direction';
+import { useErrorLocales } from './translatable-field';
 
 export function TranslatableText({
+  field,
   value,
   onChange,
 }: {
@@ -12,22 +13,9 @@ export function TranslatableText({
   value: unknown;
   onChange: (next: unknown) => void;
 }) {
-  const client = getApiClient();
+  const { locales: supportedLangs, isLoaded, isError } = useSiteLanguages();
+  const errorLocales = useErrorLocales(field.name);
 
-  const settingsQuery = useQuery({
-    queryKey: ['settings', 'locales'],
-    queryFn: async () => {
-      try {
-        const res = await client.settings.get('locales');
-        return res.data;
-      } catch {
-        return null; // Might not exist yet
-      }
-    },
-  });
-
-  const supportedLangs = (settingsQuery.data?.value?.supported as string[]) ?? ['en', 'vi'];
-  
   // The value is expected to be a Record<string, string> (e.g. { en: "Hello", vi: "Xin chào" })
   const map = (typeof value === 'object' && value !== null ? value : {}) as Record<string, string>;
 
@@ -37,6 +25,13 @@ export function TranslatableText({
 
   return (
     <div className="space-y-2 rounded-lg border bg-muted/10 p-3">
+      {isLoaded && supportedLangs.length === 0 && (
+        <p className="text-xs text-muted-foreground" role={isError ? 'alert' : undefined}>
+          {isError
+            ? 'Could not load the site languages. Reload to edit this field.'
+            : 'This site has no languages yet. Add one in Settings → Languages.'}
+        </p>
+      )}
       {supportedLangs.map((lang) => (
         <div key={lang} className="flex gap-2">
           <div className="flex h-9 w-10 shrink-0 items-center justify-center rounded-md border bg-muted/40 text-xs font-medium uppercase text-muted-foreground">
@@ -48,8 +43,12 @@ export function TranslatableText({
             // the UI language is (an Arabic value in an English UI is RTL, #761).
             {...contentDirProps(lang)}
             value={map[lang] ?? ''}
+            aria-invalid={errorLocales.includes(lang) || undefined}
             onChange={(e) => updateLocale(lang, e.target.value)}
-            className="flex-1 rounded-md border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
+            className={cn(
+              'flex-1 rounded-md border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary',
+              errorLocales.includes(lang) && 'border-destructive',
+            )}
             placeholder={`Translation for ${lang.toUpperCase()}...`}
           />
         </div>

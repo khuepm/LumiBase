@@ -103,6 +103,8 @@ export const fieldInputSchema = z.object({
   readonly: z.boolean().optional(),
   hidden: z.boolean().optional(),
   encrypted: z.boolean().optional(),
+  /** Stores one value per language (ADR-1164 §2). Changing it converts stored values. */
+  translatable: z.boolean().optional(),
   classification: z.enum(['none', 'internal', 'pii', 'phi']).optional(),
   versioned: z.boolean().optional(),
   rawEnabled: z.boolean().optional(),
@@ -283,6 +285,52 @@ collectionsRouter.delete('/:name/fields/:field', async (c) => {
       confirmRiskyChange: c.req.query('confirmRiskyChange') === 'true',
     });
     return c.body(null, 204);
+  } catch (err) {
+    const { status, body } = toError(err);
+    return c.json(body, status as 400);
+  }
+});
+
+// ---------- Translatable fields (#1164 LM4) ----------
+
+const fieldNameSchema = z.string().min(1).max(63).regex(/^[a-z][a-z0-9_]{0,62}$/);
+export const translatableChangeSchema = z
+  .object({
+    enable: z.array(fieldNameSchema).max(200).optional(),
+    disable: z.array(fieldNameSchema).max(200).optional(),
+  })
+  .refine((v) => (v.enable?.length ?? 0) + (v.disable?.length ?? 0) > 0, {
+    message: 'Name at least one field under "enable" or "disable".',
+  });
+
+/** What turning translations on/off would do, per field: item counts and refusals. Writes nothing. */
+collectionsRouter.post('/:name/translatable/preview', async (c) => {
+  const denied = await requireSchemaPermission(c, 'schema:read');
+  if (denied) return denied;
+  const parsed = translatableChangeSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
+  }
+  try {
+    const data = await buildService(c).previewTranslatableChange(c.req.param('name'), parsed.data);
+    return c.json({ data });
+  } catch (err) {
+    const { status, body } = toError(err);
+    return c.json(body, status as 400);
+  }
+});
+
+/** Turn translations on and/or off for several fields; stored values are converted with the definition. */
+collectionsRouter.post('/:name/translatable', async (c) => {
+  const denied = await requireSchemaPermission(c, 'schema:update');
+  if (denied) return denied;
+  const parsed = translatableChangeSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
+  }
+  try {
+    const data = await buildService(c).applyTranslatableChange(c.req.param('name'), parsed.data);
+    return c.json({ data });
   } catch (err) {
     const { status, body } = toError(err);
     return c.json(body, status as 400);

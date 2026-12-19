@@ -35,6 +35,7 @@ export function PermissionRowEditor({ policyId, row, onChange }: PermissionRowEd
   const client = getApiClient();
   const [open, setOpen] = useState(false);
   const [fields, setFields] = useState<string[]>(row.fields);
+  const [locales, setLocales] = useState<string[] | null>(row.locales ?? null);
   const [permissions, setPermissions] = useState<Record<string, unknown>>(row.permissions);
   const [validation, setValidation] = useState<Record<string, unknown>>(row.validation);
   const [presets, setPresets] = useState<Record<string, unknown>>(row.presets);
@@ -44,24 +45,27 @@ export function PermissionRowEditor({ policyId, row, onChange }: PermissionRowEd
   // Re-hydrate local state when the row prop changes (e.g. parent refetch).
   useEffect(() => {
     setFields(row.fields);
+    setLocales(row.locales ?? null);
     setPermissions(row.permissions);
     setValidation(row.validation);
     setPresets(row.presets);
-  }, [row.id, row.fields, row.permissions, row.validation, row.presets]);
+  }, [row.id, row.fields, row.locales, row.permissions, row.validation, row.presets]);
 
   const isDirty = useMemo(() => {
     return (
       JSON.stringify(fields) !== JSON.stringify(row.fields) ||
+      JSON.stringify(locales) !== JSON.stringify(row.locales ?? null) ||
       JSON.stringify(permissions) !== JSON.stringify(row.permissions) ||
       JSON.stringify(validation) !== JSON.stringify(row.validation) ||
       JSON.stringify(presets) !== JSON.stringify(row.presets)
     );
-  }, [fields, permissions, validation, presets, row]);
+  }, [fields, locales, permissions, validation, presets, row]);
 
   const save = useMutation({
     mutationFn: () =>
       client.policies.patchPermission(policyId, row.id, {
         fields,
+        locales,
         permissions,
         validation,
         presets,
@@ -115,6 +119,7 @@ export function PermissionRowEditor({ policyId, row, onChange }: PermissionRowEd
       {open && (
         <div className="space-y-4 border-t bg-muted/10 p-4 text-sm">
           <FieldsSection value={fields} onChange={setFields} />
+          {(row.action === 'create' || row.action === 'update') && <LanguagesSection value={locales} onChange={setLocales} />}
 
           <div>
             <header className="mb-2 flex items-center justify-between">
@@ -219,6 +224,45 @@ export function PermissionRowEditor({ policyId, row, onChange }: PermissionRowEd
 }
 
 /** Editable list of field names; `*` is a quick-pick. */
+/**
+ * Languages this row lets the principal write in translatable fields (#1164
+ * LM12). Empty = every language. Reads are never limited by language.
+ */
+function LanguagesSection({ value, onChange }: { value: string[] | null; onChange: (next: string[] | null) => void }) {
+  const [text, setText] = useState((value ?? []).join(', '));
+  useEffect(() => {
+    setText((current) => (parseLanguageList(current)?.join(',') === (value ?? []).join(',') ? current : (value ?? []).join(', ')));
+  }, [value]);
+  return (
+    <div>
+      <label className="block">
+        <span className="text-xs font-semibold uppercase text-muted-foreground">Writable languages</span>
+        <input
+          type="text"
+          value={text}
+          placeholder="All languages"
+          onChange={(e) => {
+            setText(e.target.value);
+            onChange(parseLanguageList(e.target.value));
+          }}
+          className="mt-1 block w-full rounded-md border bg-background px-2 py-1.5 font-mono text-xs"
+          data-permission-languages
+        />
+      </label>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Language codes separated by commas, for example <code>vi, fr</code>. Leave empty to allow every language. Applies to
+        translatable fields; reading is not limited.
+      </p>
+    </div>
+  );
+}
+
+/** `"vi, fr"` → `['vi', 'fr']`; empty text → `null` (every language). */
+export function parseLanguageList(text: string): string[] | null {
+  const codes = [...new Set(text.split(',').map((code) => code.trim()).filter(Boolean))];
+  return codes.length > 0 ? codes : null;
+}
+
 function FieldsSection({
   value,
   onChange,

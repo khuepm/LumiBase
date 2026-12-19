@@ -33,6 +33,9 @@ import { ACTIVE_SITE_EVENT, clearActiveToken, getApiClient, hasActiveToken, logo
 import { VersionInfoFooter } from '@/components/version-info-footer';
 import { SiteLanguageSync } from '@/components/site-language';
 import { UiLanguagePicker } from '@/components/ui-language-picker';
+
+// Lazy: the direction choice is rarely changed and must not weigh on the boot chunk (#1164 LM14).
+const TextDirectionPicker = lazy(() => import('@/components/text-direction-picker'));
 import { getAdminBase } from '@/lib/admin-base';
 import { FeatureSlot } from '@/lib/feature-slots';
 import { getEnvironmentBadge } from '@/lib/environment-badge';
@@ -335,6 +338,9 @@ export function AppShell({ children }: AppShellProps) {
               </kbd>
             </button>
             <UiLanguagePicker />
+            <Suspense fallback={null}>
+              <TextDirectionPicker />
+            </Suspense>
             <ConnectionStatusDot />
             <ReleaseUpdateNotice compact />
             <NotificationsPanel />

@@ -1,11 +1,11 @@
 ---
-version: 2
+version: 3
 sourceLang: en
-lastUpdated: 2026-11-15T16:50:32.627Z
-contentHash: 3e952805b2b9d3e6
-codeVerified: 2026-11-15T16:50:32.627Z
-codeVerifiedHash: 3e952805b2b9d3e6
-codeVerifiedClaims: 20
+lastUpdated: 2026-12-19T08:01:05.014Z
+contentHash: d7fe243f4b8c730f
+codeVerified: 2026-12-19T08:01:05.014Z
+codeVerifiedHash: d7fe243f4b8c730f
+codeVerifiedClaims: 26
 ---
 
 # Right-to-left (RTL) layout in Studio
@@ -32,6 +32,22 @@ The last resolved language is remembered in the browser (`localStorage` key `lum
 
 `ar`, `he` and `fa` are supported for **layout**. Studio ships no bundled Arabic, Hebrew or Farsi copy (`BUNDLED_UI_LANGUAGES` is `en` and `vi`): strings without a translation in the CMS-managed `ui` namespace (**Settings → Translations**) fall back to English, shown inside the mirrored layout. Strings are never machine-translated automatically.
 
+### Adding an interface language
+
+Studio's own copy lives in `apps/studio/src/locales/<code>/`, one JSON file per namespace. `en` is the reference. To add a language:
+
+1. Add its code to `UI_LANGUAGES` in `apps/studio/src/lib/ui-language.ts`, and to `BUNDLED_UI_LANGUAGES` when it ships translated copy. Add its own-language name to `UI_LANGUAGE_LABELS` in `apps/studio/src/components/ui-language-picker.tsx`.
+2. Create `apps/studio/src/locales/<code>/` with every namespace file of `locales/en`, with the same keys and the same `{{placeholders}}`.
+3. Register the new files in each namespace's loader. Each loader imports its languages by name, for example `apps/studio/src/lib/shell-i18n.ts` and `apps/studio/src/modules/settings/languages-i18n.ts`.
+4. For a right-to-left language, check that its code is in `RTL_LANGUAGES` (`apps/studio/src/lib/text-direction.ts`).
+5. Run `pnpm studio-locales:check`.
+
+### The missing-key check
+
+`pnpm studio-locales:check` (`scripts/check-studio-locales.mjs`) compares every language folder with `locales/en` and fails on a missing namespace file, a missing key, a key that `en` does not have, or a string whose `{{placeholders}}` differ. Plural forms (`_one`, `_other`, ...) count as one key, because languages differ in which forms they have. The check runs in CI in the `Studio RTL layout` workflow on every pull request that touches `apps/studio`.
+
+It covers the strings that are in a namespace. Studio screens whose copy is still written in English in the component are not covered until they are moved into a namespace.
+
 ## How the direction is resolved
 
 `directionOf(tag)` returns `rtl` or `ltr` from a fixed table, not from `Intl.Locale#getTextInfo()`, which Firefox and older WebKit (the desktop shell on macOS/Linux) lack:
@@ -39,6 +55,8 @@ The last resolved language is remembered in the browser (`localStorage` key `lum
 - an explicit script subtag decides: `az-Arab` is RTL, `ks-Deva` is LTR;
 - otherwise the base language: `ar`, `arc`, `ckb`, `dv`, `fa`, `he`, `iw`, `ks`, `mzn`, `pnb`, `ps`, `sd`, `syr`, `ug`, `ur` and `yi` are RTL;
 - anything else, including a missing or malformed tag, is LTR.
+
+A user can override the direction with the **Text direction** selector in the top bar: automatic (follow the interface language, the default), left to right, or right to left. The choice is saved as `preferences.textDirection` (`auto`, `ltr` or `rtl`) through `PATCH /api/v1/me/preferences` and remembered in the browser (`localStorage` key `lumibase.text-direction`). It changes only `dir` on `<html>`; `lang` still follows the interface language, and content fields keep their own direction.
 
 `applyDocumentLanguage(lang)` writes both `lang` and `dir` on `<html>`. It runs before the first render (`main.tsx`), on every i18next `languageChanged` event (`lib/i18n.ts`) and after `SiteLanguageSync` resolves the signed-in language.
 
