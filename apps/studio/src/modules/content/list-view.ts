@@ -8,10 +8,10 @@ import type { FilterCondition } from './filter-builder';
  * is unit-tested without rendering the list.
  */
 
-export interface SortState {
-  field: string;
-  dir: 'asc' | 'desc';
-}
+import { ariaSort, nextSort, type SortState } from '@/lib/table-sort';
+
+// The header sort cycle is shared by every Studio list table (#1256 TB08).
+export { ariaSort, nextSort, type SortState };
 
 /** Sort of a collection nobody has sorted yet. */
 export function defaultSort(manualSort: boolean): SortState {
@@ -33,23 +33,6 @@ export function isSortableField(field: Pick<FieldResource, 'name' | 'type' | 'en
   if (field.encrypted) return false;
   if (field.name === 'status') return false;
   return !UNSORTABLE_TYPES.has(field.type.toLowerCase());
-}
-
-/**
- * Header click: ascending → descending → the collection's default order.
- * Clicking the default column itself just flips it, so the cycle never gets
- * stuck on a state that looks identical to the previous one.
- */
-export function nextSort(prev: SortState, field: string, fallback: SortState): SortState {
-  if (prev.field !== field) return { field, dir: 'asc' };
-  if (prev.dir === 'asc') return { field, dir: 'desc' };
-  return fallback.field === field ? { field, dir: 'asc' } : fallback;
-}
-
-/** `aria-sort` of a header (`undefined` for a header that cannot sort). */
-export function ariaSort(sort: SortState, field: string): 'ascending' | 'descending' | 'none' {
-  if (sort.field !== field) return 'none';
-  return sort.dir === 'asc' ? 'ascending' : 'descending';
 }
 
 // ── Filter payload ⇄ builder rows ────────────────────────────────────────────
