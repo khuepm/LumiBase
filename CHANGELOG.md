@@ -10,6 +10,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **PR preview environments hardened (#352, still opt-in).** Per-site concurrency quota
+  (`sync_config.previewMaxConcurrent`, default 5), a hard 7-day expiry, an hourly sweep on both runtimes that removes
+  expired previews, previews of closed PRs and orphaned preview sites, rollback of a half-built site when provisioning
+  fails, a `lumibase/preview` commit status on the PR head, and a seed strategy (`sync_config.previewSeed`: `snapshot`,
+  `subset` or `schema`). Turning previews on by default waits for staging verification.
 - **git-sync agent proposes CI fixes (#351, opt-in).** With `sync_config.ciFix: true`, a failed CI run starts the
   `git-sync` agent: the stored log is secret-masked and given to the model as untrusted data, the model may read a few
   files at the failing commit, and a valid proposal becomes a **draft** PR on a fresh `lumibase/fix-ci-<run>` branch —

@@ -1,14 +1,14 @@
 ---
 title: Git Integration (GitHub / GitLab)
-version: 7
-lastUpdated: 2026-12-19T02:50:12.082Z
+version: 8
+lastUpdated: 2026-12-19T02:57:21.021Z
 sourceLang: en
 translatedFrom: en
-sourceHash: cc4f1ad1c3859a4d
+sourceHash: 5a49287ccc647a5b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:50:12.082Z
-codeVerifiedHash: cc4f1ad1c3859a4d
+codeVerified: 2026-12-19T02:57:21.021Z
+codeVerifiedHash: 5a49287ccc647a5b
 codeVerifiedClaims: 10
 ---
 
@@ -206,10 +206,35 @@ grant. Mỗi lượt chạy được audit với actor `system`: `git_sync_fix_p
 ## 6. Môi trường preview (opt-in)
 
 Khi `sync_config.preview = true`, một PR được mở sẽ provision một site tạm thời
-dẫn xuất (`${siteId}__pr-${number}`), được seed bằng một bản copy các
-collection/field/item/page của site gốc, phục vụ tại
-`/api/v1/deliver/page/${ephemeralSiteId}/…`. Nó refresh khi có push và được dọn
-sạch (cascade-delete) khi close/merge, kèm một lượt cleanup theo TTL.
+dẫn xuất (`${siteId}__pr-${number}`), được seed từ site gốc (xem *Seed*), phục vụ
+tại `/api/v1/deliver/page/${ephemeralSiteId}/…`. Nó refresh khi có push và được
+dọn sạch (cascade-delete) khi close/merge.
+
+- **Status.** Kết quả được gắn lên commit đầu của PR dưới dạng commit status
+  `lumibase/preview`: `success` kèm URL preview, hoặc `failure` khi chạm quota
+  hay provision lỗi.
+- **Quota.** Tối đa `sync_config.previewMaxConcurrent` preview đang chạy cho mỗi
+  site (mặc định 5, tối đa 50). PR vượt giới hạn không được tạo site; cập nhật
+  một preview đã có không bao giờ bị chặn, và đóng một PR sẽ giải phóng chỗ.
+- **Hạn cứng.** `expiresAt` được đặt 7 ngày lúc tạo preview và không được kéo
+  dài bởi các lần push sau.
+- **Sweep.** Một job chạy mỗi giờ (cả hai runtime) huỷ các preview đã quá
+  `expiresAt`, các preview có PR đã đóng hoặc merge (webhook bị lỡ), và các site
+  tạm có lifecycle row không còn hoạt động (một lượt teardown hỏng giữa chừng).
+  Một site chỉ bị xoá khi có lifecycle row của preview nêu tên nó.
+- **Khi lỗi.** Lỗi provision sẽ xoá site dựng dở và đánh dấu lifecycle row là
+  `error`; push lại để thử lại.
+- **Seed.** `sync_config.previewSeed`: `snapshot` (mặc định — collection, field,
+  mọi item chưa xoá và page), `subset` (như trên nhưng chỉ lấy
+  `previewSeedLimit` item mới nhất mỗi collection, mặc định 50) hoặc `schema`
+  (collection và field, không có nội dung). Item trong preview có id mới, nên dữ
+  liệu item lưu id của item khác vẫn trỏ về id ở site gốc.
+- **Cách ly.** Mọi row được copy nhận id mới và `site_id` của preview; ghi vào
+  preview không bao giờ chạm tới site gốc.
+
+Preview vẫn **opt-in** cho đến khi toàn bộ vòng đời được verify trên staging
+(một bước của owner, theo dõi ở #352); sau đó mặc định sẽ bật cho các kết nối
+mới, với `sync_config.preview: false` để tắt.
 
 ## 7. Multi-tenancy
 
