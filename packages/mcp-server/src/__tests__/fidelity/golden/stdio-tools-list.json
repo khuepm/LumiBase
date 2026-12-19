@@ -3745,6 +3745,23 @@
             "items": {
               "type": "string"
             }
+          },
+          "locales": {
+            "description": "Languages writable in translatable fields; null or absent = every language. Checked on create and update rows.",
+            "anyOf": [
+              {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 35
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3812,6 +3829,23 @@
             "items": {
               "type": "string"
             }
+          },
+          "locales": {
+            "description": "Languages writable in translatable fields; null or absent = every language. Checked on create and update rows.",
+            "anyOf": [
+              {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 35
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
