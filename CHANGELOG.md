@@ -10,6 +10,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **MCP `subscriptions/listen`** (revision 2026-07-28): a modern POST whose response is an SSE stream —
+  `notifications/subscriptions/acknowledged` first, then `notifications/tools/list_changed` and
+  `notifications/prompts/list_changed` for the types the client opted in to, each tagged with the subscription id;
+  the server ends it after 5 minutes with the request's result. No event ids (the revision has no `Last-Event-ID`).
+  `server/discover` reports `tools.listChanged` and `prompts.listChanged` on the site plane. The legacy `GET`
+  stream is unchanged for 2025-06-18 clients (#347).
 - **MCP prompt-list change notifications**: the event stream (`GET /api/v1/mcp`) also sends
   `notifications/prompts/list_changed` when the prompt list the caller is offered changes (a Site Skill activated,
   archived, shared or unshared, its listed arguments edited, an extension prompt added or removed), following the
