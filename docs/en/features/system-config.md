@@ -1,11 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-06-23T12:59:56.000Z
+version: 2
+lastUpdated: 2026-12-19T08:03:35.009Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 48ccd8b0c2aa4504
-mtEngine: claude
-syncStatus: machine-translated
+sourceHash: 2f8310121c0953ce
+mtEngine: manual
+syncStatus: human-translated
 ---
 
 # System Configuration
@@ -27,7 +27,7 @@ Realtime adds one collection-level opt-in layer: env/bindings decide whether the
 | Category | Example key |
 |---|---|
 | Branding | `branding.logo`, `branding.primaryColor`, `branding.appName` |
-| Locales | `locales.default`, `locales.available` |
+| Locales | `locales` (the site's language registry, managed through `/api/v1/languages`; the default language is in `sites.default_language`) |
 | Security | `security.session.maxAge`, `security.password.policy`, `security.cors.origins` |
 | Files | `files.maxUploadSize`, `files.allowedMimes`, `files.transformations` |
 | Realtime | `realtime.enabled`, `realtime.maxConnectionsPerUser` |

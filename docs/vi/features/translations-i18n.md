@@ -1,10 +1,10 @@
 ---
-version: 13
-lastUpdated: 2026-12-19T07:56:45.711Z
+version: 14
+lastUpdated: 2026-12-19T08:03:21.457Z
 sourceLang: vi
-contentHash: 90cd91f892882d83
-codeVerified: 2026-12-19T07:56:45.711Z
-codeVerifiedHash: 90cd91f892882d83
+contentHash: aa98d4fb81838ace
+codeVerified: 2026-12-19T08:03:21.457Z
+codeVerifiedHash: aa98d4fb81838ace
 codeVerifiedClaims: 50
 ---
 
@@ -228,9 +228,14 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 - Mọi danh sách ngôn ngữ trong Studio đọc từ danh mục của site. Studio không có danh sách ngôn ngữ dựng sẵn.
 - Giao diện hỗ trợ chữ viết từ phải sang trái, xem [bố cục RTL](./studio-rtl-layout.md).
 
-## 7. Chưa có (epic #1164)
+## 7. Chưa có
+
+Những phần sau không nằm trong epic #1164 và chưa được làm:
 
 - Chế độ Translation và translation memory chỉ làm việc với field có giá trị là chuỗi. Phần trăm trong chế độ Translation cũng chỉ tính các field đó.
 - `locale` trên export. API đó vẫn trả về toàn bộ map theo ngôn ngữ. Preview có bộ chọn ngôn ngữ và biến `{locale}` trong URL template, xem [Visual editing](./visual-editing.md).
 - Import và export translation string ở định dạng XLIFF.
 - Badge hoàn thành ở list view của collection. Ma trận ở module Translations hiển thị cùng số liệu.
+- Tool MCP riêng cho danh mục ngôn ngữ. Agent quản lý danh mục qua REST `/api/v1/languages`.
+- Trạng thái bản dịch cho giá trị nằm trong blocks. Trạng thái chỉ theo dõi field `translatable` ở cấp cao nhất.
+- Các màn hình Studio còn viết chuỗi tiếng Anh ngay trong component. Xem [Studio RTL layout](./studio-rtl-layout.md) về ngôn ngữ giao diện.
