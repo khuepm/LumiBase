@@ -4,6 +4,7 @@
  * written to `<html dir>`; content fields follow the CONTENT locale's
  * direction independently of the UI.
  */
+import { registryOf } from '@/test/language-registry';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -26,7 +27,7 @@ const client = {
     if (path === '/api/v1/me/preferences') return { data: preferences };
     throw new Error(`unexpected ${path}`);
   },
-  settings: { get: async () => ({ data: { value: { supported: locales } } }) },
+  languages: { get: async () => ({ data: registryOf(locales) }) },
   me: { updatePreferences },
 };
 

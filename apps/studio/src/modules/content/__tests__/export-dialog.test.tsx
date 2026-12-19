@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { registryOf } from '@/test/language-registry';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -10,7 +11,7 @@ const settingsGet = vi.fn();
 vi.mock('@/lib/api', () => ({
   getApiClient: () => ({
     items: () => ({ export: exportFn }),
-    settings: { get: settingsGet },
+    languages: { get: settingsGet },
   }),
 }));
 
@@ -37,7 +38,7 @@ function renderDialog(props: { filter?: Record<string, unknown> } = {}) {
 }
 
 beforeEach(() => {
-  settingsGet.mockResolvedValue({ data: { value: { supported: ['en', 'vi', 'ja'] } } });
+  settingsGet.mockResolvedValue({ data: registryOf(['en', 'vi', 'ja']) });
   exportFn.mockResolvedValue(
     new Response('id\r\n', { headers: { 'content-disposition': 'attachment; filename="products-2026-11-12.csv"' } }),
   );
@@ -101,6 +102,8 @@ describe('ExportDialog', () => {
   it('shows the server error and stays open', async () => {
     exportFn.mockRejectedValueOnce(new Error('Field "x" is not in collection "products".'));
     const { onClose } = renderDialog();
+    // Export stays disabled until the site languages are read: there is no built-in list.
+    await screen.findByLabelText('ja');
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
     expect(await screen.findByText(/not in collection/)).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();

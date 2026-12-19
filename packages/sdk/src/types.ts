@@ -1213,6 +1213,40 @@ export interface SettingResource {
   updatedAt: string;
 }
 
+/** One language of a site's language registry (`GET /api/v1/languages`). */
+export interface SiteLanguageResource {
+  /** BCP-47 tag in canonical form, e.g. `pt-BR`. */
+  code: string;
+  name: string;
+  direction: "ltr" | "rtl";
+  /** `false`: being prepared. Editors can write it; reads may not ask for it by `locale`. */
+  enabled: boolean;
+  /** Codes tried, in order, when this language has no value. The default language is always last. */
+  fallback: string[];
+}
+
+/** A site's language registry. */
+export interface LanguageRegistryResource {
+  version: number;
+  defaultLanguage: string;
+  /** Every registered language, in display order. */
+  languages: SiteLanguageResource[];
+  /** Codes of the enabled languages, in order. */
+  supported: string[];
+}
+
+/** Content held in one language: what removing it from the registry leaves stored. */
+export interface LanguageUsageResource {
+  items: number;
+  strings: number;
+}
+
+export interface LanguageCatalogEntryResource {
+  code: string;
+  name: string;
+  nativeName: string;
+}
+
 /** A named parallel draft branch of a content item (content-versioning). */
 export interface ContentVersion {
   id: string;

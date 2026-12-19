@@ -26,7 +26,6 @@ import {
   glossary,
   items,
   localeGenerationJobs,
-  settings,
   translationMemory,
   translationSuggestions,
   translations,
@@ -38,6 +37,7 @@ import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import { nanoid } from 'nanoid';
 import { TranslationMemoryService, type GlossaryHit, type MtProvider, type TmEntry } from './translation-memory';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
+import { ensureLanguage } from './language-registry';
 
 export const TRANSLATABLE_INTERFACE = 'translatable-text';
 export const UI_NAMESPACE = 'ui';
@@ -153,25 +153,9 @@ export function uiTargetKey(namespace: string, key: string): string {
 
 // ── Locale setting ──────────────────────────────────────────────────────────
 
-/** Adds `locale` to `settings.locales.supported` (idempotent). */
-export async function scaffoldLocaleSetting(db: Database, siteId: string, locale: string): Promise<string[]> {
-  const [row] = await db
-    .select({ value: settings.value })
-    .from(settings)
-    .where(and(eq(settings.siteId, siteId), eq(settings.key, 'locales')))
-    .limit(1);
-  const value = isPlainObject(row?.value) ? (row!.value as Record<string, unknown>) : {};
-  const current = Array.isArray(value['supported'])
-    ? (value['supported'] as unknown[]).filter((l): l is string => typeof l === 'string')
-    : ['en', 'vi'];
-  if (current.includes(locale)) return current;
-  const supported = [...current, locale];
-  const next = { ...value, supported };
-  await db
-    .insert(settings)
-    .values({ siteId, key: 'locales', value: next, scope: 'site' })
-    .onConflictDoUpdate({ target: [settings.siteId, settings.key], set: { value: next, updatedAt: new Date() } });
-  return supported;
+/** Registers `locale` in the site's language registry (idempotent, #1164). */
+export function scaffoldLocaleSetting(db: Database, siteId: string, locale: string): Promise<string[]> {
+  return ensureLanguage(db, siteId, locale);
 }
 
 // ── Create ──────────────────────────────────────────────────────────────────

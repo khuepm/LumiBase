@@ -1,59 +1,107 @@
 ---
-version: 1
-lastUpdated: 2026-07-25T08:15:55.423Z
+version: 2
+lastUpdated: 2026-12-18T22:00:20.152Z
 sourceLang: vi
-contentHash: 23c08db0a48a13c5
-codeVerified: 2026-07-25T08:15:55.423Z
-codeVerifiedHash: 23c08db0a48a13c5
-codeVerifiedClaims: 6
+contentHash: f3e4e99f78996235
+codeVerified: 2026-12-18T22:00:20.152Z
+codeVerifiedHash: f3e4e99f78996235
+codeVerifiedClaims: 22
 ---
 
 # Translations & i18n
 
+Trang này mô tả những gì đang chạy trong code. Epic #1164 (quản lý ngôn ngữ) đang bổ sung dần; phần chưa có được liệt kê ở mục 7. Các quyết định thiết kế nằm ở [ADR-1164](../architecture/decisions/adr-1164-language-management.md).
+
 ## 1. Ba lớp i18n
 
-1. **UI strings** — Studio interface, dịch qua bảng `translations` namespace `ui` + fallback packs đi kèm bundle.
-2. **Schema labels** — `fields.translations.<locale>.label/help`, `collections.translations` (qua field `meta.translations`).
-3. **Content** — dịch giá trị field. Hai chiến lược:
-   - **Field-level repeat** (Directus translations pattern): tạo collection liên kết `<col>_translations` (m2o → parent, m2o → languages).
-   - **JSONB locale map** (đơn giản hơn cho content nhỏ): field type `text` + interface `translatable-text` lưu `{ en: "...", vi: "..." }`.
+1. **UI strings** — giao diện Studio, dịch qua bảng `lumibase_translations` (namespace `ui`) cộng với các gói ngôn ngữ đi kèm bundle.
+2. **Schema labels** — cột JSONB `translations` của `lumibase_collections` và `lumibase_fields`. Hiện chỉ sửa được bằng trình soạn JSON thô và chưa được Studio hiển thị theo ngôn ngữ.
+3. **Content** — giá trị field được lưu thành map theo ngôn ngữ ngay trong item: `data[field][locale]`, ví dụ `{ "en": "Hello", "vi": "Xin chào" }`. Field dùng interface `translatable-text` lưu theo dạng này. LumiBase không dùng collection junction.
 
-LumiBase hỗ trợ **cả hai**, mặc định JSONB cho field đơn lẻ, collection-link cho item phức tạp.
+## 2. Danh mục ngôn ngữ
 
-## 2. Locale management
+Mỗi site có một danh mục ngôn ngữ, lưu trong setting `locales`:
 
-- `settings.locales.available = ["en","vi","ja"]`, `settings.locales.default = "en"`.
-- Trang **Settings → Locales**: thêm/xoá locale, set default, fallback chain.
+```json
+{
+  "version": 1,
+  "languages": [
+    { "code": "en", "name": "English", "direction": "ltr", "enabled": true, "fallback": [] },
+    { "code": "pt-BR", "name": "Português (Brasil)", "direction": "ltr", "enabled": true, "fallback": ["pt"] }
+  ],
+  "supported": ["en", "pt-BR"]
+}
+```
 
-## 3. Glossary & Translation Memory (USP)
+- `code` là tag BCP-47. Server kiểm tra cấu trúc và lưu dạng chuẩn (`pt-br` thành `pt-BR`).
+- Thứ tự của `languages` là thứ tự hiển thị.
+- `supported` là mã của các ngôn ngữ đang bật, được tính lại ở mỗi lần ghi.
+- `enabled: false` đánh dấu ngôn ngữ đang chuẩn bị. Biên tập viên vẫn ghi được.
+- `fallback` là danh sách ngôn ngữ được thử khi ngôn ngữ này thiếu giá trị. Chuỗi không được chứa chính nó, mã ngoài danh mục, ngôn ngữ đang tắt hoặc vòng lặp.
+- Ngôn ngữ mặc định nằm ở `sites.default_language`. Nó luôn có trong danh mục và luôn bật.
+- Site chưa có setting `locales` có đúng một ngôn ngữ: ngôn ngữ mặc định.
+- Một site đăng ký tối đa 100 ngôn ngữ.
 
-- Bảng `translation_memory` (Phase 2): `siteId`, `sourceLang`, `targetLang`, `source`, `target`, `context`.
-- Glossary: thuật ngữ cố định không được dịch.
+API:
 
-## 4. Machine translation plug-in
+| Method | Path | Mô tả |
+|---|---|---|
+| `GET` | `/api/v1/languages` | Danh mục của site: `{ version, defaultLanguage, languages, supported }`. Mọi thành viên của site đọc được. |
+| `GET` | `/api/v1/languages/catalog` | Danh sách ngôn ngữ gợi ý cho bộ chọn. |
+| `POST` | `/api/v1/languages` | Thêm ngôn ngữ. Body `{ code, name?, direction?, enabled?, fallback? }`. |
+| `PATCH` | `/api/v1/languages/:code` | Sửa `name`, `direction`, `enabled`, `fallback`. Khóa không gửi thì giữ nguyên. |
+| `PUT` | `/api/v1/languages/order` | Sắp xếp lại. Body `{ codes }` phải liệt kê đủ mọi ngôn ngữ, mỗi mã một lần. |
+| `PUT` | `/api/v1/languages/default` | Đổi ngôn ngữ mặc định. Body `{ code }`. |
+| `GET` | `/api/v1/languages/:code/usage` | Số item và số translation string đang có giá trị ở ngôn ngữ đó. |
+| `DELETE` | `/api/v1/languages/:code` | Xóa ngôn ngữ khỏi danh mục. |
 
-- Interface `MTProvider`: `translate(text, from, to, glossary?)`.
-- Built-in: DeepL, OpenAI, Workers AI. Cấu hình ở Settings.
-- Editor có nút "Translate from <lang>" → gọi MT, đánh dấu `status: machine-translated` để reviewer duyệt.
+Các lệnh ghi cần quyền site admin. Xóa ngôn ngữ không xóa nội dung: khi ngôn ngữ còn nội dung, server trả `409 LANGUAGE_IN_USE` kèm số lượng, và chỉ xóa khi gọi lại với `?confirm=true`. Giá trị vẫn nằm trong item.
 
-## 5. Workflow status per locale
+Ghi khóa `locales` qua `POST /api/v1/settings` cũng được kiểm tra theo cùng quy tắc và trả `400 SETTING_INVALID` nếu sai.
 
-- Mỗi giá trị dịch có `status`: `missing | machine | draft | review | approved`.
-- List view có badge phần trăm hoàn thành dịch.
+SDK: `client.languages.get()`, `add()`, `update()`, `reorder()`, `setDefault()`, `usage()`, `remove()`.
 
-## 6. API
+MCP: danh mục đọc và ghi được qua hai tool sẵn có `get_setting` và `upsert_setting` với khóa `locales`. `upsert_setting` đi qua harness nên tuân theo mức tự chủ và bước duyệt của site.
 
-- `GET /translations?namespace=ui&language=vi`
-- `POST /translations/bulk` (upsert)
-- `POST /translations/auto` body: `{ collection, item, fromLocale, toLocale }` → trả candidates.
+### Multi-tenancy
 
-## 7. UI
+Danh mục là một dòng `lumibase_settings` theo từng site. Mọi truy vấn đọc, ghi và đếm đều lọc theo `site_id`. Không có tài nguyên nào dùng chung giữa các site. Kiểm chứng: `apps/cms/src/services/__tests__/language-registry.db.integration.test.ts` tạo hai site và xác nhận thay đổi ở site này không xuất hiện ở site kia.
 
-- Module **Translations**:
-  - Tab *UI Strings* — bảng key/value per locale, search, missing filter.
-  - Tab *Content* — chọn collection → ma trận item × locale → click cell mở editor.
-  - Tab *Glossary*.
-  - Tab *Memory*.
-- Editor item: tab locale dọc bên trái, side-by-side compare với default locale.
+## 3. Translation memory và glossary
 
-## 8. Tasks: Phase MVP-C2 (UI strings + JSONB content) → POST-MVP-F (MT, memory).
+Xem [Translation memory](./translation-memory.md). API nằm dưới `/api/v1/tm`.
+
+## 4. Dịch máy
+
+[Locale generator](./locale-generator.md) dịch các giá trị còn thiếu của một ngôn ngữ mới vào hàng đợi duyệt, theo thứ tự translation memory, glossary rồi provider dịch máy.
+
+Ba provider dựng sẵn trong `apps/cms/src/services/translation-memory.ts` (DeepL, OpenAI, Workers AI) hiện là bản giữ chỗ: chúng trả về chuỗi có tiền tố tên provider thay vì bản dịch thật. Đừng dùng chúng cho nội dung thật.
+
+## 5. Translation strings
+
+| Method | Path | Mô tả |
+|---|---|---|
+| `GET` | `/api/v1/translations` | Lọc bằng `?namespace=ui&language=vi`. |
+| `POST` | `/api/v1/translations` | Tạo một chuỗi. |
+| `PATCH` | `/api/v1/translations/:id` | Sửa một chuỗi. |
+| `DELETE` | `/api/v1/translations/:id` | Xóa một chuỗi. |
+
+Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missing`, `machine`, `draft`, `review` hoặc `approved`.
+
+## 6. Studio
+
+- Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, trang Translation memory và trang Locale generator.
+- Trình sửa item: chế độ Translation hiển thị ngôn ngữ nguồn và ngôn ngữ đích cạnh nhau, có gợi ý từ translation memory và phần trăm hoàn thành.
+- Mọi danh sách ngôn ngữ trong Studio đọc từ danh mục của site. Studio không có danh sách ngôn ngữ dựng sẵn.
+- Giao diện hỗ trợ chữ viết từ phải sang trái, xem [bố cục RTL](./studio-rtl-layout.md).
+
+## 7. Chưa có (epic #1164)
+
+- Màn hình Settings → Languages trong Studio.
+- Cờ `translatable` trên field cho các kiểu ngoài text.
+- Tham số `locale` và `fallback` trên API đọc. Hiện API luôn trả về toàn bộ map theo ngôn ngữ.
+- Search theo ngôn ngữ.
+- Upsert hàng loạt, import và export translation string.
+- Provider dịch máy thật và nút dịch trong trình sửa item.
+- Trạng thái và quyền ghi theo từng ngôn ngữ của nội dung.
+- Ma trận item × ngôn ngữ và badge hoàn thành ở list view.

@@ -16,7 +16,6 @@ import { ContentVersionError, ContentVersionService } from '../services/content-
 import { DependentsError, DependentsService, type ResolveAction } from '../services/dependents-service';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
-import { scopeSite, settings } from '@lumibase/database';
 import {
   ExportError,
   planExport,
@@ -29,6 +28,7 @@ import { isPublicationState, PUBLICATION_STATES, type PublicationState } from '.
 import { ItemDuplicateService } from '../services/item-duplicate';
 import { ItemReorderService, isManualSort } from '../services/item-reorder';
 import { SchemaService } from '../services/schema-service';
+import { siteLanguageCodes } from '../services/language-registry';
 
 /**
  * /items/:collection — generic CRUD over the items store.
@@ -245,18 +245,6 @@ const exportQuerySchema = z.object({
 const csvList = (v: string | undefined) =>
   v ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
 
-/** Site locales from the `locales` setting (`value.supported`), as Studio reads them. */
-async function siteLocales(c: Context<AppEnv>): Promise<string[]> {
-  const [row] = await c
-    .get('db')
-    .select({ value: settings.value })
-    .from(settings)
-    .where(and(eq(settings.key, 'locales'), scopeSite(settings.siteId, c.get('siteId'))))
-    .limit(1);
-  const supported = (row?.value as { supported?: unknown } | undefined)?.supported;
-  return Array.isArray(supported) ? supported.filter((l): l is string => typeof l === 'string') : ['en', 'vi'];
-}
-
 /**
  * GET /items/:collection/export — stream the collection as CSV or JSON.
  * Uses the caller's `read` permission (row filters and field masks apply), the
@@ -295,7 +283,7 @@ itemsRouter.get('/:collection/export', async (c) => {
       collection,
       schemaFields: meta.fields,
       relations: meta.relations,
-      siteLocales: await siteLocales(c),
+      siteLocales: await siteLanguageCodes(c.get('db'), c.get('siteId')),
       options,
     });
     // Relation reads are checked lazily during expansion, i.e. mid-stream;

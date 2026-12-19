@@ -84,6 +84,10 @@ import {
   TmSuggestion,
   TmSource,
   SettingResource,
+  SiteLanguageResource,
+  LanguageRegistryResource,
+  LanguageUsageResource,
+  LanguageCatalogEntryResource,
   SiteResource,
   SiteConfigUpdate,
   DomainResource,
@@ -787,6 +791,45 @@ export function legacyRest() {
       delete: (key: string) => client.rawRequest<null>(`/api/v1/settings/${key}`, { method: "DELETE" }),
     };
 
+    /** Site language registry (#1164). Reads: any member. Writes: site admin. */
+    const languages = {
+      get: () => client.rawRequest<LanguageRegistryResource>("/api/v1/languages"),
+      catalog: () => client.rawRequest<LanguageCatalogEntryResource[]>("/api/v1/languages/catalog"),
+      add: (input: Pick<SiteLanguageResource, "code"> & Partial<Omit<SiteLanguageResource, "code">>) =>
+        client.rawRequest<LanguageRegistryResource>("/api/v1/languages", {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
+      update: (code: string, patch: Partial<Omit<SiteLanguageResource, "code">>) =>
+        client.rawRequest<LanguageRegistryResource>(`/api/v1/languages/${encodeURIComponent(code)}`, {
+          method: "PATCH",
+          body: JSON.stringify(patch),
+        }),
+      /** `codes` must list every registered language exactly once. */
+      reorder: (codes: string[]) =>
+        client.rawRequest<LanguageRegistryResource>("/api/v1/languages/order", {
+          method: "PUT",
+          body: JSON.stringify({ codes }),
+        }),
+      setDefault: (code: string) =>
+        client.rawRequest<LanguageRegistryResource>("/api/v1/languages/default", {
+          method: "PUT",
+          body: JSON.stringify({ code }),
+        }),
+      usage: (code: string) =>
+        client.rawRequest<LanguageUsageResource>(`/api/v1/languages/${encodeURIComponent(code)}/usage`),
+      /**
+       * Remove a language. While content exists in it the server answers
+       * `409 LANGUAGE_IN_USE` with the counts; repeat with `confirm: true`.
+       * Content is never deleted.
+       */
+      remove: (code: string, opts: { confirm?: boolean } = {}) =>
+        client.rawRequest<LanguageRegistryResource>(
+          `/api/v1/languages/${encodeURIComponent(code)}${opts.confirm ? "?confirm=true" : ""}`,
+          { method: "DELETE" },
+        ),
+    };
+
     const site = {
       get: () => client.rawRequest<SiteResource>("/api/v1/site"),
       update: (patch: SiteConfigUpdate) =>
@@ -1344,6 +1387,7 @@ export function legacyRest() {
       translations,
       tm,
       settings,
+      languages,
       uploads,
       site,
       domains,

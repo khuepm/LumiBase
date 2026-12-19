@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 93
-lastUpdated: 2026-12-17T14:48:02.126Z
+version: 94
+lastUpdated: 2026-12-18T22:00:21.453Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ca06dc1cc34c8651
+sourceHash: 1500ee108f84a8a0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T14:48:02.126Z
-codeVerifiedHash: ca06dc1cc34c8651
-codeVerifiedClaims: 924
+codeVerified: 2026-12-18T22:00:21.453Z
+codeVerifiedHash: 1500ee108f84a8a0
+codeVerifiedClaims: 934
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1581,6 +1581,11 @@ Tất cả các tuyến được gắn dưới chuỗi đã xác thực; các ro
 | `GET` | `/api/v1/agent/receipts` | Agent receipts (#713): tổng hợp chỉ-đọc về run (theo status/agent, tỉ lệ lỗi), tool call theo skill × kết cục kèm latency p50, approval (status, người duyệt, latency p50/p90/trung bình), veto, câu hỏi `askUser`, lần con người bác bỏ, chi phí token/USD, drift, incident, autonomy grant và thăng cấp, chuỗi theo ngày và các ngưỡng cảnh báo bị vượt. `?since&until` (ISO, mặc định 30 ngày gần nhất, tối đa 180 ngày; `400 VALIDATION` / `WINDOW_TOO_WIDE`). Admin (control plane). Xem [agent receipts](../features/agent-receipts.md) |
 | `GET` | `/api/v1/agent/receipts/export` | CSV (`text/csv`) của `?kind=runs` (mặc định) \| `tool_calls` \| `approvals` trong cùng cửa sổ, tối đa 10.000 dòng (`X-Export-Rows`, `X-Export-Truncated`). Không bao giờ xuất input/output của tool; ô văn bản bắt đầu bằng `= + - @` được thêm tiền tố `'` |
 | `GET/PUT` | `/api/v1/agent/receipts/alerts` | Ngưỡng cảnh báo (`maxRunFailureRate`, `maxVetoRate`, `maxOverrideRate`, `maxApprovalLatencyP90Minutes`, `maxCostUsd`, `maxTokens`, `maxOpenDrift`, `maxIncidents`); khoá vắng thì không kiểm. Lưu ở setting `agent.receipts.alerts`; khoá lạ hoặc tỉ lệ ngoài 0–1 → `400 VALIDATION` |
+| `GET` | `/api/v1/languages` | Danh mục ngôn ngữ của site (#1164): `{ version, defaultLanguage, languages[{ code, name, direction, enabled, fallback }], supported }`. Mọi thành viên của site. `GET /api/v1/languages/catalog` liệt kê ngôn ngữ gợi ý; `GET /api/v1/languages/:code/usage` trả `{ items, strings }` đang có ở ngôn ngữ đó |
+| `POST` | `/api/v1/languages` | Thêm ngôn ngữ `{ code, name?, direction?, enabled?, fallback? }`; `code` là tag BCP-47, được lưu ở dạng chuẩn. `201`; `400 VALIDATION` / `LANGUAGE_FALLBACK_*`; `409 LANGUAGE_DUPLICATE`. Site admin |
+| `PATCH` | `/api/v1/languages/:code` | Sửa `name`, `direction`, `enabled`, `fallback` (khóa không gửi thì giữ nguyên). `404 LANGUAGE_NOT_FOUND`; `409 LANGUAGE_DEFAULT_DISABLED`; `400 LANGUAGE_FALLBACK_SELF` / `_UNKNOWN` / `_DISABLED` / `_CYCLE`. Site admin |
+| `PUT` | `/api/v1/languages/order` \| `/default` | `{ codes }` sắp xếp lại (phải liệt kê đủ mọi ngôn ngữ, mỗi mã một lần, nếu không `400 LANGUAGE_ORDER_MISMATCH`); `{ code }` chọn một ngôn ngữ đã đăng ký làm mặc định của site (`sites.default_language`). Site admin |
+| `DELETE` | `/api/v1/languages/:code` | Xóa khỏi danh mục. Nội dung không bao giờ bị xóa: `409 LANGUAGE_IN_USE` kèm `usage` khi còn item hoặc translation string có giá trị ở ngôn ngữ đó, cho tới khi gọi lại với `?confirm=true`; `409 LANGUAGE_IS_DEFAULT` với ngôn ngữ mặc định. Site admin. Xem [translations](../features/translations-i18n.md) |
 | `POST` | `/api/v1/locale-generation/jobs` | Trình tạo bản dịch một lần cho locale mới (#714). Body `{ locale, sourceLocale? = 'en', collections, includeUi? = true, provider? }`; thêm locale vào setting `locales` và xếp hàng một job dịch các giá trị `translatable-text` và UI string `ui` còn thiếu (translation memory → glossary → MT) vào hàng đợi review. `202` kèm job; `400` `VALIDATION` / `NO_TRANSLATABLE_FIELDS` / `PROVIDER_UNAVAILABLE`; `409 JOB_ACTIVE`. Control plane (site administrator). Xem [locale generator](../features/locale-generator.md) |
 | `GET` | `/api/v1/locale-generation/jobs[/:id]` | Danh sách job với `status`, `cursor`, `counters`; một job có thêm `review` (suggestion theo trạng thái) |
 | `POST` | `/api/v1/locale-generation/jobs/:id/cancel` \| `/resume` | Huỷ job queued/running giữa hai chunk; đưa job failed/cancelled trở lại hàng đợi tại cursor (`409` nếu không) |
