@@ -39,7 +39,6 @@ import { TranslationMemoryService, type GlossaryHit, type MtProvider, type TmEnt
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 import { ensureLanguage } from './language-registry';
 
-export const TRANSLATABLE_INTERFACE = 'translatable-text';
 export const UI_NAMESPACE = 'ui';
 export const LOCALE_RE = /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-(?:[A-Z]{2}|\d{3}))?$/;
 export const LOCALE_JOB_TERMINAL = ['succeeded', 'failed', 'cancelled'] as const;
@@ -194,7 +193,7 @@ export async function createLocaleJob(
     if (missing.length > 0) {
       throw new LocaleGenerationError(
         'NO_TRANSLATABLE_FIELDS',
-        `Not a collection with translatable-text fields: ${missing.join(', ')}`,
+        `Not a collection with translatable text fields: ${missing.join(', ')}`,
       );
     }
   }
@@ -247,7 +246,9 @@ async function translatableFieldsByCollection(
         eq(collections.siteId, siteId),
         eq(fields.siteId, siteId),
         inArray(collections.name, names),
-        eq(fields.interface, TRANSLATABLE_INTERFACE),
+        // Text only: the generator translates strings. Rich text and JSON maps are left to the editor.
+        eq(fields.translatable, true),
+        inArray(fields.type, ['string', 'text', 'json']),
       ),
     );
   const out = new Map<string, { id: string; fields: string[] }>();

@@ -67,8 +67,8 @@ describe.skipIf(!hasDbIntegrationUrl)('locale generator — DB integration', () 
     const [posts] = await db.insert(collections).values({ siteId, name: 'posts' }).returning();
     const [tags] = await db.insert(collections).values({ siteId, name: 'tags' }).returning();
     await db.insert(fields).values([
-      { siteId, collectionId: posts!.id, name: 'title', type: 'json', interface: 'translatable-text' },
-      { siteId, collectionId: posts!.id, name: 'body', type: 'json', interface: 'translatable-text' },
+      { siteId, collectionId: posts!.id, name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
+      { siteId, collectionId: posts!.id, name: 'body', type: 'json', interface: 'translatable-text', translatable: true },
       { siteId, collectionId: posts!.id, name: 'slug', type: 'string', interface: 'input' },
       { siteId, collectionId: tags!.id, name: 'label', type: 'string', interface: 'input' },
     ]);

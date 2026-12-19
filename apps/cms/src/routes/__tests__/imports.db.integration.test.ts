@@ -115,12 +115,12 @@ describe.skipIf(!hasDbIntegrationUrl)('background imports — DB integration', (
     for (const name of ['products', 'products_copy']) {
       const collId = (await db.insert(collections).values({ siteId: SITE, name, label: name }).returning({ id: collections.id }))[0]!.id;
       await db.insert(fields).values([
-        { siteId: SITE, collectionId: collId, name: 'title', type: 'json', interface: 'translatable-text' },
+        { siteId: SITE, collectionId: collId, name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
         { siteId: SITE, collectionId: collId, name: 'price', type: 'decimal', interface: 'input', required: true },
       ]);
     }
     fieldsMeta = [
-      { name: 'title', type: 'json', interface: 'translatable-text' },
+      { name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
       { name: 'price', type: 'decimal', interface: 'input' },
     ];
   });
@@ -369,7 +369,7 @@ describe.skipIf(!hasDbIntegrationUrl)('background imports — DB integration', (
     await db.insert(userSites).values({ userId: ADMIN, siteId: SITE_B, roleId: role });
     const collId = (await db.insert(collections).values({ siteId: SITE_B, name: 'products', label: 'products' }).returning({ id: collections.id }))[0]!.id;
     await db.insert(fields).values([
-      { siteId: SITE_B, collectionId: collId, name: 'title', type: 'json', interface: 'translatable-text' },
+      { siteId: SITE_B, collectionId: collId, name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
       { siteId: SITE_B, collectionId: collId, name: 'price', type: 'decimal', interface: 'input', required: true },
     ]);
   }

@@ -63,7 +63,7 @@ async function seed(db: Database, postsMeta: Record<string, unknown> = {}): Prom
     { siteId: SITE, collectionId: posts!.id, name: 'title', type: 'string', interface: 'input' },
     { siteId: SITE, collectionId: posts!.id, name: 'slug', type: 'string', interface: 'input', unique: true },
     { siteId: SITE, collectionId: posts!.id, name: 'author', type: 'string', interface: 'input' },
-    { siteId: SITE, collectionId: posts!.id, name: 'headline', type: 'json', interface: 'translatable-text' },
+    { siteId: SITE, collectionId: posts!.id, name: 'headline', type: 'json', interface: 'translatable-text', translatable: true },
     { siteId: SITE, collectionId: authors!.id, name: 'name', type: 'string', interface: 'input' },
     { siteId: SITE, collectionId: comments!.id, name: 'body', type: 'string', interface: 'input' },
     { siteId: SITE, collectionId: comments!.id, name: 'post', type: 'string', interface: 'input' },

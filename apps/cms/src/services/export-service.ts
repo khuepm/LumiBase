@@ -14,6 +14,7 @@
  *   - `parseExport`     pure decoder for both formats
  */
 import type { CompiledField } from './schema-service';
+import { isTranslatableField } from './translatable';
 import type { DeepQuery, ItemFilter, ItemRow, ListItemsParams } from './item-service';
 
 export type ExportFormat = 'csv' | 'json';
@@ -21,7 +22,6 @@ export type ExportFormat = 'csv' | 'json';
 export type RelationMode = 'id' | 'slug' | 'embed';
 
 /** Interface id that marks a field as a per-locale map (`{ en: 'Hi', vi: 'Chào' }`). */
-export const TRANSLATABLE_INTERFACE = 'translatable-text';
 
 /** Structural columns written first, in this order, for every row. */
 export const EXPORT_STRUCTURAL_COLUMNS = ['id', 'status', 'sort', 'created_at', 'updated_at'] as const;
@@ -116,7 +116,7 @@ function isStoredField(f: CompiledField): boolean {
  */
 export function planExport(input: {
   collection: string;
-  schemaFields: Pick<CompiledField, 'name' | 'type' | 'interface' | 'hidden'>[];
+  schemaFields: Pick<CompiledField, 'name' | 'type' | 'interface' | 'hidden' | 'translatable'>[];
   relations: ExportRelation[];
   siteLocales: string[];
   options: ExportOptions;
@@ -142,7 +142,7 @@ export function planExport(input: {
   }
 
   const translatable = new Set(
-    fields.filter((name) => byName.get(name)?.interface === TRANSLATABLE_INTERFACE),
+    fields.filter((name) => isTranslatableField(byName.get(name))),
   );
   const csvLocales = options.locales?.length ? options.locales : siteLocales.length ? siteLocales : ['en'];
   const locales = options.locales?.length ? options.locales : options.format === 'csv' ? csvLocales : null;
@@ -498,7 +498,7 @@ export function decodeCell(text: string | null, type: string | undefined): unkno
 export function parseExport(
   body: string,
   format: ExportFormat,
-  schemaFields: Pick<CompiledField, 'name' | 'type' | 'interface'>[],
+  schemaFields: Pick<CompiledField, 'name' | 'type' | 'interface' | 'translatable'>[],
 ): ImportRecord[] {
   const byName = new Map(schemaFields.map((f) => [f.name, f]));
   if (format === 'json') {
@@ -539,7 +539,7 @@ export function parseExport(
     const dot = h.indexOf('.');
     const base = dot > 0 ? h.slice(0, dot) : h;
     const field = byName.get(base);
-    if (dot > 0 && field?.interface === TRANSLATABLE_INTERFACE) {
+    if (dot > 0 && isTranslatableField(field)) {
       return { kind: 'locale' as const, name: base, locale: h.slice(dot + 1) };
     }
     if (!byName.has(h)) throw new ExportError('UNKNOWN_FIELD', `Column "${h}" is not a field of this collection.`);

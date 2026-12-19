@@ -294,6 +294,8 @@ export interface FieldResource {
   readonly?: boolean;
   hidden: boolean;
   encrypted?: boolean;
+  /** The field stores one value per language: `data[field][languageCode]`. `type` is the type of one language. */
+  translatable?: boolean;
   versioned?: boolean;
   rawEnabled?: boolean;
   width?: "half" | "full" | "fill";
@@ -346,6 +348,8 @@ export interface FieldRenameInput extends FieldMutationOptions {
   readonly?: boolean;
   hidden?: boolean;
   encrypted?: boolean;
+  /** The field stores one value per language: `data[field][languageCode]`. `type` is the type of one language. */
+  translatable?: boolean;
   versioned?: boolean;
   rawEnabled?: boolean;
   width?: "half" | "full" | "fill";
@@ -1239,6 +1243,30 @@ export interface LanguageRegistryResource {
 export interface LanguageUsageResource {
   items: number;
   strings: number;
+}
+
+/** Fields to turn translations on and/or off for (`POST /api/v1/collections/:name/translatable`). */
+export interface TranslatableChangeInput {
+  enable?: string[];
+  disable?: string[];
+}
+
+export interface TranslatableFieldChangeResource {
+  field: string;
+  action: "enable" | "disable";
+  /** False when the field is already in the requested state, or is refused. */
+  changed: boolean;
+  /** Items whose stored value is rewritten (soft-deleted items included). */
+  items: number;
+  /** Disable only: items holding a value in a language other than the default, which is dropped. */
+  losingTranslations: number;
+  refusal: { code: string; message: string } | null;
+}
+
+export interface TranslatableChangeResource {
+  collection: string;
+  defaultLanguage: string;
+  fields: TranslatableFieldChangeResource[];
 }
 
 /** How complete the site's content is in one language (`GET /api/v1/languages/completeness`). */

@@ -75,7 +75,7 @@ function fieldValidator(
         'z.array(z.object({ collection: z.string(), item: z.unknown() }))',
       );
     case 'localized':
-      schema = 'z.record(z.string(), z.string())';
+      schema = shape.value === 'string' ? 'z.record(z.string(), z.string())' : 'z.record(z.string(), z.unknown())';
       break;
     case 'file':
       schema = 'z.string()';

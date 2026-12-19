@@ -1,16 +1,11 @@
 /**
- * The one place that decides whether a field holds a per-language map
- * (`data[field][locale]`, ADR-1164 §2). Server code asks this helper; nothing
- * else compares the interface id.
+ * Server entry point for "does this field hold a per-language map?"
+ * (`data[field][languageCode]`, ADR-1164 §2). The rule itself lives in
+ * `@lumibase/contracts` so Studio, the SDK and the CLI answer the same way.
+ * Nothing compares the interface id.
  */
-
-/** Interface that renders a translatable string; fields using it predate the flag. */
-export const TRANSLATABLE_TEXT_INTERFACE = 'translatable-text';
-
-export interface TranslatableFieldLike {
-  interface?: string | null;
-}
-
-export function isTranslatableField(field: TranslatableFieldLike): boolean {
-  return field.interface === TRANSLATABLE_TEXT_INTERFACE;
-}
+export {
+  TRANSLATABLE_TEXT_INTERFACE,
+  isTranslatableField,
+  type TranslatableFieldLike,
+} from '@lumibase/contracts/schemas';

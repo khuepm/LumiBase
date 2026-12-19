@@ -1,6 +1,11 @@
 import { z, type ZodTypeAny } from 'zod';
 import { checkSlug, codePointLength, type SlugPolicy } from '@lumibase/contracts/field';
-import { SINGLE_CHOICE_INTERFACES, TEXT_LENGTH_FIELD_TYPES } from '@lumibase/contracts/schemas';
+import {
+  SINGLE_CHOICE_INTERFACES,
+  TEXT_LENGTH_FIELD_TYPES,
+  isLanguageCode,
+  isTranslatableField,
+} from '@lumibase/contracts/schemas';
 import {
   isZonedDateTimeField,
   normalizeZonedDateTime,
@@ -185,7 +190,65 @@ function sanitizeLegacyRichText(value: unknown): unknown {
   return value;
 }
 
+/**
+ * A translatable field stores one value per language (ADR-1164 §2): the
+ * field's own type, rules and options describe ONE language, and the stored
+ * value is an object of those keyed by language code. A language may be
+ * absent or `null`; `required` asks for the map itself.
+ */
+function buildTranslatableSchema(field: CompiledField, ctx: SchemaContext, skipRequired: boolean): ZodTypeAny {
+  const oneLanguage = buildFieldSchema({ ...field, translatable: false, required: false }, ctx, true);
+  const name = field.name;
+  const required = field.required && !skipRequired;
+  const map = z.unknown().transform((value, zctx) => {
+    if (value === null || value === undefined) {
+      if (required) {
+        zctx.addIssue({ code: 'custom', params: { code: 'invalid_type' }, message: `Field "${name}" is required.` });
+      }
+      return value;
+    }
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      zctx.addIssue({
+        code: 'custom',
+        params: { code: 'translatable_map_expected' },
+        message: `Field "${name}" is translatable: send an object keyed by language code, for example { "en": "…" }.`,
+      });
+      return value;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [language, raw] of Object.entries(value as Record<string, unknown>)) {
+      if (!isLanguageCode(language)) {
+        zctx.addIssue({
+          code: 'custom',
+          path: [language],
+          params: { code: 'invalid_language_code' },
+          message: `"${language}" is not a language code (field "${name}").`,
+        });
+        continue;
+      }
+      const parsed = oneLanguage.safeParse(raw);
+      if (parsed.success) {
+        out[language] = parsed.data === undefined ? null : parsed.data;
+        continue;
+      }
+      for (const issue of parsed.error.issues) {
+        const params = (issue as { params?: { code?: unknown } }).params;
+        zctx.addIssue({
+          code: 'custom',
+          path: [language, ...issue.path.filter((seg): seg is string | number => typeof seg !== 'symbol')],
+          params: { code: typeof params?.code === 'string' ? params.code : issue.code },
+          message: issue.message,
+        });
+      }
+    }
+    return out;
+  });
+  // Without `.optional()` an absent key is an error even for an optional field.
+  return required ? map : map.optional();
+}
+
 function buildFieldSchema(field: CompiledField, ctx: SchemaContext, skipRequired = false): ZodTypeAny {
+  if (isTranslatableField(field)) return buildTranslatableSchema(field, ctx, skipRequired);
   // A field hidden by a layout condition with skipRequiredWhenHidden (#750)
   // validates as optional; blocks (#748) and zoned datetimes (#747) honour it too.
   if (isBlocksField(field)) return buildBlocksSchema(skipRequired ? { ...field, required: false } : field, ctx);
