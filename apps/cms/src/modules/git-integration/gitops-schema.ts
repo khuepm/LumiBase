@@ -50,6 +50,7 @@ import { ConfigExportService } from '../../services/config-export-service';
 import { ConfigImportService } from '../../services/config-import-service';
 import type { CacheProvider } from '@lumibase/runtime';
 import { GITOPS_SCHEMA_PATH } from './constants';
+import { parseConfigText, readConfigFile } from './config-file';
 import type { GitProvider, RepoRef } from './providers/types';
 
 export { GITOPS_SCHEMA_PATH };
@@ -124,16 +125,13 @@ export interface ParsedSchemaFile {
 }
 
 /**
- * Parse the raw schema file (JSON). Webhooks and settings are stripped and
+ * Parse the raw schema file (JSON or YAML). Webhooks and settings are stripped and
  * reported so they never reach the importer.
  */
 export function parseSchemaFile(raw: string, path = GITOPS_SCHEMA_PATH): ParsedSchemaFile {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { manifest: null, ignored: [], errors: [`${path} is not valid JSON.`] };
-  }
+  const text = parseConfigText(raw, path);
+  if (!text.ok) return { manifest: null, ignored: [], errors: [text.error] };
+  const parsed = text.value;
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { manifest: null, ignored: [], errors: [`${path} must be a config manifest object.`] };
   }
@@ -250,9 +248,10 @@ export async function planSchemaFromRepo(
     manifestHash: null,
     diffHash: null,
   };
-  const raw = await provider.getFileContents(repo, GITOPS_SCHEMA_PATH, ref);
-  if (raw === null) return empty;
-  return planSchemaFromText(raw, GITOPS_SCHEMA_PATH, importer, ref, readFile);
+  const file = await readConfigFile(provider, repo, GITOPS_SCHEMA_PATH, ref);
+  if (!file.found) return empty;
+  if ('error' in file) return { ...empty, found: true, path: file.path, errors: [file.error] };
+  return planSchemaFromText(file.raw, file.path, importer, ref, readFile);
 }
 
 /** Dry-run already-fetched file text (shared by the repo reader and tests). */
