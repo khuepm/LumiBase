@@ -92,6 +92,8 @@ import {
   SettingResource,
   SiteLanguageResource,
   ItemTranslationResource,
+  ItemTranslationStatusResource,
+  TranslationStatus,
   LanguageRegistryResource,
   LanguageUsageResource,
   LanguageCatalogEntryResource,
@@ -456,6 +458,18 @@ export function legacyRest() {
           client.rawRequest<Row[]>(`${base}/bulk`, {
             method: "POST",
             body: JSON.stringify({ op, items: payload }),
+          }),
+        /** Workflow status of the item's translations, and the languages the caller may write (#1164). */
+        translationStatus: (id: string) =>
+          client.rawRequest<ItemTranslationStatusResource>(`${base}/${encodeURIComponent(id)}/translation-status`),
+        /** Mark the item's values in one language as `machine`, `draft`, `review` or `approved` (#1164). */
+        setTranslationStatus: (
+          id: string,
+          input: { language: string; status: Exclude<TranslationStatus, "missing">; fields?: string[] },
+        ) =>
+          client.rawRequest<ItemTranslationStatusResource>(`${base}/${encodeURIComponent(id)}/translation-status`, {
+            method: "PATCH",
+            body: JSON.stringify(input),
           }),
         /**
          * Save-as-copy (#689): a draft copy with unique fields suffixed
