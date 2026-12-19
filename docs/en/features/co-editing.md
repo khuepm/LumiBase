@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 9
-lastUpdated: 2026-12-18T22:14:23.687Z
-contentHash: 14eedd31c331fee9
-codeVerified: 2026-12-18T22:14:23.687Z
-codeVerifiedHash: 14eedd31c331fee9
-codeVerifiedClaims: 44
+version: 10
+lastUpdated: 2026-12-19T02:37:12.537Z
+contentHash: 99ad4021c3c7dd28
+codeVerified: 2026-12-19T02:37:12.537Z
+codeVerifiedHash: 99ad4021c3c7dd28
+codeVerifiedClaims: 48
 ---
 
 # Field co-editing
@@ -228,7 +228,8 @@ on a document they may edit anyway is an accepted risk.
 ## Studio
 
 - A co-edited field shows a status line under the editor: saved, saving,
-  offline (changes are kept and will sync), paused because the server asked to
+  saved with live updates paused (the socket is reconnecting), offline
+  (changes are kept and will sync), paused because the server asked to
   slow down (sent again after the wait it gave in `Retry-After`), replaced
   elsewhere, not saved because the item refuses the edits, too large to edit
   together (saved with the item instead), or not saved.
@@ -239,7 +240,32 @@ on a document they may edit anyway is an accepted risk.
   kept, oldest first. Nothing is dropped: with 10 undecided versions the field
   stops taking input until the editor applies or discards one.
 - Each other editor's cursor and selection is shown with their name and a
-  colour.
+  colour. The caret is a thin line and the name hangs above it, outside the
+  text flow, so a remote cursor never moves the text you are reading. It is a
+  position relative to the text, so it stays on its character when someone
+  inserts before it.
+- Co-editing needs the realtime channel, and Studio handles its absence in two
+  ways (`apps/studio/src/modules/content/coedit.tsx`):
+  - **It never opens.** If the socket has not opened 8 seconds after the first
+    co-edited field (`REALTIME_GRACE_MS`: a proxy or a native host that blocks
+    WebSockets, a CMS without a realtime hub), every rich-text field goes back
+    to the normal save with its optimistic lock (`If-Match` and the stale-draft
+    merge). What was typed meanwhile is in the form, and a line under the
+    field says live co-editing is unavailable.
+  - **It drops after it was open.** The field stays co-edited. Your edits are
+    still stored as you type, and other people's are fetched over HTTP every
+    5 seconds until the socket is back; the status line says live updates are
+    paused. With no network at all the status is offline, and everything merges
+    on reconnect.
+- A co-edited field is exempt from [soft locks](./editorial-ux.md): the focus
+  badge still shows who is in it, but it is never read-only because someone
+  else is typing, and typing in it takes no lock. With co-editing active the
+  "also working on this item" banner says that rich-text fields merge and that
+  only the other fields may overwrite each other.
+- In a native desktop or mobile host nothing differs: the HTTP calls and the
+  realtime ticket go through `getApiClient()`, and the socket address comes
+  from `getApiBaseUrl()` (`apps/studio/src/lib/coedit/socket.ts`). A webview
+  that cannot open the socket gets the fallback above.
 - **Save** stores the other fields as before and checkpoints the co-edited
   ones. A checkpoint that only changed co-edited fields does not trigger the
   "changed by someone else" banner for the other fields.
@@ -350,7 +376,8 @@ Verified by `apps/cms/src/services/__tests__/coedit-service.db.integration.test.
 `apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` and, for two
 participants with different permissions,
 `apps/cms/src/routes/__tests__/coedit-permissions.db.integration.test.ts` on PostgreSQL,
-and end to end, with two browsers typing into the same field of a real CMS, by
-`apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
+and end to end, with two browsers typing into the same field of a real CMS
+(merge, remote cursor position, 10 seconds offline, and the fallback without
+WebSockets), by `apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
 against a CMS started with `LUMIBASE_RELEASE_FLAGS=co-editing=on`; set
 `COEDIT_E2E_CMS` to its URL).

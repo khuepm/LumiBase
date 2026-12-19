@@ -14,6 +14,7 @@ export class CoEditSocket implements CoEditChannel {
   private session: string | null = null;
   private readonly handlers = new Map<string, Set<(frame: CoEditServerFrame) => void>>();
   private readonly openHandlers = new Set<() => void>();
+  private readonly closeHandlers = new Set<() => void>();
   private backoff = 0;
   private closed = false;
   private users = 0;
@@ -45,6 +46,11 @@ export class CoEditSocket implements CoEditChannel {
     return () => this.openHandlers.delete(handler);
   }
 
+  onClose(handler: () => void): () => void {
+    this.closeHandlers.add(handler);
+    return () => this.closeHandlers.delete(handler);
+  }
+
   /** Reference-counted: the socket opens with the first user and closes with the last. */
   retain(): void {
     this.users += 1;
@@ -74,8 +80,10 @@ export class CoEditSocket implements CoEditChannel {
       ws.onmessage = (event) => this.onMessage(event.data);
       ws.onclose = () => {
         if (this.ws === ws) {
+          const wasOpen = this.session !== null;
           this.ws = null;
           this.session = null;
+          if (wasOpen) for (const handler of this.closeHandlers) handler();
         }
         this.reconnect();
       };
