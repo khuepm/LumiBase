@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-11-21T13:49:43.114Z
+version: 5
+lastUpdated: 2026-12-19T07:56:44.864Z
 sourceLang: en
-contentHash: 03cee90deba0d489
-codeVerified: 2026-11-21T13:49:43.114Z
-codeVerifiedHash: 03cee90deba0d489
+contentHash: 58f8be1d5cb661b3
+codeVerified: 2026-12-19T07:56:44.864Z
+codeVerifiedHash: 58f8be1d5cb661b3
 codeVerifiedClaims: 18
 ---
 
@@ -44,7 +44,7 @@ Page rendered from the preview token  ◀──postMessage──▶  Studio (pat
    | `{id}` | item id |
    | `{slug}` | the item's `slug` field, if it has one |
    | `{collection}` | collection name |
-   | `{locale}` | preview locale |
+   | `{locale}` | the language picked in the preview, one of the site's enabled languages |
    | `{version}` | content version key |
    | `{release}` | release id |
 
@@ -55,6 +55,10 @@ Page rendered from the preview token  ◀──postMessage──▶  Studio (pat
    - drag the divider or focus it and use ←/→, Home/End, Enter (reset);
    - pick Desktop / Tablet (768 px) / Mobile (390 px);
    - edits stream to the page (150 ms debounce); saving reloads it;
+   - on a site with two or more enabled languages, pick the preview language in the
+     pane's header. It starts as the language being edited. The choice fills
+     `{locale}` and is carried in the preview token; the CMS refuses a language
+     that is not enabled for the site;
    - if the item has content versions, pick one under **Version**: the frame
      shows that version (related items that have a version with the same key
      read from it too). While a version is selected, unsaved form edits are not

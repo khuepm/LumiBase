@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-11-21T13:49:43.114Z
+version: 5
+lastUpdated: 2026-12-19T07:56:44.864Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 03cee90deba0d489
+sourceHash: 58f8be1d5cb661b3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T13:49:43.114Z
-codeVerifiedHash: 03cee90deba0d489
+codeVerified: 2026-12-19T07:56:44.864Z
+codeVerifiedHash: 58f8be1d5cb661b3
 codeVerifiedClaims: 18
 ---
 
@@ -47,7 +47,7 @@ Page rendered from the preview token  ◀──postMessage──▶  Studio (pat
    | `{id}` | id của item |
    | `{slug}` | field `slug` của item, nếu có |
    | `{collection}` | tên collection |
-   | `{locale}` | locale preview |
+   | `{locale}` | ngôn ngữ được chọn trong preview, là một trong các ngôn ngữ đang bật của site |
    | `{version}` | key của content version |
    | `{release}` | id của release |
 
@@ -58,6 +58,10 @@ Page rendered from the preview token  ◀──postMessage──▶  Studio (pat
    - kéo thanh chia, hoặc focus vào nó rồi dùng ←/→, Home/End, Enter (về mặc định);
    - chọn Desktop / Tablet (768 px) / Mobile (390 px);
    - chỉnh sửa được đẩy sang trang (debounce 150 ms); lưu thì trang tải lại;
+   - trên site có từ hai ngôn ngữ đang bật trở lên, chọn ngôn ngữ preview ở
+     header của khung. Ban đầu nó là ngôn ngữ đang sửa. Lựa chọn này điền vào
+     `{locale}` và được mang trong preview token; CMS từ chối ngôn ngữ không
+     bật cho site;
    - nếu item có content version, chọn một version ở **Version**: frame hiển
      thị version đó (item liên quan có version cùng key cũng đọc từ version
      đó). Khi đang chọn version, chỉnh sửa chưa lưu trên form không được đẩy
