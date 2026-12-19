@@ -27,6 +27,7 @@ import { RawJsonPanel } from './raw-json-panel';
 import { VersionPanel } from './version-panel';
 import { DependentRecordsDialog, type DependentGroup } from './dependent-records-dialog';
 import { TranslateWithAiButton } from './translate-with-ai';
+import { TranslationStatusBar, translationStatusKey } from './translation-status-bar';
 import {
   isPreconditionFailed,
   saveMergingIndependentEdits,
@@ -153,6 +154,16 @@ function ItemEditor({
   // locale; the user picks a target to translate into.
   const { locales, isLoaded: localesLoaded, defaultLanguage, languages: siteLanguages = [] } = useSiteLocalesState();
   const [targetLocale, setTargetLocale] = useState<string | null>(null);
+  // Per-language status and write access (#1164 LM12).
+  const translationStatusQuery = useQuery({
+    queryKey: translationStatusKey(collection, id),
+    queryFn: async () => (await getApiClient().items(collection).translationStatus(id)).data,
+    enabled: locales.length > 0,
+    retry: false,
+  });
+  const writableLanguages = translationStatusQuery.data?.writableLanguages ?? null;
+  // Values "Translate with AI" put in the draft: `{ [language]: { [field]: value } }`.
+  const machineValues = useRef<Record<string, Record<string, unknown>>>({});
   // Item-level language (#1164 LM8): one language for every translatable field.
   const { i18n: uiI18n } = useTranslation();
   const languagesT = useLanguagesT();
@@ -171,8 +182,9 @@ function ItemEditor({
               defaultLanguage,
             }),
       setLanguage: setPickedLanguage,
+      writableLanguages,
     }),
-    [pickedLanguage, locales, intentLocale, openingPreference, uiI18n?.language, defaultLanguage],
+    [pickedLanguage, locales, intentLocale, openingPreference, uiI18n?.language, defaultLanguage, writableLanguages],
   );
   const [splitDefault, setSplitDefault] = useState(() => readSplitViewDefault(collection));
   // Translatable fields the user set by hand (or applied a human TM match) in
@@ -468,6 +480,22 @@ function ItemEditor({
         setMergeNote(null);
       }
       setFieldErrors({});
+      // Values that are still what the translation provider returned are marked as machine translated (#1164 LM12).
+      const pending = machineValues.current;
+      machineValues.current = {};
+      const savedData = (saved?.data ?? {}) as Record<string, unknown>;
+      void Promise.all(
+        Object.entries(pending).map(([language, values]) => {
+          const fields = Object.keys(values).filter(
+            (name) => JSON.stringify((savedData[name] as Record<string, unknown> | undefined)?.[language]) === JSON.stringify(values[name]),
+          );
+          return fields.length > 0
+            ? getApiClient().items(collection).setTranslationStatus(id, { language, status: 'machine', fields })
+            : null;
+        }),
+      )
+        .catch(() => undefined)
+        .finally(() => void queryClient.invalidateQueries({ queryKey: translationStatusKey(collection, id) }));
       setErrorLocales({});
       queryClient.invalidateQueries({ queryKey: ['item', collection, id] });
       queryClient.invalidateQueries({ queryKey: ['items', collection] });
@@ -970,9 +998,20 @@ function ItemEditor({
                   onApply={(update) => setDraft((current) => update(current ?? {}))}
                   languages={siteLanguages}
                   defaultLanguage={defaultLanguage}
+                  writableLanguages={writableLanguages}
+                  onTranslated={(language, values) => {
+                    machineValues.current[language] = { ...machineValues.current[language], ...values };
+                  }}
                 />
               </div>
             )}
+            <TranslationStatusBar
+              collection={collection}
+              id={id}
+              language={itemLanguage.language}
+              status={translationStatusQuery.data}
+              dirty={isDirty}
+            />
             <TranslatableErrorsContext.Provider value={errorLocales}>
             <FieldsTab
               fields={editable}

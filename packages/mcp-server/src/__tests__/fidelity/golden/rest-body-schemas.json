@@ -1578,6 +1578,22 @@
         "items": {
           "type": "string"
         }
+      },
+      "locales": {
+        "anyOf": [
+          {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 35
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -1629,6 +1645,22 @@
         "items": {
           "type": "string"
         }
+      },
+      "locales": {
+        "anyOf": [
+          {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 35
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     }
   },

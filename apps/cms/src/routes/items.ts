@@ -13,6 +13,7 @@ import {
 import { expectedVersionsFrom, formatItemEtag, parseIfMatch } from '../services/item-etag';
 import type { TreeQuery } from '../services/tree-service';
 import { itemServiceForRequest, permissionServiceForRequest } from '../services/item-service-factory';
+import { SETTABLE_TRANSLATION_STATUSES } from '@lumibase/contracts/field';
 import { ContentVersionError, ContentVersionService } from '../services/content-version-service';
 import { DependentsError, DependentsService, type ResolveAction } from '../services/dependents-service';
 import { formatSafeError } from '@lumibase/contracts/utils';
@@ -48,6 +49,8 @@ const listQuerySchema = z.object({
   locale: z.string().max(64).optional(),
   // `true` (registry chain, default), `false`, or a comma-separated list of languages.
   fallback: z.string().max(512).optional(),
+  // `approved`: only approved translations (#1164 LM12). Needs `locale`.
+  translations: z.string().max(16).optional(),
   filter: z.string().optional(),
   sort: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
@@ -375,6 +378,7 @@ itemsRouter.get('/:collection/:id', async (c) => {
     const locale = await resolveLocaleRequest(c.get('db'), c.get('siteId'), {
       locale: c.req.query('locale'),
       fallback: c.req.query('fallback'),
+      translations: c.req.query('translations'),
     });
     const meta: ItemDetailMeta = { locale };
     const data = await buildService(c).detail(c.req.param('collection'), c.req.param('id'), fields, deep, meta);
@@ -409,6 +413,43 @@ itemsRouter.patch('/:collection/:id', async (c) => {
     const data = await buildService(c).patch(c.req.param('collection'), c.req.param('id'), parsed.data, writeOptionsFrom(c));
     setItemEtag(c, (data as { version?: unknown }).version);
     return c.json({ data });
+  } catch (err) {
+    const { status, body } = toError(err);
+    return c.json(body, status as 400);
+  }
+});
+
+/**
+ * GET /items/:collection/:id/translation-status — workflow status of the
+ * item's translations per field and language, and the languages the caller
+ * may write (#1164 LM12).
+ */
+itemsRouter.get('/:collection/:id/translation-status', async (c) => {
+  try {
+    return c.json({ data: await buildService(c).translationStatus(c.req.param('collection'), c.req.param('id')) });
+  } catch (err) {
+    const { status, body } = toError(err);
+    return c.json(body, status as 400);
+  }
+});
+
+const translationStatusSchema = z.object({
+  language: z.string().min(2).max(35),
+  status: z.enum(SETTABLE_TRANSLATION_STATUSES),
+  fields: z.array(z.string().min(1)).max(500).optional(),
+});
+
+/**
+ * PATCH /items/:collection/:id/translation-status — mark the item's values in
+ * one language as `machine`, `draft`, `review` or `approved` (#1164 LM12).
+ */
+itemsRouter.patch('/:collection/:id/translation-status', async (c) => {
+  const parsed = translationStatusSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
+  }
+  try {
+    return c.json({ data: await buildService(c).setTranslationStatus(c.req.param('collection'), c.req.param('id'), parsed.data) });
   } catch (err) {
     const { status, body } = toError(err);
     return c.json(body, status as 400);

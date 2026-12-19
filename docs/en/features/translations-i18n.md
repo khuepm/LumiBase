@@ -1,14 +1,14 @@
 ---
-version: 11
-lastUpdated: 2026-12-19T07:33:19.685Z
+version: 12
+lastUpdated: 2026-12-19T07:53:00.605Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: eb718ddfd40c2999
+sourceHash: f13e5e1b32cc7fb8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T07:33:19.685Z
-codeVerifiedHash: eb718ddfd40c2999
-codeVerifiedClaims: 46
+codeVerified: 2026-12-19T07:53:00.605Z
+codeVerifiedHash: f13e5e1b32cc7fb8
+codeVerifiedClaims: 50
 ---
 
 # Translations & i18n
@@ -153,6 +153,26 @@ What to know:
 - **Search.** `GET /api/v1/search?locale=vi` searches and returns `translatable` fields in one language, see [Search](./search.md).
 - **Typegen.** For each collection with a `translatable` field, `lumibase types` also generates a `<Collection>Localized` type, in which a `translatable` field is one value. Pass that type on a read with `locale`: `list<PostsLocalized>({ locale: "vi" })`. A `translatable` field inside a block keeps its map type in the generated type.
 
+### Write permissions per language
+
+A `create` or `update` permission row can limit the languages that may be written in `translatable` fields with `locales`, for example `["vi", "fr"]`. `null` or absent means every language. Reading is never limited by language, so a translator can read the source language and write only the assigned ones.
+
+- The server compares the data before and after the write. Changing or removing a value in a language outside the list is refused with `403 LOCALE_FORBIDDEN`, with `issues` naming the field and the language. Sending another language's value back unchanged is not a write.
+- The rule lives in the shared item layer, so REST, GraphQL and the MCP tools apply it the same way.
+- Grants add up: if another policy of the user grants the same action without a language limit, the limit no longer applies.
+- Set `locales` through `POST` or `PATCH /api/v1/policies/:id/permissions`, or the "Writable languages" box on a permission row in Studio.
+
+### Translation status
+
+Each value of a `translatable` field has a status: `missing`, `machine`, `draft`, `review` or `approved`. The status is stored beside the item's data, not inside the `{ "<code>": value }` map.
+
+- `missing` (the language has no value) and `draft` (it has a value and no status was set) are derived, not stored. Items that already exist read as `draft`.
+- When a value changes, its status goes back to `draft`. An approval never carries over to different text.
+- `GET /api/v1/items/:collection/:id/translation-status` returns `fields` (per field and language), `languages` (one status per language: the lowest among its values) and `writableLanguages` (`null` means every language).
+- `PATCH /api/v1/items/:collection/:id/translation-status` with `{ language, status, fields? }` sets the status of the existing values of one language. It needs `update` on the item and write access to that language. The item's data and version do not change.
+- A read with `locale` and `translations=approved` returns only `approved` translations: any other value counts as missing and follows the fallback chain. The parameter works on the items API and on delivery, and is part of the cache key. Values inside blocks carry no status and are not filtered.
+- The revision of a write has `delta.locales`: the languages that write changed.
+
 ### Multi-tenancy
 
 The registry is one `lumibase_settings` row per site. Every read, write and count is filtered by `site_id`. Nothing is shared between sites. Verification: `apps/cms/src/services/__tests__/language-registry.db.integration.test.ts` creates two sites and confirms that a change on one does not appear on the other.
@@ -207,6 +227,7 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 - **Opening language**: an item opens in the site's default language. The "Open items in my language" option opens items in the person's Studio interface language when that language is in the site's registry. A link with `?locale=` always wins. This choice, and the choice to open a collection on Translation mode, are stored in the browser, not on the server.
 - The **Translations** module: the list of translation strings by namespace and language, with a "Missing only" filter that shows just the strings the selected language lacks and lets each be translated, buttons to export JSON and CSV, and a button to import a file; the Translation memory page and the Locale generator page. The **Content** tab is the item × language matrix of one collection: each cell is the percentage of the item's `translatable` fields that have a value in that language, and opens the item editor on that language when selected.
 - The item editor: Translation mode shows the source and the target language side by side, with suggestions from translation memory and a completion percentage.
+- The item editor shows the status of the language being edited and lets someone who may write it move it to `review` or `approved`. A language that may not be written is shown read-only. Values that "Translate with AI" filled in and that are saved unchanged get the status `machine`.
 - Every language list in Studio is read from the site's registry. Studio has no built-in list of languages.
 - The interface supports right-to-left scripts, see [RTL layout](./studio-rtl-layout.md).
 
@@ -215,5 +236,4 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 - Translation mode and translation memory work only with fields whose value is a string. The percentage inside Translation mode counts only those fields too.
 - `locale` on preview and export. Those APIs still return the whole per-language map.
 - Import and export of translation strings as XLIFF.
-- Per-language status and write permissions for content.
 - The completion badge in a collection's list view. The matrix in the Translations module shows the same figures.

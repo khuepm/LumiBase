@@ -14,6 +14,13 @@ import { allTranslatableFields } from './translatable-fields';
 export interface ItemLanguage {
   language: string | null;
   setLanguage: (code: string) => void;
+  /** Languages this user may write (#1164 LM12); `null` or absent = every language. */
+  writableLanguages?: readonly string[] | null;
+}
+
+/** Whether `language` is writable under `writable` (`null` = no limit). */
+export function canWriteLanguage(writable: readonly string[] | null | undefined, language: string | null): boolean {
+  return !writable || language === null || writable.includes(language);
 }
 
 export const ItemLanguageContext = createContext<ItemLanguage | null>(null);

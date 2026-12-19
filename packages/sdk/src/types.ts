@@ -522,6 +522,8 @@ export interface LocaleReadOptions {
    * language codes replaces the chain. Needs `locale`.
    */
   fallback?: boolean | string[];
+  /** `"approved"`: return only translations whose status is `approved` (#1164 LM12). Needs `locale`. */
+  translations?: "all" | "approved";
 }
 
 /** `meta.locale` of a read that resolved a locale. */
@@ -829,6 +831,8 @@ export interface PermissionRow {
   validation: Record<string, unknown>;
   presets: Record<string, unknown>;
   fields: string[];
+  /** Languages writable in translatable fields (#1164); `null` or absent = every language. */
+  locales?: string[] | null;
 }
 
 export interface PolicyDetail extends PolicyResource {
@@ -1298,6 +1302,19 @@ export interface ItemTranslationResource {
   skipped: Array<{ field: string; reason: "not_translatable" | "empty" | "not_text" | "unknown_field" }>;
   provider: string;
   texts: { memory: number; provider: number };
+}
+
+/** Workflow status of one translated value (#1164). `missing` and `draft` are derived, never stored. */
+export type TranslationStatus = "missing" | "machine" | "draft" | "review" | "approved";
+
+/** Workflow status of an item's translations (#1164). */
+export interface ItemTranslationStatusResource {
+  /** `{ [field]: { [language]: status } }`. */
+  fields: Record<string, Record<string, TranslationStatus>>;
+  /** One status per language: the least advanced among its values. */
+  languages: Record<string, TranslationStatus>;
+  /** Languages the caller may write; `null` = every language. */
+  writableLanguages: string[] | null;
 }
 
 export interface LanguageRegistryResource {

@@ -73,3 +73,4 @@ export * from './language-code';
 export * from '../schemas/translatable';
 // What a collection and a field are called per interface language (#1164 LM9).
 export * from './metadata-translations';
+export * from './translation-status';

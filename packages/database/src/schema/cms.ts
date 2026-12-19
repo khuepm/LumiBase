@@ -208,6 +208,12 @@ export const items = pgTable(
     status: text('status').default('draft').notNull(),
     data: jsonb('data').default({}).notNull(),
     /**
+     * Workflow status of translated values (#1164 LM12):
+     * `{ [field]: { [languageCode]: 'machine' | 'review' | 'approved' } }`.
+     * No entry = draft; no value = missing.
+     */
+    translationStatus: jsonb('translation_status').$type<Record<string, Record<string, string>>>().default({}).notNull(),
+    /**
      * Optimistic-concurrency counter (content-environments Phase A, migration
      * 0036). Incremented by every write that changes the item's logical
      * content: `data`, `status`, pins, soft delete (incl. tree cascade),

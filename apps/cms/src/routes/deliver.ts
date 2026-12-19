@@ -37,6 +37,7 @@ import {
   localeCacheToken,
   localeMetaOf,
   resolveLocaleRequest,
+  localeReadSource,
   type LocaleMeta,
   type LocaleRead,
 } from '../services/locale-resolution';
@@ -314,6 +315,7 @@ async function hydrateSection(
       status: schema.items.status,
       sort: schema.items.sort,
       data: schema.items.data,
+      translationStatus: schema.items.translationStatus,
       createdAt: schema.items.createdAt,
       updatedAt: schema.items.updatedAt,
     })
@@ -345,9 +347,12 @@ async function hydrateSection(
   const withheld = rows.length > 0 ? await withheldFieldNames(db, collection.id) : [];
   if (read && localized) {
     for (const row of rows) {
-      row.data = flattenTranslatable(localized.fields, row.data as Record<string, unknown>, read, row.id, localized.blockTemplates);
+      const source = localeReadSource(localized.fields, row.data as Record<string, unknown>, read, (row as { translationStatus?: unknown }).translationStatus);
+      row.data = flattenTranslatable(localized.fields, source, read, row.id, localized.blockTemplates);
     }
   }
+  // The status is used to resolve the read; it is not part of the payload.
+  for (const row of rows) delete (row as { translationStatus?: unknown }).translationStatus;
   const items = rows.map((row) => serializeItem(withoutFields(row as DeliveryItemRow, withheld), seoOption));
 
   if (withProvenance) {
@@ -651,6 +656,7 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
     localeRead = await resolveLocaleRequest(db, siteId, {
       locale: c.req.query('locale'),
       fallback: c.req.query('fallback'),
+      translations: c.req.query('translations'),
     });
   } catch (err) {
     if (!(err instanceof LocaleRequestError)) throw err;

@@ -17,6 +17,7 @@ import {
 } from '@lumibase/contracts/schemas';
 import { readLanguageRegistry } from './language-registry';
 import { isBlocksField } from './blocks';
+import { approvedTranslationsOnly, type TranslationStatusMap } from '@lumibase/contracts/field';
 import type { CompiledField } from './schema-service';
 
 export class LocaleRequestError extends Error {
@@ -34,6 +35,8 @@ export class LocaleRequestError extends Error {
 export interface LocaleRequestInput {
   locale?: string | null;
   fallback?: string | null;
+  /** `approved`: only translations whose status is `approved` (#1164 LM12). Needs `locale`. */
+  translations?: string | null;
 }
 
 /** A locale request checked against the site's registry. */
@@ -44,6 +47,8 @@ export interface LocaleRead {
   chain: string[];
   /** `item id → field path → language the value came from`, for values that fell back. Filled while flattening. */
   fallbacks: Map<string, Record<string, string>>;
+  /** Only approved translations are returned; anything else counts as missing and falls back. */
+  approvedOnly?: boolean;
 }
 
 /** `meta.locale` of a response that resolved a locale. */
@@ -74,7 +79,14 @@ export async function resolveLocaleRequest(
     if (input.fallback != null && input.fallback !== '') {
       throw new LocaleRequestError('VALIDATION', '`fallback` needs `locale`.');
     }
+    if (input.translations != null && input.translations !== '') {
+      throw new LocaleRequestError('VALIDATION', '`translations` needs `locale`.');
+    }
     return null;
+  }
+  const translations = input.translations?.trim() || 'all';
+  if (translations !== 'all' && translations !== 'approved') {
+    throw new LocaleRequestError('VALIDATION', '`translations` is `all` or `approved`.');
   }
   const registry = await readLanguageRegistry(db, siteId);
   const enabled = new Set(registry.languages.filter((l) => l.enabled).map((l) => l.code));
@@ -104,7 +116,7 @@ export async function resolveLocaleRequest(
       if (code !== locale && !rest.includes(code)) rest.push(code);
     }
   }
-  return { locale, chain: [locale, ...rest], fallbacks: new Map() };
+  return { locale, chain: [locale, ...rest], fallbacks: new Map(), ...(translations === 'approved' ? { approvedOnly: true } : {}) };
 }
 
 export function localeMetaOf(read: LocaleRead): LocaleMeta {
@@ -117,7 +129,22 @@ export function localeMetaOf(read: LocaleRead): LocaleMeta {
 
 /** Stable text of a resolved locale for cache keys: the same chain always yields the same key. */
 export function localeCacheToken(read: LocaleRead | null): string | undefined {
-  return read ? read.chain.join('>') : undefined;
+  return read ? `${read.chain.join('>')}${read.approvedOnly ? '|approved' : ''}` : undefined;
+}
+
+/**
+ * The data a locale read flattens: with `approvedOnly`, translations of the
+ * item's own fields that are not approved are dropped first, so they resolve
+ * as missing. Values inside blocks carry no status and are not filtered.
+ */
+export function localeReadSource(
+  fields: readonly CompiledField[],
+  data: Record<string, unknown> | null | undefined,
+  read: LocaleRead,
+  status: unknown,
+): Record<string, unknown> | null | undefined {
+  if (!read.approvedOnly || !data) return data;
+  return approvedTranslationsOnly(fields, data, (status ?? {}) as TranslationStatusMap);
 }
 
 export type BlockTemplates = ReadonlyMap<string, readonly CompiledField[]>;

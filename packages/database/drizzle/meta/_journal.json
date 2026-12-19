@@ -610,6 +610,13 @@
       "when": 1799568000000,
       "tag": "0086_fields_translatable",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1799654400000,
+      "tag": "0087_language_permissions_status",
+      "breakpoints": true
     }
   ]
 }
