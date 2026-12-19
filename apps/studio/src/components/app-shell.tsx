@@ -32,7 +32,7 @@ import { SearchPalette } from '@/components/search-palette';
 import { ACTIVE_SITE_EVENT, clearActiveToken, getApiClient, hasActiveToken, logout } from '@/lib/api';
 import { VersionInfoFooter } from '@/components/version-info-footer';
 import { SiteLanguageSync } from '@/components/site-language';
-import { UiLanguagePicker } from '@/components/ui-language-picker';
+import { TextDirectionPicker, UiLanguagePicker } from '@/components/ui-language-picker';
 import { getAdminBase } from '@/lib/admin-base';
 import { FeatureSlot } from '@/lib/feature-slots';
 import { getEnvironmentBadge } from '@/lib/environment-badge';
@@ -335,6 +335,7 @@ export function AppShell({ children }: AppShellProps) {
               </kbd>
             </button>
             <UiLanguagePicker />
+            <TextDirectionPicker />
             <ConnectionStatusDot />
             <ReleaseUpdateNotice compact />
             <NotificationsPanel />

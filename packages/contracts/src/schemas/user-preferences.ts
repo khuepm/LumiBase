@@ -101,6 +101,11 @@ export const UserPreferencesSchema = z.looseObject({
   language: z.string().optional(),
   theme: z.enum(['auto', 'light', 'dark']).optional(),
   /**
+   * Studio text direction (#1164 LM14). `auto` (or absent) follows the
+   * interface language; `ltr` / `rtl` force it.
+   */
+  textDirection: z.enum(['auto', 'ltr', 'rtl']).optional(),
+  /**
    * Studio display time zone (IANA, #747). `null` clears it → the browser's
    * zone. Unknown ids are rejected so a typo cannot break every date render.
    */

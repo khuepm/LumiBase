@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getApiClient, hasActiveToken } from '@/lib/api';
-import { applyDocumentLanguage } from '@/lib/text-direction';
+import { applyDocumentLanguage, setDirectionPreference, storeDirectionPreference } from '@/lib/text-direction';
 import { mePreferencesQueryOptions } from '@/lib/me-queries';
 import { resolveUiLanguage, storeUiLanguage } from '@/lib/ui-language';
 
@@ -31,17 +31,20 @@ export function SiteLanguageSync() {
   const settled = !siteQuery.isPending && !prefsQuery.isPending;
   const siteDefault = (siteQuery.data as { defaultLanguage?: string } | undefined)?.defaultLanguage;
   const preference = (prefsQuery.data as { language?: string | null } | undefined)?.language;
+  const textDirection = (prefsQuery.data as { textDirection?: string | null } | undefined)?.textDirection;
 
   useEffect(() => {
     if (!enabled || !settled || !i18n?.changeLanguage) return;
     const lang = resolveUiLanguage({ preference, siteDefault });
+    // The user's direction choice (#1164 LM14) applies before the language does.
+    storeDirectionPreference(setDirectionPreference(textDirection));
     if (i18n.language !== lang) void i18n.changeLanguage(lang);
     // Screen readers pick the pronunciation from the document language, and
     // `dir` mirrors the layout for RTL languages (#761). Also remembered so the
     // next cold start (and the login page) opens in the same direction.
     applyDocumentLanguage(lang);
     storeUiLanguage(lang);
-  }, [enabled, settled, preference, siteDefault, i18n]);
+  }, [enabled, settled, preference, textDirection, siteDefault, i18n]);
 
   return null;
 }
