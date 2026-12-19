@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-12-04T05:51:19.343Z
+version: 7
+lastUpdated: 2026-12-19T02:57:21.944Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 9998175031be7afe
+sourceHash: 99ae0dbb7e0a7f3a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T05:51:19.343Z
-codeVerifiedHash: 9998175031be7afe
+codeVerified: 2026-12-19T02:57:21.944Z
+codeVerifiedHash: 99ae0dbb7e0a7f3a
 codeVerifiedClaims: 6
 ---
 
@@ -29,7 +29,7 @@ codeVerifiedClaims: 6
 | Area | Classification | Notes |
 |---|---|---|
 | Repo connection + auth (App/OAuth/PAT), PR/CI dashboard + log viewer, webhook verify + event log, reverse status check, provenance, notification/incident, GitOps **intents** sync | **in-v1** | Implemented (Phase A–E + GitOps intents), DoD 2b/2c closed, tests green; needs DB-backed verification on staging before tagging. |
-| Preview environments (ephemeral site) | **in-v1 (opt-in, off by default)** | `sync_config.preview`; cross-site provisioning needs staging verification. |
+| Preview environments (ephemeral site) | **in-v1 (opt-in, off by default)** | `sync_config.preview`; quota, hard expiry, hourly sweep, failure status and seed strategy implemented (#352); cross-site provisioning needs staging verification before the default flips. |
 | GitOps **schema apply** (collections/fields) through the HITL harness | **post-v1** | Only intents sync today; schema apply is deferred. |
 | The `git-sync` agent execution loop; auto-triggering GitOps on merge to `main`; YAML config; a complete notification dispatcher | **post-v1** | Called out under "Follow-up" in the phases below. |
 
@@ -62,7 +62,8 @@ codeVerifiedClaims: 6
 
 ### Phase D — Preview environments ✅
 - `PreviewEnvManager`: create an ephemeral site per PR, update it on push, tear it down on close/merge, with `expiresAt` and data isolation.
-- Attach `previewUrl` to the PR and (optionally) post a comment/deployment status.
+- Attach `previewUrl` to the PR and post the `lumibase/preview` commit status.
+- Guards (#352): per-site concurrency quota (`previewMaxConcurrent`), hard 7-day expiry, hourly sweep (expired / closed PR / orphan site), rollback on provisioning failure, seed strategy (`previewSeed`: snapshot / subset / schema).
 
 ### Phase E — Reverse status check + provenance + notification ✅
 - Content/schema validation inside the PR → post `lumibase/content-validation` back to the provider.
@@ -72,7 +73,10 @@ codeVerifiedClaims: 6
 ### Phase F — GitOps & autonomy ✅ (partial)
 - `syncFromRepo`: read `lumibase/intents.json` → `content_intents` (upsert) → drift scan + reconcile (`content_drifts` + `agent_goal`). Route `POST /:id/gitops/sync`.
 - The `git-sync` agent role added to `ROLE_LIBRARY` with an L1 autonomy baseline (seeded on connect).
-- **Follow-up:** schema (collections/fields) apply through the HITL harness; the `git-sync` agent execution loop; auto-trigger on merge to `main`; YAML config.
+- Schema apply from the repo (#348): `lumibase/schema.json` → dry run (schema scope) → pending approval in `lumibase_ai_approvals` → a person decides → apply + `schema` provenance. Destructive changes need `confirmDestructive`; no autonomy level auto-applies. Routes `POST /:id/gitops/schema/plan`, `GET /:id/gitops/approvals`, `POST /:id/gitops/approvals/:approvalId/decide`.
+- Write-back to the repo (#349): `POST /:id/gitops/export` → deterministic `lumibase/{schema,intents,access}.json` on a `lumibase/sync-<timestamp>` branch + PR (an open one is updated); no secrets, never the default branch; opt-in auto-export (`sync_config.autoExport`) when `git-sync` holds `git:pr` ≥ L1.
+- Auto-reconcile on merge (#350): a push/merged PR to the tracked branch (verified webhook) → intent sync + a schema approval requested by `git-sync` at that commit; coalesced per integration, skipped when frozen, commit status `lumibase/gitops-reconcile`. On by default, opt out with `sync_config.autoSync: false`. Config files accept `.json`/`.yaml`/`.yml`.
+- `git-sync` agent loop (#351, opt-in `sync_config.ciFix`): failed CI → masked stored log → bounded read/propose loop → draft PR on `lumibase/fix-ci-*` (CI/automation files refused); 3 failed attempts per job → `agent_incident`; kill switch, `git:pr` ≥ L1 and the load-guard write budget gate every run.
 
 ## Scenarios built on GitHub/GitLab logs
 

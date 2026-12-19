@@ -1,11 +1,11 @@
 ---
-version: 98
-lastUpdated: 2026-12-19T09:55:17.431Z
+version: 99
+lastUpdated: 2026-12-19T10:15:17.642Z
 sourceLang: en
-contentHash: d424fee1b3b3f26b
-codeVerified: 2026-12-19T09:55:17.431Z
-codeVerifiedHash: d424fee1b3b3f26b
-codeVerifiedClaims: 926
+contentHash: 83b50de366cb4e2f
+codeVerified: 2026-12-19T10:15:17.642Z
+codeVerifiedHash: 83b50de366cb4e2f
+codeVerifiedClaims: 934
 ---
 
 # Hono API Specification — LumiBase
@@ -2283,7 +2283,11 @@ admin and `ENCRYPTION_KEY` (tokens are stored encrypted, never returned).
 | `GET` | `/api/v1/integrations/git/:id/pull-requests/:number/ci` | CI runs for the integration |
 | `POST` | `/api/v1/integrations/git/:id/pull-requests/:number/validate` | Validate config + post `lumibase/content-validation` commit status |
 | `GET` | `/api/v1/integrations/git/:id/ci-runs/:runId/logs` | Fetch + cache CI log (blob storage) |
-| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Reconcile `lumibase/intents.json` into content intents (+ drift scan/reconcile) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Reconcile `lumibase/intents.json` into content intents (+ drift scan/reconcile); `lumibase/schema.json` becomes a pending schema approval (`data.schema`) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/schema/plan` | Dry run: diff + risk of `lumibase/schema.json` against the site (no writes) |
+| `GET` | `/api/v1/integrations/git/:id/gitops/approvals` | Pending GitOps schema approvals (`?status=all` for history) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/approvals/:approvalId/decide` | Approve/reject a schema apply; `{ decision, reason?, confirmDestructive? }` — signed-in person only |
+| `POST` | `/api/v1/integrations/git/:id/gitops/export` | Write back schema + intents + roles/policies as a PR on `lumibase/sync-<timestamp>`; `{ base?, draft? }` → `opened` / `updated` / `no_changes` |
 | `GET` | `/api/v1/integrations/git/:id/provenance` | Provenance `?collection=&itemId=` — which commit/PR changed an item |
 
 Public (no session; signature-verified or single-use state):

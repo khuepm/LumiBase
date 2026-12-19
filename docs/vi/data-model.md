@@ -6,7 +6,7 @@ translatedFrom: en
 sourceHash: d5bf0857281db309
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T09:55:12.763Z
+codeVerified: 2026-12-19T10:15:13.818Z
 codeVerifiedHash: d5bf0857281db309
 codeVerifiedClaims: 22
 ---
@@ -418,11 +418,11 @@ Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 ### `realtime_permission_groups` (mask khi fan-out realtime, #353)
 - `lumibase_realtime_permission_groups`: một dòng cho mỗi permission group và collection. `id`, `siteId`, `groupKey` (dấu vân tay các quyền đọc của một principal, nằm trong ticket realtime của studio), `collection` (tên), `permVersion` (permission version của site lúc group được biên dịch), `rule jsonb` (row rule với các biến gắn với principal đã được giải; `null` = mọi row), `fields jsonb` (danh sách field cho phép), `createdAt`, `lastSeenAt`. Unique `(siteId, groupKey, collection, permVersion)`; index `(siteId, collection, permVersion)`.
 - Được ghi khi cấp ticket studio, được đường ghi item đọc để mask từng event realtime theo group. Dòng chậm từ hai permission version trở lên, hoặc không được thấy trong 30 ngày, bị dọn ở lần cấp ticket kế tiếp.
-- Nằm dưới RLS `site_isolation` (migration 0085). Xem [Realtime / WebSocket](./features/websockets-realtime.md).
+- Nằm dưới RLS `site_isolation` (migration 0086). Xem [Realtime / WebSocket](./features/websockets-realtime.md).
 
 ### `realtime_relay` (realtime giữa các replica Docker, #354)
 - `lumibase_realtime_relay`: body của các message realtime liên replica quá lớn cho payload `NOTIFY` của Postgres (8000 byte). `id` (UUID ngẫu nhiên do transport sinh), `siteId`, `origin` (node id của hub publish), `body text` (message trên đường truyền), `createdAt`. Index `(siteId, createdAt)`. `UNLOGGED`, không có foreign key; các dòng bị xoá sau khoảng một phút.
-- Chỉ được transport Postgres `LISTEN/NOTIFY` của Docker runtime dùng. Nằm dưới RLS `site_isolation` (migration 0086).
+- Chỉ được transport Postgres `LISTEN/NOTIFY` của Docker runtime dùng. Nằm dưới RLS `site_isolation` (migration 0087).
 
 ## 10. AI Copilot và Agent Harness (`ai.ts`)
 

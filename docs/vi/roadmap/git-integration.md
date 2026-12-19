@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-12-04T05:51:19.343Z
+version: 7
+lastUpdated: 2026-12-19T02:57:21.944Z
 sourceLang: vi
-contentHash: 9998175031be7afe
-codeVerified: 2026-12-04T05:51:19.343Z
-codeVerifiedHash: 9998175031be7afe
+contentHash: 99ae0dbb7e0a7f3a
+codeVerified: 2026-12-19T02:57:21.944Z
+codeVerifiedHash: 99ae0dbb7e0a7f3a
 codeVerifiedClaims: 6
 ---
 
@@ -26,7 +26,7 @@ codeVerifiedClaims: 6
 | Phần | Phân loại | Ghi chú |
 |---|---|---|
 | Kết nối repo + auth (App/OAuth/PAT), PR/CI dashboard + log viewer, webhook verify + event log, status-check ngược, provenance, notification/incident, GitOps **intents** sync | **in-v1** | Đã implement (Phase A–E + GitOps intents), DoD 2b/2c đã đóng, test xanh; cần verify DB-backed trên staging trước tag. |
-| Preview environments (ephemeral site) | **in-v1 (opt-in, mặc định off)** | `sync_config.preview`; cross-site provisioning cần verify staging. |
+| Preview environments (ephemeral site) | **in-v1 (opt-in, mặc định off)** | `sync_config.preview`; quota, hạn cứng, sweep mỗi giờ, status khi lỗi và chiến lược seed đã implement (#352); cross-site provisioning cần verify staging trước khi bật mặc định. |
 | GitOps **schema apply** (collections/fields) qua HITL harness | **post-v1** | Hiện chỉ sync intents; schema apply defer. |
 | Vòng lặp thực thi agent `git-sync`; auto-trigger GitOps khi merge `main`; YAML config; notification dispatcher đầy đủ | **post-v1** | Ghi rõ ở "Follow-up" các phase bên dưới. |
 
@@ -59,7 +59,8 @@ codeVerifiedClaims: 6
 
 ### Phase D — Preview Environments ✅
 - `PreviewEnvManager`: tạo ephemeral site theo PR, cập nhật khi push, huỷ khi đóng/merge, `expiresAt`, cách ly dữ liệu.
-- Gắn `previewUrl` vào PR + (tuỳ chọn) comment/deployment status.
+- Gắn `previewUrl` vào PR + post commit status `lumibase/preview`.
+- Bảo vệ (#352): quota đồng thời theo site (`previewMaxConcurrent`), hạn cứng 7 ngày, sweep mỗi giờ (hết hạn / PR đã đóng / site mồ côi), rollback khi provision lỗi, chiến lược seed (`previewSeed`: snapshot / subset / schema).
 
 ### Phase E — Status Check ngược + Provenance + Notification ✅
 - Validation nội dung/schema trong PR → post `lumibase/content-validation` về provider.
@@ -69,7 +70,10 @@ codeVerifiedClaims: 6
 ### Phase F — GitOps & Autonomy ✅ (một phần)
 - `syncFromRepo`: đọc `lumibase/intents.json` → `content_intents` (upsert) → drift scan + reconcile (`content_drifts` + `agent_goal`). Route `POST /:id/gitops/sync`.
 - Agent role `git-sync` thêm vào `ROLE_LIBRARY` + autonomy baseline L1 (seed on-connect).
-- **Follow-up:** schema (collections/fields) apply qua HITL harness; vòng lặp thực thi agent `git-sync`; auto-trigger khi merge `main`; YAML config.
+- Schema apply từ repo (#348): `lumibase/schema.json` → dry run (phạm vi schema) → approval pending trong `lumibase_ai_approvals` → người quyết định → apply + provenance `schema`. Thay đổi phá hủy cần `confirmDestructive`; không mức autonomy nào tự apply. Route `POST /:id/gitops/schema/plan`, `GET /:id/gitops/approvals`, `POST /:id/gitops/approvals/:approvalId/decide`.
+- Ghi ngược về repo (#349): `POST /:id/gitops/export` → `lumibase/{schema,intents,access}.json` tất định lên nhánh `lumibase/sync-<timestamp>` + PR (cập nhật PR đang mở); không secret, không ghi nhánh mặc định; auto-export opt-in (`sync_config.autoExport`) khi `git-sync` có `git:pr` ≥ L1.
+- Tự động reconcile khi merge (#350): push/PR đã merge vào branch được theo dõi (webhook đã xác minh) → sync intent + approval schema do `git-sync` yêu cầu tại commit đó; gộp theo integration, bỏ qua khi bị đóng băng, commit status `lumibase/gitops-reconcile`. Bật mặc định, tắt bằng `sync_config.autoSync: false`. File cấu hình nhận `.json`/`.yaml`/`.yml`.
+- Vòng lặp agent `git-sync` (#351, opt-in `sync_config.ciFix`): CI lỗi → log đã lưu được che secret → vòng đọc/đề xuất có giới hạn → PR draft trên `lumibase/fix-ci-*` (file CI/tự động hoá bị từ chối); 3 lần thử lỗi mỗi job → `agent_incident`; kill switch, `git:pr` ≥ L1 và ngân sách ghi của load guard chặn mọi lượt chạy.
 
 ## Kịch bản kết hợp với GitHub/GitLab log
 

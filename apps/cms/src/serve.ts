@@ -321,6 +321,12 @@ async function main() {
             ),
           )
           .catch((err) => console.error('[orphan-sweep] failed', formatSafeError(err)));
+        // Expired, closed-PR and orphaned PR preview sites (#352).
+        void import('./modules/git-integration/preview')
+          .then(({ runScheduledPreviewSweep }) =>
+            perDatabase('preview-sweep', (pass) => runScheduledPreviewSweep({ db: pass.db, scope: pass.scope })),
+          )
+          .catch((err) => console.error('[preview-sweep] failed', formatSafeError(err)));
         // Weekly "what went live" digest to site admins (#989).
         void import('./modules/content-integrity/digest')
           .then(({ runWeeklyContentDigest }) =>

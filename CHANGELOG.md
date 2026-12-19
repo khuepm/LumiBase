@@ -10,6 +10,38 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **PR preview environments hardened (#352, still opt-in).** Per-site concurrency quota
+  (`sync_config.previewMaxConcurrent`, default 5), a hard 7-day expiry, an hourly sweep on both runtimes that removes
+  expired previews, previews of closed PRs and orphaned preview sites, rollback of a half-built site when provisioning
+  fails, a `lumibase/preview` commit status on the PR head, and a seed strategy (`sync_config.previewSeed`: `snapshot`,
+  `subset` or `schema`). Turning previews on by default waits for staging verification.
+- **git-sync agent proposes CI fixes (#351, opt-in).** With `sync_config.ciFix: true`, a failed CI run starts the
+  `git-sync` agent: the stored log is secret-masked and given to the model as untrusted data, the model may read a few
+  files at the failing commit, and a valid proposal becomes a **draft** PR on a fresh `lumibase/fix-ci-<run>` branch —
+  never a push to an existing branch. CI and repository-automation files and `lumibase/` config can be neither read nor
+  changed. Bounded by turns, files and model cost; gated by the kill switch, the `git:pr` grant (≥ L1) and the
+  load-guard write budget; three failed attempts on one job open an `agent_incident` instead of retrying.
+- **GitOps auto-reconcile on merge (#350).** A verified push or merged PR/MR to the tracked branch now runs the GitOps
+  sync in the background at that commit: intents are reconciled, schema changes become a pending approval requested by
+  the `git-sync` agent (never applied), and the result is posted as the `lumibase/gitops-reconcile` commit status.
+  Triggers are coalesced per integration and skipped while agents are frozen. **On by default** for connected
+  integrations — opt out with `sync_config.autoSync: false`; `sync_config.branch` picks the tracked branch.
+- **YAML GitOps config (#350).** `lumibase/intents` and `lumibase/schema` may be `.json`, `.yaml` or `.yml`. YAML is
+  parsed with the JSON schema only (no aliases or custom tags); two variants of the same file are an error.
+- **GitOps write-back as a pull request (#349).** `POST /integrations/git/:id/gitops/export` (Studio: GitOps sync →
+  Export to repository) writes `lumibase/schema.json`, `lumibase/intents.json` and `lumibase/access.json` (roles and
+  policies only) to a `lumibase/sync-<timestamp>` branch and opens a PR, or updates the open sync PR. Output is
+  deterministic, so an unchanged site opens nothing; API keys, tokens, user/key bindings, webhooks and settings are never
+  exported, and the default branch is never written. Opt-in auto-export after schema changes
+  (`sync_config.autoExport`) opens a draft PR when the `git-sync` role holds `git:pr` at L1 or above. Re-syncing an
+  unchanged intent now reports `unchanged` and writes nothing. GitHub/GitLab file reads now decode UTF-8 correctly.
+- **GitOps schema apply from the repository, behind the approval gate (#348).** `POST /integrations/git/:id/gitops/sync`
+  now also reads `lumibase/schema.json` (the config manifest format) and turns a non-empty schema diff into a pending
+  approval instead of applying it. A signed-in person approves it in Studio (Settings → Git repositories → GitOps
+  sync) or through `POST /integrations/git/:id/gitops/approvals/:approvalId/decide`; destructive entries need
+  `confirmDestructive`, the diff must still match the site (`PLAN_STALE` otherwise), and each touched collection gets a
+  `schema` provenance row for the commit. `webhooks` and `settings` in the file are ignored. `POST
+  /integrations/git/:id/gitops/schema/plan` is the dry run.
 - **Read-only GraphQL for the public realm (#356).** On a site with public access, a request with no credential
   reaches `/api/v1/graphql` as the anonymous principal the REST read paths use. It is served a schema with no
   `Mutation` and no `Subscription` type that names only the collections the `public` role may read; any non-query
@@ -267,6 +299,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
 
 ### Fixed
+- **Config import `replace-managed` now deletes the collections its diff reports.** A managed collection missing from
+  the manifest was shown as a deletion in the dry run but kept on apply. It is now deleted, still only with
+  `allowDestructive`.
 - MCP `serverInfo.version` now reports the release version on both transports. The HTTP endpoint answered a
   hardcoded `1.0.0` and the stdio server `0.9.0`, whatever was deployed (#361).
 - **Co-editing in the Studio item editor** (#917, epic #854). A co-edited rich-text field became read-only for the

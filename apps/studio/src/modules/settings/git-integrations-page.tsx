@@ -9,6 +9,7 @@ import {
   RefreshCw,
   ExternalLink,
   GitPullRequest,
+  GitMerge,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -18,6 +19,7 @@ import type {
   PullRequestResource,
 } from '@lumibase/contracts/schemas';
 import { gitApi, type CreateIntegrationPayload } from './git-api';
+import { GitOpsDrawer } from './git-gitops-drawer';
 
 const CI_BADGE: Record<string, string> = {
   success: 'bg-emerald-100 text-emerald-800',
@@ -37,6 +39,7 @@ export function GitIntegrationsPage() {
 
   const [creating, setCreating] = useState(false);
   const [viewing, setViewing] = useState<GitIntegrationResource | null>(null);
+  const [gitops, setGitops] = useState<GitIntegrationResource | null>(null);
   const integrations = query.data ?? [];
 
   const deleteMutation = useMutation({
@@ -138,6 +141,13 @@ export function GitIntegrationsPage() {
                 >
                   <GitPullRequest className="h-4 w-4" />
                 </button>
+                <button
+                  title="GitOps schema sync"
+                  onClick={() => setGitops(it)}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <GitMerge className="h-4 w-4" />
+                </button>
                 {it.authMethod === 'pat' && (
                   <button
                     title="Authorize via OAuth"
@@ -183,6 +193,9 @@ export function GitIntegrationsPage() {
           integration={viewing}
           onClose={() => setViewing(null)}
         />
+      )}
+      {gitops && (
+        <GitOpsDrawer integration={gitops} onClose={() => setGitops(null)} />
       )}
     </div>
   );

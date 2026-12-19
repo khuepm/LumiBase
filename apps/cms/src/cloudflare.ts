@@ -320,6 +320,14 @@ export default Sentry.withSentry(
           )
           .catch(() => console.error('[orphan-sweep] failed')),
       );
+      // Expired, closed-PR and orphaned PR preview sites (#352).
+      ctx.waitUntil(
+        import('./modules/git-integration/preview')
+          .then(({ runScheduledPreviewSweep }) =>
+            perDatabase('preview-sweep', (pass) => runScheduledPreviewSweep({ db: pass.db, scope: pass.scope }), sweepDeps),
+          )
+          .catch(() => console.error('[preview-sweep] failed')),
+      );
       // Weekly "what went live" digest to site admins (#989).
       ctx.waitUntil(
         import('./modules/content-integrity/digest')

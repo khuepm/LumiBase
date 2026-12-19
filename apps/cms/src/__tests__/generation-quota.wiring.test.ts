@@ -101,7 +101,14 @@ describe('AI generation quota wiring (F3)', () => {
       'services/llm-provider.ts',
       // Synchronous Copilot turn: resolveBudgetedLLMProvider(…, generationBudget).
       'routes/ai.ts',
+      // git-sync CI fix loop (#351): `llmFixModel` wraps the provider the
+      // webhook handler resolves with resolveBudgetedConfiguredLLM(…,
+      // generationBudgetForJob(…)) — pinned below.
+      'modules/git-integration/git-sync-agent.ts',
     ].sort());
+    const handler = code(sources.find((file) => file.rel === 'modules/git-integration/webhook/handler.ts')!.source);
+    expect(handler).toMatch(/resolveBudgetedConfiguredLLM\(\s*backgroundAiScope\([\s\S]*?generationBudgetForJob\(/);
+    expect(handler).toMatch(/llmFixModel\(llm\.provider, llm\.pricing\)/);
   });
 
   it('services that receive a provider get it from the budgeted factory', () => {
