@@ -1,7 +1,7 @@
 import Editor from '@/components/lazy-monaco-editor';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Lock, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { PermissionAction } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
@@ -74,6 +74,10 @@ export function PolicyDetailPage() {
   }
 
   const policy = policyQuery.data;
+
+  if (policy.managedRoleId) {
+    return <ManagedPolicyNotice policy={policy} roleId={policy.managedRoleId} />;
+  }
 
   return (
     <div className="space-y-5">
@@ -410,6 +414,56 @@ export function AddPermissionDialog({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * A role's flag policy (#358) is kept by the database from the role's Admin
+ * access / App access toggles; the API refuses edits. Show what it carries and
+ * where to change it, instead of an editor that would only fail.
+ */
+export function ManagedPolicyNotice({
+  policy,
+  roleId,
+}: {
+  policy: { name: string; adminAccess: boolean; appAccess: boolean };
+  roleId: string;
+}) {
+  return (
+    <div className="space-y-5">
+      <Link
+        to="/access/policies"
+        className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeft className="h-3 w-3" /> Back to policies
+      </Link>
+      <header className="space-y-1">
+        <h2 className="text-lg font-semibold">{policy.name}</h2>
+        <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <Lock className="h-3 w-3" /> Managed by its role
+        </p>
+      </header>
+      <section className="rounded-lg border p-4 text-sm">
+        <p>
+          This policy carries the Admin access and App access flags of one role. It has no
+          permission rows and no guards, and it cannot be edited, attached elsewhere or deleted.
+          Change the flags on the role and this policy follows.
+        </p>
+        <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
+          <dt className="text-muted-foreground">Admin access</dt>
+          <dd>{policy.adminAccess ? 'On' : 'Off'}</dd>
+          <dt className="text-muted-foreground">App access</dt>
+          <dd>{policy.appAccess ? 'On' : 'Off'}</dd>
+        </dl>
+        <Link
+          to="/access/roles/$id"
+          params={{ id: roleId }}
+          className="mt-3 inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs"
+        >
+          Open the role
+        </Link>
+      </section>
     </div>
   );
 }
