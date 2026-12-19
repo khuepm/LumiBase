@@ -1839,9 +1839,17 @@ export class ItemService {
     let pending = this.searchLocalizations.get(collectionName);
     if (!pending) {
       pending = (async () => {
-        const compiled = await this.schemaService.getCompiled(collectionName);
-        if (!compiled) return null;
-        return searchLocalizationFor(this.deps.db, this.deps.siteId, compiled.fields, (name) => this.schemaService.getCompiled(name));
+        try {
+          const compiled = await this.schemaService.getCompiled(collectionName);
+          if (!compiled) return null;
+          return await searchLocalizationFor(this.deps.db, this.deps.siteId, compiled.fields, (name) => this.schemaService.getCompiled(name));
+        } catch (err) {
+          // The item is still indexed, without per-language fields, and the
+          // languages are read again on the next write.
+          this.searchLocalizations.delete(collectionName);
+          console.error('[item-service] search languages unavailable; indexing without them', { collectionName, err: formatSafeError(err) });
+          return null;
+        }
       })();
       this.searchLocalizations.set(collectionName, pending);
     }
