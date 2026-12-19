@@ -1,13 +1,13 @@
 ---
-version: 8
-lastUpdated: 2026-12-19T03:40:29.862Z
+version: 9
+lastUpdated: 2026-12-19T03:52:18.159Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 07d962f3df522ae0
+sourceHash: a3ee8500dde0da13
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T03:40:29.862Z
-codeVerifiedHash: 07d962f3df522ae0
+codeVerified: 2026-12-19T03:52:18.159Z
+codeVerifiedHash: a3ee8500dde0da13
 codeVerifiedClaims: 40
 ---
 
@@ -18,8 +18,29 @@ This page describes what runs in the code today. Epic #1164 (language management
 ## 1. Three layers of i18n
 
 1. **UI strings** — the Studio interface, translated through the `lumibase_translations` table (namespace `ui`) plus the language packs shipped in the bundle.
-2. **Schema labels** — the `translations` JSONB column of `lumibase_collections` and `lumibase_fields`. Today it can only be edited as raw JSON, and Studio does not yet show labels per language.
+2. **Schema labels** — the `translations` JSONB column of `lumibase_collections` and `lumibase_fields`. Studio shows collection names, labels, notes, placeholders and choice labels in the person's interface language, see [Schema labels per interface language](#schema-labels-per-interface-language).
 3. **Content** — a field value is stored as a per-language map inside the item: `data[field][locale]`, for example `{ "en": "Hello", "vi": "Xin chào" }`. Fields with the `translatable` flag are stored this way. LumiBase does not use junction collections.
+
+### Schema labels per interface language
+
+The `translations` column of a collection and of a field holds one entry per interface language:
+
+```json
+{
+  "vi": {
+    "label": "Trạng thái",
+    "note": "Item đang ở bước nào",
+    "placeholder": "Chọn một",
+    "choices": { "draft": "Nháp" }
+  }
+}
+```
+
+- A field uses `label`, `note`, `placeholder` and `choices` (choice value → label). A collection uses `label` (the singular name), `pluralLabel` and `note`.
+- Studio picks the text by the person's interface language: the full code first (`pt-BR`), then the base language (`pt`), then the field's or collection's own text. When there is none, Studio shows the API name.
+- API names, the keys in `data` and API responses do not change. The server stores `translations` as given.
+- A label can be a `$t:<key>` reference to a translation string in the `field` namespace. Studio reads that string in the interface language. When the string does not exist, Studio uses the next fallback step and never shows the raw reference.
+- The item editor, the item creation form and the collection list page of the Content module are shown this way. Column headers in a collection's list view still use the original text.
 
 ### The `translatable` flag on a field
 
@@ -160,6 +181,7 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 ## 6. Studio
 
 - **Settings → Languages**: add a language from a searchable list of suggestions or by BCP-47 code, reorder by drag and drop or with the arrow buttons, enable and disable, pick the default language, edit the fallback chain, remove. Every row shows content completeness. Before a removal the screen reports how many items and translation strings use the language. After a language is added the screen suggests running the locale generator. People who are not site admins can only view it.
+- **Data Model → field → Storage tab → Names per language**: a form for the label, note, placeholder and each choice label in every interface language, in place of the JSON editor. A collection's **Display template** tab has the same form for the singular name, the plural name and the note. Every input has a button that picks a translation string and writes a `$t:<key>` reference.
 - **Data Model → Fields → Translations**: pick several fields of a collection to turn translations on or off in one step. A field that cannot be translated is greyed out with the reason. The review step shows the number of items rewritten, and warns when translations are deleted, before anything is written.
 - The item editor shows a flagged field with the field's own interface, one language at a time, with one tab for each language of the site. Fields inside blocks and repeaters are shown the same way.
 - **Language of the item**: a language switcher for the whole item sits above the form. Picking a language there, or on the tab of any field, moves every `translatable` field to that language. Each language shows the percentage of `translatable` fields that have a value, counted over every field type. A field's input area uses the text direction (`ltr` or `rtl`) the registry gives the selected language.
