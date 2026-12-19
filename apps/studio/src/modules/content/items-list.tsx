@@ -10,7 +10,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { ArrowDown, ArrowUp, ArrowUpDown, Bookmark, ChevronLeft, ChevronRight, ClipboardCheck, Code2, Download, Filter, GripVertical, ListTree, Upload, Lock, Plus, RefreshCw, Table2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Bookmark, ChevronLeft, ChevronRight, ClipboardCheck, Code2, Download, Filter, GripVertical, ListTree, Upload, Lock, Plus, RefreshCw, Search, Table2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { FieldResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
@@ -25,6 +25,7 @@ import { ExportDialog } from './export-dialog';
 import { ImportDialog } from './import-dialog';
 import { resolveDisplay } from './displays/registry';
 import { FilterBuilder, compileFilter, type FilterCondition } from './filter-builder';
+import { andFilters, filterFieldOptions, searchFilter, searchableFields, syncFilterColumns } from './filter-types';
 import { MapLayout, geopointFields } from './geo/map-layout';
 import { ListLayoutToggle, type ListLayout } from './geo/list-layout-toggle';
 import { CollectionTreeView } from './tree-view';
@@ -117,12 +118,60 @@ export function ItemsListPage() {
     (collectionQuery.data?.meta as { manualSort?: unknown } | undefined)?.manualSort === true;
   const showTree = treeEnabled && viewMode === 'tree';
 
+  const fields = fieldsQuery.data ?? [];
+  // Only fields the principal can read are offered as columns (the server
+  // strips the rest anyway; hiding them here keeps headers and sorts from
+  // promising data we cannot show).
+  const readableFields: FieldResource[] = useMemo(
+    () => fields.filter((f) => perms.fieldAllowed(collection, 'read', f.name)),
+    [fields, perms, collection],
+  );
+  const fieldByName = useMemo(() => new Map(readableFields.map((f) => [f.name, f])), [readableFields]);
+
+  // Every item has a system publication status. A collection that also has its
+  // own `status` field would show two columns with the same header, so the
+  // system one is named for what it is.
+  // A field *labelled* "Status" (e.g. `workflow_status`) reads the same in the
+  // uppercase header, so the label counts too.
+  const hasStatusField = useMemo(
+    () => fields.some((f) => f.name === 'status' || f.label?.trim().toLowerCase() === 'status'),
+    [fields],
+  );
+
+  // ── Search and filters (#1256 TB05) ──────────────────────────────────────
+  // The builder offers readable, filterable fields with operators and inputs
+  // that fit their type. The search box is one more condition ANDed with the
+  // filters (see `searchFilter`), so the one list query keeps sort, paging,
+  // exact totals and the server's field guard; it is not part of saved views.
+  const filterOptions = useMemo(
+    () => filterFieldOptions(readableFields, hasStatusField ? tt('columns.system.publication') : tt('columns.system.status')),
+    [readableFields, hasStatusField, tt],
+  );
+  const filterKinds = useMemo(() => new Map(filterOptions.map((o) => [o.name, o.kind])), [filterOptions]);
+  const searchFields = useMemo(() => searchableFields(readableFields), [readableFields]);
+  const [searchInput, setSearchInput] = useState(fromUrl.search ?? '');
+  const [searchText, setSearchText] = useState(fromUrl.search ?? '');
+  useEffect(() => {
+    if (searchInput === searchText) return;
+    const timer = setTimeout(() => {
+      setSearchText(searchInput);
+      setPage(0);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput, searchText]);
+
   // A saved filter the builder cannot show (`_or`, nesting) still filters the
   // list as stored, until the user edits the builder or clears it.
   const [opaqueFilter, setOpaqueFilter] = useState<Record<string, unknown> | null>(null);
+  /** The filter a saved view stores (builder rows, or the opaque saved one). */
+  const viewFilter = useMemo(
+    () => (opaqueFilter as ReturnType<typeof compileFilter>) ?? compileFilter(filters, filterKinds),
+    [filters, opaqueFilter, filterKinds],
+  );
+  /** What the list is queried with: the view's filter AND the search. */
   const filterPayload = useMemo(
-    () => (opaqueFilter as ReturnType<typeof compileFilter>) ?? compileFilter(filters),
-    [filters, opaqueFilter],
+    () => andFilters(viewFilter, searchFilter(searchText, searchFields)),
+    [viewFilter, searchText, searchFields],
   );
   // Column layout of the saved view (`layoutOptions.table`); null = default columns.
   const [tableLayout, setTableLayout] = useState<TableLayoutV1 | null>(null);
@@ -177,7 +226,7 @@ export function ItemsListPage() {
     const v = resolveView(p ?? {});
     baselineRef.current = {
       layoutQuery: v.sort ? { sort: v.sort } : {},
-      filter: v.filterUnsupported ? asRecord(p?.filter) : (compileFilter(v.filters) ?? {}),
+      filter: v.filterUnsupported ? asRecord(p?.filter) : (compileFilter(v.filters, filterKinds) ?? {}),
       layoutOptions: writeTableLayout(storedOptionsRef.current, v.layout),
     };
   };
@@ -194,27 +243,27 @@ export function ItemsListPage() {
 
   // Mirror the list state into the URL (replace, so Back skips the tweaks).
   useEffect(() => {
-    const next = writeListSearch({ page, sort, filters, modifiedOnly });
+    const next = writeListSearch({ page, sort, filters, modifiedOnly, search: searchText });
     const current = (search ?? {}) as Record<string, unknown>;
     const rest = Object.fromEntries(
-      Object.entries(current).filter(([k]) => !['page', 'sort', 'f', 'modified'].includes(k)),
+      Object.entries(current).filter(([k]) => !['page', 'sort', 'f', 'modified', 'q'].includes(k)),
     );
     const merged = { ...rest, ...next };
     rememberListSearch(collection, next);
     if (JSON.stringify(merged) === JSON.stringify(current)) return;
     void navigate({ to: '.', search: merged as never, replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, sort, filters, modifiedOnly]);
+  }, [page, sort, filters, modifiedOnly, searchText]);
 
   // The view as it would be stored (default view or bookmark).
   const currentView = useMemo<ViewState>(
     () => ({
       layoutQuery: { sort },
-      filter: (filterPayload as Record<string, unknown> | undefined) ?? {},
+      filter: (viewFilter as Record<string, unknown> | undefined) ?? {},
       layoutOptions: writeTableLayout(storedOptionsRef.current, tableLayout),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sort, filterPayload, tableLayout],
+    [sort, viewFilter, tableLayout],
   );
 
   // Debounced save of the user's DEFAULT view when the user moved it away from
@@ -281,27 +330,6 @@ export function ItemsListPage() {
       (collectionQuery.data?.singleton !== true || wantsListView(search)),
   });
 
-  const fields = fieldsQuery.data ?? [];
-  // Only fields the principal can read are offered as columns (the server
-  // strips the rest anyway; hiding them here keeps headers and sorts from
-  // promising data we cannot show).
-  const readableFields: FieldResource[] = useMemo(
-    () => fields.filter((f) => perms.fieldAllowed(collection, 'read', f.name)),
-    [fields, perms, collection],
-  );
-  const fieldByName = useMemo(() => new Map(readableFields.map((f) => [f.name, f])), [readableFields]);
-
-  // Every item has a system publication status. A collection that also has its
-  // own `status` field would show two columns with the same header, so the
-  // system one is named for what it is.
-  // A field *labelled* "Status" (e.g. `workflow_status`) reads the same in the
-  // uppercase header, so the label counts too.
-  const hasStatusField = useMemo(
-    () => fields.some((f) => f.name === 'status' || f.label?.trim().toLowerCase() === 'status'),
-    [fields],
-  );
-
-  // Filter builder should only offer fields the user can read.
   const filterableFields = readableFields;
 
   // ── Columns (#1256 TB04) ─────────────────────────────────────────────────
@@ -320,13 +348,33 @@ export function ItemsListPage() {
     [readableFields, hasStatusField, tt],
   );
   const defaultCols = useMemo(() => defaultColumns(readableFields), [readableFields]);
+  const columnKeys = useMemo(() => new Set(columnOptions.map((o) => o.key)), [columnOptions]);
   const columns = useMemo(
-    () => effectiveColumns(tableLayout, new Set(columnOptions.map((o) => o.key)), defaultCols),
-    [tableLayout, columnOptions, defaultCols],
+    () => effectiveColumns(tableLayout, columnKeys, defaultCols),
+    [tableLayout, columnKeys, defaultCols],
   );
+  const [filterAddedColumns, setFilterAddedColumns] = useState<string[]>([]);
   const setColumns = (next: string[]) => {
     touch();
+    // Editing the columns keeps them: a filter no longer takes its column away.
+    setFilterAddedColumns([]);
     setTableLayout(layoutFor(next, defaultCols));
+  };
+  /** Builder change: adding a filter shows its column; removing it may hide it again (decision 3). */
+  const changeFilters = (next: FilterCondition[]) => {
+    const synced = syncFilterColumns(
+      { columns, added: filterAddedColumns },
+      filters.map((c) => c.field),
+      next.map((c) => c.field),
+      (key) => columnKeys.has(key),
+    );
+    if (synced.columns.length !== columns.length || synced.columns.some((c, i) => c !== columns[i])) {
+      setTableLayout(layoutFor(synced.columns, defaultCols));
+    }
+    setFilterAddedColumns(synced.added);
+    setOpaqueFilter(null);
+    setFilters(next);
+    setPage(0);
   };
   const headerSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const onHeaderDragEnd = ({ active, over }: DragEndEvent) => {
@@ -520,6 +568,42 @@ export function ItemsListPage() {
               collection={collection}
             />
           )}
+          {!showTree && (
+            <div className="relative">
+              <Search aria-hidden className="pointer-events-none absolute start-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                role="searchbox"
+                aria-label={tt('filters.search')}
+                title={searchFields.length > 0 ? tt('filters.searchHint') : tt('filters.noSearchFields')}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setSearchText(searchInput);
+                    setPage(0);
+                  }
+                }}
+                placeholder={tt('filters.searchPlaceholder', { collection })}
+                maxLength={200}
+                className="w-48 rounded-md border bg-background py-1 pe-6 ps-7 text-xs"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchInput('');
+                    setSearchText('');
+                    setPage(0);
+                  }}
+                  aria-label={tt('filters.clearSearch')}
+                  className="absolute end-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X aria-hidden className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => setShowFilters((v) => !v)}
@@ -529,7 +613,7 @@ export function ItemsListPage() {
             )}
           >
             <Filter className="h-3.5 w-3.5" />
-            Filters {(filters.length > 0 || opaqueFilter) && <span className="text-primary">({filters.length || 1})</span>}
+            {tt('filters.button')} {(filters.length > 0 || opaqueFilter) && <span className="text-primary">({filters.length || 1})</span>}
           </button>
           <button
             type="button"
@@ -608,13 +692,11 @@ export function ItemsListPage() {
       {showFilters && (
         <div className="rounded-lg border bg-muted/20 p-3">
           <FilterBuilder
-            fields={filterableFields}
+            options={filterOptions}
             value={filters}
             onChange={(next) => {
               touch();
-              setOpaqueFilter(null);
-              setFilters(next);
-              setPage(0);
+              changeFilters(next);
             }}
           />
           {opaqueFilter && (

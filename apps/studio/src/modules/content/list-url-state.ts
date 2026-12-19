@@ -10,12 +10,15 @@ import type { FilterCondition } from './filter-builder';
  *   `sort`     `field` (asc) or `-field` (desc)
  *   `f`        filter conditions `[{ field, op, value }]`
  *   `modified` `true` = "Modified since publish" toggle on
+ *   `q`        list search text (#1256 TB05)
  */
 export interface ListViewState {
   page: number;
   sort: { field: string; dir: 'asc' | 'desc' };
   filters: FilterCondition[];
   modifiedOnly: boolean;
+  /** Search box text; absent or empty = no search. */
+  search?: string;
 }
 
 export interface ListSearch {
@@ -23,11 +26,13 @@ export interface ListSearch {
   sort?: string;
   f?: FilterCondition[];
   modified?: boolean;
+  q?: string;
 }
 
 const FIELD = /^[A-Za-z0-9_.]{1,128}$/;
 const OP = /^_[a-z_]{1,32}$/;
 const MAX_FILTERS = 50;
+const MAX_SEARCH = 200;
 
 function isCondition(v: unknown): v is FilterCondition {
   if (!v || typeof v !== 'object') return false;
@@ -59,6 +64,7 @@ export function readListSearch(search: unknown): Partial<ListViewState> {
     out.filters = s.f.filter(isCondition).slice(0, MAX_FILTERS).map((c) => ({ ...c, value: String(c.value) }));
   }
   if (s.modified === true || s.modified === 'true') out.modifiedOnly = true;
+  if (typeof s.q === 'string' && s.q.trim().length > 0) out.search = s.q.slice(0, MAX_SEARCH);
   return out;
 }
 
@@ -82,6 +88,7 @@ export function writeListSearch(
   }
   if (state.filters.length > 0) out.f = state.filters;
   if (state.modifiedOnly) out.modified = true;
+  if (state.search && state.search.trim()) out.q = state.search;
   return out;
 }
 
@@ -113,6 +120,7 @@ export function lastListSearch(collection: string): ListSearch {
       sort: state.sort ?? { field: 'updated_at', dir: 'desc' },
       filters: state.filters ?? [],
       modifiedOnly: state.modifiedOnly ?? false,
+      search: state.search,
     });
   } catch {
     return {};
