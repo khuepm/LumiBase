@@ -17,7 +17,7 @@ const state = vi.hoisted(() => ({
 
 const FIELDS = [
   { id: 'f_slug', name: 'slug', type: 'string', interface: 'input', sortOrder: 1 },
-  { id: 'f_title', name: 'title', type: 'json', interface: 'translatable-text', sortOrder: 2 },
+  { id: 'f_title', name: 'title', type: 'json', interface: 'translatable-text', translatable: true, sortOrder: 2 },
 ] as unknown as FieldResource[];
 
 const ITEM = {

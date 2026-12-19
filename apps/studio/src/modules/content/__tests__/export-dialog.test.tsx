@@ -21,7 +21,7 @@ const field = (name: string, extra: Partial<FieldResource> = {}) =>
   ({ id: name, name, type: 'string', interface: 'input', ...extra }) as FieldResource;
 
 const FIELDS = [
-  field('title', { type: 'json', interface: 'translatable-text' }),
+  field('title', { type: 'json', interface: 'translatable-text', translatable: true }),
   field('price', { type: 'decimal' }),
   field('divider', { type: 'alias', interface: 'presentation-divider' }),
 ];

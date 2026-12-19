@@ -41,7 +41,7 @@ export default meta;
 type Story = StoryObj<Args>;
 
 const ARTICLE_FIELDS = [
-  makeField({ name: 'title', interface: 'translatable-text' }),
+  makeField({ name: 'title', interface: 'translatable-text', translatable: true }),
   makeField({ name: 'slug', interface: 'slug' }),
   makeField({ name: 'summary', interface: 'input-multiline' }),
   makeField({ name: 'tags', type: 'json', interface: 'tags' }),

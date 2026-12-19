@@ -142,7 +142,7 @@ describe('content fields follow the CONTENT locale, not the UI', () => {
   });
 
   it('side-by-side translation mode sets each pane to its locale direction', async () => {
-    const f = field({ interface: 'translatable-text' });
+    const f = field({ interface: 'translatable-text', translatable: true });
     render(
       wrap(
         <TranslationMode fields={[f]} draft={{ title: { en: 'Hello', ar: 'مرحبا' } }} onChange={vi.fn()} sourceLocale="en" targetLocale="ar" readOnly />,
