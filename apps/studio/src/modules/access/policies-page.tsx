@@ -82,7 +82,7 @@ export function PoliciesListPage() {
                       {p.name}
                     </Link>
                     {p.managedRoleId && (
-                      <span className="ml-2 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      <span className="ms-2 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground">
                         <Lock className="h-3 w-3" /> Managed by role
                       </span>
                     )}
