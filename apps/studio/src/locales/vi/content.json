@@ -67,5 +67,86 @@
       "applied": "Đã áp dụng vào {{field}}. Hãy lưu bản nháp để giữ thay đổi.",
       "earlier": "Phản hồi trước đó đã được ghi nhận ({{verdict}}), nên không có gì thay đổi."
     }
+  },
+  "dataTable": {
+    "columns": {
+      "button": "Cột",
+      "title": "Cột",
+      "shown": "Đang hiển thị",
+      "add": "Thêm cột",
+      "moveUp": "Chuyển {{label}} lên",
+      "moveDown": "Chuyển {{label}} xuống",
+      "hide": "Ẩn {{label}}",
+      "show": "Hiện {{label}}",
+      "drag": "Kéo để sắp xếp lại {{label}}",
+      "pinned": "Luôn hiển thị: cột này dẫn tới mục.",
+      "reset": "Khôi phục cột mặc định",
+      "allShown": "Mọi trường bạn được đọc đều đã hiển thị.",
+      "noFields": "Collection này chưa có trường nào bạn được đọc.",
+      "addFields": "Thêm trường trong Data model",
+      "askAdmin": "Hãy nhờ quản trị viên thêm trường hoặc cấp quyền đọc cho bạn.",
+      "system": {
+        "id": "id",
+        "status": "trạng thái",
+        "publication": "xuất bản",
+        "created_at": "tạo lúc",
+        "updated_at": "cập nhật"
+      },
+      "groupSystem": "Hệ thống",
+      "groupFields": "Trường",
+      "groupRelation": "Liên kết"
+    },
+    "manualOrder": {
+      "header": "Thứ tự",
+      "sortHint": "Sắp xếp theo cột thứ tự để kéo các dòng.",
+      "handle": "Di chuyển mục {{label}}",
+      "instructions": "Để di chuyển một dòng, nhấn Space, dùng các phím mũi tên, rồi nhấn Space lần nữa. Alt+mũi tên di chuyển một dòng.",
+      "moving": "Đang lưu thứ tự mới…",
+      "error": "Không di chuyển được mục ({{message}}). Thứ tự trước đó đã được khôi phục.",
+      "noPermission": "Bạn cần quyền cập nhật để thay đổi thứ tự.",
+      "setting": "Thứ tự thủ công",
+      "settingHelp": "Biên tập viên có thể kéo các mục theo thứ tự riêng. Danh sách và API phân phối sẽ dùng thứ tự đó trừ khi chọn cách sắp xếp khác.",
+      "settingFailed": "Lưu thất bại."
+    },
+    "filters": {
+      "button": "Bộ lọc",
+      "field": "Trường",
+      "operator": "Toán tử",
+      "value": "Giá trị",
+      "choose": "Chọn…",
+      "true": "Có",
+      "false": "Không",
+      "listPlaceholder": "các giá trị, cách nhau bằng dấu phẩy",
+      "remove": "Xóa bộ lọc",
+      "add": "Thêm bộ lọc",
+      "noFields": "Bạn không lọc được theo trường nào của collection này.",
+      "ops": {
+        "_eq": "bằng",
+        "_neq": "khác",
+        "_contains": "chứa",
+        "_starts_with": "bắt đầu bằng",
+        "_ends_with": "kết thúc bằng",
+        "_in": "là một trong",
+        "_nin": "không là",
+        "_gt": ">",
+        "_gte": "≥",
+        "_lt": "<",
+        "_lte": "≤",
+        "_null": "trống",
+        "_nnull": "không trống",
+        "date_eq": "vào ngày",
+        "date_gt": "sau",
+        "date_gte": "từ",
+        "date_lt": "trước",
+        "date_lte": "đến",
+        "date_null": "trống",
+        "date_nnull": "không trống"
+      },
+      "search": "Tìm kiếm",
+      "searchPlaceholder": "Tìm trong {{collection}}…",
+      "clearSearch": "Xóa tìm kiếm",
+      "searchHint": "Tìm trong các trường văn bản bạn được đọc và id. Kết hợp với các bộ lọc bên dưới.",
+      "noSearchFields": "Chỉ tìm theo id: collection này không có trường văn bản nào bạn được đọc."
+    }
   }
 }

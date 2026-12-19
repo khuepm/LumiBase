@@ -4,6 +4,7 @@ import { FileLock2, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { PolicyResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
+import { SortableTh, useClientSort } from '@/components/data-table/sortable-header';
 
 /**
  * Policies list page. Each policy is a reusable bundle of permission rows
@@ -18,6 +19,11 @@ export function PoliciesListPage() {
     queryKey: ['access', 'policies'],
     queryFn: async () => (await client.policies.list()).data,
   });
+  const table = useClientSort(
+    policiesQuery.data,
+    (p, field) => (field === 'description' ? p.description : p.name),
+    { field: 'name', dir: 'asc' },
+  );
 
   const removePolicy = useMutation({
     mutationFn: (id: string) => client.policies.delete(id),
@@ -64,14 +70,14 @@ export function PoliciesListPage() {
           <table className="w-full text-sm">
             <thead className="bg-muted/40 text-start text-xs uppercase text-muted-foreground">
               <tr>
-                <th className="px-4 py-2 font-medium">Name</th>
-                <th className="px-4 py-2 font-medium">Description</th>
+                <SortableTh field="name" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Name</SortableTh>
+                <SortableTh field="description" sort={table.sort} onSort={table.onSort} className="px-4 py-2 font-medium">Description</SortableTh>
                 <th className="px-4 py-2 font-medium">Guards</th>
                 <th className="w-10" />
               </tr>
             </thead>
             <tbody>
-              {policiesQuery.data.map((p) => (
+              {table.rows.map((p) => (
                 <tr key={p.id} className="border-t hover:bg-muted/20">
                   <td className="px-4 py-2">
                     <Link

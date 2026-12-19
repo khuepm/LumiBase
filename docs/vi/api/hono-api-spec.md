@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 93
-lastUpdated: 2026-12-17T14:48:02.126Z
+version: 94
+lastUpdated: 2026-12-19T02:44:08.718Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ca06dc1cc34c8651
+sourceHash: 75b31f860e1a7c08
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T14:48:02.126Z
-codeVerifiedHash: ca06dc1cc34c8651
+codeVerified: 2026-12-19T02:44:08.718Z
+codeVerifiedHash: 75b31f860e1a7c08
 codeVerifiedClaims: 924
 ---
 
@@ -109,7 +109,7 @@ Phản hồi lỗi:
 | `limit` | `limit=25` | Số mục mỗi trang (tối đa 200) |
 | `aggregate[count]` | `aggregate[count]=*` | Các hàm gom nhóm (aggregate) |
 | `groupBy` | `groupBy=status` | Gom nhóm kết quả aggregate |
-| `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau |
+| `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau; quan hệ to-many còn nhận `deep[tags][limit]` |
 
 > Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. Xem [features/search.md](../features/search.md).
 
@@ -132,6 +132,8 @@ Phản hồi lỗi:
 | `_near`, `_within_bbox` | Trường geopoint: trong bán kính `{ lat, lng, radius }` mét / trong khung `[minLng, minLat, maxLng, maxLat]` — xem [Trường geopoint](../features/geopoint.md) |
 
 **Tìm kiếm bên trong JSON.** Một key trường lọc có thể là **đường dẫn dấu chấm** vào trường JSON/JSONB lồng nhau — ví dụ `filter={"metadata.author.country":{"_eq":"VN"}}` biên dịch thành tra cứu `data #>> '{metadata,author,country}'`. Các phân đoạn đường dẫn bị giới hạn trong `[A-Za-z0-9_]` và được bind dưới dạng tham số (an toàn trước SQL injection); độ sâu tối đa là 8. Các toán tử `_json_contains` / `_has_*` chạy trên JSONB và sử dụng index GIN hiện có. Các key cấp cao nhất và các trường cấu trúc hoạt động chính xác như trước.
+
+**Sắp xếp và lọc qua quan hệ.** Khi phân đoạn đầu của key có dấu chấm là một quan hệ many-to-one của collection, key đó chỉ một field của item liên kết thay vì đường dẫn JSON: `sort=author.name`, `filter[author.name][_starts_with]=Ad`. Chỉ một cấp; quan hệ to-many không sắp xếp hay lọc được. Người dùng cần quyền đọc collection liên kết và field đó, nếu không request bị từ chối với `403 FIELD_FORBIDDEN` trước khi chạy truy vấn — cùng câu trả lời như với field bị ẩn của collection. Chỉ những dòng liên kết người dùng được đọc, trong `publicationState` được yêu cầu, mới tham gia; item có dòng liên kết nằm ngoài phạm vi đó được sắp như thể field rỗng và không khớp. Xem [Editorial UX](../features/editorial-ux.md#sorting-and-filtering-through-a-relation).
 
 **So sánh theo kiểu (Cast_Rule).** Giá trị item được lưu dạng JSONB, nên phép so sánh thô là so sánh chuỗi (`'10' > '9'` là false). Vì vậy `_eq`, `_neq`, `_in`, `_nin`, `_gt`, `_gte`, `_lt` và `_lte` ép kiểu cả hai vế theo kiểu dữ liệu:
 
@@ -259,6 +261,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/automated-decisions` | bearer | Các bản sửa đổi do Agent tạo trên nội dung của người dùng (GDPR Art. 22) |
 | `GET` | `/api/v1/retention` | admin | Báo cáo khoảng thời gian lưu trữ (retention horizon) đã cấu hình |
 | `POST` | `/api/v1/retention/run` | admin | Cắt tỉa `activity` + `notifications` đã xử lý vượt quá thời gian lưu trữ |
+| `GET` | `/api/v1/activity?limit=&offset=&sort=` | site-admin | Activity log, mới nhất trước. `sort`: `created_at`, `user_id`, `action`, `collection` hoặc `ip`, tiền tố `-` cho DESC; giá trị bằng nhau xếp theo bản mới nhất, rồi id |
 
 Các endpoint `/auth/refresh` + `/auth/logout` lấy từ Cookie yêu cầu header `X-LumiBase-Refresh` (chống CSRF). Refresh token được cung cấp dưới dạng `httpOnly` cookie và trong response body; xem `docs/en/security/user-management.md` §4d để biết TTL theo từng realm và env cookie cross-domain (`REFRESH_COOKIE_SAMESITE`/`_DOMAIN`/`_SECURE`).
 

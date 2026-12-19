@@ -64,3 +64,27 @@ describe('UsersPage delegation', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('also belongs to other sites');
   });
 });
+
+describe('UsersPage sortable headers (#1256 TB08)', () => {
+  const emails = () =>
+    screen.getAllByRole('row').slice(1).map((r) => within(r).queryByText(/@example\.test$/)?.textContent);
+
+  it('sorts the loaded users by a header click and exposes the direction', async () => {
+    renderPage();
+    await screen.findByText('member@example.test');
+    // Default: name (falling back to email) ascending.
+    expect(emails()).toEqual(['member@example.test', 'owner@example.test']);
+    expect(screen.getByRole('columnheader', { name: /User/ }).getAttribute('aria-sort')).toBe('ascending');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Role' }));
+    expect(screen.getByRole('columnheader', { name: /Role/ }).getAttribute('aria-sort')).toBe('ascending');
+    expect(emails()).toEqual(['owner@example.test', 'member@example.test']); // Administrator < Member
+
+    fireEvent.click(screen.getByRole('button', { name: 'Role' }));
+    expect(screen.getByRole('columnheader', { name: /Role/ }).getAttribute('aria-sort')).toBe('descending');
+    expect(emails()).toEqual(['member@example.test', 'owner@example.test']);
+    // Actions is not a sort control.
+    expect(screen.queryByRole('button', { name: 'Actions' })).toBeNull();
+  });
+});
+
