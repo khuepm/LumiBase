@@ -7,6 +7,8 @@ import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { initI18n } from '@/lib/i18n';
 import { useSiteLanguages } from '@/modules/content/use-site-locales';
+import { useLanguagesT } from '@/modules/settings/languages-i18n';
+import { ContentMatrix } from './content-matrix';
 
 /**
  * Translations Module
@@ -18,6 +20,9 @@ export function TranslationsPage() {
   const qc = useQueryClient();
 
   const [activeTab, setActiveTab] = useState<'ui' | 'field' | 'content'>('ui');
+  // Strings (the key/value table below) or the item × language matrix (#1164 LM8).
+  const [view, setView] = useState<'strings' | 'matrix'>('strings');
+  const languagesT = useLanguagesT();
   const { locales: supportedLangs, defaultLanguage, isLoaded: languagesLoaded } = useSiteLanguages();
   // No language is assumed: the list opens on the site's default language once
   // the registry is read, and the editor's own pick wins after that.
@@ -46,8 +51,24 @@ export function TranslationsPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">{t('translations_title', 'Translations')}</h1>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-4">
+          <h1 className="text-2xl font-semibold">{t('translations_title', 'Translations')}</h1>
+          <div role="tablist" aria-label={t('translations_title', 'Translations')} className="flex items-center gap-1 rounded-md border p-0.5">
+            {(['strings', 'matrix'] as const).map((key) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={view === key}
+                onClick={() => setView(key)}
+                className={cn('rounded px-2.5 py-1 text-xs font-medium', view === key ? 'bg-primary/10 text-foreground' : 'text-muted-foreground hover:text-foreground')}
+              >
+                {languagesT(key === 'strings' ? 'matrix.tabStrings' : 'matrix.tabMatrix')}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className={cn('flex items-center gap-3', view === 'matrix' && 'hidden')}>
           <select
             value={lang}
             onChange={(e) => setLang(e.target.value)}
@@ -72,8 +93,10 @@ export function TranslationsPage() {
         </div>
       </div>
 
+      {view === 'matrix' && <ContentMatrix />}
+
       {/* Tabs */}
-      <div className="flex items-center gap-1 border-b">
+      <div className={cn('flex items-center gap-1 border-b', view === 'matrix' && 'hidden')}>
         {(['ui', 'field', 'content'] as const).map((tab) => (
           <button
             key={tab}
@@ -92,7 +115,7 @@ export function TranslationsPage() {
       </div>
 
       {/* List */}
-      <div className="rounded-xl border bg-background shadow-sm">
+      <div className={cn('rounded-xl border bg-background shadow-sm', view === 'matrix' && 'hidden')}>
         <table className="w-full text-sm">
           <thead className="border-b bg-muted/20 text-start text-xs uppercase text-muted-foreground">
             <tr>
