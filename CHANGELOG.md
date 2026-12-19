@@ -10,6 +10,15 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **`settings.*` Change Feed events and a push transport** (#355). A write to a site setting now appends
+  `settings.create` / `settings.update` / `settings.delete` to the Change Feed (`collection` `settings:site`, `itemId`
+  = the key), from `POST`/`DELETE /settings`, the `upsertSetting`/`deleteSetting` agent skills and the dedicated config
+  endpoints (upload policy, DAM, OpenAPI, preview, envelope encryption). Secret values never reach the outbox: fields
+  named like a secret or a key, PEM blocks and URLs with credentials are stored as `[redacted]`. New
+  `GET /api/v1/cdc/stream` serves the same feed over Server-Sent Events — cursor-resumable through `Last-Event-ID`,
+  at-least-once, same filters, guard and retention as the pull API. `@lumibase/sdk` adds `followCdcEvents`, which
+  streams and falls back to long-polling on its own. Consumers with an empty `collections` filter start receiving
+  `settings.*` events.
 - **Realtime across Docker replicas** (#354). The Node realtime hubs of all replicas (and worker processes) now fan
   out to each other, so a client on one replica receives mutations made on another: over Redis pub/sub when `REDIS_URL`
   is set, otherwise over Postgres `LISTEN/NOTIFY`. Each subscriber gets an event exactly once (node-id skip-echo),

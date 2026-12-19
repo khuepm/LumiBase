@@ -1,10 +1,12 @@
 import { Hono, type Context } from 'hono';
+import { emitSettingSaved } from '../modules/cdc/change-feed/settings-events';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import type { AppEnv } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { AuditLogger } from '../modules/audit/logger';
 import { permissionServiceForRequest } from '../services/item-service-factory';
 import {
+  OPENAPI_SETTINGS_KEY,
   openApiConfigSchema,
   readOpenApiConfig,
   realmAllowed,
@@ -89,6 +91,7 @@ openApiRouter.put('/openapi/config', async (c) => {
   const siteId = c.get('siteId');
   const before = await readOpenApiConfig(db, siteId);
   const data = await writeOpenApiConfig(db, siteId, parsed.data);
+  emitSettingSaved(c, OPENAPI_SETTINGS_KEY, siteId);
   await new AuditLogger({ db, siteId }).write({
     event: 'openapi_config_updated',
     actorEmail: c.get('auth')?.email ?? null,

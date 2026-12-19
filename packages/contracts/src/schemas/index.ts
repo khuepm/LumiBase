@@ -31,6 +31,7 @@ export {
   CdcAckSchema,
   CdcReplaySchema,
   CdcFeedQuerySchema,
+  CdcStreamQuerySchema,
   CdcFeedSettingsSchema,
   type CdcCursor,
   type CdcOperation,
