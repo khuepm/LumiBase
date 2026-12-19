@@ -4,6 +4,7 @@ import {
   PreviewTokenMintSchema,
   type PreviewSettings,
 } from '@lumibase/contracts';
+import { emitSettingSaved } from '../modules/cdc/change-feed/settings-events';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { collections, scopeSite, settings, type Database } from '@lumibase/database';
 import { and, eq } from 'drizzle-orm';
@@ -232,6 +233,7 @@ previewAdminRouter.put('/settings', async (c) => {
     .insert(settings)
     .values({ siteId, key: SETTINGS_KEY, value })
     .onConflictDoUpdate({ target: [settings.siteId, settings.key], set: { value, updatedAt: new Date() } });
+  emitSettingSaved(c, SETTINGS_KEY, siteId);
   await previewAudit(c, db, siteId, 'preview.settings_updated', { allowedOrigins: value.allowedOrigins, ttlSeconds: value.ttlSeconds });
   return c.json({ data: value });
 });

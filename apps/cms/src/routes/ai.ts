@@ -1,4 +1,5 @@
 import { noteRequestMembers } from '../modules/account-filter/service';
+import { emitSettingEvent } from '../modules/cdc/change-feed/settings-events';
 import { publicLLMFailure } from '../services/llm-provider';
 import { retrievalServiceForRequest } from '../services/retrieval-request';
 import { aiApprovals, aiConversations, aiMessages } from '@lumibase/database';
@@ -214,6 +215,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
       siteId,
       environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
       env: c.env as unknown as Record<string, unknown>,
+      onSettingChange: (change) => emitSettingEvent(c, change, siteId, 'agent'),
     }),
     extensionsService: new ExtensionsService({
       db, siteId, userId: auth.userId ?? null, cache: runtime.cache, env: c.env,
