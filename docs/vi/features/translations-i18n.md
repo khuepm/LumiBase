@@ -1,10 +1,10 @@
 ---
-version: 8
-lastUpdated: 2026-12-19T03:40:29.862Z
+version: 9
+lastUpdated: 2026-12-19T03:52:18.159Z
 sourceLang: vi
-contentHash: 07d962f3df522ae0
-codeVerified: 2026-12-19T03:40:29.862Z
-codeVerifiedHash: 07d962f3df522ae0
+contentHash: a3ee8500dde0da13
+codeVerified: 2026-12-19T03:52:18.159Z
+codeVerifiedHash: a3ee8500dde0da13
 codeVerifiedClaims: 40
 ---
 
@@ -15,8 +15,29 @@ Trang này mô tả những gì đang chạy trong code. Epic #1164 (quản lý 
 ## 1. Ba lớp i18n
 
 1. **UI strings** — giao diện Studio, dịch qua bảng `lumibase_translations` (namespace `ui`) cộng với các gói ngôn ngữ đi kèm bundle.
-2. **Schema labels** — cột JSONB `translations` của `lumibase_collections` và `lumibase_fields`. Hiện chỉ sửa được bằng trình soạn JSON thô và chưa được Studio hiển thị theo ngôn ngữ.
+2. **Schema labels** — cột JSONB `translations` của `lumibase_collections` và `lumibase_fields`. Studio hiển thị tên collection, label, note, placeholder và nhãn lựa chọn theo ngôn ngữ giao diện của người dùng, xem [Schema labels theo ngôn ngữ giao diện](#schema-labels-theo-ngôn-ngữ-giao-diện).
 3. **Content** — giá trị field được lưu thành map theo ngôn ngữ ngay trong item: `data[field][locale]`, ví dụ `{ "en": "Hello", "vi": "Xin chào" }`. Field có cờ `translatable` lưu theo dạng này. LumiBase không dùng collection junction.
+
+### Schema labels theo ngôn ngữ giao diện
+
+Cột `translations` của collection và field lưu một entry cho mỗi ngôn ngữ giao diện:
+
+```json
+{
+  "vi": {
+    "label": "Trạng thái",
+    "note": "Item đang ở bước nào",
+    "placeholder": "Chọn một",
+    "choices": { "draft": "Nháp" }
+  }
+}
+```
+
+- Field dùng `label`, `note`, `placeholder` và `choices` (giá trị của lựa chọn → nhãn). Collection dùng `label` (tên số ít), `pluralLabel` và `note`.
+- Studio chọn chữ theo ngôn ngữ giao diện của người dùng: mã đầy đủ trước (`pt-BR`), rồi ngôn ngữ gốc (`pt`), rồi chữ gốc của field hoặc collection. Khi không có gì, Studio hiển thị tên API.
+- Tên API, key trong `data` và response của API không đổi. Server lưu `translations` nguyên trạng.
+- Một nhãn có thể là tham chiếu `$t:<key>` tới translation string trong namespace `field`. Studio đọc chuỗi đó theo ngôn ngữ giao diện. Khi chuỗi không tồn tại, Studio dùng bước fallback kế tiếp và không hiển thị tham chiếu thô.
+- Trình sửa item, form tạo item và trang danh sách collection của module Content hiển thị theo cách này. Tiêu đề cột ở list view của collection vẫn dùng chữ gốc.
 
 ### Cờ `translatable` trên field
 
@@ -157,6 +178,7 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 ## 6. Studio
 
 - **Settings → Languages**: thêm ngôn ngữ từ danh sách gợi ý có tìm kiếm hoặc bằng mã BCP-47, kéo thả hoặc dùng nút mũi tên để sắp xếp, bật và tắt, chọn ngôn ngữ mặc định, sửa chuỗi fallback, xóa. Mỗi dòng hiển thị mức hoàn thành nội dung. Trước khi xóa, màn hình báo số item và số translation string đang dùng ngôn ngữ đó. Sau khi thêm ngôn ngữ, màn hình gợi ý chạy locale generator. Người không phải site admin chỉ xem được.
+- **Data Model → field → tab Storage → Names per language**: form nhập label, note, placeholder và nhãn từng lựa chọn cho mỗi ngôn ngữ giao diện, thay cho trình soạn JSON. Tab **Display template** của collection có form tương tự cho tên số ít, tên số nhiều và note. Mỗi ô nhập có nút chọn một translation string và ghi tham chiếu `$t:<key>`.
 - **Data Model → Fields → Translations**: chọn nhiều field của một collection để bật hoặc tắt bản dịch trong một lần. Field không bật được bị làm mờ kèm lý do. Bước xem lại hiển thị số item bị ghi lại và cảnh báo khi có bản dịch bị xoá, trước khi ghi.
 - Trình sửa item hiển thị field có cờ bằng interface của chính field đó, mỗi lần một ngôn ngữ, với một tab cho mỗi ngôn ngữ của site. Field trong block và repeater dùng cùng cách hiển thị.
 - **Ngôn ngữ của item**: phía trên form có một bộ chọn ngôn ngữ cho cả item. Chọn một ngôn ngữ ở đó, hoặc ở tab của bất kỳ field nào, sẽ đổi mọi field `translatable` sang ngôn ngữ đó. Mỗi ngôn ngữ hiển thị phần trăm field `translatable` đã có giá trị, tính trên mọi kiểu field. Vùng nhập của field dùng hướng chữ (`ltr` hoặc `rtl`) của ngôn ngữ đang chọn theo danh mục.

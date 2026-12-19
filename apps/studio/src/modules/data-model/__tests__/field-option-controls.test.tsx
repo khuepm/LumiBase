@@ -1,9 +1,22 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useState } from 'react';
+import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react';
+import { useState, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FieldOptionControls } from '../field-option-controls';
 import { FieldInspector, type FieldFormState } from '../field-inspector';
+import { QueryWrapper } from '@/test/query-wrapper';
+import { registryOf } from '@/test/language-registry';
+
+const translationStrings = vi.fn(async () => ({ data: [] as Array<{ id: string; key: string; value: string }> }));
+vi.mock('@/lib/api', () => ({
+  getApiClient: () => ({
+    languages: { get: async () => ({ data: registryOf(['en', 'vi']) }) },
+    translations: { list: translationStrings },
+  }),
+}));
+
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: QueryWrapper });
+
 
 /** #751 — field settings UI for allowClear / minLength / maxLength / slug. */
 

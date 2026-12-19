@@ -71,3 +71,5 @@ export * from './geopoint';
 // Language tags and the `translatable` flag (#1164): no schema dependency.
 export * from './language-code';
 export * from '../schemas/translatable';
+// What a collection and a field are called per interface language (#1164 LM9).
+export * from './metadata-translations';

@@ -110,5 +110,38 @@
     "showing": "Showing {{shown}} of {{total}} items.",
     "previous": "Previous",
     "next": "Next"
+  },
+  "metadata": {
+    "title": "Names per language",
+    "introField": "What this field is called in each interface language. Empty inputs use the label, note and placeholder above. The API name does not change.",
+    "introCollection": "What this collection is called in each interface language. Empty inputs use the collection's own names. The API name does not change.",
+    "languageTabs": "Interface language",
+    "hasText": ", has text",
+    "noText": ", empty",
+    "keys": {
+      "field": {
+        "label": "Label",
+        "note": "Note",
+        "placeholder": "Placeholder"
+      },
+      "collection": {
+        "label": "Singular name",
+        "pluralLabel": "Plural name",
+        "note": "Note"
+      }
+    },
+    "choices": "Choice labels",
+    "choiceLabel": "Label of choice {{value}}",
+    "pickString": "Use a translation string",
+    "pickStringFor": "Use a translation string for {{label}}",
+    "refHint": "Shows the translation string “{{key}}” in the reader's language.",
+    "stringsTitle": "Strings in the “{{namespace}}” namespace ({{language}})",
+    "stringsLoading": "Loading translation strings…",
+    "stringsError": "Could not load the translation strings.",
+    "stringsEmpty": "No translation strings in the “{{namespace}}” namespace yet. Add them in Settings → Translations.",
+    "close": "Close",
+    "saved": "Names saved.",
+    "save": "Save names",
+    "saveError": "Could not save the names."
   }
 }

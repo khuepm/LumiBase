@@ -47,6 +47,7 @@ import {
   type OpeningLanguagePreference,
 } from './item-language';
 import { useLanguagesT } from '../settings/languages-i18n';
+import { useLocalizedFields } from '@/lib/schema-labels';
 import {
   FieldRevealContext,
   localeNoticeMessage,
@@ -304,7 +305,9 @@ function ItemEditor({
     }
   }, [itemQuery.data, draft]);
 
-  const fields = fieldsQuery.data ?? [];
+  // Labels, notes, placeholders and choice labels in the interface language (#1164 LM9).
+  const storedFields = useMemo(() => fieldsQuery.data ?? [], [fieldsQuery.data]);
+  const fields = useLocalizedFields(storedFields);
   // Field co-editing (#854): rich-text fields of a saved item edit a shared
   // document, saved continuously, when the site enables it. They leave the
   // form's save (and its If-Match conflict flow) to the shared document.

@@ -110,5 +110,38 @@
     "showing": "Đang hiện {{shown}} trên {{total}} item.",
     "previous": "Trước",
     "next": "Sau"
+  },
+  "metadata": {
+    "title": "Tên theo ngôn ngữ",
+    "introField": "Tên của field này ở từng ngôn ngữ giao diện. Ô để trống sẽ dùng label, note và placeholder ở trên. Tên API không đổi.",
+    "introCollection": "Tên của collection này ở từng ngôn ngữ giao diện. Ô để trống sẽ dùng tên của chính collection. Tên API không đổi.",
+    "languageTabs": "Ngôn ngữ giao diện",
+    "hasText": ", đã có chữ",
+    "noText": ", trống",
+    "keys": {
+      "field": {
+        "label": "Label",
+        "note": "Note",
+        "placeholder": "Placeholder"
+      },
+      "collection": {
+        "label": "Tên số ít",
+        "pluralLabel": "Tên số nhiều",
+        "note": "Note"
+      }
+    },
+    "choices": "Nhãn lựa chọn",
+    "choiceLabel": "Nhãn của lựa chọn {{value}}",
+    "pickString": "Dùng một translation string",
+    "pickStringFor": "Dùng một translation string cho {{label}}",
+    "refHint": "Hiển thị translation string “{{key}}” theo ngôn ngữ của người xem.",
+    "stringsTitle": "Chuỗi trong namespace “{{namespace}}” ({{language}})",
+    "stringsLoading": "Đang tải translation string…",
+    "stringsError": "Không tải được translation string.",
+    "stringsEmpty": "Namespace “{{namespace}}” chưa có translation string nào. Thêm ở Settings → Translations.",
+    "close": "Đóng",
+    "saved": "Đã lưu tên.",
+    "save": "Lưu tên",
+    "saveError": "Không lưu được tên."
   }
 }
