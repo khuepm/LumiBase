@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-08T06:26:05.760Z
-contentHash: a3d08c9dd4562670
-codeVerified: 2026-12-08T06:26:05.760Z
-codeVerifiedHash: a3d08c9dd4562670
-codeVerifiedClaims: 40
+version: 10
+lastUpdated: 2026-12-19T02:37:12.537Z
+contentHash: 99ad4021c3c7dd28
+codeVerified: 2026-12-19T02:37:12.537Z
+codeVerifiedHash: 99ad4021c3c7dd28
+codeVerifiedClaims: 48
 ---
 
 # Field co-editing
@@ -101,6 +101,13 @@ replica converges whatever the delivery order.
 - Fields with a sensitivity class other than `none`, and encrypted fields, are
   not co-edited: a Yjs document carries its history, which cannot be masked per
   collaborator.
+- When a field that people co-edited is later encrypted or given a sensitivity
+  class, its co-editing documents (the value and its history, stored in clear)
+  are removed in that same request, for every item
+  (`apps/cms/src/services/coedit-purge.ts`), and the hourly sweep removes any
+  that another path left behind. The activity log records it (`coedit.purged`:
+  how many documents and unsaved updates, whose). Open editors get
+  `NOT_COEDITABLE` and Studio saves the field with the item from then on.
 - A stored value over the structure limits (more than 20,000 elements and text
   nodes, or nested deeper than 64 levels; REST accepts more) is not co-edited
   either: `GET /state` answers `409 NOT_COEDITABLE` and creates nothing, and
@@ -111,6 +118,18 @@ replica converges whatever the delivery order.
   seconds and renewed by Studio while the field is open. If a person loses read
   access, the renewal is refused and the room stops sending them the field
   within that minute. Writes are checked on every request.
+- A permission change does not wait for that minute. Every change of roles,
+  policies, permission rows or their bindings (`bumpPermissionVersion`) tells
+  the room, which asks each open field to renew its grant now
+  (`doc.error` with `DOC_GRANT_RENEW`) and drops every membership that has not
+  come back with a new grant within 10 seconds (`REGRANT_GRACE_MS`). A person
+  who lost access is refused the new grant; everyone else renews and misses
+  nothing. If the signal is lost (a room restart, or a second Docker replica
+  before #354), the one-minute expiry above still applies.
+- A refused write (an update, checkpoint or reset of a field the person may
+  not update) changes nothing for the other collaborators and is recorded in
+  the activity log (`coedit.denied`: who, which field, which operation, never
+  the content), at most 5 times a minute per person and document.
 - A grant joins once, and says whether its holder may change the field. Only
   then does the room forward their cursor (awareness). The room parses each
   awareness frame and forwards only the sender's own entry, with the name and
@@ -209,7 +228,8 @@ on a document they may edit anyway is an accepted risk.
 ## Studio
 
 - A co-edited field shows a status line under the editor: saved, saving,
-  offline (changes are kept and will sync), paused because the server asked to
+  saved with live updates paused (the socket is reconnecting), offline
+  (changes are kept and will sync), paused because the server asked to
   slow down (sent again after the wait it gave in `Retry-After`), replaced
   elsewhere, not saved because the item refuses the edits, too large to edit
   together (saved with the item instead), or not saved.
@@ -220,7 +240,32 @@ on a document they may edit anyway is an accepted risk.
   kept, oldest first. Nothing is dropped: with 10 undecided versions the field
   stops taking input until the editor applies or discards one.
 - Each other editor's cursor and selection is shown with their name and a
-  colour.
+  colour. The caret is a thin line and the name hangs above it, outside the
+  text flow, so a remote cursor never moves the text you are reading. It is a
+  position relative to the text, so it stays on its character when someone
+  inserts before it.
+- Co-editing needs the realtime channel, and Studio handles its absence in two
+  ways (`apps/studio/src/modules/content/coedit.tsx`):
+  - **It never opens.** If the socket has not opened 8 seconds after the first
+    co-edited field (`REALTIME_GRACE_MS`: a proxy or a native host that blocks
+    WebSockets, a CMS without a realtime hub), every rich-text field goes back
+    to the normal save with its optimistic lock (`If-Match` and the stale-draft
+    merge). What was typed meanwhile is in the form, and a line under the
+    field says live co-editing is unavailable.
+  - **It drops after it was open.** The field stays co-edited. Your edits are
+    still stored as you type, and other people's are fetched over HTTP every
+    5 seconds until the socket is back; the status line says live updates are
+    paused. With no network at all the status is offline, and everything merges
+    on reconnect.
+- A co-edited field is exempt from [soft locks](./editorial-ux.md): the focus
+  badge still shows who is in it, but it is never read-only because someone
+  else is typing, and typing in it takes no lock. With co-editing active the
+  "also working on this item" banner says that rich-text fields merge and that
+  only the other fields may overwrite each other.
+- In a native desktop or mobile host nothing differs: the HTTP calls and the
+  realtime ticket go through `getApiClient()`, and the socket address comes
+  from `getApiBaseUrl()` (`apps/studio/src/lib/coedit/socket.ts`). A webview
+  that cannot open the socket gets the fallback above.
 - **Save** stores the other fields as before and checkpoints the co-edited
   ones. A checkpoint that only changed co-edited fields does not trigger the
   "changed by someone else" banner for the other fields.
@@ -266,7 +311,7 @@ Realtime frames, on the existing studio socket:
 | Direction | Frame |
 |---|---|
 | Client → room | `{ type: 'doc.join', doc, grant }` (again with a fresh grant to renew), `{ type: 'doc.leave', doc }`, `{ type: 'doc.awareness', doc, update }` |
-| Room → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`, `DOC_READ_ONLY`, `DOC_INVALID_AWARENESS`) |
+| Room → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_GRANT_RENEW`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`, `DOC_READ_ONLY`, `DOC_INVALID_AWARENESS`) |
 
 The socket itself opens only with a realtime ticket (`typ: "realtime"`, from
 `POST /api/v1/realtime/ticket`); a doc grant or any other token signed with the
@@ -327,9 +372,12 @@ idle for 30 days (no checkpoint, compaction or update):
 Pending updates of a live document are never dropped: they wait for the next
 editor, whose checkpoint stores them.
 Verified by `apps/cms/src/services/__tests__/coedit-service.db.integration.test.ts`,
-`apps/cms/src/services/__tests__/coedit-retention.db.integration.test.ts` and
-`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` on PostgreSQL,
-and end to end, with two browsers typing into the same field of a real CMS, by
-`apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
+`apps/cms/src/services/__tests__/coedit-retention.db.integration.test.ts`,
+`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` and, for two
+participants with different permissions,
+`apps/cms/src/routes/__tests__/coedit-permissions.db.integration.test.ts` on PostgreSQL,
+and end to end, with two browsers typing into the same field of a real CMS
+(merge, remote cursor position, 10 seconds offline, and the fallback without
+WebSockets), by `apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
 against a CMS started with `LUMIBASE_RELEASE_FLAGS=co-editing=on`; set
 `COEDIT_E2E_CMS` to its URL).

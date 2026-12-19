@@ -177,6 +177,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **`POST /api/v1/users/:id/impersonate`** and the SDK's `users.impersonate`: a mock that returned a token nothing
   accepted (#1250).
 ### Security
+- **Co-editing: field permissions inside a session** (#916, epic #854). A rich-text field with a sensitivity
+  class (`classification` other than `none`) was still co-edited when it was not encrypted (`internal`): the check
+  read a property that does not exist. It is now refused like encrypted fields. When a field is encrypted or
+  classified after people co-edited it, its co-editing documents — the value and its history in clear — are removed
+  in that request and by the hourly sweep (`coedit.purged` in the activity log). A permission change now reaches open
+  co-editing sessions within 10 seconds instead of at the end of the one-minute grant (`doc.error` with
+  `DOC_GRANT_RENEW`). A refused co-editing write is recorded (`coedit.denied`). No migration, no new setting.
 - **Social sign-in requires an enrolled second factor.** `POST /auth/social/exchange` issued a full session (`amr: ["fed"]`) to an account that had a TOTP or passkey, and automatically linked a new provider identity to an existing account on a provider-verified email, so the second factor was not asked for. It now answers such an account (and every account on a site whose `auth.frontendMfa.mode` is `required`) with the password sign-in's `mfa_required` challenge — same body, token, 5-minute TTL, single use and verify endpoints — and the session opened after the factor has `amr: ["fed", <factor>]`. An automatic link is written only after the factor is verified. Linking a provider from the account (`POST /me/identities/{provider}/link`) takes a fresh `code` / `recoveryCode` / passkey proof when a factor is enrolled (`401 SECOND_FACTOR_REQUIRED` otherwise; passkey ceremony at `POST /me/identities/passkey-options`), and `complete` refuses a flow started without one (`403 STEP_UP_REQUIRED`). Accounts without a factor are unaffected. Clients that call `exchange` must handle the challenge as after a password; `@lumibase/sdk` adds `startSocialSignIn` / `exchangeSocialCode` returning the same `LoginResult` as `login`. See `docs/en/security/social-login.md` §2a.
 - **The emailed code no longer stands in for an enrolled TOTP or passkey.** `POST /auth/email-otp/send` and `/auth/verify-email-otp` accepted any frontend challenge on a site that offers the emailed code, so a challenge whose `methods` were `["totp"]` could be finished with a code sent to the account's mailbox — after a social sign-in, often the mailbox the provider had just proved. Both endpoints now answer `403 MFA_NOT_SUPPORTED` unless `email_otp` is a method the challenge could offer (nothing enrolled; after a social sign-in, any passkey counts).
 - **Social sign-in no longer reaches the Studio without the account's second factor (Critical; affects 2.1.0–2.5.0).**
@@ -192,6 +199,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Config import `replace-managed` now deletes the collections its diff reports.** A managed collection missing from
   the manifest was shown as a deletion in the dry run but kept on apply. It is now deleted, still only with
   `allowDestructive`.
+- **Co-editing in the Studio item editor** (#917, epic #854). A co-edited rich-text field became read-only for the
+  second editor as soon as the first one typed, because the soft lock of editorial UX applied to it; co-edited fields
+  are now exempt from soft locks, and the "also working on this item" banner says which fields merge. Remote carets
+  had no styles (the name label sat inside the text and pushed it apart); the caret is now a thin line with the name
+  above it. When the realtime socket never opens (8 s), rich-text fields fall back to the normal save with its
+  optimistic lock; when it drops mid-session the field keeps merging over HTTP every 5 s and says so.
 - Item lists sorted by the manual-order column (`sort=sort`) now break ties by creation time and id, so paging through
   items that share a `sort` value shows each one exactly once (#1256).
 - Saving a user's default list view now removes that user's older default rows for the collection, left over from

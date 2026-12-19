@@ -122,6 +122,27 @@ function service(c: AppContext, doc?: string): CoEditService {
   });
 }
 
+/**
+ * A refused write is recorded (`coedit.denied`, #916), at most
+ * `DENIED_AUDIT_PER_MINUTE` times a minute per user and document: a client
+ * that keeps retrying a write it may not make must not fill the activity log.
+ * Fails open (records) when the runtime has no limiter.
+ */
+const DENIED_AUDIT_PER_MINUTE = 5;
+
+async function auditDenied(c: AppContext, key: CoEditDocKey, operation: 'update' | 'checkpoint' | 'reset', err: unknown): Promise<void> {
+  if (!(err instanceof CoEditError) || err.code !== 'FORBIDDEN') return;
+  const doc = formatCoEditDocKey(key);
+  const gate = await consumeRateLimit(
+    c.get('runtime')?.rateLimiter,
+    `coedit:${c.get('siteId')}:denied:${c.get('auth')!.userId}:${doc}`,
+    DENIED_AUDIT_PER_MINUTE,
+    60,
+  );
+  if (gate.status === 'block') return;
+  await service(c).recordDenied(key, operation, { ip: c.get('ip') ?? null, userAgent: c.req.header('user-agent') ?? null });
+}
+
 function toError(c: AppContext, err: unknown) {
   if (err instanceof CoEditError) {
     if (err.retryAfter !== undefined) c.header('Retry-After', String(err.retryAfter));
@@ -227,6 +248,7 @@ coeditRouter.post('/updates', async (c) => {
     }
     return c.json({ data: outcome });
   } catch (err) {
+    await auditDenied(c, key, 'update', err);
     return toError(c, err);
   }
 });
@@ -238,6 +260,7 @@ coeditRouter.post('/checkpoint', async (c) => {
   try {
     return c.json({ data: await service(c, formatCoEditDocKey(key)).checkpoint(key) });
   } catch (err) {
+    await auditDenied(c, key, 'checkpoint', err);
     return toError(c, err);
   }
 });
@@ -249,6 +272,7 @@ coeditRouter.post('/reset', async (c) => {
   try {
     return c.json({ data: await service(c).reset(key) });
   } catch (err) {
+    await auditDenied(c, key, 'reset', err);
     return toError(c, err);
   }
 });
