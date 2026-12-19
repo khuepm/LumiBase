@@ -1,10 +1,10 @@
 ---
-version: 95
-lastUpdated: 2026-12-18T22:00:52.228Z
+version: 96
+lastUpdated: 2026-12-19T02:38:56.200Z
 sourceLang: en
-contentHash: a9be57b066e0c35e
-codeVerified: 2026-12-18T22:00:52.228Z
-codeVerifiedHash: a9be57b066e0c35e
+contentHash: babf9bbe16999d58
+codeVerified: 2026-12-19T02:38:56.200Z
+codeVerifiedHash: babf9bbe16999d58
 codeVerifiedClaims: 926
 ---
 
@@ -1276,7 +1276,7 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 | `GET` | `/api/v1/permissions/me` | Effective permission matrix for current user |
 | `POST` | `/api/v1/permissions/check` | Debug: evaluate a policy rule |
 | `GET/POST/PATCH/DELETE` | `/api/v1/roles` | Role CRUD. `parentId` makes the role inherit its ancestors' permission rows ([ADR-357](../architecture/decisions/adr-357-role-inheritance.md)); a parent that is the role itself, is not in the site, closes a cycle, exceeds 8 levels or is set on the public role answers `400` with `ROLE_PARENT_SELF` / `ROLE_PARENT_NOT_FOUND` / `ROLE_PARENT_CYCLE` / `ROLE_PARENT_TOO_DEEP` / `ROLE_PARENT_PUBLIC`. `GET /api/v1/roles/:id` adds `inherited` and `inheritance.status` |
-| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | Policy CRUD |
+| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | Policy CRUD. A policy with `managedRoleId` carries a role's Admin access / App access flags and is kept by the database: editing or deleting it, adding permission rows or users, attaching it to another role or an API key, or detaching it from its role answers `409 ROLE_FLAG_POLICY_MANAGED` |
 | `GET/POST/DELETE` | `/api/v1/policies/:id/permissions` | Permission rules in a policy |
 | `POST` | `/api/v1/policies/:id/attach` | Attach policy to a role, user, or team |
 

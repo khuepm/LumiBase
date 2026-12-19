@@ -29,6 +29,18 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   gains an "Inherits from" panel. **Upgrade note:** until now the evaluator ignored `parent_id`. If a site set it as
   grouping metadata, members of the child role gain the ancestors' permission rows after upgrading. Review
   `SELECT site_id, id, name, parent_id FROM lumibase_roles WHERE parent_id IS NOT NULL;` first. No migration.
+- **Policies are the only source of Admin access / App access (#358, migration `0085`).** The permission evaluator
+  no longer ORs `roles.admin_access`/`app_access` into the result. Every role that carries a flag gets one flag-only
+  managed policy (`policies.managedRoleId`) with the exact same values and no guard; the database keeps it in step on
+  every write to the role (trigger `lumibase_roles_flag_policy_sync`) and restores it if any writer deletes or edits
+  it (`lumibase_policies_managed_heal`). Role columns stay writable as the place to set the flags. Editing, deleting,
+  re-attaching or detaching a managed policy by hand answers `409 ROLE_FLAG_POLICY_MANAGED`; Studio shows it
+  read-only; access export leaves it out. Publishable keys, pooled end-user roles and share links now screen every
+  policy a role confers. **Upgrade note:** no manual step and no change in who has access. Policies from the old
+  manual `backfill:role-policies` run (`legacy_role_flags_*`) are adopted when untouched. `backfill:role-policies`
+  is now `verify` (post-check, must return no row) and repair; its `rollback` command is gone, because deleted managed
+  policies come back. To undo the migration use the SQL in the header of `0085_role_flag_policies.sql`. `0085` may be
+  renumbered when the epic merges.
 - Permission rows of one principal now merge in policy order (ancestors first, then `priority`), so `presets` and
   `validation` from a later policy reliably override an earlier one; the order used to follow the database's row order.
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code

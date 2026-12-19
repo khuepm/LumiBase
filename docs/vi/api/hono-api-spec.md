@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 94
-lastUpdated: 2026-12-18T22:00:52.228Z
+version: 95
+lastUpdated: 2026-12-19T02:38:56.200Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a9be57b066e0c35e
+sourceHash: babf9bbe16999d58
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T22:00:52.228Z
-codeVerifiedHash: a9be57b066e0c35e
+codeVerified: 2026-12-19T02:38:56.200Z
+codeVerifiedHash: babf9bbe16999d58
 codeVerifiedClaims: 926
 ---
 
@@ -1136,7 +1136,7 @@ environment trả `X-Robots-Tag: noindex, nofollow`.
 | `GET` | `/api/v1/permissions/me` | Ma trận quyền hiệu lực của người dùng hiện tại |
 | `POST` | `/api/v1/permissions/check` | Debug: đánh giá một quy tắc policy |
 | `GET/POST/PATCH/DELETE` | `/api/v1/roles` | CRUD Role. `parentId` khiến role kế thừa permission row của các tổ tiên ([ADR-357](../architecture/decisions/adr-357-role-inheritance.md)); role cha là chính nó, không thuộc site, tạo chu trình, vượt 8 cấp hoặc đặt trên role public sẽ trả `400` với `ROLE_PARENT_SELF` / `ROLE_PARENT_NOT_FOUND` / `ROLE_PARENT_CYCLE` / `ROLE_PARENT_TOO_DEEP` / `ROLE_PARENT_PUBLIC`. `GET /api/v1/roles/:id` thêm `inherited` và `inheritance.status` |
-| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | CRUD Policy |
+| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | CRUD Policy. Policy có `managedRoleId` mang cờ Admin access / App access của một role và do database giữ: sửa hoặc xóa nó, thêm dòng quyền hoặc user, gắn nó vào role khác hoặc API key, hay gỡ nó khỏi role của nó đều trả `409 ROLE_FLAG_POLICY_MANAGED` |
 | `GET/POST/DELETE` | `/api/v1/policies/:id/permissions` | Các quy tắc quyền trong một policy |
 | `POST` | `/api/v1/policies/:id/attach` | Gắn policy cho một role, user, hoặc team |
 

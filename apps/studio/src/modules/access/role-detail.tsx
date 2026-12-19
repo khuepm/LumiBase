@@ -1,7 +1,7 @@
 import type { AccessConflict, AccessConflictReport, RoleDetail, RoleResource } from '@lumibase/sdk';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { AlertTriangle, ArrowLeft, GitBranch, Plus, Trash2, UserPlus, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, GitBranch, Lock, Plus, Trash2, UserPlus, X } from 'lucide-react';
 import { useState } from 'react';
 import { getApiClient } from '@/lib/api';
 
@@ -110,7 +110,8 @@ export function RoleDetailPage() {
   const policiesById = new Map((policiesQuery.data ?? []).map((p) => [p.id, p]));
   const attachedIds = new Set(role.policies.map((p) => p.policyId));
   const detachable = role.policies.slice().sort((a, b) => a.priority - b.priority);
-  const available = (policiesQuery.data ?? []).filter((p) => !attachedIds.has(p.id));
+  // A role's flag policy (#358) is kept by the database; it is never attached by hand.
+  const available = (policiesQuery.data ?? []).filter((p) => !attachedIds.has(p.id) && !p.managedRoleId);
 
   return (
     <div className="space-y-5">
@@ -150,13 +151,13 @@ export function RoleDetailPage() {
       <section className="grid gap-3 sm:grid-cols-2">
         <FlagToggle
           label="Admin access"
-          hint="Bypass all permission checks for members."
+          hint="Bypass all permission checks for members. Kept in this role's flag policy."
           checked={role.adminAccess}
           onChange={(v) => updateRole.mutate({ adminAccess: v })}
         />
         <FlagToggle
           label="App access"
-          hint="Members can sign in to Studio."
+          hint="Members can sign in to Studio. Kept in this role's flag policy."
           checked={role.appAccess}
           onChange={(v) => updateRole.mutate({ appAccess: v })}
         />
@@ -183,6 +184,7 @@ export function RoleDetailPage() {
           <ul className="space-y-1">
             {detachable.map((p) => {
               const meta = policiesById.get(p.policyId);
+              const managed = meta?.managedRoleId === role.id;
               return (
                 <li
                   key={p.policyId}
@@ -199,6 +201,14 @@ export function RoleDetailPage() {
                     <span className="text-xs text-muted-foreground">
                       priority {p.priority}
                     </span>
+                    {managed ? (
+                      <span
+                        className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+                        title="Follows the Admin access and App access toggles above"
+                      >
+                        <Lock className="h-3 w-3" /> Managed
+                      </span>
+                    ) : (
                     <button
                       type="button"
                       onClick={() => detachPolicy.mutate(p.policyId)}
@@ -207,6 +217,7 @@ export function RoleDetailPage() {
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
+                    )}
                   </div>
                 </li>
               );

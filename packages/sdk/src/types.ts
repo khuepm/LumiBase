@@ -790,6 +790,12 @@ export interface PolicyResource {
   validUntil: string | null;
   /** Top-level guardrails: time window, IP allow/deny. */
   rules: Record<string, unknown>;
+  /**
+   * Set on the flag-only policy the database keeps for a role's Admin access /
+   * App access flags (#358). Read-only: the API answers 409
+   * `ROLE_FLAG_POLICY_MANAGED` to edits; change the flags on the role.
+   */
+  managedRoleId?: string | null;
   createdAt?: string;
 }
 

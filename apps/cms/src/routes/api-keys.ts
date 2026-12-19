@@ -1,3 +1,4 @@
+import { elevationOfRoles, managedPolicyRefusal, managedRoleOf, policyBindingsOfRoles } from '../services/role-flag-policy';
 import { apiKeyPolicies, apiKeyRoles, apiKeys, policies, rolePolicies, roles, scopeSite } from '@lumibase/database';
 import { and, eq, inArray } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
@@ -87,13 +88,11 @@ function withAllowedOrigins(
  * A publishable key is shipped to clients, so `adminAccess` on it would be an
  * unauthenticated admin bypass. Returns a response to send, or null to proceed.
  *
- * Both halves of a role binding must be screened, not just the policies it
- * carries. `PermissionService.compile()` grants admin when *either*
- * `roles.admin_access` OR any active policy's `admin_access` is set
- * (`roleRows.some(r => r.adminAccess) || activePolicies.some(...)`), so a role
- * whose own column is flagged but which carries no elevated policy — or no
- * policy at all — used to slip through: an empty `policyIds` short-circuited
- * the whole check.
+ * Elevation has one source, the policy (#358): a role confers it through the
+ * policies it carries, its managed flag policy included. `policyIds` are the
+ * policies being attached directly; `roleId` is screened through
+ * {@link elevationOfRoles}, which is the same set the evaluator reads, so a
+ * flagged role with no other policy is still refused.
  */
 async function screenPublishableAttachment(
   c: Context<AppEnv>,
@@ -123,17 +122,7 @@ async function screenPublishableAttachment(
         .where(and(scopeSite(policies.siteId, c.get('siteId')), inArray(policies.id, policyIds)))
     : [];
 
-  const roleRows = roleId
-    ? await c
-        .get('db')
-        .select({
-          name: roles.name,
-          adminAccess: roles.adminAccess,
-          appAccess: roles.appAccess,
-        })
-        .from(roles)
-        .where(and(scopeSite(roles.siteId, c.get('siteId')), eq(roles.id, roleId)))
-    : [];
+  const roleRows = roleId ? await elevationOfRoles(c.get('db'), c.get('siteId'), [roleId]) : [];
 
   const offenders = [...roleRows, ...policyRows]
     .map((row) => ({ name: row.name, flags: screenPolicyForPublishableKey(row) }))
@@ -569,11 +558,7 @@ apiKeysRouter.post('/:id/roles', async (c) => {
     return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Role not found.' }] }, 404);
   }
 
-  const rolePolicyRows = await c
-    .get('db')
-    .select({ policyId: rolePolicies.policyId })
-    .from(rolePolicies)
-    .where(eq(rolePolicies.roleId, parsed.data.roleId));
+  const rolePolicyRows = await policyBindingsOfRoles(c.get('db'), c.get('siteId'), [parsed.data.roleId]);
   const addPolicies = rolePolicyRows.map((r) => r.policyId);
   const elevation = await screenPublishableAttachment(c, apiKeyId, addPolicies, parsed.data.roleId);
   if (elevation) return elevation;
@@ -655,6 +640,9 @@ apiKeysRouter.post('/:id/policies', async (c) => {
   if (!(await ensurePolicyExists(c, parsed.data.policyId))) {
     return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Policy not found.' }] }, 404);
   }
+
+  const managedRole = await managedRoleOf(c.get('db'), c.get('siteId'), parsed.data.policyId);
+  if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
 
   const elevation = await screenPublishableAttachment(c, apiKeyId, [parsed.data.policyId]);
   if (elevation) return elevation;
