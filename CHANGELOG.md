@@ -10,6 +10,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Read-only GraphQL for the public realm (#356).** On a site with public access, a request with no credential
+  reaches `/api/v1/graphql` as the anonymous principal the REST read paths use. It is served a schema with no
+  `Mutation` and no `Subscription` type that names only the collections the `public` role may read; any non-query
+  operation is refused at validation (`PUBLIC_READ_ONLY`). Every read goes through `ItemService` with the `public`
+  role (site scope, published rows, field masks, soft-delete filter, `live` cohort). Introspection stays off in every
+  environment unless the site opened its API description to the public realm (`PUT /api/v1/openapi/config`), field
+  suggestions are removed from errors, and the limits are tighter: depth 8 (`LUMIBASE_GQL_PUBLIC_MAX_DEPTH`), cost 300
+  (`LUMIBASE_GQL_PUBLIC_MAX_COST`). Sites without public access keep answering `401`; signed-in callers are unchanged.
 - **Role inheritance through `roles.parentId` (#357, ADR-357).** A role now inherits the permission rows of every
   policy attached to its ancestor roles, in addition to its own (additive; nothing is overridden). `adminAccess` and
   `appAccess` never inherit, from an ancestor's role column or from its policies, and the `public` role never
