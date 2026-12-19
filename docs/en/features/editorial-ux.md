@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-11-19T09:11:32.575Z
-contentHash: f4a18816aa89953f
-codeVerified: 2026-11-19T09:11:32.575Z
-codeVerifiedHash: f4a18816aa89953f
-codeVerifiedClaims: 22
+version: 8
+lastUpdated: 2026-12-19T02:44:08.482Z
+contentHash: 7f92102236f766be
+codeVerified: 2026-12-19T02:44:08.482Z
+codeVerifiedHash: 7f92102236f766be
+codeVerifiedClaims: 24
 ---
 
 # Editorial UX
@@ -157,9 +157,41 @@ records no revision. A collection without `manualSort` answers
 `400 MANUAL_SORT_DISABLED`; placing an item next to itself is
 `400 INVALID_REORDER`.
 
-In Studio a manual-sort collection opens sorted by `sort`, and its rows can be
-dragged: dropping below the target places the item after it, dropping above
-places it before. The SDK has `client.items('menu').reorder(id, { after })`.
+Admins turn manual order on in Studio under Data model → Display → Manual
+order. A manual-sort collection then opens sorted by `sort` and its table gets
+an Order column. While that column is the sort (ascending) and the user has
+`update`, rows are dragged by their handle — dropping below the target places
+the item after it, dropping above places it before — or moved with Alt+↑/↓.
+Under any other sort, or without `update`, rows cannot be dragged. A failed
+move restores the previous order and says why. The SDK has
+`client.items('menu').reorder(id, { after })`.
+
+## Sorting and filtering through a relation
+
+A list can sort and filter on a field of the item a many-to-one field points
+to, one level deep:
+
+```
+GET /api/v1/items/posts?sort=author.name
+GET /api/v1/items/posts?sort=-author.name&filter[author.name][_starts_with]=Ad
+```
+
+`author` must be an m2o relation of the collection; a dotted key on any other
+field stays a JSON path into that field. The related field is checked like a
+field of the collection itself: the user needs read access to the related
+collection and to that field, or the request is refused with
+`403 FIELD_FORBIDDEN` before any query runs — the same answer as for a hidden
+field, so neither the refusal nor the order tells whether a hidden value
+exists. Only related rows the user may read, in the requested publication
+cohort, take part; a row whose related item is outside that scope sorts as if
+the field were empty and does not match a filter on it. To-many relations do
+not sort or filter. In Studio the related columns of TB06 (`author.name`) sort
+and appear in the filter builder; columns read through a to-many relation stay
+display-only.
+
+Relation columns themselves are read with the list request through `deep`
+(`deep[author][fields]=id,name`; to-many relations also take
+`deep[tags][limit]`), so a table never makes one request per row.
 
 ## Navigating the Studio
 
@@ -277,6 +309,9 @@ and `items(name).restoreRevisionFields(id, revisionId, fields?)`.
 | `PATCH`/`PUT` | `/api/v1/items/:collection/:id?saveRevision=false` | Write without a revision. |
 | `POST` | `/api/v1/items/:collection/:id/duplicate` | Draft copy. |
 | `POST` | `/api/v1/items/:collection/:id/reorder` | Manual ordering. |
+| `GET` | `/api/v1/items/:collection?sort=author.name&filter[author.name]=` | Sort and filter through one m2o relation. |
+| `GET` | `/api/v1/items/:collection?deep[author][fields]=id,name` | Relation fields with the list. |
+| `GET` | `/api/v1/activity?sort=-action` | Activity log sort (`created_at`, `user_id`, `action`, `collection`, `ip`). |
 | `GET` | `/api/v1/releases/:id/validate` | Release validation summary. |
 | `GET` | `/api/v1/items/:collection/:id/revisions/compare?from=&to=` | Compare two snapshots. |
 | `POST` | `/api/v1/items/:collection/:id/revisions/:revisionId/restore` | Restore fields from a revision. |

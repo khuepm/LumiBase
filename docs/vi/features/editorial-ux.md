@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-11-19T09:11:32.575Z
+version: 8
+lastUpdated: 2026-12-19T02:44:08.482Z
 translatedFrom: en
-sourceHash: f4a18816aa89953f
+sourceHash: 7f92102236f766be
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T09:11:32.575Z
-codeVerifiedHash: f4a18816aa89953f
-codeVerifiedClaims: 22
+codeVerified: 2026-12-19T02:44:08.482Z
+codeVerifiedHash: 7f92102236f766be
+codeVerifiedClaims: 24
 ---
 
 # Editorial UX
@@ -158,9 +158,39 @@ dụng lần di chuyển. Lần di chuyển đi qua đường cập nhật thôn
 bật `manualSort` trả `400 MANUAL_SORT_DISABLED`; đặt một item cạnh chính nó trả
 `400 INVALID_REORDER`.
 
-Trong Studio, collection sắp xếp thủ công mở ra theo `sort`, và các dòng có thể
-kéo thả: thả phía dưới đích sẽ đặt item sau nó, thả phía trên sẽ đặt trước nó.
-SDK có `client.items('menu').reorder(id, { after })`.
+Admin bật sắp xếp thủ công trong Studio tại Data model → Display → Manual
+order. Khi đó collection mở ra theo `sort` và bảng có thêm cột Order. Khi cột
+đó đang là sort (tăng dần) và người dùng có quyền `update`, có thể kéo dòng
+bằng tay cầm — thả phía dưới đích sẽ đặt item sau nó, thả phía trên sẽ đặt
+trước nó — hoặc di chuyển bằng Alt+↑/↓. Dưới sort khác, hoặc không có
+`update`, không kéo được dòng. Di chuyển thất bại thì thứ tự cũ được khôi phục
+kèm lý do. SDK có `client.items('menu').reorder(id, { after })`.
+
+## Sắp xếp và lọc qua quan hệ
+
+Danh sách có thể sắp xếp và lọc theo một field của item mà field many-to-one
+trỏ tới, sâu một cấp:
+
+```
+GET /api/v1/items/posts?sort=author.name
+GET /api/v1/items/posts?sort=-author.name&filter[author.name][_starts_with]=Ad
+```
+
+`author` phải là quan hệ m2o của collection; khoá có dấu chấm trên field khác
+vẫn là đường dẫn JSON vào field đó. Field liên kết được kiểm tra như field của
+chính collection: người dùng cần quyền đọc collection liên kết và field đó,
+nếu không request bị từ chối với `403 FIELD_FORBIDDEN` trước khi chạy truy vấn
+— cùng câu trả lời như với field bị ẩn, nên cả lời từ chối lẫn thứ tự đều
+không cho biết giá trị ẩn có tồn tại hay không. Chỉ những dòng liên kết người
+dùng được đọc, trong cohort xuất bản được yêu cầu, mới tham gia; dòng có item
+liên kết nằm ngoài phạm vi đó được sắp như thể field rỗng và không khớp bộ lọc
+trên field đó. Quan hệ to-many không sắp xếp hay lọc được. Trong Studio, các
+cột liên kết của TB06 (`author.name`) sắp xếp được và có trong bộ lọc; cột đọc
+qua quan hệ to-many chỉ để hiển thị.
+
+Bản thân cột quan hệ được đọc cùng request danh sách qua `deep`
+(`deep[author][fields]=id,name`; quan hệ to-many còn nhận
+`deep[tags][limit]`), nên bảng không bao giờ gửi một request cho mỗi dòng.
 
 ## Điều hướng trong Studio
 
@@ -281,6 +311,9 @@ các đường dẫn lá đã đổi. Khi **From** là một revision, mỗi tr�
 | `PATCH`/`PUT` | `/api/v1/items/:collection/:id?saveRevision=false` | Ghi không tạo revision. |
 | `POST` | `/api/v1/items/:collection/:id/duplicate` | Bản sao dạng draft. |
 | `POST` | `/api/v1/items/:collection/:id/reorder` | Sắp xếp thủ công. |
+| `GET` | `/api/v1/items/:collection?sort=author.name&filter[author.name]=` | Sắp xếp và lọc qua một quan hệ m2o. |
+| `GET` | `/api/v1/items/:collection?deep[author][fields]=id,name` | Field liên kết kèm danh sách. |
+| `GET` | `/api/v1/activity?sort=-action` | Sắp xếp activity log (`created_at`, `user_id`, `action`, `collection`, `ip`). |
 | `GET` | `/api/v1/releases/:id/validate` | Tóm tắt kiểm tra hợp lệ của release. |
 | `GET` | `/api/v1/items/:collection/:id/revisions/compare?from=&to=` | So sánh hai snapshot. |
 | `POST` | `/api/v1/items/:collection/:id/revisions/:revisionId/restore` | Khôi phục trường từ một revision. |
