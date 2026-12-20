@@ -138,10 +138,11 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
 
   const write = (next: RichTextDocument | null) => {
     if (localized && current) {
-      const map = { ...(value as Record<string, RichTextDocument>) };
-      if (next) map[current[0]] = next;
-      else delete map[current[0]];
-      onChange(Object.keys(map).length ? map : null);
+      // A cleared language is sent as `null`: a PATCH merges language maps,
+      // so a missing key would keep the stored translation.
+      const map: Record<string, RichTextDocument | null> = { ...(value as Record<string, RichTextDocument>) };
+      map[current[0]] = next;
+      onChange(richTextEntries(map).length ? map : null);
     } else {
       onChange(next);
     }
