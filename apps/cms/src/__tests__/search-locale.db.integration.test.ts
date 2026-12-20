@@ -82,7 +82,8 @@ class LeafSearch implements SearchProvider {
       if (terms.every((term) => words.some((word) => word.startsWith(term)))) hits.push(structuredClone(doc));
     }
     hits.sort((a, b) => String(a.id).localeCompare(String(b.id)));
-    return { hits: hits.slice(0, options.limit ?? hits.length) as T[], totalHits: hits.length, processingTimeMs: 0 };
+    const from = options.offset ?? 0;
+    return { hits: hits.slice(from, from + (options.limit ?? hits.length)) as T[], totalHits: hits.length, processingTimeMs: 0 };
   }
 }
 
@@ -272,6 +273,9 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language search (real PostgreSQL)', (
 
   it('reindex pages through the collection and rebuilds the documents', async () => {
     await search.delete(`${SITE}__posts`, [A, B]);
+    // A document whose item was deleted without leaving the index (LM-07):
+    // the reindex cannot rewrite it, so it must remove it.
+    await search.index(`${SITE}__posts`, [{ id: 'orphan_1', _collection: 'posts', _title: 'orphan_1', title: { en: 'Apple ghost' }, sku: 'X' }]);
     await settle();
     expect(await ids('q=apple&locale=vi')).toEqual([]);
     const post = async (body: unknown) => {
@@ -286,9 +290,11 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language search (real PostgreSQL)', (
     expect(second.body.data.indexed).toBe(1);
     expect(new Set([first.body.data.nextCursor, second.body.data.nextCursor])).toEqual(new Set([firstId, secondId]));
     const last = await post({ collection: 'posts', limit: 1, cursor: second.body.data.nextCursor });
-    expect(last.body.data).toMatchObject({ indexed: 0, nextCursor: null });
+    expect(last.body.data).toMatchObject({ indexed: 0, nextCursor: null, removed: 1 });
     await settle();
     expect(await ids('q=apple&locale=vi')).toEqual([B]);
+    expect((await find('q=apple&locale=vi')).body.meta.reindexRequired).toBeUndefined();
+    expect(await ids('q=ghost')).toEqual([]);
     expect((await post({ collection: 'nope' })).status).toBe(404);
     expect((await post({})).status).toBe(400);
   });

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { and, eq } from 'drizzle-orm';
-import { collections, scopeSite } from '@lumibase/database';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { collections, items, scopeSite } from '@lumibase/database';
 import { searchIndexName, SEARCH_L10N_VERSION_ATTR, SEARCH_META_ATTRS, type SearchOptions, type SearchProvider, type SearchResult } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { type CompiledPermission } from '../services/permission-service';
@@ -267,6 +267,54 @@ async function hasStaleDocuments(search: SearchProvider, index: string, signatur
   }
 }
 
+/** Stale documents read per round when a reindex ends, and the most rounds. */
+const ORPHAN_BATCH = 1000;
+const ORPHAN_ROUNDS = 10;
+
+/**
+ * At the end of a reindex, remove the documents still indexed under another
+ * language setup whose item no longer exists (QA 2026-12-19 LM-07). Every
+ * live item was written again by the reindex, so a stale document left over
+ * belongs to an item that was deleted without leaving the index; it would
+ * keep `reindexRequired` on for good. A document of a live item is never
+ * removed, whatever its signature. Returns how many were removed.
+ */
+async function removeOrphanedDocuments(
+  search: SearchProvider,
+  db: AppEnv['Variables']['db'],
+  siteId: string,
+  schemaService: SchemaService,
+  collection: string,
+): Promise<number> {
+  const compiled = await schemaService.getCompiled(collection);
+  if (!compiled) return 0;
+  const l10n = await searchLocalizationFor(db, siteId, compiled.fields, (name) => schemaService.getCompiled(name));
+  if (!l10n) return 0;
+  const signature = searchLocalizationSignature(l10n);
+  const index = searchIndexName(siteId, collection);
+  const filter = `${SEARCH_L10N_VERSION_ATTR} NOT EXISTS OR ${SEARCH_L10N_VERSION_ATTR} != ${JSON.stringify(signature)}`;
+  let removed = 0;
+  let offset = 0;
+  for (let round = 0; round < ORPHAN_ROUNDS; round++) {
+    const { hits } = await search.search(index, '', { filter, limit: ORPHAN_BATCH, offset, attributesToRetrieve: ['id'] });
+    const ids = hits.map((hit) => String(hit.id)).filter(Boolean);
+    if (ids.length === 0) break;
+    const live = await db
+      .select({ id: items.id })
+      .from(items)
+      .innerJoin(collections, eq(collections.id, items.collectionId))
+      .where(and(scopeSite(items.siteId, siteId), eq(collections.name, collection), inArray(items.id, ids), isNull(items.deletedAt)));
+    const liveIds = new Set(live.map((row) => row.id));
+    const orphans = ids.filter((id) => !liveIds.has(id));
+    if (orphans.length > 0) await search.delete(index, orphans);
+    removed += orphans.length;
+    // Live documents still waiting for the indexer stay in the result: skip past them.
+    offset += ids.length - orphans.length;
+    if (ids.length < ORPHAN_BATCH) break;
+  }
+  return removed;
+}
+
 searchRouter.get('/', async (c) => {
   const parsed = searchQuerySchema.safeParse(
     Object.fromEntries(new URL(c.req.url).searchParams),
@@ -488,7 +536,16 @@ searchRouter.post('/reindex', requireSiteAdmin(), async (c) => {
       cursor: parsed.data.cursor ?? null,
       limit: parsed.data.limit,
     });
-    return c.json({ data: { collection: parsed.data.collection, ...data } });
+    let removed = 0;
+    if (data.nextCursor === null && runtime.search) {
+      try {
+        const schemaService = new SchemaService({ db: c.get('db'), siteId: c.get('siteId'), cache: runtime.cache });
+        removed = await removeOrphanedDocuments(runtime.search, c.get('db'), c.get('siteId'), schemaService, parsed.data.collection);
+      } catch (err) {
+        console.warn('[search] could not remove orphaned documents after reindex', { collection: parsed.data.collection, err: formatSafeError(err) });
+      }
+    }
+    return c.json({ data: { collection: parsed.data.collection, ...data, ...(removed > 0 ? { removed } : {}) } });
   } catch (err) {
     if (err instanceof ItemServiceError) {
       return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);

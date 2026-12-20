@@ -1,10 +1,10 @@
 ---
-version: 6
-lastUpdated: 2026-12-20T08:42:24.437Z
+version: 7
+lastUpdated: 2026-12-20T08:58:13.826Z
 sourceLang: en
-contentHash: 69ac340ba8f05e49
-codeVerified: 2026-12-20T08:42:24.437Z
-codeVerifiedHash: 69ac340ba8f05e49
+contentHash: b0be9b78425e7501
+codeVerified: 2026-12-20T08:58:13.826Z
+codeVerifiedHash: b0be9b78425e7501
 codeVerifiedClaims: 16
 ---
 
@@ -83,7 +83,7 @@ Without `locale` nothing changes: every language of a translatable field is matc
 
 The indexer adds the per-language text to each document of a collection that has translatable content, when the item is written. After you add or enable a language, change a fallback chain, or mark a field translatable, existing documents do not have that text. Until they are reindexed, a search in that language does not find them, and `meta.reindexRequired` lists the collection. This holds even after some items were written again: each document records the language setup it was indexed with (`_l10nv`), and the search counts the documents indexed under another setup. Reindex with the CLI below, or page by page through the API:
 
-`POST /api/v1/search/reindex` (site admin) with `{ "collection": "posts", "cursor": null, "limit": 200 }` returns `{ data: { collection, indexed, nextCursor } }`. Call it again with `nextCursor` until it is `null`. `limit` is at most 500.
+`POST /api/v1/search/reindex` (site admin) with `{ "collection": "posts", "cursor": null, "limit": 200 }` returns `{ data: { collection, indexed, nextCursor } }`. Call it again with `nextCursor` until it is `null`. `limit` is at most 500. The last page also removes documents still indexed under an older language setup whose item no longer exists, and reports how many as `removed`; a document of an existing item is never removed.
 
 ### SDK
 
