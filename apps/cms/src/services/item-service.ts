@@ -46,6 +46,8 @@ import { buildSearchDocument, type SearchLocalization } from './search-document'
 import { searchLocalizationFor } from './search-localization';
 import {
   RETRIEVAL_RECONCILE_JOB,
+  ensureConfigured,
+  makeConfiguredSet,
   retrievalReconcileJobs,
   searchSnapshotHash,
   type SearchIndexJob,
@@ -163,6 +165,9 @@ import { isEnvironmentSite } from './environments/isolation';
 import { mergeTranslatablePatch } from './translatable-patch';
 
 const BULK_INSERT_CHUNK = 100;
+
+/** Search indexes this process configured on the direct (no queue) indexing path. */
+const DIRECT_CONFIGURED_INDEXES = makeConfiguredSet();
 
 export function bulkMaxItems(env?: Record<string, string | undefined>): number {
   const raw = env?.LUMIBASE_BULK_MAX ?? process.env.LUMIBASE_BULK_MAX ?? '500';
@@ -3571,7 +3576,13 @@ export class ItemService {
         }
         await this.deps.queue.enqueue('content-indexing', 'search:index', job);
       } else if (this.deps.search) {
-        await this.deps.search.index(searchIndexName(this.deps.siteId, collectionName), [
+        const indexName = searchIndexName(this.deps.siteId, collectionName);
+        // The same settings the queue worker applies, so `_l10nv` is filterable.
+        // A settings failure must not keep the document out of the index.
+        await ensureConfigured(this.deps.search, indexName, DIRECT_CONFIGURED_INDEXES).catch((err: unknown) => {
+          console.warn('[item-service] search index settings not applied', { collectionName, err: formatSafeError(err) });
+        });
+        await this.deps.search.index(indexName, [
           buildSearchDocument(collectionName, id, data, await this.searchLocalization(collectionName)),
         ]);
       }

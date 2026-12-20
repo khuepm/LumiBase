@@ -1,13 +1,13 @@
 ---
-version: 5
-lastUpdated: 2026-12-19T03:26:09.474Z
+version: 6
+lastUpdated: 2026-12-20T08:42:24.437Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 26e4440f190e6662
+sourceHash: 69ac340ba8f05e49
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T03:26:09.474Z
-codeVerifiedHash: 26e4440f190e6662
+codeVerified: 2026-12-20T08:42:24.437Z
+codeVerifiedHash: 69ac340ba8f05e49
 codeVerifiedClaims: 16
 ---
 
@@ -83,7 +83,7 @@ collection một lần search scope theo site) rồi gộp kết quả, mỗi hi
 
 Không có `locale` thì không có gì thay đổi: mọi ngôn ngữ của field translatable đều được so khớp, và hit trả về map `{ "<code>": value }` đã lưu.
 
-Indexer thêm văn bản theo từng ngôn ngữ vào mỗi document của collection có nội dung translatable, tại thời điểm item được ghi. Sau khi bạn thêm hoặc bật một ngôn ngữ, đổi chuỗi fallback, hoặc đánh dấu một field là translatable, các document sẵn có chưa có văn bản đó. Cho tới khi được reindex, tìm kiếm ở ngôn ngữ đó không trả về hit nào cho collection và `meta.reindexRequired` liệt kê collection đó. Reindex bằng CLI bên dưới, hoặc từng trang qua API:
+Indexer thêm văn bản theo từng ngôn ngữ vào mỗi document của collection có nội dung translatable, tại thời điểm item được ghi. Sau khi bạn thêm hoặc bật một ngôn ngữ, đổi chuỗi fallback, hoặc đánh dấu một field là translatable, các document sẵn có chưa có văn bản đó. Cho tới khi được reindex, tìm kiếm ở ngôn ngữ đó không tìm thấy các document này, và `meta.reindexRequired` liệt kê collection. Điều này vẫn đúng khi một số item đã được ghi lại: mỗi document ghi lại cấu hình ngôn ngữ lúc được index (`_l10nv`), và lượt tìm kiếm đếm các document được index theo cấu hình khác. Reindex bằng CLI bên dưới, hoặc từng trang qua API:
 
 `POST /api/v1/search/reindex` (site admin) với `{ "collection": "posts", "cursor": null, "limit": 200 }` trả về `{ data: { collection, indexed, nextCursor } }`. Gọi lại với `nextCursor` cho tới khi nó là `null`. `limit` tối đa 500.
 

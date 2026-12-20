@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';
 import { collections, scopeSite } from '@lumibase/database';
-import { searchIndexName, SEARCH_META_ATTRS, type SearchOptions, type SearchProvider, type SearchResult } from '@lumibase/runtime';
+import { searchIndexName, SEARCH_L10N_VERSION_ATTR, SEARCH_META_ATTRS, type SearchOptions, type SearchProvider, type SearchResult } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { type CompiledPermission } from '../services/permission-service';
 import { permissionServiceForRequest } from '../services/item-service-factory';
@@ -10,6 +10,7 @@ import {
   SEARCH_L10N_ATTRS,
   deriveTitle,
   localeSearchAttributes,
+  searchLocalizationSignature,
   localizeSearchHit,
   stripSearchInternals,
   type SearchLocalization,
@@ -191,7 +192,7 @@ async function localizedSearch(
   collection: string,
   locale: string | null,
   permission: CompiledPermission,
-): Promise<{ l10n: SearchLocalization; locale: string; attributesToSearchOn: string[] } | null> {
+): Promise<{ l10n: SearchLocalization; locale: string; attributesToSearchOn: string[]; signature: string } | null> {
   if (!locale) return null;
   const compiled = await schemaService.getCompiled(collection);
   if (!compiled) return null;
@@ -200,6 +201,7 @@ async function localizedSearch(
   return {
     l10n,
     locale,
+    signature: searchLocalizationSignature(l10n),
     attributesToSearchOn: localeSearchAttributes(
       l10n,
       compiled.fields.map((f) => f.name),
@@ -229,19 +231,39 @@ async function runSearch(
   index: string,
   q: string,
   options: SearchOptions,
-  localized: { attributesToSearchOn: string[] } | null,
+  localized: { attributesToSearchOn: string[]; signature: string } | null,
 ): Promise<{ result: SearchResult<Record<string, unknown>>; stale: boolean }> {
   if (!localized) return { result: await search.search(index, q, options), stale: false };
   // The caller can read no searchable field of this collection.
   if (localized.attributesToSearchOn.length === 0) return { result: EMPTY_RESULT, stale: false };
+  let result: SearchResult<Record<string, unknown>>;
   try {
-    return {
-      result: await search.search(index, q, { ...options, attributesToSearchOn: localized.attributesToSearchOn }),
-      stale: false,
-    };
+    result = await search.search(index, q, { ...options, attributesToSearchOn: localized.attributesToSearchOn });
   } catch (err) {
     if (!isMissingSearchAttribute(err)) throw err;
     return { result: EMPTY_RESULT, stale: true };
+  }
+  return { result, stale: await hasStaleDocuments(search, index, localized.signature) };
+}
+
+/**
+ * Whether the index holds a document indexed under another language setup
+ * (QA 2026-12-19 LM-07). Once one document has the per-language leaves the
+ * engine stops refusing the search, so the older documents are found by
+ * their `_l10nv` signature instead. An index whose settings predate the
+ * signature cannot be asked; it is reported fresh, and the next write
+ * configures it.
+ */
+async function hasStaleDocuments(search: SearchProvider, index: string, signature: string): Promise<boolean> {
+  try {
+    const { totalHits } = await search.search(index, '', {
+      filter: `${SEARCH_L10N_VERSION_ATTR} NOT EXISTS OR ${SEARCH_L10N_VERSION_ATTR} != ${JSON.stringify(signature)}`,
+      limit: 0,
+    });
+    return totalHits > 0;
+  } catch (err) {
+    console.warn('[search] could not check the index for documents to reindex', { index, err: formatSafeError(err) });
+    return false;
   }
 }
 
