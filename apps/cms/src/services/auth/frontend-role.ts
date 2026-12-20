@@ -34,6 +34,12 @@ import { and, eq } from 'drizzle-orm';
  */
 export const SUBSCRIBER_SYSTEM_KEY = 'subscriber';
 
+/** Postgres unique violation; drizzle keeps the SQLSTATE on `cause`. */
+function isUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: unknown; cause?: { code?: unknown } } | null;
+  return e?.code === '23505' || e?.cause?.code === '23505';
+}
+
 /**
  * Resolve (creating if necessary) the site's `subscriber` role id.
  *
@@ -48,28 +54,40 @@ export async function ensureSubscriberRole(
   db: Database,
   siteId: string,
 ): Promise<string> {
-  const inserted = await db
-    .insert(roles)
-    .values({
-      siteId,
-      key: SUBSCRIBER_SYSTEM_KEY,
-      systemKey: SUBSCRIBER_SYSTEM_KEY,
-      name: 'Subscriber',
-      description:
-        'Self-service frontend end-user. No Studio or admin access; ' +
-        'content access is granted by attaching policies to this role.',
-      icon: 'user-round',
-      adminAccess: false,
-      appAccess: false,
-    })
-    // Target the system-key index explicitly so re-provisioning is a clean
-    // no-op. A collision on the *key* index instead (an operator manually
-    // created a role literally keyed `subscriber` with a different/absent
-    // system_key) is NOT swallowed — it surfaces as an error rather than
-    // silently binding new subscribers to that operator role, which could
-    // carry `appAccess`/`adminAccess` the subscriber realm must never get.
-    .onConflictDoNothing({ target: [roles.siteId, roles.systemKey] })
-    .returning({ id: roles.id });
+  let inserted: Array<{ id: string }>;
+  let collision: unknown = null;
+  try {
+    inserted = await db
+      .insert(roles)
+      .values({
+        siteId,
+        key: SUBSCRIBER_SYSTEM_KEY,
+        systemKey: SUBSCRIBER_SYSTEM_KEY,
+        name: 'Subscriber',
+        description:
+          'Self-service frontend end-user. No Studio or admin access; ' +
+          'content access is granted by attaching policies to this role.',
+        icon: 'user-round',
+        adminAccess: false,
+        appAccess: false,
+      })
+      // Target the system-key index explicitly so re-provisioning is a clean
+      // no-op. A collision on the *key* index instead (an operator manually
+      // created a role literally keyed `subscriber` with a different/absent
+      // system_key) is NOT swallowed — it surfaces as an error rather than
+      // silently binding new subscribers to that operator role, which could
+      // carry `appAccess`/`adminAccess` the subscriber realm must never get.
+      .onConflictDoNothing({ target: [roles.siteId, roles.systemKey] })
+      .returning({ id: roles.id });
+  } catch (err) {
+    // Two concurrent calls: the second insert can hit the `(site_id, name)`
+    // index before the system-key one, which `onConflictDoNothing` does not
+    // cover. When the row that won is the subscriber system role, reuse it;
+    // any other unique collision still surfaces.
+    if (!isUniqueViolation(err)) throw err;
+    collision = err;
+    inserted = [];
+  }
 
   if (inserted[0]?.id) return inserted[0].id;
 
@@ -82,6 +100,7 @@ export async function ensureSubscriberRole(
     .limit(1);
 
   if (!existing?.id) {
+    if (collision) throw collision;
     throw new Error(`Failed to provision subscriber role for site ${siteId}`);
   }
   return existing.id;
