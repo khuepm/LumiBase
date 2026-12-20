@@ -29,7 +29,8 @@ import { readOptions, type InterfaceComponent } from './types';
 
 const RichTextEditor = lazy(() => import('@/components/richtext/rich-text-editor'));
 
-type Value = RichTextDocument | Record<string, RichTextDocument>;
+// A language set to `null` is a cleared translation (a PATCH merges language maps).
+type Value = RichTextDocument | Record<string, RichTextDocument | null>;
 type Mode = 'edit' | 'preview' | 'json';
 
 /** Split a value into `[locale, document]` pairs (`''` for a single document). */
@@ -140,7 +141,7 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
     if (localized && current) {
       // A cleared language is sent as `null`: a PATCH merges language maps,
       // so a missing key would keep the stored translation.
-      const map: Record<string, RichTextDocument | null> = { ...(value as Record<string, RichTextDocument>) };
+      const map: Record<string, RichTextDocument | null> = { ...(value as Record<string, RichTextDocument | null>) };
       map[current[0]] = next;
       onChange(richTextEntries(map).length ? map : null);
     } else {
