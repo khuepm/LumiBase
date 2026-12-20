@@ -1,13 +1,13 @@
 ---
-version: 54
-lastUpdated: 2026-12-19T10:34:18.898Z
+version: 55
+lastUpdated: 2026-12-20T06:22:36.786Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2c214d1d5d651383
+sourceHash: fed7dc3c145a4ce2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T10:34:18.898Z
-codeVerifiedHash: 2c214d1d5d651383
+codeVerified: 2026-12-20T06:22:36.786Z
+codeVerifiedHash: fed7dc3c145a4ce2
 codeVerifiedClaims: 22
 ---
 
@@ -537,7 +537,7 @@ Xem [features/firebase-sync.md](./features/firebase-sync.md). Migration: `0000_l
 
 | Bảng | Mục đích |
 |---|---|
-| `lumibase_cdc_change_events` | Outbox transactional chỉ-ghi-thêm: một row cho mỗi mutation đã commit (`resource` `item`/`collection`/`field`/`setting` — mặc định `item`, migration `0008`; `collection`, `item_id`, `operation`, `payload` đã mask, `changed_fields`, actor/source, `occurred_at`). `type` của envelope là `<plural-resource>.<operation>`. Thứ tự feed = keyset `(occurred_at, id)` — PK nanoid không mang thứ tự. Index `(site_id, occurred_at, id)` và `(site_id, collection, occurred_at, id)`. |
+| `lumibase_cdc_change_events` | Outbox transactional chỉ-ghi-thêm: một row cho mỗi mutation đã commit (`resource` `item`/`collection`/`field`/`setting` — mặc định `item`, migration `0008`; `collection`, `item_id`, `operation`, `payload` đã mask, `changed_fields`, actor/source, `occurred_at` — độ chính xác mili giây, cùng đơn vị với cursor của feed, migration `0092`). `type` của envelope là `<plural-resource>.<operation>`. Thứ tự feed = keyset `(occurred_at, id)` — PK nanoid không mang thứ tự. Index `(site_id, occurred_at, id)` và `(site_id, collection, occurred_at, id)`. |
 | `lumibase_cdc_subscriptions` | Registry consumer + checkpoint (`cursor_occurred_at` + `cursor_id`), kind `pull`/`webhook`/`extension`, status `active`/`paused`/`dead`/`stale`, filters, `consecutive_failures`. Unique `(site_id, name)`. |
 | `lumibase_cdc_deliveries` | Log chỉ-ghi-thêm cho từng lần thử gửi theo batch (attempt, status, http status, error message có giới hạn độ dài, duration). Được prune theo cùng cửa sổ retention với outbox. |
 
