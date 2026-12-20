@@ -524,6 +524,12 @@ const noAccessRoute = createRoute({
   component: withSuspense(NoAccessPage),
 });
 
+const adminPathNoAccessRoute = createRoute({
+  getParentRoute: () => publicLayoutRoute,
+  path: '/$adminPath/no-access',
+  component: withSuspense(NoAccessPage),
+});
+
 const adminLoginRoute = createRoute({
   getParentRoute: () => publicLayoutRoute,
   path: '/$adminPath/login',
@@ -1777,6 +1783,7 @@ const routeTree = rootRoute.addChildren([
     acceptInviteRoute,
     resetPasswordRoute,
     noAccessRoute,
+    adminPathNoAccessRoute,
     adminLoginRoute,
   ]),
 ]);
