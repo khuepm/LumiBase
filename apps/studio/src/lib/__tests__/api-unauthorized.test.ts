@@ -129,3 +129,60 @@ describe('handleTfaRequired', () => {
     expect(assign).toHaveBeenCalledWith('/admin-a7f3c1/login?tfa=verify');
   });
 });
+
+/** QA 2026-12-19 AZ-03: an account without Studio access is sent to `/no-access`. */
+describe('handleAppAccessDenied', () => {
+  let assign: ReturnType<typeof vi.fn>;
+
+  async function load(pathname: string) {
+    vi.resetModules();
+    window.history.replaceState(null, '', pathname);
+    assign = vi.fn();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, pathname, assign },
+    });
+    return import('@/lib/api');
+  }
+
+  afterEach(() => localStorage.clear());
+
+  it('recognises the code among the errors', async () => {
+    const api = await load('/');
+    expect(api.isAppAccessDenied({ errors: [{ code: 'APP_ACCESS_DENIED', message: 'x' }] })).toBe(true);
+    expect(api.isAppAccessDenied({ errors: [{ code: 'FORBIDDEN' }] })).toBe(false);
+    expect(api.isAppAccessDenied(null)).toBe(false);
+  });
+
+  it('sends the user to the no-access page once, under the admin prefix, keeping the session', async () => {
+    const api = await load('/admin-a7f3c1/content/posts');
+    api.setActiveToken('live');
+    api.handleAppAccessDenied();
+    api.handleAppAccessDenied();
+    expect(assign).toHaveBeenCalledTimes(1);
+    expect(assign).toHaveBeenCalledWith('/admin-a7f3c1/no-access');
+    expect(api.hasActiveToken()).toBe(true);
+  });
+
+  it('stays on the no-access page and on public pages', async () => {
+    let api = await load('/admin-a7f3c1/no-access');
+    api.handleAppAccessDenied();
+    api = await load('/login');
+    api.handleAppAccessDenied();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('reacts to a refused Studio request made with the active token', async () => {
+    const api = await load('/content/posts');
+    api.setActiveToken('live');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ errors: [{ code: 'APP_ACCESS_DENIED', message: 'This account is not allowed to use Studio.' }] }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    await api.getApiClient().request('/api/v1/users/me').catch(() => undefined);
+    expect(assign).toHaveBeenCalledWith('/no-access');
+    vi.restoreAllMocks();
+  });
+});

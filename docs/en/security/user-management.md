@@ -1,10 +1,10 @@
 ---
-version: 46
-lastUpdated: 2026-12-18T20:52:32.205Z
+version: 47
+lastUpdated: 2026-12-20T08:44:44.417Z
 sourceLang: en
-contentHash: e3dc194f0212fdd0
-codeVerified: 2026-12-18T20:52:32.205Z
-codeVerifiedHash: e3dc194f0212fdd0
+contentHash: a978be16891b01d5
+codeVerified: 2026-12-20T08:44:44.417Z
+codeVerifiedHash: a978be16891b01d5
 codeVerifiedClaims: 220
 ---
 
@@ -328,6 +328,11 @@ effect under the new default.
 The audience wall is **defense-in-depth**: even if a role were
 misconfigured to grant `appAccess`, a `frontend` token is rejected before
 the policy bundle is consulted.
+
+Sign-in itself is shared, so an account without `appAccess` still gets a
+session. When Studio's first request answers `403 APP_ACCESS_DENIED`, Studio
+opens its **No access to Studio** page (`/no-access`, under the admin path
+when there is one), which explains the refusal and offers to sign out.
 
 **Signature.** Session tokens are HS256 over `JWT_SECRET` by default. A
 deployment can sign them with an ES256 key pair instead, so other services can
