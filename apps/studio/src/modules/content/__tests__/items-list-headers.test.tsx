@@ -335,7 +335,8 @@ describe('items list — columns (#1256 TB04)', () => {
     renderPage([]);
     await waitFor(() => expect(list).toHaveBeenCalled());
     openPicker();
-    fireEvent.click(screen.getByRole('button', { name: 'Show created' }));
+    // Shown at once, while system columns are still there to add (TB-05).
+    expect(screen.getByRole('button', { name: 'Show created' })).toBeTruthy();
     const empty = screen.getByTestId('columns-empty');
     expect(empty.textContent).toContain('no fields you can read');
     expect(empty.textContent).toContain('Ask an administrator');
@@ -346,7 +347,6 @@ describe('items list — columns (#1256 TB04)', () => {
     renderPage([]);
     await waitFor(() => expect(list).toHaveBeenCalled());
     openPicker();
-    fireEvent.click(screen.getByRole('button', { name: 'Show created' }));
     expect(screen.getByRole('link', { name: 'Add fields in Data model' })).toBeTruthy();
   });
 
