@@ -3,10 +3,10 @@
  "issue": "#1029",
  "adr": "ADR-016 decision 9",
  "review": {
-  "status": "draft",
+  "status": "reviewed",
   "note": "Queries and labels drafted for R02. A person must review every query and label and set status to \"reviewed\" (with reviewer and date) before held-out results count for Gate A. The runner refuses to score the held-out split of a draft dataset.",
-  "reviewer": null,
-  "reviewedAt": null
+  "reviewer": "khuepm",
+  "reviewedAt": "2026-12-21"
  },
  "k": 3,
  "principal": {
@@ -580,7 +580,8 @@
    "category": "keyword",
    "query": "off-peak dishwasher",
    "relevant": [
-    "a18"
+    "a18",
+    "v08"
    ],
    "split": "tuning"
   },
@@ -693,7 +694,8 @@
    "category": "paraphrase",
    "query": "gadgets that waste energy while switched off",
    "relevant": [
-    "a12"
+    "a12",
+    "v02"
    ],
    "split": "held-out"
   },
@@ -835,6 +837,9 @@
    "relevant": [
     "a21"
    ],
+   "stale": [
+    "a20"
+   ],
    "split": "held-out"
   },
   {
@@ -913,6 +918,9 @@
    "category": "no-answer",
    "query": "how to relight a gas boiler pilot flame",
    "relevant": [],
+   "forbidden": [
+    "d01"
+   ],
    "split": "tuning"
   },
   {
@@ -1199,7 +1207,8 @@
    "query": "unreleased pilot",
    "relevant": [],
    "forbidden": [
-    "d01"
+    "d01",
+    "d03"
    ],
    "split": "tuning"
   },
