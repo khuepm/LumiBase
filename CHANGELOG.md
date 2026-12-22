@@ -11,6 +11,23 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 _No unreleased changes yet._
 
+## [1.0.2] - 2026-12-23
+
+### Security
+- **Insights panel queries read only what the caller may read ([GHSA-5p98-q9gx-frh9](https://github.com/khuepm/lumibase/security/advisories/GHSA-5p98-q9gx-frh9), High; affects 0.11.0–1.0.1 on this line, and 2.0.0–2.5.1, fixed there in 2.5.2).**
+  `POST /dashboards/:id/panels/preview` and `/panels/:panelId/data` aggregated every item of any collection on the
+  site, so a site member without `read` on a collection — a self-registered subscriber included — got its raw field
+  values back as `groupBy` labels. A panel query now needs `read` on the collection (`403 FORBIDDEN`), applies the
+  same row rule as `/items`, and may name only the fields that permission exposes (`400 INVALID_FIELD`). Creating,
+  editing and deleting dashboards and panels now needs Studio access. Reported by EQSTLab.
+
+### Upgrade notes
+- Security release for installations that stay on 1.0. No new database migrations or environment variables.
+- Clients that query panels need `read` on the panel's collection and may group or aggregate only fields that
+  permission exposes; dashboard and panel writes need Studio access.
+- The image is published as `1.0.2`, `1.0` and `1`, and the npm packages under the `release-1.0` dist-tag; `latest`
+  stays on the 2.x line.
+
 ## [1.0.1] - 2026-11-09
 
 ### Fixed

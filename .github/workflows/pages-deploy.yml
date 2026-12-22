@@ -49,7 +49,8 @@ jobs:
     # hand is an explicit act, not an accident.
     # Only the `github` context is legal in a job-level `if` — an `env` lookup
     # here invalidates the whole workflow file (see backlog B31).
-    if: ${{ github.event_name == 'workflow_dispatch' || !contains(github.ref_name, '-') }}
+    # A 1.x maintenance tag is skipped too: production Pages serve the 2.x line.
+    if: ${{ github.event_name == 'workflow_dispatch' || (!contains(github.ref_name, '-') && !startsWith(github.ref_name, 'v1.')) }}
     timeout-minutes: 30
     steps:
       - name: Checkout
