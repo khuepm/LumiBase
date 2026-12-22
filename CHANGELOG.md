@@ -11,6 +11,42 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 _No unreleased changes yet._
 
+## [2.5.2] - 2026-12-22
+
+### Version
+- `v2.5.2`
+
+### Date
+- `2026-12-22`
+
+### Highlights
+- Security release. Upgrade from any earlier version; there is no migration.
+
+### Security
+- **Insights panel queries read only what the caller may read ([GHSA-5p98-q9gx-frh9](https://github.com/khuepm/lumibase/security/advisories/GHSA-5p98-q9gx-frh9), High; affects 0.11.0–2.5.1).**
+  `POST /dashboards/:id/panels/preview` and `/panels/:panelId/data` aggregated every item of any collection on the
+  site, so a site member without `read` on a collection — a self-registered subscriber included — got its raw field
+  values back as `groupBy` labels. A panel query now needs `read` on the collection (`403 FORBIDDEN`), applies the
+  same row rule as `/items`, and may name only the fields that permission exposes (`400 INVALID_FIELD`). Creating,
+  editing and deleting dashboards and panels now needs Studio access. Reported by EQSTLab.
+- **A member-portal magic link no longer signs in or adds an account that reaches beyond the site ([GHSA-5w6p-c3mm-h248](https://github.com/khuepm/lumibase/security/advisories/GHSA-5w6p-c3mm-h248), Medium; affects 2.5.0–2.5.1).**
+  `POST /portal/magic-link/verify` opened a `frontend` session for, and added as a subscriber, an organization owner
+  or member, a member of another site and, with `LUMIBASE_DB_RLS=enforce`, staff of another site, because the
+  "subscriber-only" check ignored organization membership, accepted other sites' subscriber memberships and read
+  memberships through the site-scoped request db. The check now reads with the system db, and outside a site identity
+  pool a magic link opens only an account that belongs to this site alone and to no organization; any other account
+  gets `409 PASSWORD_LOGIN_REQUIRED` and is not added to the site.
+
+### Upgrade notes
+- Insights: clients that query panels need `read` on the panel's collection and may group or aggregate only fields
+  that permission exposes; dashboard and panel writes need Studio access.
+- Member Portal: an organization member or a member of another site who used a magic link on a site outside an
+  identity pool now signs in with a password instead (`409 PASSWORD_LOGIN_REQUIRED`). Memberships added by a magic
+  link before this release are not removed; review them under Members if needed.
+
+### Migrations
+- None
+
 ## [2.5.1] - 2026-12-19
 
 ### Version
