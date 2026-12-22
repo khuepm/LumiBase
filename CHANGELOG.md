@@ -11,13 +11,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 _No unreleased changes yet._
 
-## [2.5.2] - 2026-12-22
+## [2.5.2] - 2026-12-23
 
 ### Version
 - `v2.5.2`
 
 ### Date
-- `2026-12-22`
+- `2026-12-23`
 
 ### Highlights
 - Security release. Upgrade from any earlier version; there is no migration.
