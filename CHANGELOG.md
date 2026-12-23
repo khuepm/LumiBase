@@ -334,14 +334,6 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `DOC_GRANT_RENEW`). A refused co-editing write is recorded (`coedit.denied`). No migration, no new setting.
 - **Social sign-in requires an enrolled second factor.** `POST /auth/social/exchange` issued a full session (`amr: ["fed"]`) to an account that had a TOTP or passkey, and automatically linked a new provider identity to an existing account on a provider-verified email, so the second factor was not asked for. It now answers such an account (and every account on a site whose `auth.frontendMfa.mode` is `required`) with the password sign-in's `mfa_required` challenge — same body, token, 5-minute TTL, single use and verify endpoints — and the session opened after the factor has `amr: ["fed", <factor>]`. An automatic link is written only after the factor is verified. Linking a provider from the account (`POST /me/identities/{provider}/link`) takes a fresh `code` / `recoveryCode` / passkey proof when a factor is enrolled (`401 SECOND_FACTOR_REQUIRED` otherwise; passkey ceremony at `POST /me/identities/passkey-options`), and `complete` refuses a flow started without one (`403 STEP_UP_REQUIRED`). Accounts without a factor are unaffected. Clients that call `exchange` must handle the challenge as after a password; `@lumibase/sdk` adds `startSocialSignIn` / `exchangeSocialCode` returning the same `LoginResult` as `login`. See `docs/en/security/social-login.md` §2a.
 - **The emailed code no longer stands in for an enrolled TOTP or passkey.** `POST /auth/email-otp/send` and `/auth/verify-email-otp` accepted any frontend challenge on a site that offers the emailed code, so a challenge whose `methods` were `["totp"]` could be finished with a code sent to the account's mailbox — after a social sign-in, often the mailbox the provider had just proved. Both endpoints now answer `403 MFA_NOT_SUPPORTED` unless `email_otp` is a method the challenge could offer (nothing enrolled; after a social sign-in, any passkey counts).
-- **Social sign-in no longer reaches the Studio without the account's second factor (Critical; affects 2.1.0–2.5.0).**
-  A social sign-in opens a `frontend` session, but `/auth/refresh` resolved the realm again on every renewal and
-  renewed it as `studio` for an account with Studio access. Whoever held a Google, Apple or GitHub account linked to a
-  staff account got into the Studio without its TOTP or passkey, on every site without `enforceTfa`, and the session
-  carried the staff role into the content API from the first token. A renewal now narrows the realm but never widens
-  it: a `frontend` family of an account that has Studio access on the site is revoked with `401 SIGN_IN_REQUIRED`, and
-  `/auth/social/exchange` refuses a staff account of the site with `403 SOCIAL_SIGN_IN_NOT_ALLOWED` (sign in at
-  `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
 
 ### Fixed
 - **Config import `replace-managed` now deletes the collections its diff reports.** A managed collection missing from
@@ -393,6 +385,70 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   write; see `docs/en/architecture/platform-extension-points.md`, "Moving site domains to the default
   database"). Hosted auth pages accept `?site=` only on a shared host (`LUMIBASE_PUBLIC_URL`,
   `api.<free suffix>`, the other platform hosts, `localhost`).
+
+## [2.5.2] - 2026-12-23
+
+### Version
+- `v2.5.2`
+
+### Date
+- `2026-12-23`
+
+### Highlights
+- Security release. Upgrade from any earlier version; there is no migration.
+
+### Security
+- **Insights panel queries read only what the caller may read ([GHSA-5p98-q9gx-frh9](https://github.com/khuepm/lumibase/security/advisories/GHSA-5p98-q9gx-frh9), High; affects 0.11.0–2.5.1).**
+  `POST /dashboards/:id/panels/preview` and `/panels/:panelId/data` aggregated every item of any collection on the
+  site, so a site member without `read` on a collection — a self-registered subscriber included — got its raw field
+  values back as `groupBy` labels. A panel query now needs `read` on the collection (`403 FORBIDDEN`), applies the
+  same row rule as `/items`, and may name only the fields that permission exposes (`400 INVALID_FIELD`). Creating,
+  editing and deleting dashboards and panels now needs Studio access. Reported by EQSTLab.
+- **A member-portal magic link no longer signs in or adds an account that reaches beyond the site ([GHSA-5w6p-c3mm-h248](https://github.com/khuepm/lumibase/security/advisories/GHSA-5w6p-c3mm-h248), Medium; affects 2.5.0–2.5.1).**
+  `POST /portal/magic-link/verify` opened a `frontend` session for, and added as a subscriber, an organization owner
+  or member, a member of another site and, with `LUMIBASE_DB_RLS=enforce`, staff of another site, because the
+  "subscriber-only" check ignored organization membership, accepted other sites' subscriber memberships and read
+  memberships through the site-scoped request db. The check now reads with the system db, and outside a site identity
+  pool a magic link opens only an account that belongs to this site alone and to no organization; any other account
+  gets `409 PASSWORD_LOGIN_REQUIRED` and is not added to the site.
+
+### Upgrade notes
+- Insights: clients that query panels need `read` on the panel's collection and may group or aggregate only fields
+  that permission exposes; dashboard and panel writes need Studio access.
+- Member Portal: an organization member or a member of another site who used a magic link on a site outside an
+  identity pool now signs in with a password instead (`409 PASSWORD_LOGIN_REQUIRED`). Memberships added by a magic
+  link before this release are not removed; review them under Members if needed.
+
+### Migrations
+- None
+
+## [2.5.1] - 2026-12-19
+
+### Version
+- `v2.5.1`
+
+### Date
+- `2026-12-19`
+
+### Highlights
+- Security release. Upgrade from any earlier version; there is no migration.
+
+### Security
+- **Social sign-in no longer reaches the Studio without the account's second factor ([GHSA-xmq9-28v6-283v](https://github.com/khuepm/lumibase/security/advisories/GHSA-xmq9-28v6-283v), Critical; affects 2.1.0–2.5.0).**
+  A social sign-in opens a `frontend` session, but `/auth/refresh` resolved the realm again on every renewal and
+  renewed it as `studio` for an account with Studio access. Whoever held a Google, Apple or GitHub account linked to a
+  staff account got into the Studio without its TOTP or passkey, on every site without `enforceTfa`, and the session
+  carried the staff role into the content API from the first token. A renewal now narrows the realm but never widens
+  it: a `frontend` family of an account that has Studio access on the site is revoked with `401 SIGN_IN_REQUIRED`, and
+  `/auth/social/exchange` refuses a staff account of the site with `403 SOCIAL_SIGN_IN_NOT_ALLOWED` (sign in at
+  `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
+
+### Upgrade notes
+- A member who was given Studio access after signing in with a social account, an emailed code, a magic link or a site passkey is signed out at the next token renewal and signs in again at `/auth/login`.
+- Clients that call `POST /auth/social/exchange` for a staff account now get `403 SOCIAL_SIGN_IN_NOT_ALLOWED`; staff sign in through the Studio.
+
+### Migrations
+- None
 
 ## [2.5.0] - 2026-12-13
 
