@@ -2325,7 +2325,8 @@
         "maxLength": 20000
       },
       "context": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 200
       },
       "quality": {
         "type": "number",
@@ -2342,7 +2343,8 @@
         ]
       },
       "provider": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 50
       }
     },
     "required": [
@@ -2366,9 +2368,14 @@
         "maximum": 100
       },
       "context": {
-        "type": [
-          "string",
-          "null"
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 200
+          },
+          {
+            "type": "null"
+          }
         ]
       },
       "source": {
@@ -2400,7 +2407,8 @@
         "maxLength": 20
       },
       "provider": {
-        "type": "string"
+        "type": "string",
+        "maxLength": 50
       }
     },
     "required": [

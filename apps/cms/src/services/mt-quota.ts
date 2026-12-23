@@ -34,7 +34,6 @@ import { settings, type Database } from '@lumibase/database';
 import type { CacheProvider } from '@lumibase/runtime';
 import { and, eq } from 'drizzle-orm';
 import type { Context } from 'hono';
-import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { readBound } from './decision-provider';
 import { principalRefFromAuth, type AuthenticatedPrincipalRef } from './effective-capability-service';
@@ -84,22 +83,36 @@ export function mtQuotaFromEnv(env: EnvLike): MtQuota {
   };
 }
 
-const siteSettingsSchema = z.object({
-  requestsPerHour: z.number().int().min(0).optional(),
-  charsPerDay: z.number().int().min(0).optional(),
-  principalRequestsPerHour: z.number().int().min(0).optional(),
-});
+const SITE_SETTING_FIELDS = ['requestsPerHour', 'charsPerDay', 'principalRequestsPerHour'] as const;
 
-export type MtSiteSettings = z.infer<typeof siteSettingsSchema>;
+export type MtSiteSettings = Partial<MtQuota>;
 
-/** Malformed reads as "no site limits": the platform ceilings still apply. */
+/**
+ * Each field is read on its own (security hardening, MT budget). One bad
+ * field used to drop the whole setting, so `{ requestsPerHour: 0,
+ * charsPerDay: "lots" }` lost the `0` kill switch. A present but invalid
+ * field is ignored for that field only, with a warning: the platform ceiling
+ * applies to it, and {@link effectiveMtQuota} never lets a site value raise a
+ * ceiling, so an invalid field can never loosen a limit.
+ */
 export function parseMtSettings(value: unknown): MtSiteSettings {
-  const parsed = siteSettingsSchema.safeParse(value ?? {});
-  if (!parsed.success) {
+  if (value === null || value === undefined) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) {
     console.warn(`[mt-quota] ignoring malformed "${MT_SETTINGS_KEY}" setting; platform limits apply`);
     return {};
   }
-  return parsed.data;
+  const record = value as Record<string, unknown>;
+  const out: MtSiteSettings = {};
+  for (const field of SITE_SETTING_FIELDS) {
+    const raw = record[field];
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) {
+      out[field] = raw;
+    } else {
+      console.warn(`[mt-quota] ignoring invalid "${MT_SETTINGS_KEY}.${field}"; the platform limit applies to it`);
+    }
+  }
+  return out;
 }
 
 export async function readMtSettings(db: Database, siteId: string): Promise<MtSiteSettings> {
@@ -130,16 +143,27 @@ export type MtQuotaCode =
   | 'MT_BUDGET_EXCEEDED'
   | 'MT_QUOTA_UNAVAILABLE';
 
+/**
+ * Why a call was refused, for callers that must tell "wait" from "never":
+ *   window       a window is used up; `retryAfterSeconds` says when it resets
+ *   switched_off a limit is 0 (kill switch); waiting does not help
+ *   too_large    this work alone is larger than a whole window; waiting does not help
+ *   unavailable  the accounting could not be reached
+ */
+export type MtQuotaReason = 'window' | 'switched_off' | 'too_large' | 'unavailable';
+
 export class MtQuotaError extends Error {
   readonly status: 429 | 503;
   /** Seconds until the exhausted window resets. Absent when waiting cannot help (kill switch, over the whole budget). */
   readonly retryAfterSeconds?: number;
+  readonly reason: MtQuotaReason;
 
-  constructor(readonly code: MtQuotaCode, message: string, retryAfterSeconds?: number) {
+  constructor(readonly code: MtQuotaCode, message: string, retryAfterSeconds?: number, reason?: MtQuotaReason) {
     super(message);
     this.name = 'MtQuotaError';
     this.status = code === 'MT_QUOTA_UNAVAILABLE' ? 503 : 429;
     if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds;
+    this.reason = reason ?? (code === 'MT_QUOTA_UNAVAILABLE' ? 'unavailable' : retryAfterSeconds !== undefined ? 'window' : 'too_large');
   }
 }
 
@@ -149,11 +173,32 @@ const unavailable = () => new MtQuotaError('MT_QUOTA_UNAVAILABLE', 'Machine tran
 // Ledger
 // ---------------------------------------------------------------------------
 
-export type MtPrincipal = AuthenticatedPrincipalRef | null;
+/**
+ * Who a call is charged to:
+ *   a principal      a request's user or API key (site + principal dimensions)
+ *   'unattributed'   a request whose principal has no id (e.g. a Cloudflare
+ *                    Access session): one shared principal bucket, never none
+ *   null             background work (locale jobs, the `translate` Flow
+ *                    operation): the site dimensions plus the background share
+ */
+export type MtPrincipal = AuthenticatedPrincipalRef | 'unattributed' | null;
 
-function principalKey(principal: AuthenticatedPrincipalRef): string {
+/**
+ * Share of the site's hourly calls and daily characters that background work
+ * may use. A locale job used to be able to take the whole hourly DeepL budget
+ * and leave editors with `429` until the hour turned.
+ */
+export const MT_BACKGROUND_SHARE = 0.5;
+
+function principalKey(principal: AuthenticatedPrincipalRef | 'unattributed'): string {
+  if (principal === 'unattributed') return 'unattributed';
   const id = principal.type === 'user' ? principal.userId : principal.type === 'api_key' ? principal.apiKeyId : 'dev';
   return `${principal.type}:${encodeURIComponent(id)}`;
+}
+
+/** Counters a reservation took; `release` gives back what was not used. Never throws. */
+export interface MtReservation {
+  release(unused: { requests: number; chars: number }): Promise<void>;
 }
 
 export class MtQuotaLedger {
@@ -167,29 +212,70 @@ export class MtQuotaLedger {
 
   /** Charges one provider call of `chars` source characters, or throws {@link MtQuotaError}. */
   async charge(chars: number): Promise<void> {
+    await this.reserve(1, chars);
+    // Nothing to settle: a DeepL call is billed by the characters sent, which
+    // is what was charged. A failed call keeps its charge (it may have been billed).
+  }
+
+  /**
+   * Takes `requests` provider calls and `chars` characters at once, all or
+   * nothing (security hardening, MT budget). A job that needs more than a
+   * whole window is refused as `too_large` without touching a counter; one
+   * that does not fit what is left of the window is refused with
+   * `retryAfterSeconds` and nothing stays taken.
+   */
+  async reserve(requests: number, chars: number): Promise<MtReservation> {
     const q = this.quota;
-    if (q.requestsPerHour === 0 || q.charsPerDay === 0 || (this.principal && q.principalRequestsPerHour === 0)) {
-      throw new MtQuotaError('MT_BUDGET_EXCEEDED', 'Machine translation is switched off for this site.');
+    const background = this.principal === null;
+    const bgRequests = Math.floor(q.requestsPerHour * MT_BACKGROUND_SHARE);
+    const bgChars = Math.floor(q.charsPerDay * MT_BACKGROUND_SHARE);
+    if (
+      q.requestsPerHour === 0 || q.charsPerDay === 0
+      || (this.principal && q.principalRequestsPerHour === 0)
+      || (background && (bgRequests === 0 || bgChars === 0))
+    ) {
+      throw new MtQuotaError('MT_BUDGET_EXCEEDED', 'Machine translation is switched off for this site.', undefined, 'switched_off');
     }
-    if (chars > q.charsPerDay) {
+    const charLimit = background ? bgChars : q.charsPerDay;
+    if (chars > charLimit) {
       throw new MtQuotaError(
         'MT_BUDGET_EXCEEDED',
-        `This text of ${chars} characters exceeds the site's daily machine translation budget of ${q.charsPerDay}.`,
+        `This translation of ${chars} characters exceeds the site's daily machine translation budget of ${charLimit}${background ? ' for background work' : ''}.`,
+        undefined,
+        'too_large',
+      );
+    }
+    const requestLimit = Math.min(q.requestsPerHour, this.principal ? q.principalRequestsPerHour : bgRequests);
+    if (requests > requestLimit) {
+      throw new MtQuotaError(
+        'MT_BUDGET_EXCEEDED',
+        `This translation needs ${requests} provider calls; at most ${requestLimit} are allowed per hour.`,
+        undefined,
+        'too_large',
       );
     }
     const at = this.now();
     const hour = Math.floor(at / HOUR_MS);
     const day = Math.floor(at / DAY_MS);
     const hourTtl = HOUR_MS / 1000 + 600;
+    const dayTtl = DAY_MS / 1000 + 600;
     const nextHour = secondsUntil(at, (hour + 1) * HOUR_MS);
-    await takeQuotaCounters(
+    const nextDay = secondsUntil(at, (day + 1) * DAY_MS);
+    const keys = {
+      preq: this.principal ? `mq:${this.siteId}:preq:${principalKey(this.principal)}:${hour}` : null,
+      bgreq: background ? `mq:${this.siteId}:bgreq:${hour}` : null,
+      bgchr: background ? `mq:${this.siteId}:bgchr:${day}` : null,
+      req: `mq:${this.siteId}:req:${hour}`,
+      chr: `mq:${this.siteId}:chr:${day}`,
+    };
+    const hold = await takeQuotaCounters(
       this.cache,
       [
         // Principal first: one member over their share must not spend the site's.
-        ...(this.principal
+        ...(keys.preq
           ? [{
-              key: `mq:${this.siteId}:preq:${principalKey(this.principal)}:${hour}`,
-              by: 1,
+              key: keys.preq,
+              by: requests,
               limit: q.principalRequestsPerHour,
               ttlSeconds: hourTtl,
               exceeded: () => new MtQuotaError(
@@ -199,9 +285,36 @@ export class MtQuotaLedger {
               ),
             }]
           : []),
+        // Background share before the site: a job over its share leaves the rest to editors.
+        ...(keys.bgreq && keys.bgchr
+          ? [
+              {
+                key: keys.bgreq,
+                by: requests,
+                limit: bgRequests,
+                ttlSeconds: hourTtl,
+                exceeded: () => new MtQuotaError(
+                  'MT_QUOTA_EXCEEDED',
+                  `Background work reached its share of ${bgRequests} machine translations per hour on this site.`,
+                  nextHour,
+                ),
+              },
+              {
+                key: keys.bgchr,
+                by: chars,
+                limit: bgChars,
+                ttlSeconds: dayTtl,
+                exceeded: () => new MtQuotaError(
+                  'MT_BUDGET_EXCEEDED',
+                  `Background work used its share of ${bgChars} machine translation characters today on this site.`,
+                  nextDay,
+                ),
+              },
+            ]
+          : []),
         {
-          key: `mq:${this.siteId}:req:${hour}`,
-          by: 1,
+          key: keys.req,
+          by: requests,
           limit: q.requestsPerHour,
           ttlSeconds: hourTtl,
           exceeded: () => new MtQuotaError(
@@ -211,22 +324,30 @@ export class MtQuotaLedger {
           ),
         },
         {
-          key: `mq:${this.siteId}:chr:${day}`,
+          key: keys.chr,
           by: chars,
           limit: q.charsPerDay,
-          ttlSeconds: DAY_MS / 1000 + 600,
+          ttlSeconds: dayTtl,
           exceeded: () => new MtQuotaError(
             'MT_BUDGET_EXCEEDED',
             `This site's daily machine translation budget of ${q.charsPerDay} characters is used up.`,
-            secondsUntil(at, (day + 1) * DAY_MS),
+            nextDay,
           ),
         },
       ],
       unavailable,
       'mt-quota',
     );
-    // Nothing to settle: a DeepL call is billed by the characters sent, which
-    // is what was charged. A failed call keeps its charge (it may have been billed).
+    return {
+      release: async (unused) => {
+        const r = Math.max(0, Math.min(requests, unused.requests));
+        const c = Math.max(0, Math.min(chars, unused.chars));
+        const changes: Array<readonly [string, number]> = [];
+        for (const key of [keys.preq, keys.bgreq, keys.req]) if (key) changes.push([key, -r]);
+        for (const key of [keys.bgchr, keys.chr]) if (key) changes.push([key, -c]);
+        await hold.adjust(changes);
+      },
+    };
   }
 }
 
@@ -263,12 +384,13 @@ export function mtBudgetForRequest(c: Context<AppEnv>): MtBudget {
   return {
     cache: c.get('runtime')?.cache,
     siteId,
-    principal: principalRefFromAuth(c.get('auth'), siteId),
+    // A request is never background work: without a principal id it shares one bucket.
+    principal: principalRefFromAuth(c.get('auth'), siteId) ?? 'unattributed',
     quota: lazyQuota(c.get('db'), siteId, c.env as EnvLike),
   };
 }
 
-/** The budget of background work. `principal: null` charges the site only. */
+/** The budget of background work. `principal: null` charges the site and the background share. */
 export function mtBudgetForJob(input: {
   db: Database;
   siteId: string;
@@ -279,15 +401,61 @@ export function mtBudgetForJob(input: {
   return { cache: input.cache, siteId: input.siteId, principal: input.principal, quota: lazyQuota(input.db, input.siteId, input.env) };
 }
 
-/** Wraps a provider so every call is charged to the site's MT budget first. */
+/**
+ * Wraps a provider so every call is charged to the site's MT budget first.
+ *
+ * `reserve` pre-pays a whole job in one atomic step (security hardening, MT
+ * budget): the calls it covers draw on that credit instead of the counters,
+ * so a job that does not fit is refused before its first paid call, at no
+ * cost, instead of on call 301 after paying for 300. `releaseUnused` gives
+ * back whatever credit a job did not use (a call that was made keeps its
+ * charge: it may have been billed).
+ */
 export function withMtQuota(provider: MtProvider, budget: MtBudget): MtProvider {
-  return {
+  const credit = { requests: 0, chars: 0 };
+  let reservation: MtReservation | null = null;
+  const ledger = async (): Promise<MtQuotaLedger> => {
+    if (!budget.cache) throw unavailable();
+    const quota = await budget.quota();
+    return new MtQuotaLedger(budget.cache, budget.siteId, budget.principal, quota, budget.now);
+  };
+  const spend = async (chars: number): Promise<void> => {
+    if (credit.requests >= 1 && credit.chars >= chars) {
+      credit.requests -= 1;
+      credit.chars -= chars;
+      return;
+    }
+    await (await ledger()).charge(chars);
+  };
+  const releaseUnused = async (): Promise<void> => {
+    const held = reservation;
+    reservation = null;
+    const unused = { ...credit };
+    credit.requests = 0;
+    credit.chars = 0;
+    if (held && (unused.requests > 0 || unused.chars > 0)) await held.release(unused);
+  };
+  const wrapped: MtProvider = {
     name: provider.name,
     translate: async (input) => {
-      if (!budget.cache) throw unavailable();
-      const quota = await budget.quota();
-      await new MtQuotaLedger(budget.cache, budget.siteId, budget.principal, quota, budget.now).charge(input.text.length);
+      await spend(input.text.length);
       return provider.translate(input);
     },
+    reserve: async (work) => {
+      await releaseUnused();
+      if (work.requests <= 0) return;
+      reservation = await (await ledger()).reserve(work.requests, work.chars);
+      credit.requests = work.requests;
+      credit.chars = work.chars;
+    },
+    releaseUnused,
   };
+  const batch = provider.translateBatch?.bind(provider);
+  if (batch) {
+    wrapped.translateBatch = async (input) => {
+      await spend(input.texts.reduce((sum, text) => sum + text.length, 0));
+      return batch(input);
+    };
+  }
+  return wrapped;
 }

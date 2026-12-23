@@ -18,7 +18,8 @@ import { and, count, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
-import { MtProviderUnavailableError, TranslationMemoryService, bestMatch } from '../services/translation-memory';
+import { MtProviderUnavailableError, TranslationMemoryService } from '../services/translation-memory';
+import { matchTranslationMemory, tmEntryCapFromEnv, tmHasRoom } from '../services/translation-memory-store';
 import {
   MT_MAX_TEXT_CHARS,
   MtNotConfiguredError,
@@ -28,13 +29,13 @@ import {
   defaultMtProvider,
 } from '../services/machine-translation';
 import { MtQuotaError, mtBudgetForRequest } from '../services/mt-quota';
-import { translationAccessRefusal } from '../services/translation-access';
+import { translationAccessRefusal, translationPermissionRefusal, type TranslationAction } from '../services/translation-access';
 import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
 import { GenerationQuotaError, generationBudgetForRequest, generationQuotaResponse } from '../services/generation-quota';
 import { publicLLMFailure } from '../services/llm-provider';
-import { UnknownCollectionError, readTranslationStyleGuide, translateItemValues } from '../services/item-translation';
+import { TM_CONTEXT_MAX_CHARS, UnknownCollectionError, readTranslationStyleGuide, translateItemValues } from '../services/item-translation';
 import type { Context } from 'hono';
-import type { MtProvider, TmEntry } from '../services/translation-memory';
+import type { MtProvider } from '../services/translation-memory';
 
 export const tmRouter = new Hono<AppEnv>();
 
@@ -93,9 +94,23 @@ tmRouter.use('*', async (c, next) => {
   return next();
 });
 
+/** Each route then needs its own grant, also before the body is read. */
+async function forbidden(c: Context<AppEnv>, action: TranslationAction): Promise<Response | null> {
+  const refused = await translationPermissionRefusal(c, action);
+  return refused ? c.json({ errors: [{ code: 'FORBIDDEN', message: refused }] }, 403) : null;
+}
+
+const envRecord = (c: Context<AppEnv>) => c.env as unknown as Record<string, unknown> | undefined;
+
+/** Optional tag and provider name of an entry: short labels, not storage. */
+const contextSchema = z.string().max(TM_CONTEXT_MAX_CHARS);
+const providerNameSchema = z.string().max(50);
+
 // ── GET /tm ────────────────────────────────────────────────────────────────
 
 tmRouter.get('/', async (c) => {
+  const denied = await forbidden(c, 'read');
+  if (denied) return denied;
   const siteId = c.get('siteId');
   const db = c.get('db');
 
@@ -129,13 +144,15 @@ export const upsertSchema = z.object({
   targetLang: z.string().min(2).max(20),
   sourceText: z.string().min(1).max(MT_MAX_TEXT_CHARS),
   targetText: z.string().min(1).max(MT_MAX_TEXT_CHARS),
-  context: z.string().optional(),
+  context: contextSchema.optional(),
   quality: z.number().min(0).max(100).optional(),
   source: z.enum(['human', 'mt', 'imported']).default('human'),
-  provider: z.string().optional(),
+  provider: providerNameSchema.optional(),
 });
 
 tmRouter.post('/', async (c) => {
+  const denied = await forbidden(c, 'create');
+  if (denied) return denied;
   const siteId = c.get('siteId');
   const db = c.get('db');
 
@@ -144,6 +161,15 @@ tmRouter.post('/', async (c) => {
     return c.json(
       { errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) },
       400,
+    );
+  }
+
+  // A per-site row cap bounds every later lookup (security hardening, TM work bound).
+  const cap = tmEntryCapFromEnv(envRecord(c));
+  if (!(await tmHasRoom(db, siteId, cap))) {
+    return c.json(
+      { errors: [{ code: 'TM_FULL', message: `This site's translation memory holds its limit of ${cap} entries. Delete entries to add more.` }] },
+      409,
     );
   }
 
@@ -160,11 +186,13 @@ tmRouter.post('/', async (c) => {
 export const patchSchema = z.object({
   targetText: z.string().min(1).max(MT_MAX_TEXT_CHARS).optional(),
   quality: z.number().min(0).max(100).optional(),
-  context: z.string().nullable().optional(),
+  context: contextSchema.nullable().optional(),
   source: z.enum(['human', 'mt', 'imported']).optional(),
 });
 
 tmRouter.patch('/:id', async (c) => {
+  const denied = await forbidden(c, 'update');
+  if (denied) return denied;
   const siteId = c.get('siteId');
   const db = c.get('db');
   const id = c.req.param('id');
@@ -192,6 +220,8 @@ tmRouter.patch('/:id', async (c) => {
 // ── DELETE /tm/:id ──────────────────────────────────────────────────────────
 
 tmRouter.delete('/:id', async (c) => {
+  const denied = await forbidden(c, 'delete');
+  if (denied) return denied;
   const siteId = c.get('siteId');
   const db = c.get('db');
   const id = c.req.param('id');
@@ -217,6 +247,8 @@ const lookupSchema = z.object({
 });
 
 tmRouter.post('/lookup', async (c) => {
+  const denied = await forbidden(c, 'read');
+  if (denied) return denied;
   const siteId = c.get('siteId');
   const db = c.get('db');
 
@@ -228,27 +260,16 @@ tmRouter.post('/lookup', async (c) => {
     );
   }
 
-  const rows = await db
-    .select()
-    .from(translationMemory)
-    .where(
-      and(
-        eq(translationMemory.siteId, siteId),
-        eq(translationMemory.sourceLang, parsed.data.sourceLang),
-        eq(translationMemory.targetLang, parsed.data.targetLang),
-      ),
-    );
-
-  const candidates: TmEntry[] = rows.map((r) => ({
-    id: r.id,
-    sourceText: r.sourceText,
-    targetText: r.targetText,
-    quality: r.quality,
-    context: r.context,
-  }));
-
-  const match = bestMatch(parsed.data.query, candidates, parsed.data.threshold ?? TM_DEFAULT_THRESHOLD);
-  return c.json({ data: { match } });
+  // Bounded work: exact match in SQL, then a capped set of candidates
+  // (`translation-memory-store.ts`). The threshold is raised to the floor.
+  const memory = await matchTranslationMemory(db, {
+    siteId,
+    from: parsed.data.sourceLang,
+    to: parsed.data.targetLang,
+    texts: [parsed.data.query],
+    threshold: parsed.data.threshold ?? TM_DEFAULT_THRESHOLD,
+  });
+  return c.json({ data: { match: memory.match(parsed.data.query) }, meta: { threshold: memory.threshold, limited: memory.limited } });
 });
 
 // ── POST /tm/translate  (full pipeline) ────────────────────────────────────
@@ -257,10 +278,12 @@ export const translateSchema = z.object({
   text: z.string().min(1).max(MT_MAX_TEXT_CHARS),
   from: z.string().min(2).max(20),
   to: z.string().min(2).max(20),
-  provider: z.string().optional(),
+  provider: providerNameSchema.optional(),
 });
 
 tmRouter.post('/translate', async (c) => {
+  const denied = await forbidden(c, 'translate');
+  if (denied) return denied;
   const siteId = c.get('siteId');
   const db = c.get('db');
 
@@ -272,49 +295,32 @@ tmRouter.post('/translate', async (c) => {
     );
   }
 
-  // Load TM + glossary for the language pair.
-  const [tmRows, glossaryRows] = await Promise.all([
-    db
-      .select()
-      .from(translationMemory)
-      .where(
-        and(
-          eq(translationMemory.siteId, siteId),
-          eq(translationMemory.sourceLang, parsed.data.from),
-          eq(translationMemory.targetLang, parsed.data.to),
-        ),
-      ),
-    db
-      .select()
-      .from(glossary)
-      .where(
-        and(
-          eq(glossary.siteId, siteId),
-          eq(glossary.sourceLang, parsed.data.from),
-          eq(glossary.targetLang, parsed.data.to),
-        ),
-      ),
-  ]);
-
   try {
+    // Providers first: nothing configured answers before any memory is read.
     const providers = await requestMtProviders(c);
-    const service = new TranslationMemoryService(providers, {
-      defaultProvider: defaultMtProvider(providers),
-      tmThreshold: TM_DEFAULT_THRESHOLD,
-    });
+    const defaultProvider = defaultMtProvider(providers);
+    const [memory, glossaryRows, styleGuide] = await Promise.all([
+      matchTranslationMemory(db, { siteId, from: parsed.data.from, to: parsed.data.to, texts: [parsed.data.text], threshold: TM_DEFAULT_THRESHOLD }),
+      db
+        .select()
+        .from(glossary)
+        .where(
+          and(
+            eq(glossary.siteId, siteId),
+            eq(glossary.sourceLang, parsed.data.from),
+            eq(glossary.targetLang, parsed.data.to),
+          ),
+        ),
+      readTranslationStyleGuide(db, siteId),
+    ]);
+    const service = new TranslationMemoryService(providers, { defaultProvider, tmThreshold: TM_DEFAULT_THRESHOLD });
     const result = await service.translate({
       text: parsed.data.text,
       from: parsed.data.from,
       to: parsed.data.to,
       provider: parsed.data.provider,
-      styleGuide: await readTranslationStyleGuide(db, siteId),
-      tm: tmRows.map((r) => ({
-        id: r.id,
-        sourceText: r.sourceText,
-        targetText: r.targetText,
-        quality: r.quality,
-        context: r.context,
-      })),
+      styleGuide,
+      tm: memory,
       glossary: glossaryRows.map((g) => ({
         term: g.term,
         translation: g.translation,
@@ -337,10 +343,12 @@ export const translateItemSchema = z.object({
   to: z.string().min(2).max(20),
   /** Source-language value per field, as the form holds it (saved or not). */
   values: z.record(z.string(), z.unknown()),
-  provider: z.string().optional(),
+  provider: providerNameSchema.optional(),
 });
 
 tmRouter.post('/translate-item', async (c) => {
+  const denied = await forbidden(c, 'translate');
+  if (denied) return denied;
   const siteId = c.get('siteId');
   const db = c.get('db');
   const parsed = translateItemSchema.safeParse(await c.req.json().catch(() => null));
@@ -361,6 +369,7 @@ tmRouter.post('/translate-item', async (c) => {
       to,
       values,
       provider: parsed.data.provider,
+      memoryCap: tmEntryCapFromEnv(envRecord(c)),
     });
     return c.json({ data });
   } catch (error) {

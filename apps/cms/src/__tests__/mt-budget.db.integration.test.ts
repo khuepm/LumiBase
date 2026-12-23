@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { sql } from 'drizzle-orm';
-import { collections, fields, settings, sites, translationMemory, type Database } from '@lumibase/database';
+import { collections, fields, permissions as permissionsTable, policies, rolePolicies, roles, settings, sites, translationMemory, type Database } from '@lumibase/database';
 import { MemoryCacheProvider, type CacheProvider } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from './helpers/db-harness';
@@ -25,6 +25,14 @@ const KEY = 'mtq-test-deepl-key';
 
 type Body = { data?: never; errors?: Array<{ code: string; message: string }> };
 
+/**
+ * Every principal of this suite holds a real translator grant through this
+ * role (`/tm` needs `lumibase_translation_memory` + `lumibase_machine_translation`
+ * since the review hardening). The browser-credential tests keep it too: they
+ * must be refused by their caller class, whatever they hold.
+ */
+const translatorRole = (site: string) => `mtq_translator_${site}`;
+
 describe.skipIf(!hasDbIntegrationUrl)('MT budget on /api/v1/tm (real PostgreSQL, stubbed DeepL)', () => {
   let db: Database;
   let cache: CacheProvider;
@@ -42,7 +50,7 @@ describe.skipIf(!hasDbIntegrationUrl)('MT budget on /api/v1/tm (real PostgreSQL,
       c.set('siteId', site);
       const runtimeCache = opts.cache === null ? undefined : (opts.cache ?? cache);
       c.set('runtime', { cache: runtimeCache } as unknown as AppEnv['Variables']['runtime']);
-      c.set('auth', (opts.auth ?? { userId: 'u_mtq', siteId: site, roles: ['editor'] }) as never);
+      c.set('auth', { roleId: translatorRole(site), ...(opts.auth ?? { userId: 'u_mtq', siteId: site, roles: ['editor'] }) } as never);
       await next();
     });
     a.route('/api/v1/tm', tmRouter);
@@ -65,6 +73,13 @@ describe.skipIf(!hasDbIntegrationUrl)('MT budget on /api/v1/tm (real PostgreSQL,
         { siteId: id, collectionId: col!.id, name: 'title', type: 'string', interface: 'input', translatable: true },
         { siteId: id, collectionId: col!.id, name: 'body', type: 'json', interface: 'rich-text', translatable: true },
       ]);
+      await db.insert(roles).values({ id: translatorRole(id), siteId: id, name: 'Translator', adminAccess: false, appAccess: true });
+      const [policy] = await db.insert(policies).values({ siteId: id, name: 'Translator', adminAccess: false, appAccess: true }).returning();
+      await db.insert(permissionsTable).values([
+        { siteId: id, policyId: policy!.id, collection: 'lumibase_translation_memory', action: 'read', fields: ['*'] },
+        { siteId: id, policyId: policy!.id, collection: 'lumibase_machine_translation', action: 'create', fields: ['*'] },
+      ]);
+      await db.insert(rolePolicies).values({ roleId: translatorRole(id), policyId: policy!.id, priority: 0 });
     }
   });
   afterAll(async () => {
@@ -76,9 +91,10 @@ describe.skipIf(!hasDbIntegrationUrl)('MT budget on /api/v1/tm (real PostgreSQL,
     vi.stubGlobal(
       'fetch',
       vi.fn(async (_url: string | URL, init?: RequestInit) => {
+        // DeepL takes a `text` array: one request may carry several texts (batching).
         const body = JSON.parse(String(init?.body)) as { text: string[]; target_lang: string };
-        calls.push(body.text[0]!);
-        return new Response(JSON.stringify({ translations: [{ text: `[${body.target_lang}] ${body.text[0]}` }] }), { status: 200 });
+        calls.push(...body.text);
+        return new Response(JSON.stringify({ translations: body.text.map((text) => ({ text: `[${body.target_lang}] ${text}` })) }), { status: 200 });
       }),
     );
     await db.delete(settings).where(sql`${settings.siteId} IN (${SITE}, ${OTHER}) AND ${settings.key} = 'machineTranslation'`);

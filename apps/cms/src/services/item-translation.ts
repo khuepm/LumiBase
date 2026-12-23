@@ -5,7 +5,7 @@
  * operation. It returns values and never writes: the caller decides whether a
  * person reviews them in the form or a later step saves them.
  */
-import { collections, fields, glossary, settings, translationMemory, type Database } from '@lumibase/database';
+import { collections, fields, glossary, settings, type Database } from '@lumibase/database';
 import { TM_DEFAULT_THRESHOLD } from '@lumibase/contracts';
 import { and, eq } from 'drizzle-orm';
 import {
@@ -14,10 +14,16 @@ import {
   MT_MAX_TEXTS_PER_ITEM,
   MtRequestTooLargeError,
   defaultMtProvider,
+  planMtBatches,
   translateFieldValue,
   type FieldSkipReason,
+  type TranslatableFieldInfo,
 } from './machine-translation';
-import { TranslationMemoryService, type MtProvider } from './translation-memory';
+import { MtProviderUnavailableError, type MtProvider, type MtTextFormat } from './translation-memory';
+import { TM_DEFAULT_MAX_ENTRIES_PER_SITE, insertTmEntries, matchTranslationMemory } from './translation-memory-store';
+
+/** Longest `context` tag a translation-memory entry keeps. */
+export const TM_CONTEXT_MAX_CHARS = 200;
 
 export const TRANSLATION_SETTING_KEY = 'translation';
 
@@ -47,8 +53,39 @@ export interface ItemTranslationResult {
   provider: string;
   /** How many texts came from translation memory and how many from the provider. */
   texts: { memory: number; provider: number };
+  /** Provider requests made (texts are batched where the provider allows it). */
+  providerRequests: number;
+  /**
+   * Translation memory: `limited` when the fuzzy-match work bound skipped a
+   * comparison; `notSaved` provider translations the site's row cap kept out.
+   */
+  memory: { limited: boolean; notSaved: number };
 }
 
+/** Quality recorded for a provider translation remembered for reuse. */
+export const MT_MEMORY_QUALITY = 70;
+
+function asFieldInfo(row: { name: string; type: string; interface: string | null; translatable: boolean | null; options: unknown }): TranslatableFieldInfo {
+  const options = row.options !== null && typeof row.options === 'object' && !Array.isArray(row.options) ? (row.options as Record<string, unknown>) : null;
+  return { name: row.name, type: row.type, interface: row.interface, translatable: row.translatable, options };
+}
+
+const textKey = (text: string, format: MtTextFormat) => `${format}\u0000${text}`;
+
+/**
+ * Translates an item's values. The cost is known before anything is paid
+ * (security hardening, MT budget):
+ *
+ *   1. A dry pass collects every text and refuses an item over the size caps.
+ *   2. Translation memory answers what it can (bounded work, exact first).
+ *   3. The rest is planned into provider requests, batched where the
+ *      provider allows, and the whole plan is reserved in ONE step on a
+ *      budgeted provider. A plan that does not fit is refused before the first
+ *      paid call, with `Retry-After` when waiting helps.
+ *   4. Every provider translation is remembered in translation memory (also
+ *      when a later request of the plan fails), so a retry never pays for the
+ *      same text again.
+ */
 export async function translateItemValues(input: {
   db: Database;
   siteId: string;
@@ -59,6 +96,8 @@ export async function translateItemValues(input: {
   /** Source-language value per field. */
   values: Record<string, unknown>;
   provider?: string;
+  /** `TM_MAX_ENTRIES_PER_SITE`; the default when absent. */
+  memoryCap?: number;
 }): Promise<ItemTranslationResult> {
   const { db, siteId, collection, from, to, values } = input;
   const [collectionRow] = await db
@@ -71,44 +110,28 @@ export async function translateItemValues(input: {
     .select({ name: fields.name, type: fields.type, interface: fields.interface, translatable: fields.translatable, options: fields.options })
     .from(fields)
     .where(and(eq(fields.siteId, siteId), eq(fields.collectionId, collectionRow.id)));
-  const byName = new Map(fieldRows.map((row) => [row.name, row]));
+  const byName = new Map(fieldRows.map((row) => [row.name, asFieldInfo(row)]));
 
   // Throws MtNotConfiguredError before anything is read for nothing.
   const providerName = input.provider ?? defaultMtProvider(input.providers);
+  const provider = input.providers.get(providerName);
+  if (!provider) throw new MtProviderUnavailableError(providerName);
 
-  const [tmRows, glossaryRows, styleGuide] = await Promise.all([
-    db
-      .select()
-      .from(translationMemory)
-      .where(and(eq(translationMemory.siteId, siteId), eq(translationMemory.sourceLang, from), eq(translationMemory.targetLang, to))),
-    db
-      .select()
-      .from(glossary)
-      .where(and(eq(glossary.siteId, siteId), eq(glossary.sourceLang, from), eq(glossary.targetLang, to))),
-    readTranslationStyleGuide(db, siteId),
-  ]);
-  const tm = tmRows.map((r) => ({ id: r.id, sourceText: r.sourceText, targetText: r.targetText, quality: r.quality, context: r.context }));
-  const glossaryHits = glossaryRows.map((g) => ({
-    term: g.term,
-    translation: g.translation,
-    rule: g.rule as 'do-not-translate' | 'prefer' | 'forbidden',
-  }));
-
-  // Size the work before the first paid call (security hardening, MT budget):
-  // every rich-text node is a provider call of its own, so one request could
-  // otherwise fan out into thousands of them. A dry pass walks the same values
-  // with a translator that only counts.
+  // 1. Size the work before anything else: every rich-text node is a text of
+  // its own, so one request could otherwise fan out into thousands of them.
+  const wanted = new Map<string, { text: string; format: MtTextFormat }>();
   let texts = 0;
   let chars = 0;
   for (const [name, value] of Object.entries(values)) {
     const field = byName.get(name);
     if (!field) continue;
-    await translateFieldValue(field as never, value, async (text) => {
+    await translateFieldValue(field, value, async (text, format) => {
       texts += 1;
       chars += text.length;
       if (text.length > MT_MAX_TEXT_CHARS) {
         throw new MtRequestTooLargeError(`A text of field "${name}" is longer than ${MT_MAX_TEXT_CHARS} characters.`);
       }
+      wanted.set(textKey(text, format), { text, format });
       return text;
     });
   }
@@ -118,22 +141,90 @@ export async function translateItemValues(input: {
     );
   }
 
-  const service = new TranslationMemoryService(input.providers, { defaultProvider: providerName, tmThreshold: TM_DEFAULT_THRESHOLD });
-  const result: ItemTranslationResult = { from, to, values: {}, skipped: [], provider: providerName, texts: { memory: 0, provider: 0 } };
+  // 2. Translation memory first.
+  const [memory, glossaryRows, styleGuide] = await Promise.all([
+    matchTranslationMemory(db, { siteId, from, to, texts: [...wanted.values()].map((w) => w.text), threshold: TM_DEFAULT_THRESHOLD }),
+    db
+      .select()
+      .from(glossary)
+      .where(and(eq(glossary.siteId, siteId), eq(glossary.sourceLang, from), eq(glossary.targetLang, to))),
+    readTranslationStyleGuide(db, siteId),
+  ]);
+  const glossaryHits = glossaryRows.map((g) => ({
+    term: g.term,
+    translation: g.translation,
+    rule: g.rule as 'do-not-translate' | 'prefer' | 'forbidden',
+  }));
+
+  // 3. Plan the provider requests and reserve them all at once.
+  const byFormat = new Map<MtTextFormat, string[]>();
+  for (const { text, format } of wanted.values()) {
+    if (memory.match(text)) continue;
+    const list = byFormat.get(format) ?? [];
+    list.push(text);
+    byFormat.set(format, list);
+  }
+  const batching = typeof provider.translateBatch === 'function';
+  const plan = [...byFormat.entries()].flatMap(([format, list]) => planMtBatches(list, batching).map((batch) => ({ format, batch })));
+  const translated = new Map<string, string>();
+  const result: ItemTranslationResult = {
+    from, to, values: {}, skipped: [], provider: providerName,
+    texts: { memory: 0, provider: 0 }, providerRequests: 0, memory: { limited: memory.limited, notSaved: 0 },
+  };
+  if (plan.length > 0 && provider.reserve) {
+    await provider.reserve({ requests: plan.length, chars: plan.reduce((sum, p) => sum + p.batch.reduce((n, t) => n + t.length, 0), 0) });
+  }
+  try {
+    for (const { format, batch } of plan) {
+      const common = { from, to, glossary: glossaryHits, format, styleGuide };
+      const out = batch.length > 1 && provider.translateBatch
+        ? await provider.translateBatch({ ...common, texts: batch })
+        : [await provider.translate({ ...common, text: batch[0]! })];
+      result.providerRequests += 1;
+      batch.forEach((text, i) => translated.set(textKey(text, format), out[i]!));
+    }
+  } finally {
+    await provider.releaseUnused?.();
+    // 4. Remember what was paid for, also when a later request failed.
+    if (translated.size > 0) {
+      const rows = [...translated.entries()].map(([key, targetText]) => ({
+        sourceLang: from,
+        targetLang: to,
+        sourceText: key.slice(key.indexOf('\u0000') + 1),
+        targetText,
+        context: collection.slice(0, TM_CONTEXT_MAX_CHARS),
+        quality: MT_MEMORY_QUALITY,
+        source: 'mt',
+        provider: providerName,
+      }));
+      try {
+        const saved = await insertTmEntries(db, siteId, rows, input.memoryCap ?? TM_DEFAULT_MAX_ENTRIES_PER_SITE);
+        result.memory.notSaved = saved.dropped;
+      } catch {
+        console.warn('[item-translation] could not remember provider translations; a retry pays for them again');
+        result.memory.notSaved = rows.length;
+      }
+    }
+  }
+
+  // 5. Assemble the values from memory and the provider answers.
   for (const [name, value] of Object.entries(values)) {
     const field = byName.get(name);
     if (!field) {
       result.skipped.push({ field: name, reason: 'unknown_field' });
       continue;
     }
-    const translated = await translateFieldValue(field as never, value, async (text, format) => {
-      const out = await service.translate({ text, from, to, tm, glossary: glossaryHits, provider: input.provider, format, styleGuide });
-      if (out.source === 'tm') result.texts.memory += 1;
-      else result.texts.provider += 1;
-      return out.text;
+    const out = await translateFieldValue(field, value, async (text, format) => {
+      const hit = memory.match(text);
+      if (hit) {
+        result.texts.memory += 1;
+        return hit.entry.targetText;
+      }
+      result.texts.provider += 1;
+      return translated.get(textKey(text, format)) ?? text;
     });
-    if ('skipped' in translated) result.skipped.push({ field: name, reason: translated.skipped });
-    else result.values[name] = translated.value;
+    if ('skipped' in out) result.skipped.push({ field: name, reason: out.skipped });
+    else result.values[name] = out.value;
   }
   return result;
 }

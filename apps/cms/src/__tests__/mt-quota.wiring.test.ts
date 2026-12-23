@@ -63,6 +63,25 @@ describe('machine translation budget wiring', () => {
     }
   });
 
+  it('no machine-translation vendor is called from anywhere but the budgeted providers', () => {
+    // A provider written as a plain `fetch` to another vendor never passes
+    // through `implements MtProvider` or `new DeepLProvider`; its host does.
+    const vendorHosts =
+      /deepl\.com|translat(?:e|ion)\.googleapis\.com|microsofttranslator\.com|translate\.yandex|modernmt\.com|libretranslate|translate\.[a-z0-9-]+\.amazonaws\.com|lingvanex\.com|systran\.net|papago|reverso\.net/i;
+    expect(filesMatching(vendorHosts)).toEqual(['services/machine-translation.ts']);
+  });
+
+  it('MtProvider values are built only by the provider classes and the budget wrapper', () => {
+    // An object literal can be an MtProvider without any class: such a value
+    // anywhere else would be a translation path the budget does not see.
+    const literal = /:\s*MtProvider\s*=\s*\{|\bsatisfies\s+MtProvider\b|\bas\s+MtProvider\b|<MtProvider>\s*\{/;
+    expect(filesMatching(literal)).toEqual(['services/mt-quota.ts']);
+    // Every provider the builder hands out for DeepL is the wrapper; the wrapper charges every path.
+    const wrapper = sourceOf('services/mt-quota.ts');
+    expect(wrapper).toMatch(/translate: async \(input\) => \{\s*await spend\(/);
+    expect(wrapper).toMatch(/wrapped\.translateBatch = async \(input\) => \{\s*await spend\(/);
+  });
+
   it('the MT ledger uses the runtime counter, never the rate limiter', () => {
     const ledger = sourceOf('services/mt-quota.ts');
     expect(ledger).toMatch(/takeQuotaCounters\(/);
