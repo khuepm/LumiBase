@@ -542,6 +542,9 @@ _No unreleased changes yet._
   carries the fix yet. The template now declares the override for both npm and pnpm, so `npm audit` and
   `pnpm audit` are clean on a new project. Projects already created need the same override in their
   `package.json` and a reinstall.
+- **Astro starter: `css-select` raised to `^7.0.0` and `domutils` to `^4.1.0`.** Same path as `css-what`
+  (`astro > svgo`), for six `domutils` advisories, two of them high. `npm audit` and `pnpm audit` are clean on a new
+  project again; projects already created need the same overrides.
 
 - **Studio: "Agent request failed: 401" once the access token expired.** The Agent Harness page, Mission Control and several Settings, Automation, Presets, Insights and content version screens called the API with a bare `fetch` and the stored access token. When that short-lived token expired they failed with 401 while the rest of Studio kept working. They now go through the shared Studio client (new `studioFetch` helper), which refreshes the token and retries once, and signs out only when the refresh fails too.
 
