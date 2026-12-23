@@ -450,6 +450,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Studio: Settings → Encryption and the security audit log work again.** Both called the API without the session token
   and the site header, so the server refused every request; the encryption page could not show or change envelope mode.
   The password rules on the Security page now follow the instance policy instead of the built-in default.
+- **Invitation links work in a browser that has never opened the site.** The accept page sent no site, so the server
+  answered `X-Lumi-Site header is required` and an invited teammate could not set a password or join, unless a proxy
+  or the site's own domain named the site. The page now names the site of the invitation and signs in there.
 - **Studio: publishing no longer looks like someone else's edit.** After Publish or Unpublish the item editor said a newer
   version had been saved by someone else. A version that changes nothing in the form is now followed silently.
 - Studio: the organization key and site id fields check their format again; their patterns were invalid in browsers that
