@@ -3,8 +3,10 @@ import {
   agentBackpressureActivationsTotal,
   agentCoalescedWritesTotal,
   agentWriteBudgetDenialsTotal,
+  agentWriteBudgetUnavailableTotal,
   agentWriteFlushesTotal,
 } from './agent-metrics';
+import { readBound } from './decision-provider';
 import type { CacheProvider } from '@lumibase/runtime';
 
 /**
@@ -115,19 +117,120 @@ export async function consumeWriteBudget(
   const limit = Math.max(1, Math.trunc(maxWritesPerMinute));
   const minute = Math.floor(now / WINDOW_MS);
   const retryAfterMs = (minute + 1) * WINDOW_MS - now;
-  if (!cache) return { allowed: false, retryAfterMs };
-  const key = `wb:${siteId}:${encodeURIComponent(scope)}:${minute}`;
+  // Fail-closed exits are counted (`lumibase_agent_write_budget_unavailable_total`):
+  // each one defers a write that the budget itself would have admitted, so an
+  // operator has to be able to tell "the cache is down" from "the budget is tight".
+  if (!cache) {
+    agentWriteBudgetUnavailableTotal.inc({ reason: 'no_counter' });
+    return { allowed: false, retryAfterMs };
+  }
+  const key = writeBudgetKey(siteId, scope, minute);
   let value: number;
   try {
     value = await cache.increment(key, 1, { ttl: 180 });
   } catch {
+    agentWriteBudgetUnavailableTotal.inc({ reason: 'counter_error' });
     return { allowed: false, retryAfterMs };
   }
-  if (typeof value !== 'number' || !Number.isFinite(value)) return { allowed: false, retryAfterMs };
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    agentWriteBudgetUnavailableTotal.inc({ reason: 'counter_invalid' });
+    return { allowed: false, retryAfterMs };
+  }
   if (value > limit) {
     await cache.increment(key, -1, { ttl: 180 }).catch(() => undefined);
     agentWriteBudgetDenialsTotal.inc();
     return { allowed: false, retryAfterMs };
+  }
+  return { allowed: true, retryAfterMs: 0 };
+}
+
+function writeBudgetKey(siteId: string, scope: string, minute: number): string {
+  return `wb:${siteId}:${encodeURIComponent(scope)}:${minute}`;
+}
+
+/**
+ * Scope of the per-site write counter. Not a valid nanoid (ids are
+ * `[A-Za-z0-9_-]`), so it cannot collide with an intent or goal scope.
+ */
+export const SITE_WRITE_SCOPE = '*site*';
+
+/** Platform write ceilings (env), applied by {@link resolveWriteBudget}. */
+export interface WriteBudgetCeilings {
+  /** Per scope (intent, or the goal of a run without one). */
+  perScope: number;
+  /** Per site, across every agent run of the site. */
+  perSite: number;
+}
+
+/**
+ * Defaults. 600/min per scope is ten times the intent default (60, the
+ * `budgetSchema` default and the Studio composer's), so no intent configured
+ * with the shipped defaults is tightened; 1 200/min per site is twenty writes a
+ * second across all agent runs of one tenant.
+ */
+export const DEFAULT_WRITE_BUDGET_CEILINGS: WriteBudgetCeilings = Object.freeze({ perScope: 600, perSite: 1_200 });
+
+/** `AGENT_MAX_WRITES_PER_MINUTE` / `AGENT_SITE_MAX_WRITES_PER_MINUTE`; invalid values fall back with a warning. */
+export function writeBudgetCeilingsFromEnv(env: Record<string, unknown> | undefined): WriteBudgetCeilings {
+  const raw = (name: string): string | undefined => {
+    const value = env?.[name];
+    return typeof value === 'string' ? value : undefined;
+  };
+  const d = DEFAULT_WRITE_BUDGET_CEILINGS;
+  return {
+    perScope: readBound(raw('AGENT_MAX_WRITES_PER_MINUTE'), d.perScope, 1, 10_000, 'AGENT_MAX_WRITES_PER_MINUTE'),
+    perSite: readBound(raw('AGENT_SITE_MAX_WRITES_PER_MINUTE'), d.perSite, 1, 100_000, 'AGENT_SITE_MAX_WRITES_PER_MINUTE'),
+  };
+}
+
+export interface ResolvedWriteBudget {
+  perScope: number;
+  perSite: number;
+  /** True when the caller declared a valid `maxWritesPerMinute` of its own. */
+  declared: boolean;
+}
+
+/**
+ * The limits a run is held to. A caller's `maxWritesPerMinute` can only
+ * TIGHTEN the platform ceiling: a missing, zero, negative, non-integer or
+ * non-numeric value means "the ceiling", never "unlimited" (it used to mean
+ * unlimited, and request bodies on `POST /agent/goals` chose it freely).
+ */
+export function resolveWriteBudget(
+  budget: Record<string, unknown> | undefined,
+  ceilings: WriteBudgetCeilings,
+): ResolvedWriteBudget {
+  const requested = budget?.['maxWritesPerMinute'];
+  const valid = typeof requested === 'number' && Number.isInteger(requested) && requested >= 1;
+  return {
+    perScope: valid ? Math.min(requested, ceilings.perScope) : ceilings.perScope,
+    perSite: ceilings.perSite,
+    declared: valid,
+  };
+}
+
+/**
+ * Charges one write to every counter in `checks`, in order, all or nothing: a
+ * counter that denies refunds the units already taken from the ones before it,
+ * so a write refused by the site counter does not also eat the intent's budget.
+ */
+export async function consumeWriteBudgets(
+  cache: CacheProvider | undefined,
+  siteId: string,
+  checks: ReadonlyArray<{ scope: string; limit: number }>,
+  now = Date.now(),
+): Promise<WriteBudgetCheck & { deniedScope?: string }> {
+  const taken: string[] = [];
+  for (const check of checks) {
+    const result = await consumeWriteBudget(cache, siteId, check.scope, check.limit, now);
+    if (!result.allowed) {
+      const minute = Math.floor(now / WINDOW_MS);
+      for (const scope of taken) {
+        await cache?.increment(writeBudgetKey(siteId, scope, minute), -1, { ttl: 180 }).catch(() => undefined);
+      }
+      return { ...result, deniedScope: check.scope };
+    }
+    taken.push(check.scope);
   }
   return { allowed: true, retryAfterMs: 0 };
 }

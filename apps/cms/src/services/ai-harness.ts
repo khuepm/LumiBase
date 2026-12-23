@@ -57,7 +57,14 @@ import {
 } from './approval-requester';
 import { AUTONOMY_LEVELS, AutonomyService } from './autonomy-service';
 import { KillSwitchService } from './kill-switch-service';
-import { consumeWriteBudget, getLoadGuard } from './load-guard-service';
+import {
+  consumeWriteBudgets,
+  getLoadGuard,
+  resolveWriteBudget,
+  SITE_WRITE_SCOPE,
+  writeBudgetCeilingsFromEnv,
+  type WriteBudgetCeilings,
+} from './load-guard-service';
 import { ToolRegistryService, type AgentToolDefinition } from './tool-registry-service';
 import {
   HUMAN_REQUIRED_APPROVAL_POLICY,
@@ -201,6 +208,12 @@ export interface AISecureHarnessConfig {
    */
   keys?: KeyProvider;
   cache?: CacheProvider;
+  /**
+   * Environment for the platform write ceilings (`AGENT_MAX_WRITES_PER_MINUTE`,
+   * `AGENT_SITE_MAX_WRITES_PER_MINUTE`). Falls back to `process.env` where the
+   * runtime has one; defaults apply otherwise.
+   */
+  env?: Record<string, unknown>;
   /** AccessService for governed RBAC + identity skills (roles/policies/api-keys/users/teams). */
   accessService?: AccessService;
   /** IntentService for governed content-intent (SLO) skills. */
@@ -3037,6 +3050,8 @@ export class AISecureHarness {
   private readonly extensionsServiceRef?: Rebindable<ExtensionsService>;
   private readonly queue?: QueueProvider;
   private readonly cache?: CacheProvider;
+  /** Platform write ceilings, read once from the environment. */
+  private readonly writeCeilings: WriteBudgetCeilings;
   private readonly notify?: AgentNotifier;
   private readonly keys?: KeyProvider;
   /** LLM for `llm_judge` evaluators of an external tool's policy; absent fails them closed. */
@@ -3073,6 +3088,9 @@ export class AISecureHarness {
     this.extensionsServiceRef = config.extensionsService ? rebindable(config.extensionsService) : undefined;
     this.queue = config.queue;
     this.cache = config.cache;
+    this.writeCeilings = writeBudgetCeilingsFromEnv(
+      config.env ?? (typeof process !== 'undefined' ? (process.env as Record<string, unknown>) : undefined),
+    );
     this.notify = config.notify;
     this.keys = config.keys;
     this.llm = config.llm ?? null;
@@ -3573,13 +3591,29 @@ export class AISecureHarness {
       });
     }
 
-    // Write rate budget (Req 9.3): per-intent maxWritesPerMinute defers
-    // write-capable tool calls at the boundary. The run is NOT failed —
-    // it resumes when quota returns to the sliding window.
-    const writeLimit = Number((envelope.budget ?? {})['maxWritesPerMinute'] ?? 0);
-    if (writeLimit > 0 && isWriteSkill(tool)) {
-      // Atomic and shared across isolates (consumeWriteBudget); fails closed.
-      const budgetCheck = await consumeWriteBudget(this.cache, this.siteId, envelope.intentId ?? run.goalId, writeLimit);
+    // Write rate budget (Req 9.3): write-capable tool calls are deferred at the
+    // boundary past the limit. The run is NOT failed — it resumes when quota
+    // returns to the window.
+    //
+    // Two counters, both on the shared atomic cache (consumeWriteBudgets):
+    //  - per scope (the intent, or the run's goal without one), at the
+    //    declared `maxWritesPerMinute` capped by AGENT_MAX_WRITES_PER_MINUTE —
+    //    a missing or invalid value is the ceiling, never unlimited;
+    //  - per site (AGENT_SITE_MAX_WRITES_PER_MINUTE), because a run without an
+    //    intent gets a new goal per request and its scope never accumulates.
+    // A declared budget fails closed without a counter, as before. The platform
+    // ceilings alone apply only where a counter is wired (every runtime entry
+    // point passes a `cache` with `increment`); without one there is nothing to
+    // count against. A wired counter that errors still fails closed.
+    if (isWriteSkill(tool)) {
+      const writeBudget = resolveWriteBudget(envelope.budget, this.writeCeilings);
+      const hasCounter = typeof this.cache?.increment === 'function';
+      const budgetCheck = hasCounter || writeBudget.declared
+        ? await consumeWriteBudgets(this.cache, this.siteId, [
+          { scope: envelope.intentId ?? run.goalId, limit: writeBudget.perScope },
+          { scope: SITE_WRITE_SCOPE, limit: writeBudget.perSite },
+        ])
+        : { allowed: true, retryAfterMs: 0 };
       if (!budgetCheck.allowed) {
         const message = `write_budget_exceeded: retry in ${Math.ceil(budgetCheck.retryAfterMs / 1000)}s`;
         await this.runService.finishToolCall(toolCallId, {

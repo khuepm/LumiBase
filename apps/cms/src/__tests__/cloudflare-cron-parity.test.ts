@@ -68,7 +68,8 @@ describe('runWorkerSweeps passes the Docker providers (B131)', () => {
   it('minute sweeps', async () => {
     await runWorkerSweeps(MINUTE_SWEEPS, deps);
     expect(runSchedulerTick).toHaveBeenCalledWith({ db, queue: runtime.queue });
-    expect(runGoalDispatchTick).toHaveBeenCalledWith({ db, queue: runtime.queue });
+    // `runtime` admits each dispatched run through the `agent.runs` entitlement (#1113).
+    expect(runGoalDispatchTick).toHaveBeenCalledWith({ db, queue: runtime.queue, runtime });
     expect(sweepAllSites).toHaveBeenCalledWith({ db, keys: runtime.keys, queue: runtime.queue });
     expect(runCdcDispatchSweep).toHaveBeenCalledOnce();
   });

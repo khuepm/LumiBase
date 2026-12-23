@@ -113,6 +113,30 @@ export const agentWriteBudgetDenialsTotal = new Counter({
   registers: [register],
 });
 
+/**
+ * Write-budget checks that failed CLOSED because the shared counter could not
+ * answer (`no_counter`, `counter_error`, `counter_invalid`). Every one is a
+ * deferred write; a non-zero rate means the cache, not the budget, is limiting.
+ */
+export const agentWriteBudgetUnavailableTotal = new Counter({
+  name: 'lumibase_agent_write_budget_unavailable_total',
+  help: 'Agent write-budget checks denied because the shared counter was unavailable',
+  labelNames: ['reason'] as const,
+  registers: [register],
+});
+
+/**
+ * Reconciler dispatch work a tick left for the next one because its time
+ * budget ran out: `site` = sites not visited, `goal` = goals fetched but not
+ * reached. Sustained non-zero values mean dispatch is slower than the backlog.
+ */
+export const agentDispatchDeferredTotal = new Counter({
+  name: 'lumibase_agent_dispatch_deferred_total',
+  help: 'Reconciler dispatch sites/goals left for the next tick by the tick time budget',
+  labelNames: ['kind'] as const,
+  registers: [register],
+});
+
 // ── Content OS rollout metrics (content-os task 20.2; Req 9.5) ──────────────
 
 /**
