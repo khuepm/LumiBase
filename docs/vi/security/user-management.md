@@ -1,13 +1,13 @@
 ---
-version: 46
-lastUpdated: 2026-12-18T20:52:32.205Z
+version: 47
+lastUpdated: 2026-12-20T08:44:44.417Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e3dc194f0212fdd0
+sourceHash: a978be16891b01d5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T20:52:32.205Z
-codeVerifiedHash: e3dc194f0212fdd0
+codeVerified: 2026-12-20T08:44:44.417Z
+codeVerifiedHash: a978be16891b01d5
 codeVerifiedClaims: 220
 ---
 
@@ -334,6 +334,11 @@ với mặc định mới.
 Bức tường audience là **defense-in-depth**: kể cả khi một role bị cấu hình
 sai để cấp `appAccess`, một token `frontend` vẫn bị từ chối trước khi bundle
 policy được tra cứu.
+
+Bản thân việc đăng nhập là dùng chung, nên một tài khoản không có `appAccess`
+vẫn nhận được phiên. Khi request đầu tiên của Studio trả về `403 APP_ACCESS_DENIED`,
+Studio mở trang **No access to Studio** (`/no-access`, nằm dưới admin path nếu
+có), giải thích lý do từ chối và cho phép đăng xuất.
 
 **Chữ ký.** Mặc định token phiên dùng HS256 với `JWT_SECRET`. Một deployment
 có thể ký chúng bằng cặp khoá ES256, để dịch vụ khác kiểm được qua

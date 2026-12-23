@@ -50,6 +50,10 @@ export const fieldDefinitionSchema = z.object({
   displayOptions: z.record(z.string(), z.unknown()).optional(),
   validation: z.record(z.string(), z.unknown()).optional(),
   conditions: z.array(z.unknown()).optional(),
+  translations: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('Label, note and placeholder per interface language: `{ "<code>": { "label": "…", "note": "…" } }`. The API name does not change.'),
   required: z.boolean().optional(),
   readonly: z.boolean().optional(),
   hidden: z.boolean().optional(),

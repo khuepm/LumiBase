@@ -180,6 +180,23 @@ describe.skipIf(!hasDbIntegrationUrl)('GraphQL public realm (#356, DB integratio
     expect(other.body!.errors![0]!.message).toMatch(/introspection/i);
   });
 
+  it('refuses a field the public role cannot read exactly like a field that does not exist (AZ-09)', async () => {
+    const [coll] = await db.select({ id: collections.id }).from(collections).where(and(eq(collections.siteId, SITE_A), eq(collections.name, 'articles')));
+    await db.insert(fields).values({ siteId: SITE_A, collectionId: coll!.id, name: 'internal_score', type: 'integer', interface: 'input' });
+    await grantPublicRead(db, SITE_A, { collection: 'articles', fields: ['title'] });
+    invalidateSiteSchema(SITE_A);
+    cache = new MemoryCacheProvider();
+    const hidden = await gql(SITE_A, '{ articles { id internal_score } }');
+    const missing = await gql(SITE_A, '{ articles { id no_such_field } }');
+    expect(hidden.body!.data ?? null).toBeNull();
+    expect(hidden.body!.errors![0]!.message).toBe('Cannot query field "internal_score" on type "Articles".');
+    expect(missing.body!.errors![0]!.message).toBe('Cannot query field "no_such_field" on type "Articles".');
+    // The readable field is still served.
+    const ok = await gql(SITE_A, '{ articles { id title } }');
+    expect(ok.body!.errors).toBeUndefined();
+    expect(ok.body!.data!.articles).toEqual([{ id: `${SITE_A}_articles_pub`, title: `${SITE_A} articles live` }]);
+  });
+
   it('does not suggest field names', async () => {
     const { body } = await gql(SITE_A, '{ article { id } }');
     expect(body!.errors![0]!.message).toBe('Cannot query field "article" on type "Query".');

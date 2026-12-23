@@ -51,6 +51,13 @@ export const SEARCH_META_ATTRS = {
 export const SEARCH_L10N_PARENT_ATTRS = ['_l10n', '_flat'] as const;
 
 /**
+ * Signature of the language setup a document was indexed with (`_l10nv`).
+ * Filterable, so a search in one language can count the documents indexed
+ * under an older setup and ask for a reindex.
+ */
+export const SEARCH_L10N_VERSION_ATTR = '_l10nv';
+
+/**
  * Build the default index settings for a collection. `searchableFields` are the
  * collection's own fields flagged `searchable`; the normalized `_title` is
  * boosted ahead of them by appearing first.
@@ -65,7 +72,7 @@ export function defaultIndexSettings(searchableFields: string[] = []): SearchInd
     // `_l10n` / `_flat` hold the text of per-language search (#1164): a parent
     // name here makes every leaf beneath it searchable.
     searchableAttributes: [SEARCH_META_ATTRS.title, ...searchableFields, ...SEARCH_L10N_PARENT_ATTRS],
-    filterableAttributes: [SEARCH_META_ATTRS.collection],
+    filterableAttributes: [SEARCH_META_ATTRS.collection, SEARCH_L10N_VERSION_ATTR],
     sortableAttributes: [SEARCH_META_ATTRS.updatedAt],
     stopWords: [...VIETNAMESE_STOP_WORDS],
     typoTolerance: {

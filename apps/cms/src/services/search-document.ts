@@ -1,4 +1,4 @@
-import { SEARCH_META_ATTRS } from '@lumibase/runtime';
+import { SEARCH_L10N_VERSION_ATTR, SEARCH_META_ATTRS } from '@lumibase/runtime';
 import { isRichTextDocument, richTextToPlainText } from '@lumibase/contracts/richtext';
 import { isLocaleMap, pickTranslation } from '@lumibase/contracts/schemas';
 
@@ -71,7 +71,7 @@ export function buildSearchDocument(
 /* ───────────── Per-language search (#1164 LM7) ───────────── */
 
 /** Reserved document attributes of per-language search. Never returned to a caller. */
-export const SEARCH_L10N_ATTRS = { language: '_lang', l10n: '_l10n', flat: '_flat' } as const;
+export const SEARCH_L10N_ATTRS = { language: '_lang', l10n: '_l10n', flat: '_flat', version: SEARCH_L10N_VERSION_ATTR } as const;
 const INTERNAL_KEYS: ReadonlySet<string> = new Set(Object.values(SEARCH_L10N_ATTRS));
 
 /**
@@ -121,7 +121,32 @@ function localizedAttributes(data: Record<string, unknown>, l10n: SearchLocaliza
     [SEARCH_L10N_ATTRS.language]: l10n.defaultLanguage,
     [SEARCH_L10N_ATTRS.l10n]: perLanguage,
     [SEARCH_L10N_ATTRS.flat]: flat,
+    [SEARCH_L10N_ATTRS.version]: searchLocalizationSignature(l10n),
   };
+}
+
+/**
+ * A short, stable signature of a collection's language setup: the languages
+ * and their fallback chains, and which fields are indexed per language. A
+ * document indexed under another signature lacks text a search in the
+ * current setup reads, so the collection needs a reindex (QA 2026-12-19 LM-07).
+ */
+export function searchLocalizationSignature(l10n: SearchLocalization): string {
+  const canonical = JSON.stringify([
+    l10n.defaultLanguage,
+    l10n.languages.map((l) => [l.code, l.chain]),
+    [...l10n.fields].sort(),
+    [...l10n.blocks].sort(),
+    Object.keys(l10n.templates).sort().map((k) => [k, [...(l10n.templates[k] ?? [])].sort()]),
+    [...l10n.plain].sort(),
+  ]);
+  // FNV-1a, 32 bit: enough to tell setups apart, cheap on every document.
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < canonical.length; i++) {
+    hash ^= canonical.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
 /** Searchable text of a value: strings and numbers, at any depth; a rich-text document as plain text. */

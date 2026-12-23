@@ -108,7 +108,7 @@ export function ColumnPicker({ columns, options, onChange, onReset, isDefault, c
           </DndContext>
 
           <p className="mt-2 border-t px-1 pb-1 pt-2 font-medium text-muted-foreground">{t('columns.add')}</p>
-          {hidden.length > 0 ? (
+          {hidden.length > 0 && (
             <ul className="max-h-56 space-y-0.5 overflow-y-auto" data-testid="hidden-columns">
               {hidden.map((o) => (
                 <li key={o.key}>
@@ -129,24 +129,26 @@ export function ColumnPicker({ columns, options, onChange, onReset, isDefault, c
                 </li>
               ))}
             </ul>
-          ) : (
+          )}
+          {/* A collection with no readable field still has system columns to
+              add, so its notice shows next to them, not only once they are
+              all shown (QA 2026-12-19 TB-05). */}
+          {!hasFields ? (
             <div className="px-1 py-1 text-muted-foreground" data-testid="columns-empty">
-              {hasFields ? (
-                <p>{t('columns.allShown')}</p>
+              <p>{t('columns.noFields')}</p>
+              {canManageSchema ? (
+                <Link to="/data-model/$name" params={{ name: collection }} className="text-primary hover:underline">
+                  {t('columns.addFields')}
+                </Link>
               ) : (
-                <>
-                  <p>{t('columns.noFields')}</p>
-                  {canManageSchema ? (
-                    <Link to="/data-model/$name" params={{ name: collection }} className="text-primary hover:underline">
-                      {t('columns.addFields')}
-                    </Link>
-                  ) : (
-                    <p>{t('columns.askAdmin')}</p>
-                  )}
-                </>
+                <p>{t('columns.askAdmin')}</p>
               )}
             </div>
-          )}
+          ) : hidden.length === 0 ? (
+            <div className="px-1 py-1 text-muted-foreground" data-testid="columns-empty">
+              <p>{t('columns.allShown')}</p>
+            </div>
+          ) : null}
 
           <button
             type="button"

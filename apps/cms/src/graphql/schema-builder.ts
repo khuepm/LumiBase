@@ -23,6 +23,7 @@ import { createSiteEventSource } from './realtime-source';
 import { isPublicationState } from '../services/publication-state';
 import type { SchemaService, CompiledCollection, CompiledField } from '../services/schema-service';
 import { isBlocksField, readBlocksOptions } from '../services/blocks';
+import { applyFieldMask } from '../services/permission-dsl';
 
 type RelationRow = Awaited<ReturnType<SchemaService['listRelations']>>[number];
 type ItemObjectType = GraphQLObjectType<ItemRowish, GraphQLContext>;
@@ -419,6 +420,12 @@ export interface BuildSiteSchemaOptions {
    * Resolvers still check every read through `ItemService`.
    */
   collections?: ReadonlySet<string>;
+  /**
+   * Read field mask per collection (public realm): fields outside it are left
+   * out of the collection's type, so the schema does not name them either.
+   * `id` is always present. Resolvers still mask every value.
+   */
+  fieldMasks?: ReadonlyMap<string, readonly string[]>;
 }
 
 export async function buildSiteSchema(
@@ -431,7 +438,14 @@ export async function buildSiteSchema(
     if (!GRAPHQL_NAME.test(row.name)) continue;
     if (options.collections && !options.collections.has(row.name)) continue;
     const c = await schemaService.getCompiled(row.name);
-    if (c) compiled.push(c);
+    if (!c) continue;
+    const mask = options.fieldMasks?.get(row.name);
+    if (mask) {
+      const allowed = new Set(applyFieldMask(c.fields.map((f) => f.name), [...mask]));
+      compiled.push({ ...c, fields: c.fields.filter((f) => allowed.has(f.name)) });
+    } else {
+      compiled.push(c);
+    }
   }
 
   const relations = await schemaService.listRelations();

@@ -27,6 +27,8 @@ const PREFIXABLE_SEGMENTS = new Set([
   'pages',
   // Intent links (#759): `/{adminPath}/intent/edit?…`.
   'intent',
+  // Signed in without Studio access (QA 2026-12-19 AZ-03).
+  'no-access',
 ]);
 
 /** Segments that are never an admin prefix (modules + root-only routes). */
