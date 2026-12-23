@@ -683,8 +683,14 @@ export async function runLocaleJobTick(
   for (const [index, job] of fair.entries()) {
     const left = deadline - Date.now();
     if (left <= 0) break;
-    await driveLocaleJob(deps, job.id, Math.max(1, Math.floor(left / (fair.length - index))));
-    resumed += 1;
+    // One site's failure must not abort the tick for every site after it
+    // (round 2). Its lease expires and a later tick retries it.
+    try {
+      await driveLocaleJob(deps, job.id, Math.max(1, Math.floor(left / (fair.length - index))));
+      resumed += 1;
+    } catch (error) {
+      console.error(`[locale-generation] job ${job.id} of site ${job.siteId} failed in this tick; continuing with the next site`, error);
+    }
   }
   return { resumed };
 }

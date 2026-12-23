@@ -645,6 +645,13 @@
       "when": 1799654400004,
       "tag": "0091_language_permissions_status",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1799654400005,
+      "tag": "0092_translation_permissions_backfill",
+      "breakpoints": true
     }
   ]
 }

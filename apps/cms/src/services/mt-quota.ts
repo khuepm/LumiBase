@@ -19,6 +19,8 @@
  *   MT_SITE_REQUESTS_PER_HOUR       provider calls per site per clock hour              (1000)
  *   MT_SITE_CHARS_PER_DAY           source characters per site per UTC day              (1,000,000)
  *   MT_PRINCIPAL_REQUESTS_PER_HOUR  provider calls per user / API key per site per hour (300)
+ *   MT_PRINCIPAL_CHARS_PERCENT      share of the site's daily characters one user / API key
+ *                                   may use per UTC day, in percent                        (25)
  *
  * Mechanics are the other quotas' (`quota-ledger.ts`): atomic
  * `CacheProvider.increment` from the runtime (never a CF binding, never the
@@ -50,18 +52,26 @@ export interface MtQuota {
   charsPerDay: number;
   /** Provider calls per principal per site per clock hour. `0` admits none. */
   principalRequestsPerHour: number;
+  /**
+   * Percent of `charsPerDay` one principal may use per UTC day (round 2).
+   * Requests alone let one member spend the whole site's characters in 300
+   * large calls. `0` admits none; `100` is no per-principal share.
+   */
+  principalCharsPercent: number;
 }
 
 export const DEFAULT_MT_QUOTA: MtQuota = {
   requestsPerHour: 1_000,
   charsPerDay: 1_000_000,
   principalRequestsPerHour: 300,
+  principalCharsPercent: 25,
 };
 
 export interface MtQuotaEnv {
   MT_SITE_REQUESTS_PER_HOUR?: string;
   MT_SITE_CHARS_PER_DAY?: string;
   MT_PRINCIPAL_REQUESTS_PER_HOUR?: string;
+  MT_PRINCIPAL_CHARS_PERCENT?: string;
 }
 
 type EnvLike = MtQuotaEnv | Readonly<Record<string, unknown>> | undefined;
@@ -80,10 +90,15 @@ export function mtQuotaFromEnv(env: EnvLike): MtQuota {
     principalRequestsPerHour: readBound(
       envString(env, 'MT_PRINCIPAL_REQUESTS_PER_HOUR'), d.principalRequestsPerHour, 0, 1_000_000, 'MT_PRINCIPAL_REQUESTS_PER_HOUR',
     ),
+    principalCharsPercent: readBound(
+      envString(env, 'MT_PRINCIPAL_CHARS_PERCENT'), d.principalCharsPercent, 0, 100, 'MT_PRINCIPAL_CHARS_PERCENT',
+    ),
   };
 }
 
-const SITE_SETTING_FIELDS = ['requestsPerHour', 'charsPerDay', 'principalRequestsPerHour'] as const;
+const SITE_SETTING_FIELDS = ['requestsPerHour', 'charsPerDay', 'principalRequestsPerHour', 'principalCharsPercent'] as const;
+
+const validSettingField = (raw: unknown): raw is number => typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0;
 
 export type MtSiteSettings = Partial<MtQuota>;
 
@@ -91,28 +106,52 @@ export type MtSiteSettings = Partial<MtQuota>;
  * Each field is read on its own (security hardening, MT budget). One bad
  * field used to drop the whole setting, so `{ requestsPerHour: 0,
  * charsPerDay: "lots" }` lost the `0` kill switch. A present but invalid
- * field is ignored for that field only, with a warning: the platform ceiling
- * applies to it, and {@link effectiveMtQuota} never lets a site value raise a
- * ceiling, so an invalid field can never loosen a limit.
+ * field (`"0"`, `-5`, `1.5`, `"lots"`) now reads as its TIGHTEST value, `0`
+ * (round 2): a site that meant to switch translation off with the string
+ * `"0"` is switched off, not given the platform ceiling. A malformed setting
+ * as a whole (not an object) switches every dimension off for the same
+ * reason. Writers refuse such values up front ({@link validateMtSettings}).
  */
 export function parseMtSettings(value: unknown): MtSiteSettings {
   if (value === null || value === undefined) return {};
   if (typeof value !== 'object' || Array.isArray(value)) {
-    console.warn(`[mt-quota] ignoring malformed "${MT_SETTINGS_KEY}" setting; platform limits apply`);
-    return {};
+    console.warn(`[mt-quota] malformed "${MT_SETTINGS_KEY}" setting; machine translation is switched off for the site until it is fixed`);
+    return Object.fromEntries(SITE_SETTING_FIELDS.map((field) => [field, 0])) as MtSiteSettings;
   }
   const record = value as Record<string, unknown>;
   const out: MtSiteSettings = {};
   for (const field of SITE_SETTING_FIELDS) {
     const raw = record[field];
     if (raw === undefined || raw === null) continue;
-    if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) {
+    if (validSettingField(raw)) {
       out[field] = raw;
     } else {
-      console.warn(`[mt-quota] ignoring invalid "${MT_SETTINGS_KEY}.${field}"; the platform limit applies to it`);
+      console.warn(`[mt-quota] invalid "${MT_SETTINGS_KEY}.${field}" reads as 0 (switched off) until it is fixed`);
+      out[field] = 0;
     }
   }
   return out;
+}
+
+/**
+ * Write-time check of the `machineTranslation` setting (`assertSettingWritable`):
+ * `null` when valid, else the problem. Every present field must be a
+ * non-negative integer; unknown fields are refused so a typo is not silently
+ * ignored. `principalCharsPercent` is at most 100.
+ */
+export function validateMtSettings(value: unknown): string | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return `"${MT_SETTINGS_KEY}" must be an object of limits (${SITE_SETTING_FIELDS.join(', ')}).`;
+  }
+  for (const [field, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!(SITE_SETTING_FIELDS as readonly string[]).includes(field)) {
+      return `"${MT_SETTINGS_KEY}.${field}" is not a machine translation limit (${SITE_SETTING_FIELDS.join(', ')}).`;
+    }
+    if (raw === null) continue;
+    if (!validSettingField(raw)) return `"${MT_SETTINGS_KEY}.${field}" must be a non-negative integer.`;
+    if (field === 'principalCharsPercent' && raw > 100) return `"${MT_SETTINGS_KEY}.principalCharsPercent" is a percentage (0–100).`;
+  }
+  return null;
 }
 
 export async function readMtSettings(db: Database, siteId: string): Promise<MtSiteSettings> {
@@ -130,7 +169,18 @@ export function effectiveMtQuota(platform: MtQuota, site: MtSiteSettings): MtQuo
     requestsPerHour: Math.min(platform.requestsPerHour, site.requestsPerHour ?? Infinity),
     charsPerDay: Math.min(platform.charsPerDay, site.charsPerDay ?? Infinity),
     principalRequestsPerHour: Math.min(platform.principalRequestsPerHour, site.principalRequestsPerHour ?? Infinity),
+    principalCharsPercent: Math.min(platform.principalCharsPercent, site.principalCharsPercent ?? Infinity),
   };
+}
+
+/**
+ * A share of a limit that is never 0 while the limit is not (round 2): with
+ * `floor`, a site limit of 1 gave background work a share of 0, which was
+ * reported as "switched off".
+ */
+export function shareOf(limit: number, fraction: number): number {
+  if (limit <= 0 || fraction <= 0) return 0;
+  return Math.max(1, Math.floor(limit * fraction));
 }
 
 // ---------------------------------------------------------------------------
@@ -227,20 +277,21 @@ export class MtQuotaLedger {
   async reserve(requests: number, chars: number): Promise<MtReservation> {
     const q = this.quota;
     const background = this.principal === null;
-    const bgRequests = Math.floor(q.requestsPerHour * MT_BACKGROUND_SHARE);
-    const bgChars = Math.floor(q.charsPerDay * MT_BACKGROUND_SHARE);
+    const bgRequests = shareOf(q.requestsPerHour, MT_BACKGROUND_SHARE);
+    const bgChars = shareOf(q.charsPerDay, MT_BACKGROUND_SHARE);
+    const principalChars = shareOf(q.charsPerDay, q.principalCharsPercent / 100);
     if (
       q.requestsPerHour === 0 || q.charsPerDay === 0
-      || (this.principal && q.principalRequestsPerHour === 0)
+      || (this.principal && (q.principalRequestsPerHour === 0 || principalChars === 0))
       || (background && (bgRequests === 0 || bgChars === 0))
     ) {
       throw new MtQuotaError('MT_BUDGET_EXCEEDED', 'Machine translation is switched off for this site.', undefined, 'switched_off');
     }
-    const charLimit = background ? bgChars : q.charsPerDay;
+    const charLimit = background ? bgChars : principalChars;
     if (chars > charLimit) {
       throw new MtQuotaError(
         'MT_BUDGET_EXCEEDED',
-        `This translation of ${chars} characters exceeds the site's daily machine translation budget of ${charLimit}${background ? ' for background work' : ''}.`,
+        `This translation of ${chars} characters exceeds the daily machine translation budget of ${charLimit}${background ? ' for background work' : ' per user or API key'} on this site.`,
         undefined,
         'too_large',
       );
@@ -263,6 +314,8 @@ export class MtQuotaLedger {
     const nextDay = secondsUntil(at, (day + 1) * DAY_MS);
     const keys = {
       preq: this.principal ? `mq:${this.siteId}:preq:${principalKey(this.principal)}:${hour}` : null,
+      // At 100% the share is the site's own limit: no second counter.
+      pchr: this.principal && principalChars < q.charsPerDay ? `mq:${this.siteId}:pchr:${principalKey(this.principal)}:${day}` : null,
       bgreq: background ? `mq:${this.siteId}:bgreq:${hour}` : null,
       bgchr: background ? `mq:${this.siteId}:bgchr:${day}` : null,
       req: `mq:${this.siteId}:req:${hour}`,
@@ -282,6 +335,19 @@ export class MtQuotaLedger {
                 'MT_PRINCIPAL_QUOTA_EXCEEDED',
                 `You reached your limit of ${q.principalRequestsPerHour} machine translations per hour on this site.`,
                 nextHour,
+              ),
+            }]
+          : []),
+        ...(keys.pchr
+          ? [{
+              key: keys.pchr,
+              by: chars,
+              limit: principalChars,
+              ttlSeconds: dayTtl,
+              exceeded: () => new MtQuotaError(
+                'MT_PRINCIPAL_QUOTA_EXCEEDED',
+                `You used your share of ${principalChars} machine translation characters today on this site.`,
+                nextDay,
               ),
             }]
           : []),
@@ -344,7 +410,7 @@ export class MtQuotaLedger {
         const c = Math.max(0, Math.min(chars, unused.chars));
         const changes: Array<readonly [string, number]> = [];
         for (const key of [keys.preq, keys.bgreq, keys.req]) if (key) changes.push([key, -r]);
-        for (const key of [keys.bgchr, keys.chr]) if (key) changes.push([key, -c]);
+        for (const key of [keys.pchr, keys.bgchr, keys.chr]) if (key) changes.push([key, -c]);
         await hold.adjust(changes);
       },
     };

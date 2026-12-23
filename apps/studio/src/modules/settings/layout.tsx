@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { getAdminBase } from '@/lib/admin-base';
 import { useEnvironmentsEnabled } from './environments-api';
+import { usePermissions } from '@/lib/use-permissions';
 
 interface NavItem {
   id: string;
@@ -97,6 +98,8 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
   const showOrganization = organization?.role === 'owner' || organization?.role === 'admin';
   // A dark feature stays out of the navigation until its release flag is on (#853).
   const showEnvironments = useEnvironmentsEnabled();
+  // Translation memory needs its own grant (round 2): no link to a page that only answers 403.
+  const showTranslationMemory = usePermissions().can('lumibase_translation_memory', 'read');
 
   const adminBase = getAdminBase(location.pathname);
   const pathname = adminBase ? location.pathname.slice(adminBase.length) : location.pathname;
@@ -125,7 +128,7 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
             <ul>
               {(group.id === 'configuration' && showOrganization
                 ? [{ id: 'organization', label: 'Organization', to: '/settings/organization' }, ...group.items]
-                : group.items).filter((item) => item.id !== 'environments' || showEnvironments).map((item) => (
+                : group.items).filter((item) => (item.id !== 'environments' || showEnvironments) && (item.id !== 'translation-memory' || showTranslationMemory)).map((item) => (
                 <li key={item.id}>
                   <Link
                     to={item.to}

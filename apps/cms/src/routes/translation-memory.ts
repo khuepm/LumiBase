@@ -29,6 +29,7 @@ import {
   defaultMtProvider,
 } from '../services/machine-translation';
 import { MtQuotaError, mtBudgetForRequest } from '../services/mt-quota';
+import { mtResultCache } from '../services/mt-result-cache';
 import { translationAccessRefusal, translationPermissionRefusal, type TranslationAction } from '../services/translation-access';
 import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
 import { GenerationQuotaError, generationBudgetForRequest, generationQuotaResponse } from '../services/generation-quota';
@@ -314,6 +315,11 @@ tmRouter.post('/translate', async (c) => {
       readTranslationStyleGuide(db, siteId),
     ]);
     const service = new TranslationMemoryService(providers, { defaultProvider, tmThreshold: TM_DEFAULT_THRESHOLD });
+    const glossaryHits = glossaryRows.map((g) => ({
+      term: g.term,
+      translation: g.translation,
+      rule: g.rule as 'do-not-translate' | 'prefer' | 'forbidden',
+    }));
     const result = await service.translate({
       text: parsed.data.text,
       from: parsed.data.from,
@@ -321,13 +327,13 @@ tmRouter.post('/translate', async (c) => {
       provider: parsed.data.provider,
       styleGuide,
       tm: memory,
-      glossary: glossaryRows.map((g) => ({
-        term: g.term,
-        translation: g.translation,
-        rule: g.rule as 'do-not-translate' | 'prefer' | 'forbidden',
-      })),
+      glossary: glossaryHits,
+      // A repeat of a paid translation is free (round 2, A-B2).
+      resultCache: (provider) => mtResultCache({
+        cache: c.get('runtime')?.cache, siteId, provider, from: parsed.data.from, to: parsed.data.to, glossary: glossaryHits, styleGuide,
+      }),
     });
-    return c.json({ data: result });
+    return c.json({ data: result, meta: { limited: memory.limited } });
   } catch (error) {
     const failure = mtFailure(c, error);
     if (failure) return failure;
@@ -369,7 +375,7 @@ tmRouter.post('/translate-item', async (c) => {
       to,
       values,
       provider: parsed.data.provider,
-      memoryCap: tmEntryCapFromEnv(envRecord(c)),
+      cache: c.get('runtime')?.cache,
     });
     return c.json({ data });
   } catch (error) {

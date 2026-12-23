@@ -4,6 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import {
   collections,
   fields,
+  glossary,
   items,
   permissions as permissionsTable,
   policies,
@@ -19,7 +20,8 @@ import type { AppEnv } from '../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from './helpers/db-harness';
 import { tmRouter } from '../routes/translation-memory';
 import { runTranslateNode } from '../services/flow-translate';
-import type { MtProvider } from '../services/translation-memory';
+import { TM_FUZZY_CELL_BUDGET, newTmWorkBudget, type MtProvider } from '../services/translation-memory';
+import { matchTranslationMemory } from '../services/translation-memory-store';
 
 /**
  * Review follow-ups on `/api/v1/tm` (security hardening, MT budget), REAL
@@ -191,11 +193,13 @@ describe.skipIf(!hasDbIntegrationUrl)('/api/v1/tm review hardening (real Postgre
         siteId: SITE, sourceLang: 'en', targetLang: 'vi', sourceText: `${'x'.repeat(1_980)}${String(i).padStart(10, '0')}`, targetText: `t${i}`,
       }));
       for (let i = 0; i < rows.length; i += 200) await db.insert(translationMemory).values(rows.slice(i, i + 200));
-      const started = Date.now();
       const res = await post('/lookup', { query: 'q'.repeat(1_999), sourceLang: 'en', targetLang: 'vi', threshold: 0 });
       expect(res.status).toBe(200);
-      expect(Date.now() - started).toBeLessThan(3_000);
       expect(res.body.data?.match).toBeNull();
+      // Work is counted, not timed (round 2): the same lookup with a visible budget.
+      const budget = newTmWorkBudget();
+      await matchTranslationMemory(db, { siteId: SITE, from: 'en', to: 'vi', texts: ['q'.repeat(1_999)], threshold: 0, budget });
+      expect(budget.cellsUsed).toBeLessThanOrEqual(TM_FUZZY_CELL_BUDGET);
       // The floor is reported, not silently applied.
       expect(res.body.meta?.threshold).toBe(50);
 
@@ -235,7 +239,8 @@ describe.skipIf(!hasDbIntegrationUrl)('/api/v1/tm review hardening (real Postgre
     });
 
     it('an item that does not fit what is left today is refused up front, with Retry-After, at no cost', async () => {
-      const env = { DEEPL_API_KEY: KEY, MT_SITE_CHARS_PER_DAY: '1000' };
+      // The site dimension on its own: no per-principal share (round 2 added one, 25% by default).
+      const env = { DEEPL_API_KEY: KEY, MT_SITE_CHARS_PER_DAY: '1000', MT_PRINCIPAL_CHARS_PERCENT: '100' };
       expect((await post('/translate', { text: 'x'.repeat(900), from: 'en', to: 'vi' }, { env })).status).toBe(200);
       const before = requests;
       const res = await post('/translate-item', { collection: 'posts', from: 'en', to: 'vi', values: { body: doc(5, 'p', 48) } }, { env });
@@ -260,7 +265,9 @@ describe.skipIf(!hasDbIntegrationUrl)('/api/v1/tm review hardening (real Postgre
       const again = await post('/translate-item', { collection: 'posts', from: 'en', to: 'vi', values: { body: doc(30, 'r') } });
       expect(again.status).toBe(200);
       expect(requests).toBe(1);
-      expect(again.body.data?.texts).toEqual({ memory: 30, provider: 0 });
+      // Answered by the paid-result cache (round 2, A-B2), not translation memory.
+      expect(again.body.data?.texts).toEqual({ memory: 0, provider: 30 });
+      expect(again.body.data?.cached).toBe(30);
 
       // 60 new texts = two DeepL requests; the second fails.
       requests = 0;
@@ -280,15 +287,89 @@ describe.skipIf(!hasDbIntegrationUrl)('/api/v1/tm review hardening (real Postgre
     it('the translate Flow operation does not pay again for unchanged text', async () => {
       let calls = 0;
       const providers = (): Map<string, MtProvider> => new Map([['llm', { name: 'llm', translate: async ({ text, to }) => { calls += 1; return `[${to}] ${text}`; } }]]);
-      const ctx = { input: {}, steps: {}, env: { db, siteId: SITE } };
+      const ctx = { input: {}, steps: {}, env: { db, siteId: SITE, cache } };
       const first = await runTranslateNode(ctx, { collection: 'posts', itemId: 'mtrev_post', to: 'vi' }, providers());
       expect(first.branch).toBe('translated');
       expect(calls).toBe(4);
       const second = await runTranslateNode(ctx, { collection: 'posts', itemId: 'mtrev_post', to: 'vi' }, providers());
       expect(second.translations).toEqual(first.translations);
       expect(calls).toBe(4);
+      // Kept in the paid-result cache, never in translation memory (round 2, A-B2).
       const remembered = await db.select().from(translationMemory).where(and(eq(translationMemory.siteId, SITE), eq(translationMemory.source, 'mt')));
-      expect(remembered).toHaveLength(4);
+      expect(remembered).toHaveLength(0);
+    });
+  });
+
+  describe('A-B2: provider output stays out of translation memory', () => {
+    const ROLE_MT_ONLY = 'mtrev_role_mt_only';
+    const mtOnly = { userId: 'u_mtrev_mt_only', siteId: SITE, roles: [], roleId: ROLE_MT_ONLY };
+    beforeAll(async () => {
+      await db.insert(roles).values({ id: ROLE_MT_ONLY, siteId: SITE, name: 'MT only', adminAccess: false, appAccess: true });
+      const [policy] = await db.insert(policies).values({ siteId: SITE, name: 'MT only', adminAccess: false, appAccess: true }).returning();
+      await db.insert(permissionsTable).values([
+        { siteId: SITE, policyId: policy!.id, collection: 'lumibase_translation_memory', action: 'read', fields: ['*'] },
+        { siteId: SITE, policyId: policy!.id, collection: 'lumibase_machine_translation', action: 'create', fields: ['*'] },
+      ]);
+      await db.insert(rolePolicies).values({ roleId: ROLE_MT_ONLY, policyId: policy!.id, priority: 0 });
+    });
+    const tmRows = () => db.select().from(translationMemory).where(eq(translationMemory.siteId, SITE));
+    const title = (body: Body) => (body.data?.values as { title?: string } | undefined)?.title;
+
+    it('a near-identical text is translated afresh, never answered with the other price', async () => {
+      const first = await post('/translate-item', { collection: 'posts', from: 'en', to: 'vi', values: { title: 'Price: $10 per month' } });
+      expect(title(first.body)).toBe('[VI] Price: $10 per month');
+      const second = await post('/translate-item', { collection: 'posts', from: 'en', to: 'vi', values: { title: 'Price: $90 per month' } });
+      expect(title(second.body)).toBe('[VI] Price: $90 per month');
+      expect(requests).toBe(2);
+      const single = await post('/translate', { text: 'Price: $80 per month', from: 'en', to: 'vi' });
+      expect((single.body.data as { text: string }).text).toBe('[VI] Price: $80 per month');
+      expect(await tmRows()).toHaveLength(0);
+    });
+
+    it('a principal with only the MT grant writes nothing into translation memory', async () => {
+      expect((await post('/translate-item', { collection: 'posts', from: 'en', to: 'vi', values: { body: doc(3, 'plant') } }, { auth: mtOnly })).status).toBe(200);
+      expect((await post('/translate', { text: 'Plant me', from: 'en', to: 'vi' }, { auth: mtOnly })).status).toBe(200);
+      expect(await tmRows()).toHaveLength(0);
+      // ... and still may not write it directly.
+      expect((await post('', { sourceLang: 'en', targetLang: 'vi', sourceText: 'a', targetText: 'b' }, { auth: mtOnly })).status).toBe(403);
+    });
+
+    it('provider output does not use up the memory row cap; people can still teach it', async () => {
+      const env = { DEEPL_API_KEY: KEY, TM_MAX_ENTRIES_PER_SITE: '1' };
+      expect((await post('/translate-item', { collection: 'posts', from: 'en', to: 'vi', values: { body: doc(5, 'cap') } }, { env })).status).toBe(200);
+      expect((await post('', { sourceLang: 'en', targetLang: 'vi', sourceText: 'Learned', targetText: 'Đã học' }, { env })).status).toBe(201);
+    });
+
+    it('/tm/translate does not pay twice for the same text; a glossary change does', async () => {
+      expect((await post('/translate', { text: 'Repeat me', from: 'en', to: 'vi' })).status).toBe(200);
+      const again = await post('/translate', { text: 'Repeat me', from: 'en', to: 'vi' });
+      expect((again.body.data as { cached?: boolean }).cached).toBe(true);
+      expect(requests).toBe(1);
+      await db.insert(glossary).values({ siteId: SITE, sourceLang: 'en', targetLang: 'vi', term: 'Repeat', translation: 'Lặp', rule: 'prefer' });
+      try {
+        expect((await post('/translate', { text: 'Repeat me', from: 'en', to: 'vi' })).status).toBe(200);
+        expect(requests).toBe(2);
+      } finally {
+        await db.delete(glossary).where(eq(glossary.siteId, SITE));
+      }
+    });
+
+    it('one empty answer in a DeepL batch fails that text only; the others are kept and not paid again', async () => {
+      vi.stubGlobal('fetch', vi.fn(async (_url: string | URL, init?: RequestInit) => {
+        requests += 1;
+        const body = JSON.parse(String(init?.body)) as { text: string[]; target_lang: string };
+        texts.push(...body.text);
+        return new Response(JSON.stringify({ translations: body.text.map((text) => ({ text: text === 'e1' ? '' : `[${body.target_lang}] ${text}` })) }), { status: 200 });
+      }));
+      const first = await post('/translate-item', { collection: 'posts', from: 'en', to: 'vi', values: { body: doc(3, 'e') } });
+      expect(first.status).toBe(200);
+      expect(first.body.data?.failed).toBe(1);
+      const content = (first.body.data?.values as { body: { content: Array<{ content: Array<{ text: string }> }> } }).body.content;
+      expect(content.map((p) => p.content[0]!.text)).toEqual(['[VI] e0', 'e1', '[VI] e2']);
+      texts = [];
+      const retry = await post('/translate-item', { collection: 'posts', from: 'en', to: 'vi', values: { body: doc(3, 'e') } });
+      expect(retry.status).toBe(200);
+      expect(texts).toEqual(['e1']);
     });
   });
 });

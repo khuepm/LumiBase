@@ -83,10 +83,17 @@ export class DeepLProvider implements MtProvider {
 
   async translate({ text, ...rest }: MtTranslateInput): Promise<string> {
     const [translated] = await this.translateBatch({ ...rest, texts: [text] });
-    return translated!;
+    if (!translated || translated.trim().length === 0) throw new MtProviderError('deepl', 'DeepL returned no translation.');
+    return translated;
   }
 
-  /** Several texts in one request: DeepL takes a `text` array and answers in order. */
+  /**
+   * Several texts in one request: DeepL takes a `text` array and answers in
+   * order. An answer of the wrong length cannot be matched to its texts and
+   * fails the request; one EMPTY translation does not (round 2): it comes back
+   * as `''` in its place, so the caller counts that text as failed and keeps
+   * (and does not pay again for) the others.
+   */
   async translateBatch({ texts, from, to, glossary, format }: MtBatchInput): Promise<string[]> {
     if (!this.apiKey) throw new MtNotConfiguredError('DEEPL_API_KEY is not set.');
     if (texts.length === 0) return [];
@@ -120,10 +127,8 @@ export class DeepLProvider implements MtProvider {
     }
     const body = (await res.json().catch(() => null)) as { translations?: Array<{ text?: unknown }> } | null;
     const out = (body?.translations ?? []).map((entry) => entry?.text);
-    if (out.length !== texts.length || out.some((translated) => typeof translated !== 'string' || translated.trim().length === 0)) {
-      throw new MtProviderError('deepl', 'DeepL returned no translation.');
-    }
-    return out as string[];
+    if (out.length !== texts.length) throw new MtProviderError('deepl', 'DeepL returned no translation.');
+    return out.map((translated) => (typeof translated === 'string' ? translated : ''));
   }
 }
 

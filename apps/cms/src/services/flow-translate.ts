@@ -17,7 +17,6 @@ import { readLanguageRegistry } from './language-registry';
 import { buildMtProviders, MtNotConfiguredError, MtProviderError, MtRequestTooLargeError } from './machine-translation';
 import { MtQuotaError, mtBudgetForJob } from './mt-quota';
 import { MtProviderUnavailableError, type MtProvider } from './translation-memory';
-import { tmEntryCapFromEnv } from './translation-memory-store';
 
 export interface TranslateNodeOutput {
   /** `translated` when every requested language was translated, otherwise `error`. */
@@ -106,10 +105,10 @@ export async function runTranslateNode(
   const out: TranslateNodeOutput = { branch: 'translated', collection, itemId, from, translations: {}, failed: [] };
   for (const to of targets) {
     try {
-      // Provider translations are remembered in translation memory, so a later
-      // run over unchanged text is answered from memory and pays nothing.
+      // Provider translations are kept in the paid-result cache (not in
+      // translation memory), so a later run over unchanged text pays nothing.
       const result: ItemTranslationResult = await translateItemValues({
-        db, siteId, providers, collection, from, to, values, provider: text(options['provider']), memoryCap: tmEntryCapFromEnv(processEnv),
+        db, siteId, providers, collection, from, to, values, provider: text(options['provider']), cache: ctx.env['cache'] as CacheProvider | undefined,
       });
       out.translations[to] = result.values;
       out.provider = result.provider;

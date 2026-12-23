@@ -15,12 +15,16 @@
  * service is a thin orchestration layer.
  */
 
+import type { MtResultCache } from './mt-result-cache';
+
 export interface TmEntry {
   id: string;
   sourceText: string;
   targetText: string;
   quality: number;
   context?: string | null;
+  /** `human` | `mt` | `imported`, when known: Studio shows where a suggestion came from. */
+  source?: string;
 }
 
 export type MtTextFormat = 'plain' | 'markdown' | 'html';
@@ -100,14 +104,18 @@ export function similarity(a: string, b: string): number {
  * not a translation of the text anyway. Lower requests are raised to this.
  */
 export const TM_MIN_THRESHOLD = 50;
-/** Most candidates one text is compared with by edit distance, closest length first. */
-export const TM_FUZZY_MAX_COMPARISONS = 25;
 /**
  * Edit-distance cells (length × length) one request may compute in total.
  * One 2,000 × 2,000 comparison is 4M cells (about 20 ms on one core), so this
  * is a few of those: past it only exact matches count, and the result says so.
  */
 export const TM_FUZZY_CELL_BUDGET = 16_000_000;
+/**
+ * Cells ONE text may use of the request budget (security hardening round 2),
+ * so a single text cannot leave every other text of the request without a
+ * fuzzy match. One full 2,000 × 2,000 comparison fits.
+ */
+export const TM_FUZZY_TEXT_CELL_BUDGET = 4_000_000;
 
 export function effectiveTmThreshold(threshold: number | undefined, fallback = 75): number {
   const value = typeof threshold === 'number' && Number.isFinite(threshold) ? threshold : fallback;
@@ -116,12 +124,17 @@ export function effectiveTmThreshold(threshold: number | undefined, fallback = 7
 
 /** The work a matcher may still do. Shared by every lookup of one request. */
 export interface TmWorkBudget {
+  /** Edit-distance cells still allowed. */
   cells: number;
   /** Set once a lookup skipped a comparison for lack of budget. */
   limited: boolean;
+  /** Edit-distance cells computed so far (observability and tests). */
+  cellsUsed: number;
+  /** Edit-distance comparisons made so far. */
+  comparisons: number;
 }
 
-export const newTmWorkBudget = (cells = TM_FUZZY_CELL_BUDGET): TmWorkBudget => ({ cells, limited: false });
+export const newTmWorkBudget = (cells = TM_FUZZY_CELL_BUDGET): TmWorkBudget => ({ cells, limited: false, cellsUsed: 0, comparisons: 0 });
 
 export type TmMatch = { entry: TmEntry; score: number };
 
@@ -130,11 +143,52 @@ export interface TmLookup {
   match(text: string): TmMatch | null;
 }
 
+/** Per-code-unit counts of the current query; reset after every use. */
+const queryCounts = new Int32Array(65_536);
+
 /**
- * Pick the best TM match (>= threshold) given a candidate set. Bounded work:
- * an exact match wins without edit distance; otherwise at most
- * {@link TM_FUZZY_MAX_COMPARISONS} candidates of the closest lengths are
- * compared, within `budget`.
+ * Upper bound on {@link similarity} for every candidate, in O(length) each.
+ *
+ * With `m` the size of the multiset intersection of the two strings' code
+ * units, every alignment pairs at most `m` equal units, so the edit distance
+ * is at least `max(la, lb) - m` and the similarity at most `m / max(la, lb)`.
+ * It also covers the length bound (`m <= min(la, lb)`).
+ */
+function similarityCeilings(query: string, candidates: readonly TmEntry[]): Int16Array {
+  const out = new Int16Array(candidates.length);
+  for (let i = 0; i < query.length; i++) queryCounts[query.charCodeAt(i)]! += 1;
+  for (let k = 0; k < candidates.length; k++) {
+    const text = candidates[k]!.sourceText;
+    if (text.length === 0 || text.length > TM_FUZZY_MAX_CHARS) {
+      out[k] = -1;
+      continue;
+    }
+    let shared = 0;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (queryCounts[code]! > 0) shared += 1;
+      queryCounts[code]! -= 1;
+    }
+    for (let i = 0; i < text.length; i++) queryCounts[text.charCodeAt(i)]! += 1;
+    out[k] = Math.round((shared / Math.max(query.length, text.length)) * 100);
+  }
+  for (let i = 0; i < query.length; i++) queryCounts[query.charCodeAt(i)] = 0;
+  return out;
+}
+
+/**
+ * Pick the best TM match (>= threshold) given a candidate set, with bounded
+ * work (security hardening round 2, A-B1):
+ *
+ *   1. An exact match wins without edit distance.
+ *   2. Every candidate gets a cheap O(length) upper bound on its similarity
+ *      ({@link similarityCeilings}); those below the threshold are dropped.
+ *   3. Edit distance runs in descending bound order (ties: closest length,
+ *      then candidate order, so the result is deterministic) and stops as
+ *      soon as no remaining candidate can beat the best score found. That is
+ *      the full scan's answer, unless the cell budget (per text and per
+ *      request) runs out first; then `budget.limited` says a match may have
+ *      been missed.
  */
 export function bestMatch(
   query: string,
@@ -150,29 +204,27 @@ export function bestMatch(
   if (exact) return { entry: exact, score: 100 };
   if (query.length === 0 || query.length > TM_FUZZY_MAX_CHARS) return null;
 
-  // Edit distance is at least the length difference, so similarity is at
-  // most shorter/longer: skip what can never reach the threshold.
-  const reachable: TmEntry[] = [];
-  for (const entry of candidates) {
-    const length = entry.sourceText.length;
-    if (length === 0 || length > TM_FUZZY_MAX_CHARS) continue;
-    const ceiling = Math.round((Math.min(query.length, length) / Math.max(query.length, length)) * 100);
-    if (ceiling >= floor) reachable.push(entry);
-  }
-  reachable.sort((a, b) => Math.abs(a.sourceText.length - query.length) - Math.abs(b.sourceText.length - query.length));
-  if (reachable.length > TM_FUZZY_MAX_COMPARISONS) budget.limited = true;
+  const ceilings = similarityCeilings(query, candidates);
+  const order: number[] = [];
+  for (let k = 0; k < candidates.length; k++) if (ceilings[k]! >= floor) order.push(k);
+  const gap = (k: number) => Math.abs(candidates[k]!.sourceText.length - query.length);
+  order.sort((a, b) => ceilings[b]! - ceilings[a]! || gap(a) - gap(b) || a - b);
 
   let best: TmMatch | null = null;
-  for (const entry of reachable.slice(0, TM_FUZZY_MAX_COMPARISONS)) {
-    const length = entry.sourceText.length;
-    const ceiling = Math.round((Math.min(query.length, length) / Math.max(query.length, length)) * 100);
-    if (best && ceiling <= best.score) continue;
-    const cells = query.length * length;
-    if (cells > budget.cells) {
+  let textCells = TM_FUZZY_TEXT_CELL_BUDGET;
+  for (const k of order) {
+    // Sorted by bound: nothing after this can score higher than `best`.
+    if (best && ceilings[k]! <= best.score) break;
+    const entry = candidates[k]!;
+    const cells = query.length * entry.sourceText.length;
+    if (cells > budget.cells || cells > textCells) {
       budget.limited = true;
-      continue;
+      break;
     }
     budget.cells -= cells;
+    textCells -= cells;
+    budget.cellsUsed += cells;
+    budget.comparisons += 1;
     const score = similarity(query, entry.sourceText);
     if (score >= floor && (!best || score > best.score)) best = { entry, score };
   }
@@ -225,7 +277,9 @@ export class TranslationMemoryService {
     provider?: string;
     format?: MtTextFormat;
     styleGuide?: string | null;
-  }): Promise<{ text: string; source: 'tm' | 'mt'; provider?: string; tmScore?: number }> {
+    /** Exact-match cache of paid answers for the chosen provider (`mt-result-cache.ts`). */
+    resultCache?: (provider: string) => MtResultCache;
+  }): Promise<{ text: string; source: 'tm' | 'mt'; provider?: string; tmScore?: number; cached?: boolean }> {
     const tmHit = isLookup(input.tm) ? input.tm.match(input.text) : bestMatch(input.text, input.tm, this.opts.tmThreshold ?? 75);
     if (tmHit) {
       return { text: tmHit.entry.targetText, source: 'tm', tmScore: tmHit.score };
@@ -237,6 +291,11 @@ export class TranslationMemoryService {
       throw new MtProviderUnavailableError(providerName ?? null);
     }
 
+    const paid = input.resultCache?.(providerName!);
+    const format = input.format ?? 'plain';
+    const cached = paid ? await paid.get(input.text, format) : null;
+    if (cached !== null) return { text: cached, source: 'mt', provider: providerName, cached: true };
+
     const translated = await provider.translate({
       text: input.text,
       from: input.from,
@@ -245,6 +304,7 @@ export class TranslationMemoryService {
       format: input.format,
       styleGuide: input.styleGuide,
     });
+    await paid?.set(input.text, format, translated);
 
     return { text: translated, source: 'mt', provider: providerName };
   }

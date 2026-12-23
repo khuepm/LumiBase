@@ -85,6 +85,30 @@ describe.skipIf(!hasDbIntegrationUrl)('locale generator review — DB integratio
     expect(calls[A]).toBe(1);
   });
 
+  it('round 2: one site whose job throws does not abort the tick for the others', async () => {
+    await seed(A, ['a']);
+    await seed(B, ['b']);
+    await newJob(A);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const other = await newJob(B);
+    const errors: unknown[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => { errors.push(args); };
+    try {
+      const tick = await runLocaleJobTick(deps({
+        providersForSite: async (siteId) => {
+          if (siteId === A) throw new Error('provider resolution exploded');
+          return new Map([['fake', counting(siteId)]]);
+        },
+      }), { budgetMs: 5_000 });
+      expect(tick.resumed).toBe(1);
+    } finally {
+      console.error = original;
+    }
+    expect((await getLocaleJob(db, B, other.id)).status).toBe('succeeded');
+    expect(errors.length).toBeGreaterThan(0);
+  });
+
   it('A5: a value that can never fit the budget fails alone; the job goes on', async () => {
     await seed(A, ['short one', 'x'.repeat(80), 'short two']);
     const job = await newJob(A);

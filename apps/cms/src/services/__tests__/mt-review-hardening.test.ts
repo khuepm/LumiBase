@@ -3,8 +3,10 @@ import type { Context } from 'hono';
 import type { AppEnv } from '../../env';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { DeepLProvider, MT_BATCH_MAX_TEXTS, planMtBatches } from '../machine-translation';
+import { SettingWriteError, assertSettingWritable } from '../settings-write-guard';
 import { DEFAULT_MT_QUOTA, MtQuotaError, MtQuotaLedger, effectiveMtQuota, mtBudgetForRequest, parseMtSettings, withMtQuota, type MtBudget, type MtQuota } from '../mt-quota';
-import { TM_FUZZY_MAX_COMPARISONS, bestMatch, newTmWorkBudget, type MtProvider, type TmEntry } from '../translation-memory';
+import { rng } from './tm-fuzzy-recall.fixture';
+import { TM_FUZZY_CELL_BUDGET, TM_FUZZY_TEXT_CELL_BUDGET, bestMatch, newTmWorkBudget, type MtProvider, type TmEntry } from '../translation-memory';
 
 /**
  * Review follow-ups on the machine-translation budget (security hardening):
@@ -16,17 +18,48 @@ import { TM_FUZZY_MAX_COMPARISONS, bestMatch, newTmWorkBudget, type MtProvider, 
 describe('parseMtSettings (A6)', () => {
   it('keeps a valid 0 kill switch when another field is invalid', () => {
     const site = parseMtSettings({ requestsPerHour: 0, charsPerDay: 'lots' });
-    expect(site).toEqual({ requestsPerHour: 0 });
+    expect(site.requestsPerHour).toBe(0);
     expect(effectiveMtQuota(DEFAULT_MT_QUOTA, site).requestsPerHour).toBe(0);
   });
 
-  it('ignores each invalid field on its own, and an invalid field never loosens a limit', () => {
+  it('a present but invalid field reads as its tightest value, 0, and never loosens a limit (round 2)', () => {
     const site = parseMtSettings({ requestsPerHour: -5, charsPerDay: 1.5, principalRequestsPerHour: 7 });
-    expect(site).toEqual({ principalRequestsPerHour: 7 });
-    const quota = effectiveMtQuota({ requestsPerHour: 10, charsPerDay: 100, principalRequestsPerHour: 50 }, site);
-    expect(quota).toEqual({ requestsPerHour: 10, charsPerDay: 100, principalRequestsPerHour: 7 });
-    expect(parseMtSettings('nope')).toEqual({});
+    expect(site).toEqual({ requestsPerHour: 0, charsPerDay: 0, principalRequestsPerHour: 7 });
+    const quota = effectiveMtQuota({ requestsPerHour: 10, charsPerDay: 100, principalRequestsPerHour: 50, principalCharsPercent: 25 }, site);
+    expect(quota).toEqual({ requestsPerHour: 0, charsPerDay: 0, principalRequestsPerHour: 7, principalCharsPercent: 25 });
+    // The string "0" meant "off": it is off, not the platform ceiling.
+    expect(parseMtSettings({ requestsPerHour: '0' })).toEqual({ requestsPerHour: 0 });
+    // A malformed setting as a whole switches every dimension off.
+    expect(Object.values(parseMtSettings('nope'))).toEqual([0, 0, 0, 0]);
     expect(parseMtSettings(null)).toEqual({});
+    // Positive control: valid fields are kept as written.
+    expect(parseMtSettings({ requestsPerHour: 5, principalCharsPercent: 10 })).toEqual({ requestsPerHour: 5, principalCharsPercent: 10 });
+  });
+
+  it('is refused at write time (assertSettingWritable)', () => {
+    expect(() => assertSettingWritable('machineTranslation', { requestsPerHour: '0' })).toThrow(SettingWriteError);
+    expect(() => assertSettingWritable('machineTranslation', { charsPerDay: -1 })).toThrow(SettingWriteError);
+    expect(() => assertSettingWritable('machineTranslation', { requestPerHour: 5 })).toThrow(/not a machine translation limit/);
+    expect(() => assertSettingWritable('machineTranslation', { principalCharsPercent: 101 })).toThrow(SettingWriteError);
+    expect(() => assertSettingWritable('machineTranslation', 'off')).toThrow(SettingWriteError);
+    // Positive control.
+    expect(() => assertSettingWritable('machineTranslation', { requestsPerHour: 0, charsPerDay: 5_000, principalCharsPercent: 100 })).not.toThrow();
+    expect(() => assertSettingWritable('machineTranslation', undefined, { deleting: true })).not.toThrow();
+  });
+});
+
+describe('shares of small limits (round 2)', () => {
+  it('a site limit of 1 still gives background work a share of 1, not "switched off"', async () => {
+    const cache = new MemoryCacheProvider();
+    const quota: MtQuota = { requestsPerHour: 1, charsPerDay: 1_000, principalRequestsPerHour: 1, principalCharsPercent: 25 };
+    const job = new MtQuotaLedger(cache, 'site_small', null, quota);
+    await expect(job.charge(10)).resolves.toBeUndefined();
+    const refused = await job.charge(10).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(MtQuotaError);
+    expect((refused as MtQuotaError).reason).toBe('window');
+    // A limit of 0 is still the kill switch.
+    const off = await new MtQuotaLedger(cache, 'site_off', null, { ...quota, requestsPerHour: 0 }).charge(1).catch((e: unknown) => e);
+    expect((off as MtQuotaError).reason).toBe('switched_off');
   });
 });
 
@@ -37,16 +70,35 @@ describe('bounded fuzzy matching (A2)', () => {
     expect(bestMatch('abcdefgh', [entry('zyxwvuts')], 0)).toBeNull();
   });
 
-  it('compares at most a fixed number of candidates and stays within the cell budget', () => {
-    const query = 'q'.repeat(1_999);
-    // Every candidate has a reachable length, so the length prune keeps them all.
-    const candidates = Array.from({ length: 300 }, (_, i) => entry(`${'x'.repeat(1_990)}${String(i).padStart(10, '0')}`, i));
+  it('stays within the cell budget, counted rather than timed', () => {
+    // Unreachable candidates: the O(length) bound drops them without edit distance.
+    const far = newTmWorkBudget();
+    const unrelated = Array.from({ length: 300 }, (_, i) => entry(`${'x'.repeat(1_990)}${String(i).padStart(10, '0')}`, i));
+    expect(bestMatch('q'.repeat(1_999), unrelated, 0, far)).toBeNull();
+    expect(far.comparisons).toBe(0);
+    expect(far.cellsUsed).toBe(0);
+
+    // Reachable candidates that all could win (anagrams of the query: every
+    // bound is 100): one text spends at most its share of cells, the request
+    // at most the whole budget, and the result says a match may be missing.
+    const next = rng(42);
+    const query = Array.from({ length: 1_000 }, () => 'abcd'[Math.floor(next() * 4)]).join('');
+    const shuffle = (text: string) => {
+      const chars = [...text];
+      for (let i = chars.length - 1; i > 0; i--) {
+        const j = Math.floor(next() * (i + 1));
+        [chars[i], chars[j]] = [chars[j]!, chars[i]!];
+      }
+      return chars.join('');
+    };
+    const anagrams = Array.from({ length: 300 }, (_, i) => entry(shuffle(query), i));
     const budget = newTmWorkBudget();
-    const started = performance.now();
-    expect(bestMatch(query, candidates, 0, budget)).toBeNull();
-    expect(performance.now() - started).toBeLessThan(1_500);
+    bestMatch(query.slice(1), anagrams, 50, budget);
     expect(budget.limited).toBe(true);
-    expect(TM_FUZZY_MAX_COMPARISONS).toBeLessThan(candidates.length);
+    expect(budget.cellsUsed).toBeLessThanOrEqual(TM_FUZZY_TEXT_CELL_BUDGET);
+    expect(budget.comparisons).toBeLessThanOrEqual(Math.floor(TM_FUZZY_TEXT_CELL_BUDGET / (999 * 1_000)));
+    for (let i = 0; i < 10; i++) bestMatch(query.slice(i + 2), anagrams, 50, budget);
+    expect(budget.cellsUsed).toBeLessThanOrEqual(TM_FUZZY_CELL_BUDGET);
   });
 
   it('positive control: an exact match wins without edit distance; a close one still matches', () => {

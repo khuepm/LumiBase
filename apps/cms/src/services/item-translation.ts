@@ -19,8 +19,10 @@ import {
   type FieldSkipReason,
   type TranslatableFieldInfo,
 } from './machine-translation';
+import type { CacheProvider } from '@lumibase/runtime';
+import { mtResultCache } from './mt-result-cache';
 import { MtProviderUnavailableError, type MtProvider, type MtTextFormat } from './translation-memory';
-import { TM_DEFAULT_MAX_ENTRIES_PER_SITE, insertTmEntries, matchTranslationMemory } from './translation-memory-store';
+import { matchTranslationMemory } from './translation-memory-store';
 
 /** Longest `context` tag a translation-memory entry keeps. */
 export const TM_CONTEXT_MAX_CHARS = 200;
@@ -53,17 +55,15 @@ export interface ItemTranslationResult {
   provider: string;
   /** How many texts came from translation memory and how many from the provider. */
   texts: { memory: number; provider: number };
+  /** Of the provider texts, how many were answered by the paid-result cache (`mt-result-cache.ts`) at no cost. */
+  cached: number;
   /** Provider requests made (texts are batched where the provider allows it). */
   providerRequests: number;
-  /**
-   * Translation memory: `limited` when the fuzzy-match work bound skipped a
-   * comparison; `notSaved` provider translations the site's row cap kept out.
-   */
-  memory: { limited: boolean; notSaved: number };
+  /** Translation memory: `limited` when the fuzzy-match work bound skipped a comparison (a match may be missing). */
+  memory: { limited: boolean };
+  /** Texts the provider could not translate (e.g. an empty answer); they keep their source text. */
+  failed: number;
 }
-
-/** Quality recorded for a provider translation remembered for reuse. */
-export const MT_MEMORY_QUALITY = 70;
 
 function asFieldInfo(row: { name: string; type: string; interface: string | null; translatable: boolean | null; options: unknown }): TranslatableFieldInfo {
   const options = row.options !== null && typeof row.options === 'object' && !Array.isArray(row.options) ? (row.options as Record<string, unknown>) : null;
@@ -96,8 +96,8 @@ export async function translateItemValues(input: {
   /** Source-language value per field. */
   values: Record<string, unknown>;
   provider?: string;
-  /** `TM_MAX_ENTRIES_PER_SITE`; the default when absent. */
-  memoryCap?: number;
+  /** The runtime cache for the paid-result cache; absent → every miss pays. */
+  cache?: CacheProvider;
 }): Promise<ItemTranslationResult> {
   const { db, siteId, collection, from, to, values } = input;
   const [collectionRow] = await db
@@ -156,20 +156,31 @@ export async function translateItemValues(input: {
     rule: g.rule as 'do-not-translate' | 'prefer' | 'forbidden',
   }));
 
-  // 3. Plan the provider requests and reserve them all at once.
+  // 3. What was paid for before (exact text, same glossary and style guide) is free.
+  const paid = mtResultCache({ cache: input.cache, siteId, provider: providerName, from, to, glossary: glossaryHits, styleGuide });
+  const translated = new Map<string, string>();
+  const cachedKeys = new Set<string>();
   const byFormat = new Map<MtTextFormat, string[]>();
-  for (const { text, format } of wanted.values()) {
+  for (const [key, { text, format }] of wanted) {
     if (memory.match(text)) continue;
+    const hit = await paid.get(text, format);
+    if (hit !== null) {
+      translated.set(key, hit);
+      cachedKeys.add(key);
+      continue;
+    }
     const list = byFormat.get(format) ?? [];
     list.push(text);
     byFormat.set(format, list);
   }
+
+  // 4. Plan the provider requests and reserve them all at once.
   const batching = typeof provider.translateBatch === 'function';
   const plan = [...byFormat.entries()].flatMap(([format, list]) => planMtBatches(list, batching).map((batch) => ({ format, batch })));
-  const translated = new Map<string, string>();
+  const failedKeys = new Set<string>();
   const result: ItemTranslationResult = {
     from, to, values: {}, skipped: [], provider: providerName,
-    texts: { memory: 0, provider: 0 }, providerRequests: 0, memory: { limited: memory.limited, notSaved: 0 },
+    texts: { memory: 0, provider: 0 }, cached: 0, providerRequests: 0, memory: { limited: memory.limited }, failed: 0,
   };
   if (plan.length > 0 && provider.reserve) {
     await provider.reserve({ requests: plan.length, chars: plan.reduce((sum, p) => sum + p.batch.reduce((n, t) => n + t.length, 0), 0) });
@@ -177,34 +188,27 @@ export async function translateItemValues(input: {
   try {
     for (const { format, batch } of plan) {
       const common = { from, to, glossary: glossaryHits, format, styleGuide };
-      const out = batch.length > 1 && provider.translateBatch
+      // The batch call also for one text: an empty answer is then a failed text, not a failed job.
+      const out = provider.translateBatch
         ? await provider.translateBatch({ ...common, texts: batch })
         : [await provider.translate({ ...common, text: batch[0]! })];
       result.providerRequests += 1;
-      batch.forEach((text, i) => translated.set(textKey(text, format), out[i]!));
+      for (const [i, text] of batch.entries()) {
+        const answer = out[i];
+        const key = textKey(text, format);
+        // A text the provider could not translate keeps its source and is counted;
+        // it is not cached, and the others of the batch are kept (round 2).
+        if (typeof answer !== 'string' || (answer.trim().length === 0 && text.trim().length > 0)) {
+          failedKeys.add(key);
+          continue;
+        }
+        translated.set(key, answer);
+        // Remembered as soon as it is paid for, so a later failure of the plan keeps it.
+        await paid.set(text, format, answer);
+      }
     }
   } finally {
     await provider.releaseUnused?.();
-    // 4. Remember what was paid for, also when a later request failed.
-    if (translated.size > 0) {
-      const rows = [...translated.entries()].map(([key, targetText]) => ({
-        sourceLang: from,
-        targetLang: to,
-        sourceText: key.slice(key.indexOf('\u0000') + 1),
-        targetText,
-        context: collection.slice(0, TM_CONTEXT_MAX_CHARS),
-        quality: MT_MEMORY_QUALITY,
-        source: 'mt',
-        provider: providerName,
-      }));
-      try {
-        const saved = await insertTmEntries(db, siteId, rows, input.memoryCap ?? TM_DEFAULT_MAX_ENTRIES_PER_SITE);
-        result.memory.notSaved = saved.dropped;
-      } catch {
-        console.warn('[item-translation] could not remember provider translations; a retry pays for them again');
-        result.memory.notSaved = rows.length;
-      }
-    }
   }
 
   // 5. Assemble the values from memory and the provider answers.
@@ -221,7 +225,10 @@ export async function translateItemValues(input: {
         return hit.entry.targetText;
       }
       result.texts.provider += 1;
-      return translated.get(textKey(text, format)) ?? text;
+      const key = textKey(text, format);
+      if (failedKeys.has(key)) result.failed += 1;
+      else if (cachedKeys.has(key)) result.cached += 1;
+      return translated.get(key) ?? text;
     });
     if ('skipped' in out) result.skipped.push({ field: name, reason: out.skipped });
     else result.values[name] = out.value;

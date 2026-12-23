@@ -6,6 +6,8 @@ import { MemoryCacheProvider, type CacheProvider } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from './helpers/db-harness';
 import { tmRouter } from '../routes/translation-memory';
+import { newTmWorkBudget } from '../services/translation-memory';
+import { matchTranslationMemory } from '../services/translation-memory-store';
 
 /**
  * Machine-translation spend (security hardening, MT budget).
@@ -149,7 +151,8 @@ describe.skipIf(!hasDbIntegrationUrl)('MT budget on /api/v1/tm (real PostgreSQL,
     });
 
     it('charges characters against the daily budget, and 0 is a kill switch', async () => {
-      const env = { DEEPL_API_KEY: KEY, MT_SITE_CHARS_PER_DAY: '25' };
+      // The site dimension on its own: no per-principal share (round 2 added one, 25% by default).
+      const env = { DEEPL_API_KEY: KEY, MT_SITE_CHARS_PER_DAY: '25', MT_PRINCIPAL_CHARS_PERCENT: '100' };
       expect((await post('/translate', { text: 'x'.repeat(20), from: 'en', to: 'vi' }, { env })).status).toBe(200);
       const over = await post('/translate', { text: 'y'.repeat(10), from: 'en', to: 'vi' }, { env });
       expect(over.status).toBe(429);
@@ -169,6 +172,21 @@ describe.skipIf(!hasDbIntegrationUrl)('MT budget on /api/v1/tm (real PostgreSQL,
       const other = await post('/translate', { text: 'other member', from: 'en', to: 'vi' }, { env, auth: { userId: 'u_mtq_2', siteId: SITE, roles: ['editor'] } });
       expect(other.status).toBe(200);
       expect(calls).toHaveLength(3);
+    });
+
+    it('one principal cannot spend the whole daily character budget (round 2)', async () => {
+      const env = { DEEPL_API_KEY: KEY, MT_SITE_CHARS_PER_DAY: '100' };
+      // 25% of 100 characters per user or API key per day by default.
+      expect((await post('/translate', { text: 'x'.repeat(20), from: 'en', to: 'vi' }, { env })).status).toBe(200);
+      const over = await post('/translate', { text: 'y'.repeat(10), from: 'en', to: 'vi' }, { env });
+      expect(over.status).toBe(429);
+      expect(over.body.errors?.[0]?.code).toBe('MT_PRINCIPAL_QUOTA_EXCEEDED');
+      expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(calls).toHaveLength(1);
+      // Another member still has their share of the site's characters.
+      const other = await post('/translate', { text: 'z'.repeat(20), from: 'en', to: 'vi' }, { env, auth: { userId: 'u_mtq_chars', siteId: SITE, roles: ['editor'] } });
+      expect(other.status).toBe(200);
+      expect(calls).toHaveLength(2);
     });
 
     it('a site setting tightens the platform ceiling and can never raise it', async () => {
@@ -247,12 +265,14 @@ describe.skipIf(!hasDbIntegrationUrl)('MT budget on /api/v1/tm (real PostgreSQL,
     it('fuzzy translation-memory matching does not do quadratic work on long texts', async () => {
       const long = 'a'.repeat(6_000);
       await db.insert(translationMemory).values({ siteId: SITE, sourceLang: 'en', targetLang: 'vi', sourceText: `${long}b`, targetText: 'x' });
-      const started = Date.now();
       const res = await post('/lookup', { query: `${long}c`, sourceLang: 'en', targetLang: 'vi' });
       expect(res.status).toBe(200);
       // Beyond the fuzzy-match length only an exact match counts.
       expect((res.body.data as unknown as { match: unknown }).match).toBeNull();
-      expect(Date.now() - started).toBeLessThan(2_000);
+      // Counted, not timed (round 2): no edit distance at all past the fuzzy length.
+      const budget = newTmWorkBudget();
+      await matchTranslationMemory(db, { siteId: SITE, from: 'en', to: 'vi', texts: [`${long}c`], budget });
+      expect(budget.comparisons).toBe(0);
       // Exact matches of long texts still hit.
       const exact = await post('/lookup', { query: `${long}b`, sourceLang: 'en', targetLang: 'vi' });
       expect((exact.body.data as unknown as { match: { score: number } }).match.score).toBe(100);

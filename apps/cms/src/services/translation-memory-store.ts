@@ -9,20 +9,28 @@
  *
  *   1. Exact matches come from SQL equality, for every text of the request
  *      in one query, site-scoped. They need no edit distance at all.
- *   2. Fuzzy candidates come from one site-scoped query that only takes rows
- *      whose length can reach the threshold, no longer than
- *      `TM_FUZZY_MAX_CHARS`, at most {@link TM_MAX_FUZZY_ROWS} rows, and
- *      without their (unbounded) target text.
- *   3. Comparisons are capped per text (`TM_FUZZY_MAX_COMPARISONS`) and in
- *      total per request (`TM_FUZZY_CELL_BUDGET`); past that only exact
- *      matches count and the lookup reports `limited`.
+ *   2. Fuzzy candidates are chosen PER TEXT (round 2, A-B1), in one
+ *      site-scoped LATERAL query per chunk of texts: only rows whose length
+ *      can reach the threshold, closest length first, then oldest, then id
+ *      (deterministic; a burst of new rows loses ties to established ones).
+ *      Each text may load at most {@link TM_FUZZY_ROWS_PER_TEXT} rows and an
+ *      equal share of {@link TM_FUZZY_SCAN_CHARS}; a text whose candidates
+ *      did not all fit reports `limited`, so flooding the memory can make a
+ *      lookup incomplete but never silently. Target texts are not loaded.
+ *      Machine-translation rows (`source = 'mt'`) are never fuzzy
+ *      candidates: an unreviewed provider answer served for a NEAR match
+ *      returns "$10 per month" for "$90 per month".
+ *   3. `bestMatch` ranks those candidates by a cheap upper bound and spends
+ *      edit distance best-first within the cell budget (per text and per
+ *      request); past it only exact matches count and the lookup reports
+ *      `limited`.
  *   4. Writes stop at a per-site row cap (`TM_MAX_ENTRIES_PER_SITE`).
  *
  * No migration: the existing `tm_site_pair_idx` (site, source, target) narrows
  * every query to one site's pair, and the row cap bounds what is left.
  */
 import { translationMemory, type Database } from '@lumibase/database';
-import { and, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { readBound } from './decision-provider';
 import {
   TM_FUZZY_MAX_CHARS,
@@ -35,8 +43,17 @@ import {
   type TmWorkBudget,
 } from './translation-memory';
 
-/** Fuzzy candidate rows one request loads at most. */
-export const TM_MAX_FUZZY_ROWS = 1_000;
+/** Fuzzy candidate rows one text loads at most. */
+export const TM_FUZZY_ROWS_PER_TEXT = 5_000;
+/**
+ * Candidate characters one request may rank, summed over its texts (each
+ * text an equal share). Ranking is O(length) per candidate, so this bounds
+ * that CPU (16M character steps is tens of milliseconds) and, because rows
+ * shared by several texts are sent once, the rows loaded too.
+ */
+export const TM_FUZZY_SCAN_CHARS = 16_000_000;
+/** Texts per fuzzy-candidate query. */
+const FUZZY_CHUNK = 50;
 /** Default rows a site's translation memory may hold. */
 export const TM_DEFAULT_MAX_ENTRIES_PER_SITE = 50_000;
 /** Texts per exact-match query. */
@@ -53,16 +70,16 @@ export interface TmMatches extends TmLookup {
   readonly threshold: number;
 }
 
-/** Merges `[lo, hi]` ranges that touch or overlap. */
-function mergeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
-  const sorted = ranges.filter(([lo, hi]) => lo <= hi).sort((a, b) => a[0] - b[0]);
-  const out: Array<[number, number]> = [];
-  for (const [lo, hi] of sorted) {
-    const last = out[out.length - 1];
-    if (last && lo <= last[1] + 1) last[1] = Math.max(last[1], hi);
-    else out.push([lo, hi]);
-  }
-  return out;
+/** An `int[]` column as numbers: an array from postgres-js, the `{1,2}` literal from other drivers. */
+function pgIntArray(value: Array<number | string> | string): number[] {
+  const list = Array.isArray(value) ? value : value.replace(/[{}]/g, '').split(',').filter(Boolean);
+  return list.map(Number);
+}
+
+function rowsOf<T>(result: unknown): T[] {
+  if (Array.isArray(result)) return result as T[];
+  const rows = (result as { rows?: unknown } | null)?.rows;
+  return Array.isArray(rows) ? (rows as T[]) : [];
 }
 
 /**
@@ -82,8 +99,8 @@ export async function matchTranslationMemory(
     eq(translationMemory.sourceLang, input.from),
     eq(translationMemory.targetLang, input.to),
   );
-  const toEntry = (r: { id: string; sourceText: string; targetText: string; quality: number; context: string | null }): TmEntry => ({
-    id: r.id, sourceText: r.sourceText, targetText: r.targetText, quality: r.quality, context: r.context,
+  const toEntry = (r: { id: string; sourceText: string; targetText: string; quality: number; context: string | null; source: string }): TmEntry => ({
+    id: r.id, sourceText: r.sourceText, targetText: r.targetText, quality: r.quality, context: r.context, source: r.source,
   });
 
   // 1. Exact matches: SQL equality, best quality then newest first.
@@ -98,43 +115,79 @@ export async function matchTranslationMemory(
         targetText: translationMemory.targetText,
         quality: translationMemory.quality,
         context: translationMemory.context,
+        source: translationMemory.source,
       })
       .from(translationMemory)
       .where(and(pair, inArray(translationMemory.sourceText, chunk)))
-      .orderBy(translationMemory.sourceText, desc(translationMemory.quality), desc(translationMemory.updatedAt));
+      .orderBy(translationMemory.sourceText, desc(translationMemory.quality), desc(translationMemory.updatedAt), translationMemory.id);
     for (const row of rows) if (!exact.has(row.sourceText)) exact.set(row.sourceText, toEntry(row));
   }
 
-  // 2. Fuzzy candidates: only lengths that can reach the threshold, bounded rows, no target text.
+  // 2. Fuzzy candidates per text: lengths that can reach the threshold, closest first, bounded, no target text.
   const fuzzyTexts = texts.filter((text) => !exact.has(text) && text.length <= TM_FUZZY_MAX_CHARS);
   const ratio = threshold / 100;
-  const ranges = mergeRanges(
-    fuzzyTexts.map((text): [number, number] => [Math.ceil(text.length * ratio), Math.min(TM_FUZZY_MAX_CHARS, Math.floor(text.length / ratio))]),
-  );
-  let candidates: Array<Omit<TmEntry, 'targetText'>> = [];
-  if (ranges.length > 0) {
-    const lengthOk: SQL[] = ranges.map(([lo, hi]) => sql`char_length(${translationMemory.sourceText}) between ${lo} and ${hi}`);
-    const rows = await db
-      .select({
-        id: translationMemory.id,
-        sourceText: translationMemory.sourceText,
-        quality: translationMemory.quality,
-        context: translationMemory.context,
-      })
-      .from(translationMemory)
-      .where(and(pair, or(...lengthOk)))
-      .orderBy(desc(translationMemory.quality), desc(translationMemory.updatedAt))
-      .limit(TM_MAX_FUZZY_ROWS + 1);
-    if (rows.length > TM_MAX_FUZZY_ROWS) budget.limited = true;
-    candidates = rows.slice(0, TM_MAX_FUZZY_ROWS);
+  const share = fuzzyTexts.length > 0 ? Math.floor(TM_FUZZY_SCAN_CHARS / fuzzyTexts.length) : 0;
+  const plans = fuzzyTexts.map((text) => {
+    const lo = Math.ceil(text.length * ratio);
+    const hi = Math.min(TM_FUZZY_MAX_CHARS, Math.floor(text.length / ratio));
+    return { text, lo, hi, rows: Math.min(TM_FUZZY_ROWS_PER_TEXT, Math.floor(share / Math.max(1, hi))) };
+  });
+  const candidateRows = new Map<string, TmEntry>();
+  const candidatesOf = new Map<string, string[]>();
+  for (let i = 0; i < plans.length; i += FUZZY_CHUNK) {
+    const chunk = plans.slice(i, i + FUZZY_CHUNK).filter((plan) => plan.lo <= plan.hi);
+    for (const plan of plans.slice(i, i + FUZZY_CHUNK)) if (plan.rows < 1) budget.limited = true;
+    const runnable = chunk.filter((plan) => plan.rows >= 1);
+    if (runnable.length === 0) continue;
+    const values = sql.join(
+      runnable.map((plan, k) => sql`(${k}::int, ${plan.text.length}::int, ${plan.lo}::int, ${plan.hi}::int, ${plan.rows + 1}::int)`),
+      sql`, `,
+    );
+    // One row past the limit tells "complete" from "cut short". A row that is
+    // a candidate of several texts is sent once, with the texts it serves.
+    const rows = rowsOf<{ id: string; source_text: string; quality: number; context: string | null; source: string; ks: Array<number | string> | string }>(
+      await db.execute(sql`
+        SELECT t.id, t.source_text, t.quality, t.context, t.source, array_agg(q.k ORDER BY q.k) AS ks
+          FROM (VALUES ${values}) AS q(k, len, lo, hi, lim)
+          CROSS JOIN LATERAL (
+            SELECT tm.id, tm.source_text, tm.quality, tm.context, tm.source,
+                   abs(char_length(tm.source_text) - q.len) AS gap, tm.created_at
+              FROM ${translationMemory} tm
+             WHERE tm.site_id = ${input.siteId}
+               AND tm.source_lang = ${input.from}
+               AND tm.target_lang = ${input.to}
+               AND tm.source <> 'mt'
+               AND char_length(tm.source_text) BETWEEN q.lo AND q.hi
+             ORDER BY gap, tm.created_at, tm.id
+             LIMIT q.lim
+          ) t
+         GROUP BY t.id, t.source_text, t.quality, t.context, t.source, t.created_at
+         ORDER BY t.created_at, t.id`),
+    );
+    const perText = new Map<number, string[]>();
+    for (const row of rows) {
+      candidateRows.set(row.id, { id: row.id, sourceText: row.source_text, targetText: '', quality: Number(row.quality), context: row.context, source: row.source });
+      for (const k of pgIntArray(row.ks)) {
+        const ids = perText.get(k) ?? [];
+        ids.push(row.id);
+        perText.set(k, ids);
+      }
+    }
+    runnable.forEach((plan, k) => {
+      const ids = perText.get(k) ?? [];
+      // The extra row is kept (one more candidate is harmless); the text is incomplete.
+      if (ids.length > plan.rows) budget.limited = true;
+      candidatesOf.set(plan.text, ids);
+    });
   }
 
   // 3. Bounded comparisons; targets fetched for the winners only.
-  const fuzzy = new Map<string, { id: string; score: number; quality: number; context: string | null; sourceText: string }>();
-  const asEntries = candidates.map((c) => ({ ...c, targetText: '' }));
+  const fuzzy = new Map<string, { id: string; score: number; quality: number; context: string | null; sourceText: string; source?: string }>();
   for (const text of fuzzyTexts) {
-    const hit = bestMatch(text, asEntries, threshold, budget);
-    if (hit) fuzzy.set(text, { id: hit.entry.id, score: hit.score, quality: hit.entry.quality, context: hit.entry.context ?? null, sourceText: hit.entry.sourceText });
+    const ids = candidatesOf.get(text);
+    if (!ids || ids.length === 0) continue;
+    const hit = bestMatch(text, ids.map((id) => candidateRows.get(id)!), threshold, budget);
+    if (hit) fuzzy.set(text, { id: hit.entry.id, score: hit.score, quality: hit.entry.quality, context: hit.entry.context ?? null, sourceText: hit.entry.sourceText, ...(hit.entry.source ? { source: hit.entry.source } : {}) });
   }
   const targets = new Map<string, string>();
   const ids = [...new Set([...fuzzy.values()].map((hit) => hit.id))];
@@ -151,7 +204,7 @@ export async function matchTranslationMemory(
   for (const [text, hit] of fuzzy) {
     const targetText = targets.get(hit.id);
     if (targetText === undefined) continue; // deleted meanwhile
-    result.set(text, { entry: { id: hit.id, sourceText: hit.sourceText, targetText, quality: hit.quality, context: hit.context }, score: hit.score });
+    result.set(text, { entry: { id: hit.id, sourceText: hit.sourceText, targetText, quality: hit.quality, context: hit.context, ...(hit.source ? { source: hit.source } : {}) }, score: hit.score });
   }
   return {
     threshold,
@@ -160,28 +213,6 @@ export async function matchTranslationMemory(
     },
     match: (text) => result.get(text) ?? null,
   };
-}
-
-export type TmInsert = Omit<typeof translationMemory.$inferInsert, 'siteId' | 'id' | 'createdAt' | 'updatedAt' | 'hits'>;
-
-/**
- * Inserts entries up to the site's row cap. Returns how many were written
- * and how many the cap dropped (never silently: callers report it). The cap
- * is checked before the insert, so concurrent writers can overshoot it by at
- * most one batch each.
- */
-export async function insertTmEntries(
-  db: Database,
-  siteId: string,
-  rows: readonly TmInsert[],
-  cap: number,
-): Promise<{ inserted: number; dropped: number }> {
-  if (rows.length === 0) return { inserted: 0, dropped: 0 };
-  const [current] = await db.select({ n: count() }).from(translationMemory).where(eq(translationMemory.siteId, siteId));
-  const room = Math.max(0, cap - Number(current?.n ?? 0));
-  const take = rows.slice(0, room);
-  if (take.length > 0) await db.insert(translationMemory).values(take.map((row) => ({ ...row, siteId })));
-  return { inserted: take.length, dropped: rows.length - take.length };
 }
 
 /** Whether the site's memory has room for one more entry. */

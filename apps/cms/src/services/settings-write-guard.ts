@@ -15,6 +15,7 @@ import { HOSTED_PAGES_SETTING_KEY, validateHostedPagesSetting } from './auth/hos
 import { ANONYMOUS_SETTING_KEY, validateAnonymousSetting } from '../modules/anonymous-auth/settings';
 import { LANGUAGE_REGISTRY_SETTING_KEY, validateLanguageRegistrySetting } from '@lumibase/contracts/schemas';
 import { CAPTCHA_SETTING_KEY, validateCaptchaSetting, type CaptchaSecretBinding } from './auth/captcha-settings';
+import { MT_SETTINGS_KEY, validateMtSettings } from './mt-quota';
 
 /**
  * Keys owned by the platform, not by the site admin. `environment.origin`
@@ -82,6 +83,12 @@ export function assertSettingWritable(
   if (key === HOSTED_PAGES_SETTING_KEY) {
     const checked = validateHostedPagesSetting(value);
     if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
+  }
+  // Machine translation limits (round 2): the reader takes an invalid field as
+  // 0 (switched off), so refuse it here instead of switching a site off by typo.
+  if (key === MT_SETTINGS_KEY) {
+    const problem = validateMtSettings(value);
+    if (problem) throw new SettingWriteError('SETTING_INVALID', problem, 400);
   }
   // Guest accounts are opt-in; an invalid value would silently read as off.
   if (key === ANONYMOUS_SETTING_KEY) {
