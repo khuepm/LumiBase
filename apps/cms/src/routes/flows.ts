@@ -112,7 +112,11 @@ flowsRouter.post('/:id/trigger', async (c) => {
     .returning();
 
   const { executeFlowGraph } = await import('../services/flow-run-service');
-  const result = await executeFlowGraph(db, siteId, id, input, c.get('runtime').keys, run!.id);
+  // `processEnv`: on Workers the bindings are not in process.env; the run's
+  // ai:decision / automation nodes read their configuration from it.
+  const result = await executeFlowGraph(db, siteId, id, input, c.get('runtime').keys, run!.id, undefined, {
+    processEnv: c.env as unknown as Record<string, string | undefined>,
+  });
 
   await db
     .update(flowRuns)

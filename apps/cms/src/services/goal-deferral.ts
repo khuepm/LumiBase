@@ -7,21 +7,23 @@ import { agentGoalDeferralsTotal } from './agent-metrics';
  *
  * A run the write budget or the load guard said "not now" to is settled
  * `cancelled` with `stopReason: 'deferred'` (agent-run-worker.ts), and the
- * dispatcher re-issues it. Three bounds keep that from becoming a loop:
+ * dispatcher re-issues it. Two bounds keep that from becoming a loop, and
+ * neither is a block:
  *
  *  - the wait grows 1, 2, 4 … minutes up to an hour, measured from when the
  *    deferred run FINISHED, shortened by a per-goal jitter so goals deferred
  *    together do not all come back on the same tick;
  *  - the wait is stamped on the goal (`metadata.deferredUntil`) when the run is
  *    settled, so the dispatch query filters a waiting goal out IN SQL instead
- *    of fetching it into a slot and skipping it;
- *  - a deferral never blocks the goal. A streak is the shared counter or the
- *    load guard saying "not now"; blocking after a streak turned a counter
- *    outage into a lock-out of every reconciler goal that only a manual retry
- *    per goal ended (round 2, C-B1). The hourly cap already bounds the cost —
- *    at most 24 runs per goal per day — and the goal resumes by itself once
- *    the cause is gone. The streak is visible instead: `metadata.deferredStreak`
- *    on the goal and `lumibase_agent_goal_deferrals_total`.
+ *    of fetching it into a slot and skipping it.
+ *
+ * A deferral never blocks the goal, however long the streak: a streak is the
+ * shared counter or the load guard saying "not now", and blocking after one
+ * turned a counter outage into a lock-out of every reconciler goal that only a
+ * manual retry per goal ended (round 2, C-B1). The hourly cap already bounds
+ * the cost — at most 24 runs per goal per day — and the goal resumes by itself
+ * once the cause is gone. The streak is visible instead: `metadata.deferredStreak`
+ * on the goal and `lumibase_agent_goal_deferrals_total`.
  *
  * Kept apart from goal-dispatch-service.ts because the worker writes the stamp
  * and the dispatcher imports the worker: one module both can import.

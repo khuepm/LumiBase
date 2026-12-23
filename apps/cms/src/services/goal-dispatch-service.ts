@@ -1321,6 +1321,11 @@ export class GoalDispatchService {
   /**
    * Merges keys into `metadata`; a null value removes the key.
    *
+   * Merged in SQL (`- key … || patch`), like `stampDeferredUntil` and
+   * `retryRun`: the worker stamps `deferredUntil` / `deferredStreak` on the same
+   * row concurrently, and a read-modify-write here wrote back the copy read
+   * before that stamp, losing it.
+   *
    * @param db optional transaction handle, so a dispatch can record the phase in
    *   the same atomic unit as the run it describes (#481 R3.2)
    */
@@ -1329,16 +1334,13 @@ export class GoalDispatchService {
     patch: Record<string, unknown>,
     db: Database = this.deps.db,
   ): Promise<void> {
-    const [goal] = await db
-      .select({ metadata: agentGoals.metadata })
-      .from(agentGoals)
-      .where(and(eq(agentGoals.siteId, this.deps.siteId), eq(agentGoals.id, goalId)))
-      .limit(1);
-    const merged: Record<string, unknown> = { ...((goal?.metadata ?? {}) as Record<string, unknown>) };
+    const sets: Record<string, unknown> = {};
+    let merged = sql`coalesce(${agentGoals.metadata}, '{}'::jsonb)`;
     for (const [key, value] of Object.entries(patch)) {
-      if (value === null) delete merged[key];
-      else merged[key] = value;
+      if (value === null) merged = sql`${merged} - ${key}::text`;
+      else sets[key] = value;
     }
+    merged = sql`${merged} || ${JSON.stringify(sets)}::jsonb`;
     await db
       .update(agentGoals)
       .set({ metadata: merged, updatedAt: new Date() })
