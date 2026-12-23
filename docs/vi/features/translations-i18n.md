@@ -1,10 +1,10 @@
 ---
-version: 15
-lastUpdated: 2026-12-19T10:34:20.668Z
+version: 16
+lastUpdated: 2026-12-20T08:38:47.562Z
 sourceLang: vi
-contentHash: b2e29920b2f262de
-codeVerified: 2026-12-19T10:34:20.668Z
-codeVerifiedHash: b2e29920b2f262de
+contentHash: c48d37c15304ac49
+codeVerified: 2026-12-20T08:38:47.562Z
+codeVerifiedHash: c48d37c15304ac49
 codeVerifiedClaims: 50
 ---
 
@@ -54,6 +54,7 @@ Cột `translatable` của `lumibase_fields` đánh dấu field lưu một giá 
 - Ghi giá trị ở một ngôn ngữ không có trong danh mục của site bị từ chối với mã `locale_not_supported`. Ngôn ngữ đang tắt vẫn ghi được. Giá trị rỗng của ngôn ngữ không có trong danh mục bị bỏ khỏi map.
 - Khi một lần ghi bị từ chối, phần tử lỗi có thêm mảng `issues`, mỗi phần tử gồm `field`, `code`, `message` và `locale` nếu lỗi thuộc về một ngôn ngữ. Studio dùng `locale` để mở và đánh dấu đúng tab ngôn ngữ.
 - Khi ghi item, giá trị của field có cờ phải là object có khoá là mã ngôn ngữ, hoặc `null`. Kiểu, rule và option của field được kiểm tra trên từng ngôn ngữ. Giá trị phẳng bị từ chối với mã `translatable_map_expected`, khoá không phải mã ngôn ngữ bị từ chối với mã `invalid_language_code`. Field trong block được kiểm tra theo cùng cách.
+- `PATCH` một item gộp map ngôn ngữ vào giá trị đang lưu: `{ "title": { "vi": "…" } }` chỉ đổi bản tiếng Việt và giữ các ngôn ngữ khác. `null` cho một ngôn ngữ xoá ngôn ngữ đó; `null` cho cả field xoá cả field. `PUT` và khôi phục revision ghi map đúng như được gửi.
 - Export, nhân bản item, typegen, OpenAPI, promote giữa các environment và locale generator nhận biết field qua cờ. Typegen sinh `Partial<Record<Locale, T>>` với `T` là kiểu của một ngôn ngữ. Locale generator chỉ dịch field có giá trị là chuỗi.
 
 ## 2. Danh mục ngôn ngữ

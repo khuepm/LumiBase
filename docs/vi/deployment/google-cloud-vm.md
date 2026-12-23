@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-08-02T19:21:09.252Z
+version: 2
+lastUpdated: 2026-12-12T19:32:27.926Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2bc7ce42ef0ae829
+sourceHash: 5f6f1b9e52f73057
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-13T22:13:10.925Z
-codeVerifiedHash: 2bc7ce42ef0ae829
+codeVerified: 2026-12-19T14:13:46.473Z
+codeVerifiedHash: 5f6f1b9e52f73057
 codeVerifiedClaims: 8
 ---
 
@@ -109,7 +109,7 @@ docker compose -f docker-compose.yml -f docker-compose.gcp.yml up -d --build
 ```
 
 Lệnh này build image production (`docker/Dockerfile`) ngay trên VM, chạy database
-migration qua entrypoint, rồi khởi động CMS cùng Postgres, Redis, MinIO,
+migration qua entrypoint, rồi khởi động CMS cùng Postgres, Redis, RustFS,
 MeiliSearch và imgproxy trên một Compose network riêng. Chỉ port CMS được publish.
 
 ## 5. Kiểm chứng
@@ -152,6 +152,9 @@ docker compose -f docker/docker-compose.yml -f docker/docker-compose.gcp.yml dow
 
 # backup — volume Postgres là source of truth; xem docker/scripts/backup.sh
 ```
+
+Đang nâng cấp VM còn chạy MinIO? Hãy chép media sang RustFS:
+[Docker Deployment](./docker.md#chuyển-media-từ-minio-sang-rustfs).
 
 ## Lưu ý về TLS
 

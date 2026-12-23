@@ -1,13 +1,13 @@
 ---
-version: 15
-lastUpdated: 2026-12-19T10:34:20.668Z
+version: 16
+lastUpdated: 2026-12-20T08:38:47.562Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: b2e29920b2f262de
+sourceHash: c48d37c15304ac49
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T10:34:20.668Z
-codeVerifiedHash: b2e29920b2f262de
+codeVerified: 2026-12-20T08:38:47.562Z
+codeVerifiedHash: c48d37c15304ac49
 codeVerifiedClaims: 50
 ---
 
@@ -57,6 +57,7 @@ The `translatable` column of `lumibase_fields` marks a field that stores one val
 - A write of a value in a language that is not in the site's registry is refused with the code `locale_not_supported`. A disabled language can still be written. An empty value for a language outside the registry is dropped from the map.
 - When a write is refused, the error entry also carries an `issues` array; each entry has `field`, `code`, `message`, and `locale` when the problem belongs to one language. Studio uses `locale` to open and mark the right language tab.
 - On an item write, the value of a flagged field must be an object keyed by language code, or `null`. The type, rules and options of the field are checked on each language. A flat value is refused with the code `translatable_map_expected`, a key that is not a language code is refused with the code `invalid_language_code`. A field inside a block is checked the same way.
+- A `PATCH` of an item merges a language map into the stored value: `{ "title": { "vi": "…" } }` changes only the Vietnamese value and keeps the other languages. `null` for one language removes that language; `null` for the whole field clears the field. `PUT` and a revision restore write the map exactly as sent.
 - Export, item duplication, typegen, OpenAPI, promotion between environments and the locale generator recognise the field by the flag. Typegen emits `Partial<Record<Locale, T>>` where `T` is the type of one language. The locale generator translates only fields whose value is a string.
 
 ## 2. Language registry

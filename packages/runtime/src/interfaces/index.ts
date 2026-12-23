@@ -23,6 +23,7 @@ export { searchIndexName } from './search';
 export {
   VIETNAMESE_STOP_WORDS,
   SEARCH_META_ATTRS,
+  SEARCH_L10N_VERSION_ATTR,
   defaultIndexSettings,
 } from './search-config';
 export type { JobOptions, Job, QueueProvider } from './queue';

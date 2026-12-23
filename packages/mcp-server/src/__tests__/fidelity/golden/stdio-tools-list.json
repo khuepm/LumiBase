@@ -604,6 +604,14 @@
                   "type": "array",
                   "items": {}
                 },
+                "translations": {
+                  "description": "Label, note and placeholder per interface language: `{ \"<code>\": { \"label\": \"…\", \"note\": \"…\" } }`. The API name does not change.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
                 "required": {
                   "type": "boolean"
                 },
@@ -1045,6 +1053,14 @@
                   "type": "array",
                   "items": {}
                 },
+                "translations": {
+                  "description": "Label, note and placeholder per interface language: `{ \"<code>\": { \"label\": \"…\", \"note\": \"…\" } }`. The API name does not change.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
                 "required": {
                   "type": "boolean"
                 },
@@ -1378,6 +1394,14 @@
           "conditions": {
             "type": "array",
             "items": {}
+          },
+          "translations": {
+            "description": "Label, note and placeholder per interface language: `{ \"<code>\": { \"label\": \"…\", \"note\": \"…\" } }`. The API name does not change.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
           },
           "required": {
             "type": "boolean"
