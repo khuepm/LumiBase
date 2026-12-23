@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-08-02T19:21:09.252Z
+version: 3
+lastUpdated: 2026-12-19T14:13:46.473Z
 sourceLang: en
-contentHash: 2bc7ce42ef0ae829
-codeVerified: 2026-10-13T22:13:10.925Z
-codeVerifiedHash: 2bc7ce42ef0ae829
+contentHash: 5f6f1b9e52f73057
+codeVerified: 2026-12-19T14:13:46.473Z
+codeVerifiedHash: 5f6f1b9e52f73057
 codeVerifiedClaims: 8
 ---
 
@@ -106,7 +106,7 @@ docker compose -f docker-compose.yml -f docker-compose.gcp.yml up -d --build
 ```
 
 This builds the production image (`docker/Dockerfile`) on the VM, runs database
-migrations via the entrypoint, then starts the CMS plus Postgres, Redis, MinIO,
+migrations via the entrypoint, then starts the CMS plus Postgres, Redis, RustFS,
 MeiliSearch, and imgproxy on a private Compose network. Only the CMS port is
 published.
 
@@ -150,6 +150,9 @@ docker compose -f docker/docker-compose.yml -f docker/docker-compose.gcp.yml dow
 
 # backups — Postgres volume is the source of truth; see docker/scripts/backup.sh
 ```
+
+Upgrading a VM that still runs MinIO? Existing media must be copied to RustFS:
+[Docker Deployment](./docker.md#moving-media-from-minio-to-rustfs).
 
 ## Note on TLS
 

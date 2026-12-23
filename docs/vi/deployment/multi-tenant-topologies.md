@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-10-17T16:36:19.353Z
+version: 4
+lastUpdated: 2026-12-12T19:32:27.316Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2c8b40db1b62f0c8
+sourceHash: cb95d89b11c2af02
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-17T16:36:19.353Z
-codeVerifiedHash: 2c8b40db1b62f0c8
+codeVerified: 2026-12-19T14:13:46.959Z
+codeVerifiedHash: cb95d89b11c2af02
 codeVerifiedClaims: 24
 ---
 
@@ -85,7 +85,7 @@ hoặc flow (xem `packages/extension-sdk/`) để Core image giữ nguyên trên
 ┌─ cell: shared ────────────────────────────────┐
 │ ingress (Caddy / proxy của bạn)               │
 │   → cms (image :X.Y.Z, N replicas)            │
-│   → postgres · redis · minio                  │
+│   → postgres · redis · rustfs                 │
 └───────────────────────────────────────────────┘
 tenant-a.com ─┐
 tenant-b.vn  ─┼─→ cùng ingress → resolve site theo Host
@@ -266,7 +266,7 @@ và bản export dữ liệu của tenant — cộng công cụ PostgreSQL tiêu
   version Core của cell pool ≥ version pin của tenant.
 - **Docker ↔ Workers (T1 ↔ T4):** codebase Core portable giữa hai runtime;
   phần việc nằm ở các stateful service (Postgres ↔ Postgres qua Hyperdrive,
-  MinIO ↔ R2, Redis ↔ KV). Lập kế hoạch như một cuộc migration dữ liệu, không
+  RustFS ↔ R2, Redis ↔ KV). Lập kế hoạch như một cuộc migration dữ liệu, không
   phải migration code.
 
 Luôn diễn tập trên lane staging với bản copy dữ liệu của tenant trước cửa sổ

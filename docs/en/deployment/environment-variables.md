@@ -1,10 +1,10 @@
 ---
-version: 57
-lastUpdated: 2026-12-23T17:28:25.819Z
+version: 58
+lastUpdated: 2026-12-23T18:41:04.861Z
 sourceLang: en
-contentHash: 3858bd6a6e18a24a
-codeVerified: 2026-12-23T17:28:25.819Z
-codeVerifiedHash: 3858bd6a6e18a24a
+contentHash: 657c2dcd229e7ef1
+codeVerified: 2026-12-23T18:41:04.861Z
+codeVerifiedHash: 657c2dcd229e7ef1
 codeVerifiedClaims: 180
 ---
 
@@ -164,10 +164,11 @@ For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `S3_ENDPOINT` | Docker/S3 only | S3-compatible endpoint URL (e.g., MinIO: `http://localhost:9000`) |
+| `S3_ENDPOINT` | Docker/S3 only | S3-compatible endpoint URL (e.g., RustFS: `http://localhost:9000`) |
 | `S3_ACCESS_KEY` | Docker/S3 only | S3 access key |
 | `S3_SECRET_KEY` | Docker/S3 only | S3 secret key |
 | `S3_BUCKET` | Docker/S3 only | Storage bucket name (default: `lumibase-media`) |
+| `S3_BACKUP_BUCKET` | Docker only | Bucket `rustfs-init` creates for `docker/scripts/backup.sh` (default: `lumibase-backups`) |
 | `S3_REGION` | ✗ | Region used to sign requests (SigV4); also passed to imgproxy as `IMGPROXY_S3_REGION` by the compose files (default: `us-east-1`) |
 | `S3_FORCE_PATH_STYLE` | ✗ | Path-style addressing (`endpoint/bucket/key`); `false`, `0`, `no` or `off` switches to virtual-hosted style (default: `true`) |
 

@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 57
-lastUpdated: 2026-12-23T17:28:25.819Z
+version: 58
+lastUpdated: 2026-12-23T18:41:04.861Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3858bd6a6e18a24a
+sourceHash: 657c2dcd229e7ef1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T17:28:25.819Z
-codeVerifiedHash: 3858bd6a6e18a24a
+codeVerified: 2026-12-23T18:41:04.861Z
+codeVerifiedHash: 657c2dcd229e7ef1
 codeVerifiedClaims: 180
 ---
 
@@ -171,10 +171,11 @@ Với Cloudflare Workers, dùng binding `HYPERDRIVE` (xem [Binding Cloudflare](#
 
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
-| `S3_ENDPOINT` | Chỉ Docker/S3 | URL endpoint tương thích S3 (vd MinIO: `http://localhost:9000`) |
+| `S3_ENDPOINT` | Chỉ Docker/S3 | URL endpoint tương thích S3 (vd RustFS: `http://localhost:9000`) |
 | `S3_ACCESS_KEY` | Chỉ Docker/S3 | Access key S3 |
 | `S3_SECRET_KEY` | Chỉ Docker/S3 | Secret key S3 |
 | `S3_BUCKET` | Chỉ Docker/S3 | Tên bucket lưu trữ (mặc định: `lumibase-media`) |
+| `S3_BACKUP_BUCKET` | Chỉ Docker | Bucket mà `rustfs-init` tạo cho `docker/scripts/backup.sh` (mặc định: `lumibase-backups`) |
 | `S3_REGION` | ✗ | Region dùng để ký request (SigV4); các file compose cũng truyền nó cho imgproxy qua `IMGPROXY_S3_REGION` (mặc định: `us-east-1`) |
 | `S3_FORCE_PATH_STYLE` | ✗ | Địa chỉ kiểu path (`endpoint/bucket/key`); `false`, `0`, `no` hoặc `off` chuyển sang kiểu virtual-hosted (mặc định: `true`) |
 

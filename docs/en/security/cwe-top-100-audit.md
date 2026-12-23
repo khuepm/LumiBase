@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-11-21T12:08:32.120Z
+version: 11
+lastUpdated: 2026-12-19T14:13:47.160Z
 sourceLang: en
-contentHash: 79aeceacf3fa2d6d
-codeVerified: 2026-11-21T12:08:32.120Z
-codeVerifiedHash: 79aeceacf3fa2d6d
+contentHash: 6d9e04645e220fdb
+codeVerified: 2026-12-19T14:13:47.160Z
+codeVerifiedHash: 6d9e04645e220fdb
 codeVerifiedClaims: 56
 ---
 
@@ -168,7 +168,7 @@ Of the **78 applicable** weaknesses: **78 mitigated (100%)**, 0 partial, 0 not a
 | 799 | Interaction frequency | ✅ | Bulk operations bounded; pagination capped. (Per-user API rate limiting tracked under CWE-400.) |
 | 73 | External control of file path | ✅ | Storage keys validated and tenant-prefixed; export filenames derived server-side. |
 | 59 | Symlink following | — | Filesystem reads limited to env-configured secret paths; object storage is key-based. |
-| 552 | Exposed files/directories | ✅ | No static serving of project dirs; media behind permission checks; MinIO bucket not public. |
+| 552 | Exposed files/directories | ✅ | No static serving of project dirs; media behind permission checks; RustFS bucket not public. |
 | 494 | Code download without integrity check | ✅ | Extension bundles restricted to HTTPS allowlist origins + SSRF guard; pnpm lockfile integrity for dependencies. Consider adding SRI hashes per bundle as hardening. |
 | 829 | Inclusion from untrusted sphere | ✅ | Studio `index.html` loads only local modules; no CDN scripts. |
 | 345 | Data authenticity | ✅ | Outbound webhooks signed HMAC-SHA256 with timestamp (`modules/notifications/webhook-channel.ts:144`); inbound deployment webhooks verified per provider with constant-time compare. |

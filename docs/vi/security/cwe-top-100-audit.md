@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 10
-lastUpdated: 2026-11-21T12:08:32.120Z
+version: 11
+lastUpdated: 2026-12-19T14:13:47.160Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 79aeceacf3fa2d6d
+sourceHash: 6d9e04645e220fdb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T12:08:32.120Z
-codeVerifiedHash: 79aeceacf3fa2d6d
+codeVerified: 2026-12-19T14:13:47.160Z
+codeVerifiedHash: 6d9e04645e220fdb
 codeVerifiedClaims: 56
 ---
 
@@ -176,7 +176,7 @@ Trong **78 điểm yếu có áp dụng**: **78 đã vá (100%)**, 0 một phầ
 | 799 | Tần suất tương tác | ✅ | Thao tác bulk có chặn; pagination có cap. (Rate-limit API per-user theo dõi ở CWE-400.) |
 | 73 | Kiểm soát ngoài lên path file | ✅ | Storage key được kiểm và có tiền tố tenant; tên file export sinh phía server. |
 | 59 | Đi theo symlink | — | Đọc filesystem giới hạn ở path secret cấu hình qua env; object storage theo key. |
-| 552 | File/thư mục bị lộ | ✅ | Không serve tĩnh thư mục dự án; media sau kiểm permission; bucket MinIO không public. |
+| 552 | File/thư mục bị lộ | ✅ | Không serve tĩnh thư mục dự án; media sau kiểm permission; bucket RustFS không public. |
 | 494 | Tải mã không kiểm toàn vẹn | ✅ | Extension bundle giới hạn ở origin allowlist HTTPS + SSRF guard; toàn vẹn lockfile pnpm cho dependency. Nên cân nhắc thêm SRI hash mỗi bundle để cứng hóa. |
 | 829 | Bao gồm từ nguồn không tin cậy | ✅ | `index.html` của Studio chỉ nạp module local; không có script CDN. |
 | 345 | Tính xác thực dữ liệu | ✅ | Webhook ra ký HMAC-SHA256 kèm timestamp (`modules/notifications/webhook-channel.ts:144`); webhook deployment vào xác minh theo từng provider bằng so sánh constant-time. |

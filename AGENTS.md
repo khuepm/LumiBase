@@ -147,7 +147,7 @@ Standard commands: see **Environment setup** / **Testing** above and `docs/en/de
 
 ### Infra + env
 - Start **infra only** (avoid the compose `cms` service stealing `:1989`):  
-  `docker compose -f docker/docker-compose.yml up -d postgres redis minio minio-init meilisearch imgproxy`
+  `docker compose -f docker/docker-compose.yml up -d postgres redis rustfs rustfs-init meilisearch imgproxy`
 - Postgres URL from compose is `postgresql://lumibase:lumibase_dev@localhost:5432/lumibase` (password `lumibase_dev`, not `lumibase`).
 - `pnpm db:migrate` does **not** auto-load `packages/database/.env` — export `DATABASE_URL` (or pass it inline) before migrating.
 - There is **no root `.env.example`**. Use `docs/en/deployment/local-development.md` + `docker/.env.example`. For Wrangler, put secrets in `apps/cms/.dev.vars` (gitignored). Logto is **not** in compose; local auth uses JWT + setup wizard (`LUMIBASE_DEV_AUTH=true` in wrangler `[vars]`).
