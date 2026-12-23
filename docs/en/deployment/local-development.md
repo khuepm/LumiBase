@@ -1,10 +1,10 @@
 ---
-version: 5
-lastUpdated: 2026-10-13T21:43:49.229Z
+version: 7
+lastUpdated: 2026-12-19T18:39:25.332Z
 sourceLang: en
-contentHash: 1e3d2d3993956138
-codeVerified: 2026-10-13T21:43:49.229Z
-codeVerifiedHash: 1e3d2d3993956138
+contentHash: 152808d95e969c3c
+codeVerified: 2026-12-19T18:39:25.332Z
+codeVerifiedHash: 152808d95e969c3c
 codeVerifiedClaims: 8
 ---
 
@@ -21,7 +21,7 @@ cd lumibase
 pnpm install
 
 # 2. Start infrastructure only; the CMS runs on the host below
-docker compose -f docker/docker-compose.yml up -d postgres redis minio minio-init meilisearch imgproxy
+docker compose -f docker/docker-compose.yml up -d postgres redis rustfs rustfs-init meilisearch imgproxy
 
 # 3. Save the environment block below as .env.local, then export it
 set -a
@@ -51,7 +51,7 @@ pnpm -F @lumibase/studio exec vite --host 127.0.0.1 --port 2026
 | PostgreSQL | localhost:5432 | Database |
 | Redis | localhost:6379 | Cache + queues |
 | MeiliSearch | http://localhost:7700 | Search |
-| MinIO | http://localhost:9000 (console :9001) | S3-compatible object storage |
+| RustFS | http://localhost:9000 (console http://localhost:9001/rustfs/console/) | S3-compatible object storage |
 | imgproxy | http://localhost:8080 | Image transformation |
 
 ---
@@ -191,7 +191,7 @@ pnpm -F @lumibase/studio exec vite --host 127.0.0.1 --port 2027
 docker compose -f docker/docker-compose.yml logs
 
 # Force recreate
-docker compose -f docker/docker-compose.yml up -d --force-recreate postgres redis minio minio-init meilisearch imgproxy
+docker compose -f docker/docker-compose.yml up -d --force-recreate postgres redis rustfs rustfs-init meilisearch imgproxy
 ```
 
 ### Type errors after `git pull`

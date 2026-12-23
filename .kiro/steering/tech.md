@@ -24,7 +24,7 @@ Package manager is pinned: **pnpm 9.12.0** (`packageManager` field), Node **>= 2
 ```bash
 # setup
 pnpm install
-docker compose -f docker/docker-compose.yml up -d   # postgres, redis, minio, meilisearch, imgproxy
+docker compose -f docker/docker-compose.yml up -d   # postgres, redis, rustfs, meilisearch, imgproxy
 pnpm db:migrate                                     # export DATABASE_URL first — not auto-loaded
 
 # dev (CMS :1989, Studio :2026)

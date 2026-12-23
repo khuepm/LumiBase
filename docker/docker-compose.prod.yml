@@ -7,6 +7,7 @@
 # - NODE_ENV=production
 # - Keeps stateful services on the private Compose network
 # - Supports Docker secret files via *_FILE environment variables
+# - Object storage uses S3_ACCESS_KEY / S3_SECRET_KEY from .env (required)
 # - Read-only root filesystem, no capabilities, no privilege escalation (#734)
 
 services:
@@ -16,8 +17,21 @@ services:
   redis:
     ports: !reset []
 
-  minio:
+  # The base file signs every S3 call with the dev pair `minioadmin`. In
+  # production RustFS, rustfs-init, imgproxy and the CMS must all use the
+  # operator's pair from .env, or the bundled storage keeps the well-known
+  # default (CWE-1392). Compose refuses to start when either key is unset.
+  rustfs:
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+      RUSTFS_CONSOLE_ENABLE: "false"
     ports: !reset []
+
+  rustfs-init:
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
 
   meilisearch:
     environment:
@@ -27,8 +41,8 @@ services:
 
   imgproxy:
     environment:
-      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-}
-      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-}
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
     ports: !reset []
 
   cms:
@@ -52,6 +66,8 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       ENCRYPTION_KEY_FILE: ${ENCRYPTION_KEY_FILE:-}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
     volumes: !reset []
     # Hardened runtime (#734). The image is distroless and runs as UID 65532;
     # the server writes nothing to its filesystem (state lives in PostgreSQL,

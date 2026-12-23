@@ -1,10 +1,10 @@
 ---
-version: 6
-lastUpdated: 2026-12-03T23:10:49.932Z
+version: 8
+lastUpdated: 2026-12-19T18:39:17.123Z
 sourceLang: en
-contentHash: f2e4bf98806a1202
-codeVerified: 2026-12-03T23:10:49.932Z
-codeVerifiedHash: f2e4bf98806a1202
+contentHash: 50437d79d17be82e
+codeVerified: 2026-12-19T18:39:17.123Z
+codeVerifiedHash: 50437d79d17be82e
 codeVerifiedClaims: 24
 ---
 
@@ -21,7 +21,7 @@ override is intended to run:
 - CMS API as a Node.js container from the published CMS image.
 - PostgreSQL for application data.
 - Redis for cache and queue adapters.
-- MinIO for S3-compatible media storage.
+- RustFS for S3-compatible media storage.
 - Optional observability services such as Prometheus and Grafana.
 
 ## Configure
@@ -33,6 +33,14 @@ cp docker/.env.example docker/.env
 ```
 
 Set production values for database, Redis, object storage, JWT and admin authentication before starting the stack.
+
+> **Object storage keys are required in production.** `docker/docker-compose.prod.yml`
+> refuses to start until `S3_ACCESS_KEY` and `S3_SECRET_KEY` are set in
+> `docker/.env`. The bundled RustFS, `rustfs-init`, imgproxy and the CMS all use
+> that pair, so never keep the development default `minioadmin`. The production
+> override also turns the RustFS console off and publishes no RustFS port.
+> `rustfs-init` creates two buckets: `lumibase-media` for uploads and
+> `lumibase-backups` (override with `S3_BACKUP_BUCKET`) for `docker/scripts/backup.sh`.
 
 > **If you are only trying this stack locally, set `DATABASE_SSL_MODE=disable`.**
 > The production override defaults it to `require`
@@ -269,6 +277,36 @@ LUMIBASE_DELIVER_RATE_LIMIT=1200
 # once per window instead of on every request. 0 = write on every request.
 LUMIBASE_APIKEY_TOUCH_INTERVAL=60
 ```
+
+## Moving media from MinIO to RustFS
+
+The Compose files now run RustFS as the `rustfs` service, because the MinIO
+community images can no longer be pulled. RustFS uses a new, empty volume
+(`rustfsdata`). Media uploaded to MinIO is not copied for you, so existing files
+return errors until you copy them. The old `miniodata` volume is not deleted.
+
+1. Start the new stack over the running one with your usual `up -d` command. Do not
+   run `down` first and do not pass `--remove-orphans`: the old MinIO container must
+   keep running as the copy source.
+2. Copy the objects from the repository root. The Compose network is
+   `docker_default` unless you set a project name.
+
+```bash
+set -a; . docker/.env; set +a
+docker run --rm --network docker_default \
+  rclone/rclone:1.68 copy --metadata \
+  ":s3,provider=Other,endpoint='http://minio:9000',access_key_id=minioadmin,secret_access_key=minioadmin:lumibase-media" \
+  ":s3,provider=Other,endpoint='http://rustfs:9000',access_key_id='${S3_ACCESS_KEY:-minioadmin}',secret_access_key='${S3_SECRET_KEY:-minioadmin}':lumibase-media"
+```
+
+3. Check that old media opens, then remove the old MinIO container. Keep the
+   `miniodata` volume until you are sure.
+
+The development stack publishes port 9000 for both services. Set `RUSTFS_API_PORT`
+and `RUSTFS_CONSOLE_PORT` to free ports for the copy. The source is the old MinIO
+container, which always ran with `minioadmin`. The destination uses `S3_ACCESS_KEY`
+and `S3_SECRET_KEY` from `docker/.env`, which the production override now requires
+(see [Configure](#configure)).
 
 ## Roll back
 

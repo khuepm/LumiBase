@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # PostgreSQL Restore Script
-# Downloads a backup from S3/MinIO and restores it
+# Downloads a backup from S3-compatible storage and restores it
 #
 # Usage:
 #   ./restore.sh <backup_filename>
@@ -10,7 +10,7 @@ set -euo pipefail
 #
 # Required environment variables:
 #   DATABASE_URL    - PostgreSQL connection string
-#   S3_ENDPOINT    - S3-compatible endpoint (e.g., http://minio:9000)
+#   S3_ENDPOINT    - S3-compatible endpoint (e.g., http://rustfs:9000)
 #   S3_BUCKET      - Source S3 bucket for backups
 #   S3_ACCESS_KEY  - S3 access key
 #   S3_SECRET_KEY  - S3 secret key
