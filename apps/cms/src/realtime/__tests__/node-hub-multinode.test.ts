@@ -183,6 +183,13 @@ for (const b of backends) {
 
     /** Let subscribe/unsubscribe commands reach the backend. */
     const settle = async () => {
+      // A pong answers after every earlier frame of that socket was handled, so
+      // the subscribes are in place however slow the machine is.
+      await Promise.all(
+        clients
+          .filter((c) => c.ws.readyState === c.ws.OPEN)
+          .map((c) => new Promise<void>((resolve) => { c.ws.once('pong', () => resolve()); c.ws.ping(); })),
+      );
       await until(() => replicas.every((r) => r.hub.transportStatus().state === 'connected'));
       await tick(b.name === 'real Redis' ? 80 : 10);
     };
