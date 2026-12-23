@@ -12,7 +12,29 @@
 import { slugify } from '@lumibase/contracts/field';
 import { isTranslatableField } from '@lumibase/contracts/field';
 import { completeWithInstructions, untrustedBlock, UNTRUSTED_CONTENT_RULE, type LLMProvider } from './llm-provider';
-import type { GlossaryHit, MtProvider, MtTextFormat } from './translation-memory';
+import { withMtQuota, type MtBudget } from './mt-quota';
+import type { GlossaryHit, MtBatchInput, MtProvider, MtTextFormat, MtTranslateInput } from './translation-memory';
+
+/** Longest single text one translation call takes (characters). */
+export const MT_MAX_TEXT_CHARS = 20_000;
+/** Most provider texts one item translation may fan out into (fields × rich-text nodes). */
+export const MT_MAX_TEXTS_PER_ITEM = 500;
+/** Most source characters one item translation may send. */
+export const MT_MAX_CHARS_PER_ITEM = 100_000;
+
+/** Most texts in one batched provider request (DeepL accepts 50). */
+export const MT_BATCH_MAX_TEXTS = 50;
+/** Most source characters in one batched provider request (DeepL caps a request body at 128 KiB). */
+export const MT_BATCH_MAX_CHARS = 25_000;
+
+/** One request would fan out into more translation than a single call may spend. */
+export class MtRequestTooLargeError extends Error {
+  readonly code = 'MT_REQUEST_TOO_LARGE';
+  constructor(message: string) {
+    super(message);
+    this.name = 'MtRequestTooLargeError';
+  }
+}
 
 export class MtNotConfiguredError extends Error {
   readonly code = 'MT_NOT_CONFIGURED';
@@ -59,8 +81,22 @@ export class DeepLProvider implements MtProvider {
     private readonly timeoutMs = 20_000,
   ) {}
 
-  async translate({ text, from, to, glossary, format }: Parameters<MtProvider['translate']>[0]): Promise<string> {
+  async translate({ text, ...rest }: MtTranslateInput): Promise<string> {
+    const [translated] = await this.translateBatch({ ...rest, texts: [text] });
+    if (!translated || translated.trim().length === 0) throw new MtProviderError('deepl', 'DeepL returned no translation.');
+    return translated;
+  }
+
+  /**
+   * Several texts in one request: DeepL takes a `text` array and answers in
+   * order. An answer of the wrong length cannot be matched to its texts and
+   * fails the request; one EMPTY translation does not (round 2): it comes back
+   * as `''` in its place, so the caller counts that text as failed and keeps
+   * (and does not pay again for) the others.
+   */
+  async translateBatch({ texts, from, to, glossary, format }: MtBatchInput): Promise<string[]> {
     if (!this.apiKey) throw new MtNotConfiguredError('DEEPL_API_KEY is not set.');
+    if (texts.length === 0) return [];
     // Free-plan keys end in `:fx` and use a different host.
     const host = this.apiKey.endsWith(':fx') ? 'https://api-free.deepl.com' : 'https://api.deepl.com';
     const keep = (glossary ?? []).filter((hit) => hit.rule === 'do-not-translate').map((hit) => hit.term);
@@ -70,7 +106,7 @@ export class DeepLProvider implements MtProvider {
         method: 'POST',
         headers: { authorization: `DeepL-Auth-Key ${this.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({
-          text: [text],
+          text: texts,
           source_lang: deeplSourceLanguage(from),
           target_lang: deeplTargetLanguage(to),
           ...(format === 'html' ? { tag_handling: 'html' } : {}),
@@ -90,12 +126,33 @@ export class DeepLProvider implements MtProvider {
       throw new MtProviderError('deepl', reason, res.status);
     }
     const body = (await res.json().catch(() => null)) as { translations?: Array<{ text?: unknown }> } | null;
-    const translated = body?.translations?.[0]?.text;
-    if (typeof translated !== 'string' || translated.trim().length === 0) {
-      throw new MtProviderError('deepl', 'DeepL returned no translation.');
-    }
-    return translated;
+    const out = (body?.translations ?? []).map((entry) => entry?.text);
+    if (out.length !== texts.length) throw new MtProviderError('deepl', 'DeepL returned no translation.');
+    return out.map((translated) => (typeof translated === 'string' ? translated : ''));
   }
+}
+
+/**
+ * Splits texts into provider requests: one per text without batching, else
+ * up to {@link MT_BATCH_MAX_TEXTS} texts and {@link MT_BATCH_MAX_CHARS}
+ * characters per request, in order.
+ */
+export function planMtBatches(texts: readonly string[], batching: boolean): string[][] {
+  if (!batching) return texts.map((text) => [text]);
+  const batches: string[][] = [];
+  let current: string[] = [];
+  let chars = 0;
+  for (const text of texts) {
+    if (current.length > 0 && (current.length >= MT_BATCH_MAX_TEXTS || chars + text.length > MT_BATCH_MAX_CHARS)) {
+      batches.push(current);
+      current = [];
+      chars = 0;
+    }
+    current.push(text);
+    chars += text.length;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
 }
 
 // ── Language model ──────────────────────────────────────────────────────────
@@ -134,9 +191,13 @@ export function translationInstructions(input: {
 
 export class LlmMtProvider implements MtProvider {
   readonly name = 'llm';
-  constructor(private readonly provider: LLMProvider) {}
+  constructor(
+    private readonly provider: LLMProvider,
+    /** `{LLM_PROVIDER}/{model}` of the configured model, for the paid-result cache key. */
+    readonly model?: string,
+  ) {}
 
-  async translate({ text, from, to, glossary, format, styleGuide }: Parameters<MtProvider['translate']>[0]): Promise<string> {
+  async translate({ text, from, to, glossary, format, styleGuide }: MtTranslateInput): Promise<string> {
     const response = await completeWithInstructions(
       this.provider,
       translationInstructions({ from, to, format, glossary, styleGuide }),
@@ -149,17 +210,33 @@ export class LlmMtProvider implements MtProvider {
   }
 }
 
-/** The providers this call can use: `llm` when the site has a model configured, `deepl` when the instance has a key. */
+/**
+ * The providers this call can use: `llm` when the site has a model configured
+ * (already charged to the generation quota by its budgeted provider), `deepl`
+ * when the instance has a key, charged to the site's MT budget
+ * (`mt-quota.ts`). Without a budget DeepL is not offered: the shared instance
+ * key is never spent unaccounted.
+ */
 export function buildMtProviders(input: {
   env: Record<string, unknown> | undefined;
   llm: LLMProvider | null;
+  /** The configured model of `llm` (`{LLM_PROVIDER}/{model}`, `llmModelId`), keyed into the paid-result cache. */
+  llmModel?: string;
+  mtBudget: MtBudget | null;
   fetchImpl?: typeof fetch;
 }): Map<string, MtProvider> {
   const map = new Map<string, MtProvider>();
-  if (input.llm) map.set('llm', new LlmMtProvider(input.llm));
+  if (input.llm) map.set('llm', new LlmMtProvider(input.llm, input.llmModel));
   const deeplKey = input.env?.['DEEPL_API_KEY'];
-  if (typeof deeplKey === 'string' && deeplKey.length > 0) map.set('deepl', new DeepLProvider(deeplKey, input.fetchImpl));
+  if (typeof deeplKey === 'string' && deeplKey.length > 0 && input.mtBudget) {
+    map.set('deepl', withMtQuota(new DeepLProvider(deeplKey, input.fetchImpl), input.mtBudget));
+  }
   return map;
+}
+
+/** The cache identity of a configured model: `{LLM_PROVIDER}/{model}`. */
+export function llmModelId(configured: { name: string; model: string } | null | undefined): string | undefined {
+  return configured ? `${configured.name}/${configured.model}` : undefined;
 }
 
 /** The provider used when the caller names none. Throws when nothing is configured. */

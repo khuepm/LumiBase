@@ -1,11 +1,11 @@
 ---
-version: 102
-lastUpdated: 2026-12-23T14:14:25.323Z
+version: 107
+lastUpdated: 2026-12-23T17:28:30.773Z
 sourceLang: en
-contentHash: 1ca5cf9f709d9b68
-codeVerified: 2026-12-23T14:14:25.323Z
-codeVerifiedHash: 1ca5cf9f709d9b68
-codeVerifiedClaims: 956
+contentHash: e1f5d533eb9a92f8
+codeVerified: 2026-12-23T17:28:30.773Z
+codeVerifiedHash: e1f5d533eb9a92f8
+codeVerifiedClaims: 958
 ---
 
 # Hono API Specification — LumiBase
@@ -1438,9 +1438,11 @@ See `.kiro/specs/presets-inheritance`.
 | `POST` | `/api/v1/tm` | Upsert an entry |
 | `PATCH` | `/api/v1/tm/:id` | Edit target/quality/source (siteId-scoped, 404 cross-tenant) |
 | `DELETE` | `/api/v1/tm/:id` | Delete an entry (siteId-scoped) |
-| `POST` | `/api/v1/tm/lookup` | Best fuzzy match `{ query, sourceLang, targetLang, threshold? }` → `{ match }` |
+| `POST` | `/api/v1/tm/lookup` | Best fuzzy match `{ query, sourceLang, targetLang, threshold? }` → `{ match: { entry, score } | null }`, `meta { threshold, limited }` |
 | `POST` | `/api/v1/tm/translate` | MT pipeline `{ text, from, to, provider? }` (TM → glossary → provider). `503 MT_NOT_CONFIGURED` when the site has no translation provider |
 | `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → translated field values for one language; nothing is saved |
+
+Every `/api/v1/tm` route refuses publishable API keys and frontend (subscriber) sessions with `403 FORBIDDEN`; other callers need `lumibase_translation_memory` read (list, lookup), create, update or delete, and `lumibase_machine_translation` `create` plus memory read for `translate` and `translate-item` (site admins bypass). `POST /tm` answers `409 TM_FULL` at `TM_MAX_ENTRIES_PER_SITE`. A text is at most 20,000 characters; one `translate-item` call takes at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`). DeepL calls are charged to the site's MT budget (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` with `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); see `MT_SITE_*` in `deployment/environment-variables.md`. `translate` and `translate-item` reuse a paid translation of the exact same text (same provider and model, pair, glossary and style guide) for 24 hours at no charge (`cached`); provider output is never written to translation memory, `mt` entries (unreviewed provider output) are matched exactly only, and a locale suggestion approved on its own is stored as `human` (one approved through `decide-bulk` stays `mt`). `MT_PRINCIPAL_QUOTA_EXCEEDED` with `Retry-After` means the job fits one user's or key's daily share but not what is left of it today; without `Retry-After`, the job is larger than that whole share (split it); `MT_BUDGET_EXCEEDED` without `Retry-After` means the job is larger than the site's whole daily budget. Fuzzy lookups take each text's candidates closest in length first (code points), at most 5,000 per text: within that the answer is a full scan's; above it a near match can be missed (on short strings, above about 5,000 entries), and `meta.limited` / `memory.limited` is then `true`, as it is when the work bound cut a lookup short. A possible miss is never silent. An indexed similarity search (`pg_trgm`) is the follow-up.
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Learn-TM (Studio) upserts
 human translations on save when `translations.learnTm` is enabled.

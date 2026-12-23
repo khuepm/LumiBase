@@ -36,7 +36,7 @@ import {
   type SaveOutcome,
 } from './save-conflict';
 import { TranslationMode } from './translation-mode';
-import { translatableFields, tmLearnEntries } from './translatable-fields';
+import { learnTmFailureNotice, translatableFields, tmLearnEntries } from './translatable-fields';
 import { useSiteLocalesState } from './use-site-locales';
 import { useTranslation } from 'react-i18next';
 import {
@@ -255,6 +255,12 @@ function ItemEditor({
     },
   });
   const learnTmEnabled = (learnTmQuery.data?.value?.enabled as boolean | undefined) ?? true;
+  // Learning writes translation memory: only with `lumibase_translation_memory:create` (round 2).
+  const mayLearnTm = perms.can('lumibase_translation_memory', 'create');
+  /** Why the last save's translations were not all learned into translation memory, if they were not. */
+  const [learnTmNotice, setLearnTmNotice] = useState<string | null>(null);
+  // Without the grant, the editor is told once per open editor, not on every save (round 3).
+  const learnTmPermissionTold = useRef(false);
 
   const itemQuery = useQuery({
     queryKey: ['item', collection, id],
@@ -455,9 +461,15 @@ function ItemEditor({
         targetLocale: targetLocale ?? '',
       });
       if (toLearn.length > 0) {
-        await Promise.allSettled(
-          toLearn.map((entry) => client.tm.upsert({ ...entry, source: 'human', quality: 100 })),
-        );
+        if (mayLearnTm) {
+          const results = await Promise.allSettled(
+            toLearn.map((entry) => client.tm.upsert({ ...entry, source: 'human', quality: 100 })),
+          );
+          setLearnTmNotice(learnTmFailureNotice(results));
+        } else if (!learnTmPermissionTold.current) {
+          learnTmPermissionTold.current = true;
+          setLearnTmNotice('Your translations were saved but not added to translation memory: you do not have permission to add entries.');
+        }
         setLearnFields(new Set());
       }
       // Co-edited fields are already stored as you type; Save also folds
@@ -962,6 +974,14 @@ function ItemEditor({
         </div>
       )}
 
+      {learnTmNotice && (
+        <div role="status" data-testid="learn-tm-notice" className="flex items-start justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
+          <span>{learnTmNotice}</span>
+          <button type="button" onClick={() => setLearnTmNotice(null)} aria-label="Dismiss" className="shrink-0 rounded p-0.5 hover:bg-amber-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {localePlan?.notice && intentLocale && (
         <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
           {localeNoticeMessage(localePlan.notice, intentLocale)}

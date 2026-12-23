@@ -10,6 +10,10 @@ export interface Job<T = unknown> {
   name: string;
   data: T;
   status: 'waiting' | 'active' | 'completed' | 'failed';
+  /** 1-based delivery attempt of this run of the handler, when the runtime reports it. */
+  attempt?: number;
+  /** Deliveries the queue makes before the job lands in its failed set / DLQ, when known. */
+  maxAttempts?: number;
 }
 
 export interface QueueProvider {

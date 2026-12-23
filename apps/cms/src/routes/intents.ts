@@ -187,10 +187,13 @@ intentsRouter.post('/:id/scan', async (c) => {
       // makes this endpoint report a cycle that actually advances. `queueUnavailable`
       // in the response is how a caller on a runtime without a queue adapter
       // learns the goals were created but not dispatched.
-      const queue = c.get('runtime')?.queue;
+      const runtime = c.get('runtime');
+      const queue = runtime?.queue;
       const dispatch = await new GoalDispatchService({
         ...deps,
         ...(queue ? { queue } : {}),
+        // Dispatched runs are admitted through `agent.runs` (#1113).
+        ...(runtime ? { runtime } : {}),
       }).dispatchReconcilerGoals();
       return c.json({ data: { scan, reconcile, dispatch } });
     } catch (err) {

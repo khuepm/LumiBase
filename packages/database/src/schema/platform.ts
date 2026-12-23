@@ -625,7 +625,7 @@ export const translationMemory = pgTable(
     quality: integer('quality').default(100).notNull(),
     /** `human` | `mt` | `imported` */
     source: text('source').default('human').notNull(),
-    /** Provider when `source = 'mt'` (e.g. `deepl`, `openai`, `workers-ai`). */
+    /** Provider that produced the text: set for `source = 'mt'`, and kept on an approved locale-generation suggestion stored as `human` (e.g. `deepl`, `openai`, `workers-ai`). */
     provider: text('provider'),
     /** Hits — counter increments every time this entry is reused. */
     hits: integer('hits').default(0).notNull(),

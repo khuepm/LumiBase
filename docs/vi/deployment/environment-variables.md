@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 53
-lastUpdated: 2026-12-19T18:39:32.555Z
+version: 58
+lastUpdated: 2026-12-23T18:41:04.861Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8c01ad77caf8fb17
+sourceHash: 657c2dcd229e7ef1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T18:39:32.555Z
-codeVerifiedHash: 8c01ad77caf8fb17
-codeVerifiedClaims: 170
+codeVerified: 2026-12-23T18:41:04.861Z
+codeVerifiedHash: 657c2dcd229e7ef1
+codeVerifiedClaims: 180
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -233,6 +233,62 @@ Giá trị không hợp lệ quay về mặc định kèm cảnh báo; khoảng 
 > bản mới chạy. Site nào từng gọi generation hơn 300 lần một giờ, hoặc thành
 > viên nào hơn 120 lần, giờ sẽ nhận `429`. Nếu đó là lưu lượng bình thường, hãy
 > nâng mức trần của nền tảng trong biến môi trường.
+
+### Budget dịch máy
+
+DeepL (`DEEPL_API_KEY`) là thông tin xác thực của instance, dùng chung cho mọi site. Mỗi lệnh gọi DeepL — `POST /api/v1/tm/translate`, `POST /api/v1/tm/translate-item`, job tạo locale và thao tác Flow `translate` — được tính vào budget theo site **trước khi** gọi DeepL. Khi mô hình ngôn ngữ của site dịch, lệnh gọi đó được tính vào quota generation ở trên. Trúng translation memory thì không tính.
+
+| Biến | Bắt buộc | Mô tả |
+|----------|----------|-------------|
+| `MT_SITE_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lệnh gọi DeepL mỗi site mỗi giờ đồng hồ (mặc định `1000`, khoảng 0–1000000; `0` là không nhận lệnh nào). Vượt → `429 MT_QUOTA_EXCEEDED` kèm `Retry-After`. |
+| `MT_SITE_CHARS_PER_DAY` | ✗ | Mức trần của nền tảng cho số ký tự nguồn gửi tới DeepL mỗi site mỗi ngày UTC (mặc định `1000000`, khoảng 0–1000000000; `0` là không nhận lệnh nào). Vượt → `429 MT_BUDGET_EXCEEDED`. |
+| `MT_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lệnh gọi DeepL của mỗi user hoặc API key trên mỗi site mỗi giờ đồng hồ (mặc định `300`, khoảng 0–1000000; `0` là không nhận lệnh nào). Việc nền (job tạo locale, thao tác Flow `translate`) chỉ tính vào giới hạn của site. Vượt → `429 MT_PRINCIPAL_QUOTA_EXCEEDED`. |
+| `MT_PRINCIPAL_CHARS_PERCENT` | ✗ | Phần ký tự mỗi ngày của site mà một user hoặc API key được dùng trong mỗi ngày UTC, tính theo phần trăm (mặc định `50`, khoảng 0–100; `0` là không nhận lệnh nào, `100` là không giới hạn riêng theo principal). Job vừa với phần này nhưng không vừa phần còn lại trong ngày → `429 MT_PRINCIPAL_QUOTA_EXCEEDED` kèm `Retry-After` (đến ngày UTC kế tiếp). Một job lớn hơn cả phần này → `429 MT_PRINCIPAL_QUOTA_EXCEEDED` không kèm `Retry-After`, vì chờ không giúp được: hãy chia nhỏ job, hoặc nâng phần này lên. |
+| `TM_MAX_ENTRIES_PER_SITE` | ✗ | Số mục translation memory tối đa của một site (mặc định `50000`, khoảng 0–10000000). Khi chạm giới hạn, `POST /api/v1/tm` trả `409 TM_FULL` (Studio báo cho người dùng khi không thể học bản dịch vừa sửa). Bản dịch của provider không được lưu vào translation memory và không bị tính. |
+
+Site có thể siết các mức trần này, nhưng không thể nâng lên, qua setting `machineTranslation` (`requestsPerHour`, `charsPerDay`, `principalRequestsPerHour`, `principalCharsPercent`). Mỗi trường phải là số nguyên không âm; giá trị không hợp lệ bị từ chối khi ghi setting, và giá trị đã lưu mà không hợp lệ được đọc là `0` (tắt). Budget **fail closed**: không có bộ đếm runtime hoạt động thì lệnh gọi bị từ chối với `503 MT_QUOTA_UNAVAILABLE` và DeepL không được gọi. Job tạo locale gặp từ chối sẽ tạm dừng, giữ nguyên tiến độ, và chạy tiếp khi cửa sổ được đặt lại. Translation memory và dịch máy (`/api/v1/tm`) từ chối publishable API key và session frontend (subscriber) với `403`, và mọi caller khác cần quyền: `lumibase_translation_memory` (read: liệt kê và tra cứu; create, update, delete: các mục) và `lumibase_machine_translation` `create` (chạy dịch máy trả phí; cần thêm quyền đọc memory). Quản trị site được miễn kiểm tra. Một đoạn văn bản tối đa 20.000 ký tự, một lần dịch item tối đa 500 đoạn và 100.000 ký tự (`413 MT_REQUEST_TOO_LARGE`). Một lần dịch item được tính kích thước và giữ chỗ budget **trước** lệnh gọi DeepL đầu tiên: lần dịch không vừa phần còn lại của cửa sổ bị từ chối kèm `Retry-After` và không bị tính phí; lần dịch vừa với phần mỗi ngày của một user hoặc API key nhưng không vừa phần còn lại bị từ chối kèm `Retry-After`; lần dịch lớn hơn cả phần đó, hoặc cần nhiều ký tự hơn cả budget ngày của site (với việc nền: một nửa budget đó), hoặc nhiều lệnh gọi hơn giới hạn mỗi giờ cho phép, bị từ chối không kèm `Retry-After`. Các đoạn được gộp theo request DeepL; một bản dịch rỗng chỉ làm hỏng đoạn đó (báo trong `failed`), không làm hỏng cả lô. Mọi bản dịch đã trả phí được giữ 24 giờ trong một cache khớp chính xác trên cache runtime (khóa theo site, provider và model của nó, cặp ngôn ngữ, văn bản, thuật ngữ và hướng dẫn văn phong; không bao giờ dùng để khớp mờ, không thuộc translation memory), nên thử lại hoặc dịch lặp lại trong thời gian đó không trả tiền lần nữa (`cached` trong kết quả). Việc nền (job locale, Flow) chỉ được dùng tối đa một nửa số lệnh gọi mỗi giờ và số ký tự mỗi ngày của site, phần còn lại dành cho biên tập viên (ít nhất 1 khi giới hạn của site lớn hơn 0). Ngưỡng tra cứu dưới 50 được nâng lên 50. So khớp mờ nạp ứng viên của từng đoạn theo độ dài gần nhất trước (độ dài tính theo code point), tối đa 5.000 mỗi đoạn và ít hơn khi một request có nhiều đoạn (các đoạn chia chung một budget quét), xếp hạng chúng bằng một cận rẻ và so sánh ứng viên tốt nhất trước, trong một budget công việc theo request. Trong các giới hạn đó, kết quả đúng bằng kết quả của một lần quét toàn bộ memory. Vượt quá chúng thì đây là một điểm cắt, không phải tìm kiếm tương tự: khi có nhiều mục hơn giới hạn mà độ dài gần hơn bản khớp gần của một đoạn, bản khớp đó bị bỏ lỡ. Với chuỗi UI ngắn, điều này bắt đầu khi memory vượt khoảng 5.000 mục; theo đo đạc của dự án, một lần tra cứu tìm được bản khớp của lần quét toàn bộ cho khoảng một nửa số đoạn ở 20.000 mục và khoảng một phần bảy ở 50.000 mục (mặc định của `TM_MAX_ENTRIES_PER_SITE`), và ít hơn khi một request có nhiều đoạn. Lần tra cứu có thể đã bỏ lỡ bản khớp luôn báo điều đó (`meta.limited` trên `/tm/lookup` và `/tm/translate`, `memory.limited` trên `translate-item`); không bao giờ bỏ lỡ trong im lặng. Tìm kiếm tương tự có chỉ mục (PostgreSQL `pg_trgm`) là bước tiếp theo đã lên kế hoạch. Mục có nguồn `mt` (kết quả provider chưa được duyệt) chỉ được khớp chính xác, không bao giờ khớp mờ; gợi ý tạo locale được duyệt riêng từng cái được lưu là `human` (quality 90, hoặc 100 khi đã sửa) và được khớp mờ, còn gợi ý được duyệt hàng loạt (`decide-bulk`, theo bộ lọc, không hiển thị văn bản) vẫn là `mt`.
+
+> **Khi nâng cấp:** `/api/v1/tm` giờ kiểm tra quyền. Migration 0093 cấp quyền đọc, tạo và sửa translation memory cùng quyền dịch máy cho mọi policy được sửa nội dung trong một collection, và quyền xóa translation memory cho mọi policy được xóa nội dung; có hiệu lực trong vòng một phút (quyền được cache) hoặc khi khởi động lại. Policy không có quyền sửa nội dung (thành viên và key chỉ đọc, key không có policy) vẫn không có quyền; hãy cấp trong nhóm Translation của trình chỉnh sửa quyền trong Studio. Mỗi user hoặc API key giờ chỉ được dùng tối đa 50% số ký tự DeepL mỗi ngày của site (`MT_PRINCIPAL_CHARS_PERCENT`; `100` khôi phục hành vi cũ). Mục có nguồn `mt` không còn được dùng cho khớp mờ. Gợi ý tạo locale được duyệt mà không sửa ở các phiên bản trước được lưu là `mt` và vẫn chỉ khớp chính xác; đặt nguồn của chúng thành `human` trong Settings → Translation memory (hoặc `PATCH /api/v1/tm/:id` `{ "source": "human" }`) để chúng thành ứng viên khớp mờ. Setting `machineTranslation` đang có trường là chuỗi, số âm hoặc số lẻ giờ được đọc là `0` (giới hạn đó bị tắt) cho đến khi được sửa; policy tạo sau migration 0093, hoặc chỉ có `update` trên một pseudo-collection, cần được cấp quyền trong nhóm Translation của màn hình Access.
+
+### Lượt chạy flow không người trực
+
+Flow chạy theo event, lịch và webhook bắt đầu mà không có người, và một flow có thể tự kích hoạt lại chính nó (bước `http` ghi item qua API công khai, hoặc gọi URL trigger của chính nó). Các giới hạn cứng này chặn số vòng lặp đó. Chúng được tính khi một lượt chạy bắt đầu, nên chúng giới hạn việc thực thi, không giới hạn độ dài hàng đợi. Lượt chạy event hoặc lịch bị từ chối không bị bỏ: nó được đưa lại vào hàng đợi với độ trễ tới một cửa sổ sau (tối đa `FLOW_RUN_MAX_DEFERRALS` lần, mỗi lần trễ tối đa `FLOW_RUN_MAX_DEFER_SECONDS`). Lượt vẫn không chạy được sẽ được ghi vào lịch sử chạy của flow thành một dòng `skipped` cho mỗi flow, mỗi giờ đồng hồ và mỗi mã từ chối (`output.skipped` đếm số lượt, `output.code` cho biết lý do) và vào metric `lumibase_flow_run_refusals_total`. Lệnh gọi webhook bị từ chối trả `429 FLOW_RUN_RATE_LIMITED` kèm `Retry-After`. Khi bộ đếm không khả dụng, lượt chạy trong hàng đợi được hàng đợi thử lại. Nếu tới lần giao cuối của hàng đợi (lần thứ ba: BullMQ `attempts: 3`, Workers `max_retries = 2`) bộ đếm vẫn không khả dụng, lượt chạy được ghi thành dòng `skipped` với mã `FLOW_RUN_QUOTA_UNAVAILABLE` thay vì rơi vào tập failed hoặc dead-letter queue. Lệnh gọi webhook trả `503 FLOW_RUN_QUOTA_UNAVAILABLE`.
+
+| Biến | Bắt buộc | Mô tả |
+|----------|----------|-------------|
+| `FLOW_RUNS_PER_MINUTE` | ✗ | Số lượt chạy của một flow mỗi phút đồng hồ (mặc định `60`, khoảng 0–100000; `0` là không nhận lượt nào). |
+| `FLOW_SITE_RUNS_PER_HOUR` | ✗ | Số lượt chạy flow theo event và webhook mỗi site mỗi giờ đồng hồ (mặc định `3000`, khoảng 0–10000000; `0` là không nhận lượt nào). |
+| `FLOW_SITE_SCHEDULED_RUNS_PER_HOUR` | ✗ | Số lượt chạy flow theo lịch mỗi site mỗi giờ đồng hồ, đếm riêng để lượt chạy event không làm đói lịch (mặc định `1000`, khoảng 0–10000000; `0` là không nhận lượt nào). |
+| `FLOW_RUN_MAX_DEFERRALS` | ✗ | Số lần một lượt bị từ chối được đưa lại vào hàng đợi trước khi được ghi là skipped (mặc định `10`, khoảng 0–100). |
+| `FLOW_RUN_MAX_DEFER_SECONDS` | ✗ | Độ trễ dài nhất của một lần đưa lại, tính bằng giây (mặc định `3600`, khoảng 60–43200). |
+| `FLOW_RUN_MAX_ACTIVE_MS` | ✗ | Ngân sách thực thi chủ động của một lượt chạy, tính bằng ms; thời gian ở node `sleep` không tính (mặc định `300000`, khoảng 1000–3600000). |
+
+Bộ đếm nằm trong cache của runtime và fail closed. Một graph có tối đa 200 node và một node `sleep` chờ tối đa 60 giây. Bước `http` đọc tối đa 1 MiB của response. Nó đi theo tối đa 5 redirect và kiểm tra mọi bước. Bước sang origin khác bỏ `Authorization`, `Cookie` và `Proxy-Authorization`, đúng như `fetch`; các header khác (chữ ký HMAC, header API key) vẫn đi theo. Mọi thay đổi về scheme, host hoặc cổng đều là origin khác, kể cả `http` sang `https` và `example.com` sang `www.example.com`.
+
+### Request ra ngoài (SSRF guard)
+
+| Biến | Bắt buộc | Mô tả |
+|----------|----------|-------------|
+| `OUTBOUND_ALLOW_PRIVATE_HOSTS` | ✗ | Các đích nội bộ mà request ra ngoài được phép tới dù là private hoặc reserved: hostname (`n8n`), `*.domain` (`*.svc.cluster.local`), IP và CIDR (`100.64.0.0/10`, `fd00::/8`), ngăn cách bằng dấu phẩy hoặc khoảng trắng. Mặc định rỗng. Chỉ Docker/Node, đọc khi khởi động; mục không hợp lệ làm khởi động thất bại: IP sai dạng (`1.2.3`, `999.1.1.1`), octet IPv4 có số 0 ở đầu (`010.0.0.1`, URL đọc là bát phân), độ dài prefix có số 0 ở đầu (`/08`), zone id IPv6 (`fe80::1%eth0`), CIDR có bit host (`10.0.0.1/8`), wildcard trên tên miền cấp cao nhất (`*.com`; wildcard cần ít nhất hai nhãn sau `*.`. Đây là quy tắc đếm nhãn, không phải kiểm tra public suffix, nên `*.co.uk` được chấp nhận), hoặc địa chỉ hay host metadata của cloud, vốn không bao giờ có hiệu lực. Địa chỉ metadata của cloud (`169.254.169.254`, `169.254.170.2` (ECS), `169.254.170.23` và `fd00:ec2::23` (EKS Pod Identity), `168.63.129.16` (Azure wireserver), `100.100.100.200` (Alibaba), `192.0.0.192` (Oracle), `fd00:ec2::254` (AWS), `fd20:ce::254` (GCP), ở mọi cách viết, và `metadata.google.internal`) cùng các dạng IPv4-mapped, IPv4-compatible, NAT64 (`64:ff9b::/96` và `64:ff9b:1::/48` dùng cục bộ), 6to4 và Teredo của chúng vẫn bị từ chối kể cả khi nằm trong một dải đã liệt kê, kể cả `::/0`. |
+
+Trên Docker/Node mọi URL ra ngoài (flow, webhook, CDC, revalidation, commerce, federation, extension) đều được resolve. Mọi địa chỉ được kiểm tra, request chỉ kết nối tới các địa chỉ đã kiểm tra (phòng thủ DNS-rebinding), và tên không resolve được thì bị từ chối. Cloudflare Workers không có API DNS và không chọn được địa chỉ kết nối, nên ở đó chỉ áp các kiểm tra theo chuỗi URL; hostname công khai resolve về địa chỉ private không bị phát hiện trên Workers. Trên Docker/Node, bản thân request là `fetch` của Node (undici) qua một connection pool riêng chỉ được kết nối tới các địa chỉ đã kiểm tra, nên header mặc định, giải nén response và timeout (kết nối 10 giây, header 300 giây, giữa hai đoạn body 300 giây) là của `fetch`.
+
+> **Khi nâng cấp (Docker):** request ra ngoài giờ từ chối CGNAT/Tailscale `100.64.0.0/10` và các dải reserved khác, và bước `http` của flow, việc xác minh bundle extension và `ctx.fetch` của extension giờ resolve hostname, nên một dịch vụ nội bộ gọi bằng tên (`http://n8n:5678`) hoặc qua Tailscale bị từ chối. Hãy liệt kê nó trong `OUTBOUND_ALLOW_PRIVATE_HOSTS`. CDC webhook, revalidation, commerce và federation vốn đã từ chối hostname resolve về địa chỉ RFC 1918. `168.63.129.16` (Azure wireserver) giờ bị từ chối, và các mục allowlist như `1.2.3`, `*.com` hay `10.0.0.1/8` giờ làm khởi động thất bại.
+
+### Budget ghi của agent
+
+Agent run (goal của reconciler, `POST /api/v1/agent/goals`, Copilot) đếm mọi tool call có quyền ghi trên bộ đếm dùng chung của runtime, theo scope (intent, hoặc goal của run) và theo site. `budget.maxWritesPerMinute` của run chỉ có thể hạ các mức trần này; giá trị thiếu, bằng 0, âm hoặc không phải số nghĩa là dùng mức trần, không bao giờ là không giới hạn. Hết budget thì lệnh gọi bị hoãn với `write_budget_exceeded`.
+
+| Biến | Bắt buộc | Mô tả |
+|----------|----------|-------------|
+| `AGENT_MAX_WRITES_PER_MINUTE` | ✗ | Số lần ghi mỗi phút theo scope (mặc định `600`, khoảng 1–10000). |
+| `AGENT_SITE_MAX_WRITES_PER_MINUTE` | ✗ | Số lần ghi mỗi phút theo site, tính trên mọi agent run (mặc định `1200`, khoảng 1–100000). |
+
+Giá trị không hợp lệ quay về mặc định kèm cảnh báo.
+
+**Lệnh ghi của agent cần bộ đếm dùng chung.** Tool call ghi của agent, Copilot và MCP được đếm trên Redis (`REDIS_URL`, Docker/Node) hoặc binding Durable Object `PAGEVIEW_COUNTER` (Cloudflare Workers). Việc kiểm tra fail closed: không có bộ đếm, hoặc khi bộ đếm lỗi, mọi lệnh ghi của agent bị hoãn với `write_budget_exceeded` và được đếm ở `lumibase_agent_write_budget_unavailable_total{reason}`. Goal của reconciler tiếp tục thử lại tối đa mỗi giờ một lần và tự chạy tiếp khi bộ đếm hoạt động trở lại.
+
+> **Khi nâng cấp:** `maxWritesPerMinute` đã lưu trên intent (hoặc gửi trong budget của run) cao hơn `AGENT_MAX_WRITES_PER_MINUTE` không còn được áp dụng nguyên giá trị: nó bị kẹp về mức trần. Hãy nâng mức trần nếu intent cần nhiều hơn.
 
 ### Decision model (TypeSafe Jev)
 

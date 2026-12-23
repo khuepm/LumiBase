@@ -204,6 +204,8 @@ async function handleMcp(c: Context<AppEnv>) {
     // what lets them decrypt target tokens (capabilities still gate access).
     keys: runtime.keys,
     cache: runtime.cache,
+    // Write ceilings (AGENT_*_WRITES_PER_MINUTE): on Workers they are bindings, not process.env.
+    env: c.env as unknown as Record<string, unknown>,
     // Backend templates (#906): same services and admin gate as REST.
     backendTemplates,
   });

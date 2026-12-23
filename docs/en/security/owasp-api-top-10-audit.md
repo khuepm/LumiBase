@@ -1,11 +1,11 @@
 ---
-version: 6
-lastUpdated: 2026-10-17T16:36:20.841Z
+version: 7
+lastUpdated: 2026-12-23T11:02:18.334Z
 sourceLang: en
-contentHash: a2b7adecef882822
-codeVerified: 2026-10-17T16:36:20.841Z
-codeVerifiedHash: a2b7adecef882822
-codeVerifiedClaims: 56
+contentHash: 483eeafb47b0180c
+codeVerified: 2026-12-23T11:02:18.334Z
+codeVerifiedHash: 483eeafb47b0180c
+codeVerifiedClaims: 58
 ---
 
 # OWASP API Security Top 10 (2023) — LumiBase Audit
@@ -220,9 +220,12 @@ Remediation applied: the guard previously validated the **hostname string only**
 and could not catch DNS-rebinding (a public name resolving to a private IP). Added
 `resolveAndValidateOutboundUrl()`, wired into `guardedFetch()`, which resolves the
 hostname and re-checks **every resolved IP** against the blocked/private ranges.
-Resolution uses a lazily-loaded `node:dns` resolver on Node and is skipped on
-Workers (best-effort by default; `requireDnsResolution` fails closed when
-resolution can't run). The resolver is injectable for testing.
+On Node the runtime's pinned transport (`createNodePinnedTransport`, wired in
+`serve.ts`) resolves the name and `guardedFetch()` connects only to the checked
+addresses; a name that does not resolve is refused. Redirects are followed by
+hand with the check on every hop (at most 5). Operators open internal hosts with
+`OUTBOUND_ALLOW_PRIVATE_HOSTS`. On Workers only the literal checks apply. The
+resolver is injectable for testing.
 
 Residual: on Workers, DNS resolution is unavailable at the app layer, so rebinding
 defence there relies on the edge; the literal-string checks still apply everywhere.

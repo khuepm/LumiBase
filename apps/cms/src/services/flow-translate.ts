@@ -14,7 +14,8 @@ import type { FlowRunContext } from './flow-service';
 import { generationBudgetForJob } from './generation-quota';
 import { translateItemValues, UnknownCollectionError, type ItemTranslationResult } from './item-translation';
 import { readLanguageRegistry } from './language-registry';
-import { buildMtProviders, MtNotConfiguredError, MtProviderError } from './machine-translation';
+import { buildMtProviders, llmModelId, MtNotConfiguredError, MtProviderError, MtRequestTooLargeError } from './machine-translation';
+import { MtQuotaError, mtBudgetForJob } from './mt-quota';
 import { MtProviderUnavailableError, type MtProvider } from './translation-memory';
 
 export interface TranslateNodeOutput {
@@ -82,16 +83,21 @@ export async function runTranslateNode(
     if (isRecord(value) && from in value) values[name] = value[from];
   }
 
+  const processEnv = (ctx.env['processEnv'] ?? {}) as Record<string, unknown>;
   let providers = providersOverride;
   if (!providers) {
     const cache = ctx.env['cache'] as CacheProvider | undefined;
-    const processEnv = (ctx.env['processEnv'] ?? {}) as Record<string, unknown>;
     try {
       const configured = await resolveBudgetedConfiguredLLM(
         backgroundAiScope({ runtime: { cache }, env: processEnv, siteId, db }),
         generationBudgetForJob({ db, siteId, cache, principal: null, env: processEnv as never }),
       );
-      providers = buildMtProviders({ env: processEnv, llm: configured?.provider ?? null });
+      providers = buildMtProviders({
+        env: processEnv,
+        llm: configured?.provider ?? null,
+        llmModel: llmModelId(configured),
+        mtBudget: mtBudgetForJob({ db, siteId, cache, principal: null, env: processEnv }),
+      });
     } catch (err) {
       return fail('MT_NOT_CONFIGURED', err instanceof Error ? err.message : 'No translation provider is available.');
     }
@@ -100,12 +106,17 @@ export async function runTranslateNode(
   const out: TranslateNodeOutput = { branch: 'translated', collection, itemId, from, translations: {}, failed: [] };
   for (const to of targets) {
     try {
-      const result: ItemTranslationResult = await translateItemValues({ db, siteId, providers, collection, from, to, values, provider: text(options['provider']) });
+      // Provider translations are kept in the paid-result cache (not in
+      // translation memory), so a later run over unchanged text pays nothing.
+      const result: ItemTranslationResult = await translateItemValues({
+        db, siteId, providers, collection, from, to, values, provider: text(options['provider']), cache: ctx.env['cache'] as CacheProvider | undefined,
+      });
       out.translations[to] = result.values;
       out.provider = result.provider;
     } catch (err) {
       if (err instanceof UnknownCollectionError) return fail('NOT_FOUND', err.message);
-      const known = err instanceof MtNotConfiguredError || err instanceof MtProviderUnavailableError || err instanceof MtProviderError;
+      const known = err instanceof MtNotConfiguredError || err instanceof MtProviderUnavailableError || err instanceof MtProviderError
+        || err instanceof MtQuotaError || err instanceof MtRequestTooLargeError;
       // One language failing does not discard the others; an unexpected error keeps no detail.
       out.failed.push({ language: to, code: known ? err.code : 'TRANSLATE_FAILED', message: known ? err.message : 'The translation failed.' });
     }

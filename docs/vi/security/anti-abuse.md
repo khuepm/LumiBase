@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 9
-lastUpdated: 2026-12-19T02:49:22.357Z
+version: 12
+lastUpdated: 2026-12-23T15:13:22.394Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a7e4708bbfc696c8
+sourceHash: ce56677ee253e638
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:49:22.357Z
-codeVerifiedHash: a7e4708bbfc696c8
-codeVerifiedClaims: 82
+codeVerified: 2026-12-23T15:13:22.394Z
+codeVerifiedHash: ce56677ee253e638
+codeVerifiedClaims: 84
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -251,9 +251,17 @@ private/loopback/metadata; whitelist protocol; từ chối credential nhúng.
 
 - `apps/cms/src/services/ssrf-guard.ts` cung cấp `validateOutboundUrl()` và wrapper
   `guardedFetch()`. Nó chặn `localhost`/`.localhost`, dải RFC 1918 / link-local /
-  loopback, endpoint metadata cloud (`169.254.169.254`, `100.100.100.200`,
-  `metadata.google.internal`), URL `user:pass@`, và mọi protocol ngoài
+  loopback, endpoint metadata cloud (`169.254.169.254`, `169.254.170.2`,
+  `169.254.170.23`, `168.63.129.16`, `100.100.100.200`, `192.0.0.192`,
+  `fd00:ec2::254`, `fd00:ec2::23`, `fd20:ce::254`, `metadata.google.internal`), URL `user:pass@`, và mọi protocol ngoài
   `http`/`https`.
+- **Phòng thủ DNS-rebinding:** trên Node, transport ghim địa chỉ của runtime
+  (`createNodePinnedTransport`, nối trong `serve.ts`) resolve tên và
+  `guardedFetch()` chỉ kết nối tới các địa chỉ đã kiểm tra; tên không resolve
+  được bị từ chối. Redirect được đi theo thủ công, kiểm tra ở mọi bước (tối đa
+  5); bước sang origin khác (mọi thay đổi scheme, host hoặc cổng) bỏ Authorization, Cookie và Proxy-Authorization, đúng như fetch. Host có dấu chấm cuối, 6to4, Teredo và NAT64 dùng cục bộ bị từ chối.
+  Operator mở host nội bộ bằng `OUTBOUND_ALLOW_PRIVATE_HOSTS`. Trên Workers chỉ
+  áp các kiểm tra theo chuỗi.
 - **Quy tắc:** mọi tính năng fetch URL do người dùng cung cấp (import, webhook,
   fetch avatar, …) phải đi qua `guardedFetch()` / `validateOutboundUrl()`.
 

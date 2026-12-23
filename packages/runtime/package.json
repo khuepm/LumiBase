@@ -24,7 +24,8 @@
     "ioredis": "^6.1.1",
     "meilisearch": "^0.64.0",
     "postgres": "^4.3.0",
-    "prom-client": "^15.1.0"
+    "prom-client": "^15.1.0",
+    "undici": "^7.30.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

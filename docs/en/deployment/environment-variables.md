@@ -1,11 +1,11 @@
 ---
-version: 53
-lastUpdated: 2026-12-19T18:39:32.555Z
+version: 58
+lastUpdated: 2026-12-23T18:41:04.861Z
 sourceLang: en
-contentHash: 8c01ad77caf8fb17
-codeVerified: 2026-12-19T18:39:32.555Z
-codeVerifiedHash: 8c01ad77caf8fb17
-codeVerifiedClaims: 170
+contentHash: 657c2dcd229e7ef1
+codeVerified: 2026-12-23T18:41:04.861Z
+codeVerifiedHash: 657c2dcd229e7ef1
+codeVerifiedClaims: 180
 ---
 
 # Environment Variables Reference
@@ -227,6 +227,62 @@ Invalid values fall back to the default with a warning; the ranges and the meani
 > version runs. A site that made more than 300 generation calls an hour, or a
 > member that made more than 120, now gets `429`. Raise the platform ceilings in
 > the environment if that is expected traffic.
+
+### Machine translation budget
+
+DeepL (`DEEPL_API_KEY`) is an instance credential shared by every site. Every DeepL call — `POST /api/v1/tm/translate`, `POST /api/v1/tm/translate-item`, locale generation jobs and the `translate` Flow operation — is charged to a per-site budget **before** DeepL is called. The site's language model, when it translates, is charged to the generation quota above instead. A translation-memory hit is free.
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `MT_SITE_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on DeepL calls per site per clock hour (default `1000`, range 0–1000000; `0` admits none). Over it → `429 MT_QUOTA_EXCEEDED` with `Retry-After`. |
+| `MT_SITE_CHARS_PER_DAY` | ✗ | Platform ceiling on source characters sent to DeepL per site per UTC day (default `1000000`, range 0–1000000000; `0` admits none). Over it → `429 MT_BUDGET_EXCEEDED`. |
+| `MT_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on DeepL calls per user or API key per site per clock hour (default `300`, range 0–1000000; `0` admits none). Background work (locale jobs, the `translate` Flow operation) counts against the site limits only. Over it → `429 MT_PRINCIPAL_QUOTA_EXCEEDED`. |
+| `MT_PRINCIPAL_CHARS_PERCENT` | ✗ | Share of the site's daily characters one user or API key may use per UTC day, in percent (default `50`, range 0–100; `0` admits none, `100` means no per-principal share). A job that fits the share but not what is left of it today → `429 MT_PRINCIPAL_QUOTA_EXCEEDED` with `Retry-After` (the next UTC day). A single job larger than the whole share → `429 MT_PRINCIPAL_QUOTA_EXCEEDED` without `Retry-After`, since waiting never helps: split it, or raise the share. |
+| `TM_MAX_ENTRIES_PER_SITE` | ✗ | The most translation-memory entries one site may hold (default `50000`, range 0–10000000). At the limit `POST /api/v1/tm` answers `409 TM_FULL` (Studio says so when it cannot learn an edited translation). Provider translations are not stored in translation memory and do not count. |
+
+A site can tighten these ceilings, never raise them, through its `machineTranslation` setting (`requestsPerHour`, `charsPerDay`, `principalRequestsPerHour`, `principalCharsPercent`). Each field must be a non-negative integer; an invalid value is refused when the setting is written, and one already stored reads as `0` (switched off). The budget **fails closed**: without a working runtime counter the call is refused with `503 MT_QUOTA_UNAVAILABLE` and DeepL is not called. A locale generation job that meets a refusal pauses with its progress kept and resumes when the window resets. Translation memory and machine translation (`/api/v1/tm`) refuse publishable API keys and frontend (subscriber) sessions with `403`, and every other caller needs permissions: `lumibase_translation_memory` (read: list and lookup; create, update, delete: entries) and `lumibase_machine_translation` `create` (run a paid translation; also needs memory read). Site admins bypass. One text is at most 20,000 characters, and one item translation at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`). An item translation is sized and reserved against the budget **before** its first DeepL call: one that does not fit what is left of the window is refused with `Retry-After` and nothing is charged; one that fits a user's or API key's daily share but not what is left of it is refused with `Retry-After`; one larger than that whole share, or needing more characters than the site's whole daily budget (for background work, its half), or more calls than an hourly limit allows, is refused without `Retry-After`. Texts are batched per DeepL request; one empty answer fails only that text (reported as `failed`), not the batch. Every paid translation is kept for 24 hours in an exact-match cache in the runtime cache (keyed by site, provider and its model, language pair, the text, the glossary and the style guide; never used for fuzzy matching, never part of translation memory), so a retry or a repeat within that time does not pay again (`cached` in the result). Background work (locale jobs, Flows) may use at most half of a site's hourly calls and daily characters, which keeps the rest for editors (at least 1 while the site limit is above 0). Lookup thresholds below 50 are raised to 50. Fuzzy matching loads each text's candidates closest in length first (lengths in code points), at most 5,000 per text and fewer when one request carries many texts (they share one scan budget), ranks them by a cheap bound and compares the best first, within a per-request work budget. Within those limits the answer is the one a full scan of the memory finds. Above them it is a cut-off, not a similarity search: when more entries than the limit are closer in length than a text's near match, that match is missed. On short UI strings this starts above about 5,000 entries; in the project's measurements a single lookup found the full-scan match for about half of the texts at 20,000 entries and about one in seven at 50,000 (the default `TM_MAX_ENTRIES_PER_SITE`), and fewer when one request carries many texts. A lookup that may have missed a match always says so (`meta.limited` on `/tm/lookup` and `/tm/translate`, `memory.limited` on `translate-item`); a miss is never silent. An indexed similarity search (PostgreSQL `pg_trgm`) is the planned follow-up. Entries with origin `mt` (unreviewed provider output) are matched exactly only, never fuzzily; a locale-generation suggestion approved on its own is stored as `human` (quality 90, or 100 when edited) and does match fuzzily, while one approved in bulk (`decide-bulk`, by filter, without its text being shown) stays `mt`.
+
+> **When upgrading:** `/api/v1/tm` now checks permissions. Migration 0093 grants translation-memory read, create and update plus machine translation to every policy that may update content in a collection, and translation-memory delete to every policy that may delete content; it takes effect within a minute (cached permissions) or at restart. Policies without content update (read-only members and keys, keys without policies) keep no access; grant it in the Translation group of the permission editor in Studio. Each user or API key may now use at most 50% of a site's daily DeepL characters (`MT_PRINCIPAL_CHARS_PERCENT`; `100` restores the previous behaviour). Entries with origin `mt` no longer serve fuzzy matches. Locale-generation suggestions approved unedited before this version were stored as `mt` and stay exact-only; set their origin to `human` in Settings → Translation memory (or `PATCH /api/v1/tm/:id` `{ "source": "human" }`) to make them fuzzy candidates. An existing `machineTranslation` setting with a string, negative or fractional field now reads as `0` (that limit switched off) until it is corrected; policies created after migration 0093, or whose only `update` is on a pseudo-collection, need the grant from the Translation group of the Access screen.
+
+### Unattended flow runs
+
+Event, schedule and webhook flow runs start without a person, and a flow can trigger itself (an `http` step that writes an item through the public API, or calls its own trigger URL). These hard caps bound how often that can turn. They are taken when a run starts, so they bound execution, not the length of the queue. A refused event or scheduled run is not dropped: it is re-enqueued with a delay to a later window (at most `FLOW_RUN_MAX_DEFERRALS` times, each delay at most `FLOW_RUN_MAX_DEFER_SECONDS`). A run that still cannot run is recorded in the flow's run history as one `skipped` row per flow, clock hour and refusal code (`output.skipped` counts the runs, `output.code` says why) and in the metric `lumibase_flow_run_refusals_total`. A refused webhook call answers `429 FLOW_RUN_RATE_LIMITED` with `Retry-After`. When the counter is unavailable, a queued run is retried by the queue. If it is still unavailable on the queue's last delivery (the third: BullMQ `attempts: 3`, Workers `max_retries = 2`), the run is recorded as a `skipped` row with code `FLOW_RUN_QUOTA_UNAVAILABLE` instead of ending in the failed set or dead-letter queue. A webhook call answers `503 FLOW_RUN_QUOTA_UNAVAILABLE`.
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `FLOW_RUNS_PER_MINUTE` | ✗ | Runs of one flow per clock minute (default `60`, range 0–100000; `0` admits none). |
+| `FLOW_SITE_RUNS_PER_HOUR` | ✗ | Event and webhook flow runs per site per clock hour (default `3000`, range 0–10000000; `0` admits none). |
+| `FLOW_SITE_SCHEDULED_RUNS_PER_HOUR` | ✗ | Scheduled flow runs per site per clock hour, counted separately so event runs cannot starve schedules (default `1000`, range 0–10000000; `0` admits none). |
+| `FLOW_RUN_MAX_DEFERRALS` | ✗ | How many times one refused run is re-enqueued before it is recorded as skipped (default `10`, range 0–100). |
+| `FLOW_RUN_MAX_DEFER_SECONDS` | ✗ | Longest delay of one re-enqueue, in seconds (default `3600`, range 60–43200). |
+| `FLOW_RUN_MAX_ACTIVE_MS` | ✗ | Active-execution budget of one run, in ms; time in `sleep` nodes does not count (default `300000`, range 1000–3600000). |
+
+Counters live in the runtime cache and fail closed. A graph has at most 200 nodes and a `sleep` node waits at most 60 s. The `http` step reads at most 1 MiB of a response. It follows up to 5 redirects and checks every hop. A cross-origin hop drops `Authorization`, `Cookie` and `Proxy-Authorization`, exactly as `fetch` does; other headers (an HMAC signature, an API-key header) follow. Any change of scheme, host or port is cross-origin, including `http` to `https` and `example.com` to `www.example.com`.
+
+### Outbound requests (SSRF guard)
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `OUTBOUND_ALLOW_PRIVATE_HOSTS` | ✗ | Internal destinations that outbound calls may reach although they are private or reserved: comma- or space-separated hostnames (`n8n`), `*.domain` (`*.svc.cluster.local`), IPs and CIDRs (`100.64.0.0/10`, `fd00::/8`). Default empty. Docker/Node only, read at startup; an invalid entry fails startup: a malformed IP (`1.2.3`, `999.1.1.1`), an IPv4 octet with a leading zero (`010.0.0.1`, which URLs read as octal), a prefix length with a leading zero (`/08`), an IPv6 zone id (`fe80::1%eth0`), a CIDR with host bits set (`10.0.0.1/8`), a wildcard over a top-level domain (`*.com`; a wildcard needs at least two labels after `*.`. This counts labels and is not a public-suffix check, so `*.co.uk` is accepted), or a cloud metadata address or host, which could never take effect. Cloud metadata addresses (`169.254.169.254`, `169.254.170.2` (ECS), `169.254.170.23` and `fd00:ec2::23` (EKS Pod Identity), `168.63.129.16` (Azure wireserver), `100.100.100.200` (Alibaba), `192.0.0.192` (Oracle), `fd00:ec2::254` (AWS), `fd20:ce::254` (GCP), in any spelling, and `metadata.google.internal`) and their IPv4-mapped, IPv4-compatible, NAT64 (`64:ff9b::/96` and local-use `64:ff9b:1::/48`), 6to4 and Teredo forms are refused even inside a listed range, `::/0` included. |
+
+On Docker/Node every outbound URL (flows, webhooks, CDC, revalidation, commerce, federation, extensions) is resolved. Every address is checked, the request connects only to the addresses that were checked (DNS-rebinding defence), and a name that does not resolve is refused. Cloudflare Workers has no DNS API and no way to choose the connect address, so there only the literal URL checks apply. A public hostname that resolves to a private address is not detected on Workers. On Docker/Node the request itself is Node's `fetch` (undici) over a connection pool of its own that may only connect to the checked addresses, so default headers, response decoding and timeouts (10 s connect, 300 s for headers, 300 s between body chunks) are those of `fetch`.
+
+> **When upgrading (Docker):** outbound calls now refuse CGNAT/Tailscale `100.64.0.0/10` and other reserved ranges, and flow `http` steps, extension bundle verification and extension `ctx.fetch` now resolve hostnames, so an internal service reached by name (`http://n8n:5678`) or over Tailscale is refused. List it in `OUTBOUND_ALLOW_PRIVATE_HOSTS`. CDC webhooks, revalidation, commerce and federation already refused hostnames that resolve to RFC 1918 addresses. `168.63.129.16` (Azure wireserver) is now refused, and allowlist entries such as `1.2.3`, `*.com` or `10.0.0.1/8` now fail startup.
+
+### Agent write budget
+
+Agent runs (reconciler goals, `POST /api/v1/agent/goals`, the Copilot) count every write-capable tool call on the runtime's shared counter, per scope (the intent, or the run's goal) and per site. A run's `budget.maxWritesPerMinute` may only lower these ceilings; a missing, zero, negative or non-numeric value means the ceiling, never unlimited. An exhausted budget defers the call with `write_budget_exceeded`.
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `AGENT_MAX_WRITES_PER_MINUTE` | ✗ | Writes per minute per scope (default `600`, range 1–10000). |
+| `AGENT_SITE_MAX_WRITES_PER_MINUTE` | ✗ | Writes per minute per site across all agent runs (default `1200`, range 1–100000). |
+
+Invalid values fall back to the default with a warning.
+
+**The shared counter is required for agent writes.** Agent, Copilot and MCP write tool calls are counted on Redis (`REDIS_URL`, Docker/Node) or the `PAGEVIEW_COUNTER` Durable Object binding (Cloudflare Workers). The check fails closed: without the counter, or while it errors, every agent write is deferred with `write_budget_exceeded` and counted in `lumibase_agent_write_budget_unavailable_total{reason}`. Reconciler goals keep retrying at most hourly and resume on their own when the counter returns.
+
+> **When upgrading:** a `maxWritesPerMinute` already stored on an intent (or sent in a run budget) above `AGENT_MAX_WRITES_PER_MINUTE` is no longer applied as written: it is clamped to the ceiling. Raise the ceiling if an intent needs more.
 
 ### Decision model (TypeSafe Jev)
 

@@ -1,14 +1,14 @@
 ---
-version: 8
-lastUpdated: 2026-11-19T04:21:11.242Z
+version: 10
+lastUpdated: 2026-12-23T13:13:47.980Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 300e2705015abef6
+sourceHash: dbb60ce72d1094e0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T04:21:11.242Z
-codeVerifiedHash: 300e2705015abef6
-codeVerifiedClaims: 30
+codeVerified: 2026-12-23T13:13:47.980Z
+codeVerifiedHash: dbb60ce72d1094e0
+codeVerifiedClaims: 31
 ---
 
 <!--
@@ -365,6 +365,7 @@ MVP hiện tại trả 4 artifact từ `/api/v1/agent/generate-app`: `page_spec`
 - **Cloudflare Workers**: route CMS và service Drizzle-backed chạy trong Worker runtime; evaluation runner MVP giữ ngắn và synchronous để tránh vượt request runtime.
 - **Docker / Node.js**: cùng API và service chạy qua Docker runtime, dùng BullMQ/Redis khi cần queue.
 - **Queues**: run fail lặp lại dùng runtime `QueueProvider` để enqueue `agent-dead-letter`; nếu không có queue adapter, audit trail vẫn nằm trong `agent_runs` và `agent_tool_calls`.
+- **Write rate budget**: mọi tool call có quyền ghi được đếm trên bộ đếm dùng chung của runtime, theo scope (intent, hoặc goal của run khi không có intent) và theo site. Giới hạn theo scope là `budget.maxWritesPerMinute` của run, bị chặn trên bởi `AGENT_MAX_WRITES_PER_MINUTE` (mặc định 600); giá trị thiếu hoặc không hợp lệ nghĩa là dùng mức trần, không bao giờ là không giới hạn. Giới hạn theo site là `AGENT_SITE_MAX_WRITES_PER_MINUTE` (mặc định 1200). Hết budget thì tool call bị hoãn với `write_budget_exceeded` kèm gợi ý thời gian thử lại — run không bị đánh lỗi. Lệnh gọi bị từ chối chốt run ngay thành `cancelled` với `stopReason: deferred`, ở đường đồng bộ (Copilot, MCP) cũng như trong hàng đợi. Goal của reconciler có run liên tục bị hoãn được dispatch lại sau 1, 2, 4 … phút (tối đa một giờ, tính từ lúc run kết thúc, có jitter theo goal), tức tối đa 24 run mỗi goal mỗi ngày, chừng nào việc hoãn còn kéo dài; goal không bao giờ bị chặn vì lý do này và tự chạy tiếp khi nguyên nhân hết. Trong lúc chờ, `metadata.deferredStreak` (số lần hoãn liên tiếp) và `metadata.deferredUntil` (thời điểm sớm nhất được dispatch lại) của goal hiển thị trong `GET /api/v1/agent/goals`; cả hai được xoá khi một run kết thúc mà không bị hoãn, hoặc khi người dùng retry run. Kiểm tra budget fail closed được đếm ở `lumibase_agent_write_budget_unavailable_total{reason}`, các lần hoãn ở `lumibase_agent_goal_deferrals_total{backoff}` (tỷ lệ `capped` kéo dài nghĩa là goal đang chờ qua một sự cố), việc reconciler mà một tick dispatch bỏ lại ở `lumibase_agent_dispatch_deferred_total{kind}`, và lượt dispatch site bị lỗi ở `lumibase_agent_dispatch_site_failures_total`.
 - **Observability**: Prometheus metrics bao phủ run status, stop reason, tool latency, approval latency, evaluation status, token/cost estimate và dead-letter enqueue rate. Docker mode auto-load dashboard Grafana `LumiBase Agent Harness`.
 
 ## 7. Roadmap ứng dụng vào LumiBase
