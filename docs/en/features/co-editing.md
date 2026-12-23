@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 10
-lastUpdated: 2026-12-19T02:37:12.537Z
-contentHash: 99ad4021c3c7dd28
-codeVerified: 2026-12-19T02:37:12.537Z
-codeVerifiedHash: 99ad4021c3c7dd28
+version: 11
+lastUpdated: 2026-12-23T18:49:44.554Z
+contentHash: f63f304d9dbdfa80
+codeVerified: 2026-12-23T18:49:44.554Z
+codeVerifiedHash: f63f304d9dbdfa80
 codeVerifiedClaims: 48
 ---
 
@@ -124,8 +124,8 @@ replica converges whatever the delivery order.
   (`doc.error` with `DOC_GRANT_RENEW`) and drops every membership that has not
   come back with a new grant within 10 seconds (`REGRANT_GRACE_MS`). A person
   who lost access is refused the new grant; everyone else renews and misses
-  nothing. If the signal is lost (a room restart, or a second Docker replica
-  before #354), the one-minute expiry above still applies.
+  nothing. If the signal is lost (a room restart, or a Docker replica cut off
+  from the others), the one-minute expiry above still applies.
 - A refused write (an update, checkpoint or reset of a field the person may
   not update) changes nothing for the other collaborators and is recorded in
   the activity log (`coedit.denied`: who, which field, which operation, never
@@ -342,9 +342,21 @@ merged), which leaves room in a 128 MB Workers isolate.
 - **Localized rich-text values** (a `json` field holding `{ locale: document }`)
   are not co-edited yet; the document id already carries a locale for when
   they are.
-- **Multi-node Docker**: the in-process hub relays only between sessions on the
-  same process. Edits are still stored and merge on the next resync, but live
-  updates between two replicas need the shared hub of #354.
+- **Multiple Docker replicas**: stored updates, generation resets and the
+  permission-change signal reach editors on every replica through the realtime
+  transport (Redis, or Postgres `LISTEN/NOTIFY`; see
+  [Multiple Docker replicas](./websockets-realtime.md#multiple-docker-replicas)).
+  Two things stay on one replica:
+  - Cursors and selections are relayed only between editors connected to the
+    same replica. Editors on different replicas see each other's text, not each
+    other's cursor.
+  - The connection limits per document in the table above are counted by each
+    replica on its own.
+
+  Without a transport (`LUMIBASE_REALTIME_TRANSPORT=memory`, or no Redis and no
+  database URL), or while it is down, updates from another replica do not
+  arrive live. They are stored, and Studio fetches them when it renews the doc
+  grant, about every 45 seconds.
 - **Studio rooms sharded by region** receive item events and co-editing frames
   the same way: through the site's room.
 
