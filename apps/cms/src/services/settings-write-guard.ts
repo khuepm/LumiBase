@@ -16,6 +16,20 @@ import { ANONYMOUS_SETTING_KEY, validateAnonymousSetting } from '../modules/anon
 import { LANGUAGE_REGISTRY_SETTING_KEY, validateLanguageRegistrySetting } from '@lumibase/contracts/schemas';
 import { CAPTCHA_SETTING_KEY, validateCaptchaSetting, type CaptchaSecretBinding } from './auth/captcha-settings';
 import { MT_SETTINGS_KEY, validateMtSettings } from './mt-quota';
+import { EMBEDDING_SETTINGS_KEY, validateEmbeddingSettings } from './embedding-quota';
+import { GENERATION_SETTINGS_KEY, validateGenerationSettings } from './generation-quota';
+import { RERANK_SETTINGS_KEY, validateRerankSettings } from './rerank-quota';
+
+/**
+ * Per-site AI quota settings: they only tighten the platform ceilings, and the
+ * reader turns a present but invalid field into its tightest value (fail
+ * closed), so a hand-written `"100"` would switch the feature off.
+ */
+const AI_QUOTA_SETTING_VALIDATORS: Readonly<Record<string, (value: unknown) => string | null>> = {
+  [GENERATION_SETTINGS_KEY]: validateGenerationSettings,
+  [EMBEDDING_SETTINGS_KEY]: validateEmbeddingSettings,
+  [RERANK_SETTINGS_KEY]: validateRerankSettings,
+};
 
 /**
  * Keys owned by the platform, not by the site admin. `environment.origin`
@@ -95,4 +109,7 @@ export function assertSettingWritable(
     const checked = validateAnonymousSetting(value);
     if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
   }
+  // AI quota settings: refuse a value the reader would silently treat as `0` (off).
+  const quota = Object.hasOwn(AI_QUOTA_SETTING_VALIDATORS, key) ? AI_QUOTA_SETTING_VALIDATORS[key]!(value) : null;
+  if (quota) throw new SettingWriteError('SETTING_INVALID', quota, 400);
 }

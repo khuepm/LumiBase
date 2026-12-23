@@ -16,7 +16,6 @@ import {
   resolveEmbeddingProvider,
   resolveRerank,
   resolveModelRoute,
-  resolveRerankProvider,
   type AiCallScope,
 } from '../ai-provider-resolution';
 import { createEmbeddingProvider, VoyageEmbeddingProvider, voyageApiBase, voyageDestinationId } from '../embedding-service';
@@ -93,7 +92,7 @@ describe('single AI provider resolution path (#1035)', () => {
       provider: 'openai', model: 'gpt-x', destinationId: 'openai', credentialRef: 'OPENAI_API_KEY',
     });
     expect(await resolveConfiguredLLM(scope({}))).toBeNull();
-    expect(await resolveRerankProvider(scope({}))).toBeNull();
+    expect(await resolveRerank(scope({}))).toBeNull();
   });
 
   it('a stub resolver selects a different provider per site, per operation, without a restart', async () => {
@@ -119,8 +118,8 @@ describe('single AI provider resolution path (#1035)', () => {
 
     expect(await resolveConfiguredLLM(scope(env, 'site_a'))).toMatchObject({ name: 'anthropic', model: 'claude-x' });
     expect(await resolveConfiguredLLM(scope(env, 'site_b'))).toMatchObject({ name: 'openai', model: 'gpt-y' });
-    expect((await resolveRerankProvider(scope(env, 'site_a')))?.model).toBe('rerank-x');
-    expect(await resolveRerankProvider(scope(env, 'site_b'))).toBeNull();
+    expect((await resolveRerank(scope(env, 'site_a')))?.provider.model).toBe('rerank-x');
+    expect(await resolveRerank(scope(env, 'site_b'))).toBeNull();
     const embedding = await resolveEmbeddingProvider(scope(env, 'site_a'), 'query-embedding');
     expect(embedding?.model).toBe('voyage-4-lite');
     expect(await resolveModelRoute(scope(env, 'site_a'), 'reranking')).toMatchObject({ destinationId: 'voyage-eu' });
@@ -352,6 +351,6 @@ describe('Voyage adapters (R04)', () => {
       .rejects.toThrow('VOYAGE_API_KEY');
     expect(await resolveEmbeddingProvider(scope({ EMBEDDING_PROVIDER: 'none', OPENAI_API_KEY: 'x' }), 'query-embedding'))
       .toBeNull();
-    await expect(resolveRerankProvider(scope({ RERANK_PROVIDER: 'cohere' }))).rejects.toThrow('Unsupported rerank');
+    await expect(resolveRerank(scope({ RERANK_PROVIDER: 'cohere' }))).rejects.toThrow('Unsupported rerank');
   });
 });

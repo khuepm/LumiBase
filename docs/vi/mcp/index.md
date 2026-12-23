@@ -1,12 +1,12 @@
 ---
-version: 30
-lastUpdated: 2026-12-18T22:25:54.726Z
+version: 31
+lastUpdated: 2026-12-23T18:59:34.755Z
 sourceLang: en
-codeVerified: 2026-12-18T22:25:54.726Z
-codeVerifiedHash: 7ced558c1278830f
-codeVerifiedClaims: 54
+codeVerified: 2026-12-23T18:59:34.755Z
+codeVerifiedHash: 36f598951a837e0b
+codeVerifiedClaims: 58
 translatedFrom: en
-sourceHash: 7ced558c1278830f
+sourceHash: 36f598951a837e0b
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -93,6 +93,7 @@ Nguồn: [`packages/mcp-server/`](https://github.com/khuepm/lumibase/tree/main/p
 - **Entry:** `packages/mcp-server/src/index.ts` — `new McpServer({ name: 'lumibase', ... })`, đăng ký collection/field/item tools, `connect(StdioServerTransport)`.
 - **Client:** `LumiBaseClient` — HTTP tới `/api/v1` với Bearer token + site header.
 - **Config:** [`docs/en/agent-setup/mcp-config.json`](https://docs.lumibase.dev/en/agent-setup/mcp-config.json) — env `LUMIBASE_URL`, `LUMIBASE_SITE_ID`, `LUMIBASE_TOKEN`.
+- **Thông tin xác thực nào dùng được tool nào:** API key (`lbk_`) tới được nội dung, tệp, tìm kiếm và các route phân phối khác mà policy của nó cho phép, nhưng không tới được các route quản trị của Studio (`STUDIO_ACCESS_PATH_PREFIXES` trong `apps/cms/src/middleware/studio-access.ts`). Các tool dựa trên những route đó (collection và field, relation, role và policy, setting, preset, webhook, extension) trả `403 APP_ACCESS_DENIED` cho key của site, bất kể role. Với các tool này, đặt `LUMIBASE_TOKEN` là token phiên của một người dùng có role được vào Studio, hoặc dùng endpoint HTTP ở mục 1, nơi các tool schema có quản trị (`listCollections`, `getCollection`, `listRelations`, …) chấp nhận key của site.
 - **Studio:** trang *Data model → Set up MCP for your IDE* (`/data-model/mcp-setup`) tạo API key riêng gắn role, sinh config cho Cursor/Claude Desktop/VS Code, và có mục **Try these prompts** — prompt mẫu copy được, chia nhóm Explore/Content/Schema/Operations, gắn nhãn `Read-only`/`Writes data`/`Admin role`, có bản tiếng Anh và tiếng Việt (nút chuyển ngôn ngữ, mặc định theo ngôn ngữ giao diện Studio). Danh sách ở [`apps/studio/src/modules/data-model/mcp-prompts.ts`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/data-model/mcp-prompts.ts); mỗi prompt khai các tool nó dùng và test đối chiếu với tool mà server thật sự đăng ký.
 
 ### Thông tin xác thực organization (ADR-013)

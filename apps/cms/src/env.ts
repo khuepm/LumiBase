@@ -427,6 +427,18 @@ export interface Bindings {
    * (`aiEmbedding.budgetPerDay`).
    */
   AI_SITE_EMBEDDING_TOKENS_PER_DAY?: string;
+  /**
+   * Platform ceiling: rerank provider calls per site per clock hour (default
+   * 1000, `0` turns reranking off). A site may only tighten it
+   * (`aiRerank.requestsPerHour`). See `services/rerank-quota.ts`.
+   */
+  AI_SITE_RERANK_REQUESTS_PER_HOUR?: string;
+  /**
+   * Platform ceiling: estimated billed rerank tokens (query × documents +
+   * documents) per site per UTC day (default 5,000,000, `0` admits none). A
+   * site may only tighten it (`aiRerank.budgetPerDay`).
+   */
+  AI_SITE_RERANK_TOKENS_PER_DAY?: string;
   /** Dedup window (s) for refused-decision audit rows (default 300; `0` = one row per refusal) (#564). */
   DECISION_REFUSAL_AUDIT_WINDOW_SECONDS?: string;
   /** Days a draft review run (and its feedback) is kept before the hourly purge (default 180). */

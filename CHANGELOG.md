@@ -350,6 +350,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **`POST /api/v1/users/:id/impersonate`** and the SDK's `users.impersonate`: a mock that returned a token nothing
   accepted (#1250).
 ### Security
+- **An anomaly lock no longer confirms the password of an end user in a site's own pool.** With `anomalyAction: "lock"`
+  the sign-in answered `423 ANOMALY_LOCK` only when the password was right. A pooled account now gets the same
+  `401 INVALID_CREDENTIALS` as a wrong password; the account is still locked and its owner still gets the recovery
+  email. Staff and accounts in the default pool keep the `423` (#1252).
 - **Bounded machine translation, agent dispatch and flow tools.** DeepL, shared by every site on an instance, had no
   budget: every DeepL call (`/api/v1/tm/translate`, `/tm/translate-item`, locale generation, the `translate` Flow
   operation) is now charged to a per-site budget before it is sent (`MT_SITE_REQUESTS_PER_HOUR`,
@@ -431,6 +435,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   name (`http://n8n:5678`) from a flow `http` step or extension, or any destination in `100.64.0.0/10`, must be
   listed in `OUTBOUND_ALLOW_PRIVATE_HOSTS` (CDC webhooks, revalidation, commerce and federation already refused
   hostnames resolving to RFC 1918 addresses).
+- **Reranking is charged to a per-site budget.** A governed-retrieval rerank call reached the paid provider without any quota, unlike generation and embedding. Every rerank call is now charged before it is sent (`services/rerank-quota.ts`): `AI_SITE_RERANK_REQUESTS_PER_HOUR` (default 1000) and `AI_SITE_RERANK_TOKENS_PER_DAY` (default 5,000,000 estimated billed tokens, counted as query tokens × documents + document tokens and settled with the provider-reported usage); the `aiRerank` site setting (`requestsPerHour`, `budgetPerDay`) can only tighten them, `0` turns reranking off, and accounting that is unavailable refuses the call. A refusal makes no provider call and returns the engine's order with `degraded: rerank-quota`. One call sends at most 100 candidates and a query of at most 2000 characters. A provider failure during rerank answers in the engine's order too (`degraded: rerank-failed`, charge kept), is logged with its status and counted in `lumibase_ai_rerank_failures_total{reason}`; a rerank call times out after 10 seconds. New metric `lumibase_ai_rerank_refusals_total`. **Also changed for `aiGeneration` and `aiEmbedding`:** each field of a site quota setting is now read on its own, and a field that is present but invalid reads as its tightest value (`0`, `1` for `maxConcurrent`) instead of discarding the whole setting, which silently dropped a valid `0` kill switch next to a typo; every generic settings writer (`POST /settings`, the `upsertSetting` skill, config import, restore) now refuses such a value with `400 SETTING_INVALID`. **Upgrade note:** a row written before this release with a non-integer field (for example `"100"` as a string) now reads as `0` and switches that feature off for the site; find such rows with `SELECT site_id, key, value FROM lumibase_settings WHERE key IN ('aiGeneration', 'aiEmbedding', 'aiRerank') AND (jsonb_typeof(value) <> 'object' OR EXISTS (SELECT 1 FROM jsonb_each(value) f WHERE jsonb_typeof(f.value) <> 'number' OR f.value::text !~ '^[0-9]+$'));` and rewrite them with whole numbers. No migration; no production caller enables reranking today (content assist does not), so this closes a latent path. See [Governed retrieval](docs/en/features/governed-retrieval.md).
 - **Co-editing: field permissions inside a session** (#916, epic #854). A rich-text field with a sensitivity
   class (`classification` other than `none`) was still co-edited when it was not encrypted (`internal`): the check
   read a property that does not exist. It is now refused like encrypted fields. When a field is encrypted or
@@ -442,6 +447,15 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **The emailed code no longer stands in for an enrolled TOTP or passkey.** `POST /auth/email-otp/send` and `/auth/verify-email-otp` accepted any frontend challenge on a site that offers the emailed code, so a challenge whose `methods` were `["totp"]` could be finished with a code sent to the account's mailbox — after a social sign-in, often the mailbox the provider had just proved. Both endpoints now answer `403 MFA_NOT_SUPPORTED` unless `email_otp` is a method the challenge could offer (nothing enrolled; after a social sign-in, any passkey counts).
 
 ### Fixed
+- **Settings events arrive in the order the settings were written.** A `settings.*` Change Feed event was published
+  after the response, so two quick writes to one key could reach consumers swapped and leave them on the older value.
+  The write now waits for its event (#1317).
+- **MCP streams resume after a disconnect that came before the first notification.** The resume cursor was sent as a
+  bare `id` line, which SSE parsers drop, so a tool or prompt change made while the client was away was missed. A quiet
+  stream now opens with a `cursor` event that has an `id` and empty `data` (#892).
+- **Redis cache on Docker: concurrent first requests share one connection attempt.** While the first connection was
+  opening, every other command failed at once, so a cold replica could answer a shared-counter check as unavailable
+  (#1252).
 - **Presigned uploads are accepted again** (v2.2.1 through v2.5.2). `PUT /api/v1/files/upload/:key` on a URL from
   `POST /api/v1/files/presigned-url` was always refused with `400 UPLOAD_UNSAFE_FILENAME (path_traversal)`, and
   `POST /api/v1/files` refused every `filenameDisk`: the upload guard checked the whole site-scoped key

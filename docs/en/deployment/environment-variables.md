@@ -1,10 +1,10 @@
 ---
-version: 58
-lastUpdated: 2026-12-23T18:41:04.861Z
+version: 59
+lastUpdated: 2026-12-23T18:59:40.616Z
 sourceLang: en
-contentHash: 657c2dcd229e7ef1
-codeVerified: 2026-12-23T18:41:04.861Z
-codeVerifiedHash: 657c2dcd229e7ef1
+contentHash: 9296241fad161b6c
+codeVerified: 2026-12-23T18:59:40.616Z
+codeVerifiedHash: 9296241fad161b6c
 codeVerifiedClaims: 180
 ---
 
@@ -221,7 +221,7 @@ Every paid generation call outside the decision model is charged to a per-site q
 | `AI_SITE_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated input + output tokens per site per UTC day (default `5000000`, range 0–1000000000; `0` admits none). A Copilot turn is about 8,000 tokens because of the tool catalogue, so the default is roughly 600 turns a day. Each call reserves an estimate and is settled with the provider-reported usage. Over it → `429 AI_GENERATION_BUDGET_EXCEEDED`. |
 | `AI_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on generation calls per user or API key per site per clock hour (default `120`, range 0–1000000; `0` admits none), so one member cannot use the whole site budget. Background work with no principal (reconciler agent runs) counts against the site limits only. Over it → `429 AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED`. |
 
-Invalid values fall back to the default with a warning; the ranges and the meaning of `0` match the `DECISION_SITE_*` variables. A site can tighten these ceilings, never raise them, through its `aiGeneration` setting (`requestsPerHour`, `maxConcurrent`, `budgetPerDay`, `principalRequestsPerHour`). Counters live in the runtime cache (Redis on Docker, the per-site Durable Object counter on Workers). The quota **fails closed**: if the counters cannot be read or updated, the call is refused with `503 AI_GENERATION_QUOTA_UNAVAILABLE` and the provider is not called. It does not depend on the request rate limiter below.
+Invalid values fall back to the default with a warning; the ranges and the meaning of `0` match the `DECISION_SITE_*` variables. A site can tighten these ceilings, never raise them, through its `aiGeneration` setting (`requestsPerHour`, `maxConcurrent`, `budgetPerDay`, `principalRequestsPerHour`). Each field of a site setting (`aiGeneration`, `aiEmbedding`, `aiRerank`) is read on its own: one that is present but not a whole number at or above its minimum reads as that minimum (`0`, or `1` for `maxConcurrent`), never as "no site limit"; the settings API refuses such a value, or an unknown field, with `400 SETTING_INVALID`. Counters live in the runtime cache (Redis on Docker, the per-site Durable Object counter on Workers). The quota **fails closed**: if the counters cannot be read or updated, the call is refused with `503 AI_GENERATION_QUOTA_UNAVAILABLE` and the provider is not called. It does not depend on the request rate limiter below.
 
 > **Upgrading:** these limits apply to existing deployments as soon as the new
 > version runs. A site that made more than 300 generation calls an hour, or a
@@ -328,6 +328,8 @@ Configured separately from `LLM_PROVIDER`. Every model call — generation, deci
 | `RETRIEVAL_INDEX_DESTINATION` | ✗ | Destination id of the search engine when it is hosted outside the deployment. Indexing then also needs a `transfer` grant to that destination. |
 | `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on document-embedding provider calls per site per clock hour (default `2000`, range 0–1000000). The retrieval indexer charges every call before it is sent; over it the items are indexed without vectors and deferred (logged `AI_EMBEDDING_QUOTA_EXCEEDED`, re-queued for the next hour); query embedding falls back to lexical search. `0` turns embedding off. A site may only tighten it with `aiEmbedding.requestsPerHour`. |
 | `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated document-embedding input tokens per site per UTC day (default `5000000`, range 0–1000000000). Over it → `AI_EMBEDDING_BUDGET_EXCEEDED`, items deferred to the next UTC day. A site may only tighten it with `aiEmbedding.budgetPerDay`. Counters live in the runtime cache; if it is unavailable, embedding is refused (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |
+| `AI_SITE_RERANK_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on rerank provider calls per site per clock hour (default `1000`, range 0–1000000). Retrieval charges every rerank call before it is sent; over it no call is made and the items are returned in the engine's order with `degraded: rerank-quota` (`AI_RERANK_QUOTA_EXCEEDED`). `0` turns reranking off. A site may only tighten it with `aiRerank.requestsPerHour`. |
+| `AI_SITE_RERANK_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated billed rerank tokens per site per UTC day (default `5000000`, range 0–1000000000), counted as the reranker bills them: query tokens × documents + document tokens. Over it → `AI_RERANK_BUDGET_EXCEEDED`, same un-reranked answer. A site may only tighten it with `aiRerank.budgetPerDay`. If the runtime cache is unavailable, reranking is refused (`AI_RERANK_QUOTA_UNAVAILABLE`). |
 
 What content may be indexed or sent to a provider is a per-site policy (setting `aiRetrieval`), not an environment variable. Without it, `none` and `internal` fields are indexed and nothing is sent to an external provider.
 

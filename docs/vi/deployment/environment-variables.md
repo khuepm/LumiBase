@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 58
-lastUpdated: 2026-12-23T18:41:04.861Z
+version: 59
+lastUpdated: 2026-12-23T18:59:40.616Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 657c2dcd229e7ef1
+sourceHash: 9296241fad161b6c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T18:41:04.861Z
-codeVerifiedHash: 657c2dcd229e7ef1
+codeVerified: 2026-12-23T18:59:40.616Z
+codeVerifiedHash: 9296241fad161b6c
 codeVerifiedClaims: 180
 ---
 
@@ -227,7 +227,7 @@ Mọi lệnh gọi generation trả phí ngoài decision model đều bị tính
 | `AI_SITE_TOKENS_PER_DAY` | ✗ | Mức trần của nền tảng cho số token input + output ước lượng mỗi site mỗi ngày UTC (mặc định `5000000`, khoảng 0–1000000000; `0` là không nhận lệnh nào). Một lượt Copilot khoảng 8.000 token vì danh mục tool, nên mặc định tương đương khoảng 600 lượt mỗi ngày. Mỗi lệnh gọi giữ trước một ước lượng rồi được quyết toán theo usage provider trả về. Vượt → `429 AI_GENERATION_BUDGET_EXCEEDED`. |
 | `AI_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lệnh gọi generation của mỗi user hoặc API key trên mỗi site mỗi giờ đồng hồ (mặc định `120`, khoảng 0–1000000; `0` là không nhận lệnh nào), để một thành viên không dùng hết budget của cả site. Việc nền không có principal (agent run do reconciler tạo) chỉ tính vào giới hạn của site. Vượt → `429 AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED`. |
 
-Giá trị không hợp lệ quay về mặc định kèm cảnh báo; khoảng giá trị và ý nghĩa của `0` giống các biến `DECISION_SITE_*`. Site có thể siết các mức trần này, nhưng không thể nâng lên, qua setting `aiGeneration` (`requestsPerHour`, `maxConcurrent`, `budgetPerDay`, `principalRequestsPerHour`). Bộ đếm nằm trong cache của runtime (Redis trên Docker, counter Durable Object theo site trên Workers). Quota **fail closed**: nếu không đọc hay cập nhật được bộ đếm, lệnh gọi bị từ chối với `503 AI_GENERATION_QUOTA_UNAVAILABLE` và provider không được gọi. Nó không phụ thuộc vào rate limiter request bên dưới.
+Giá trị không hợp lệ quay về mặc định kèm cảnh báo; khoảng giá trị và ý nghĩa của `0` giống các biến `DECISION_SITE_*`. Site có thể siết các mức trần này, nhưng không thể nâng lên, qua setting `aiGeneration` (`requestsPerHour`, `maxConcurrent`, `budgetPerDay`, `principalRequestsPerHour`). Mỗi field của setting site (`aiGeneration`, `aiEmbedding`, `aiRerank`) được đọc riêng: field có mặt nhưng không phải số nguyên lớn hơn hoặc bằng mức tối thiểu thì được hiểu là mức tối thiểu đó (`0`, hoặc `1` với `maxConcurrent`), không bao giờ là "không có giới hạn của site"; API settings từ chối giá trị như vậy, hoặc field không xác định, với `400 SETTING_INVALID`. Bộ đếm nằm trong cache của runtime (Redis trên Docker, counter Durable Object theo site trên Workers). Quota **fail closed**: nếu không đọc hay cập nhật được bộ đếm, lệnh gọi bị từ chối với `503 AI_GENERATION_QUOTA_UNAVAILABLE` và provider không được gọi. Nó không phụ thuộc vào rate limiter request bên dưới.
 
 > **Khi nâng cấp:** các giới hạn này áp dụng cho deployment đang chạy ngay khi
 > bản mới chạy. Site nào từng gọi generation hơn 300 lần một giờ, hoặc thành
@@ -334,6 +334,8 @@ Cấu hình tách khỏi `LLM_PROVIDER`. Mọi lời gọi model — generation,
 | `RETRIEVAL_INDEX_DESTINATION` | ✗ | Mã đích của search engine khi nó được host bên ngoài deployment. Khi đó việc index còn cần thêm grant `transfer` tới đích này. |
 | `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lần gọi provider để embedding tài liệu mỗi site mỗi giờ (mặc định `2000`, khoảng 0–1000000). Indexer retrieval trừ quota cho mỗi lần gọi trước khi gửi; vượt mức thì các item được index không có vector và bị hoãn (ghi log `AI_EMBEDDING_QUOTA_EXCEEDED`, xếp hàng lại cho giờ kế tiếp); embedding query chuyển sang tìm kiếm lexical. `0` là tắt embedding. Site chỉ có thể siết chặt hơn bằng `aiEmbedding.requestsPerHour`. |
 | `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Mức trần của nền tảng cho số token đầu vào ước tính khi embedding tài liệu mỗi site mỗi ngày UTC (mặc định `5000000`, khoảng 0–1000000000). Vượt mức → `AI_EMBEDDING_BUDGET_EXCEEDED`, các item bị hoãn sang ngày UTC kế tiếp. Site chỉ có thể siết chặt hơn bằng `aiEmbedding.budgetPerDay`. Bộ đếm nằm trong cache của runtime; nếu cache không dùng được thì embedding bị từ chối (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |
+| `AI_SITE_RERANK_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lần gọi provider rerank mỗi site mỗi giờ (mặc định `1000`, khoảng 0–1000000). Retrieval trừ quota cho mỗi lần rerank trước khi gửi; vượt mức thì không gọi provider và các item được trả về theo thứ tự của engine kèm `degraded: rerank-quota` (`AI_RERANK_QUOTA_EXCEEDED`). `0` là tắt rerank. Site chỉ có thể siết chặt hơn bằng `aiRerank.requestsPerHour`. |
+| `AI_SITE_RERANK_TOKENS_PER_DAY` | ✗ | Mức trần của nền tảng cho số token rerank tính phí ước tính mỗi site mỗi ngày UTC (mặc định `5000000`, khoảng 0–1000000000), đếm theo cách reranker tính tiền: token của query × số tài liệu + token của các tài liệu. Vượt mức → `AI_RERANK_BUDGET_EXCEEDED`, vẫn trả kết quả không rerank. Site chỉ có thể siết chặt hơn bằng `aiRerank.budgetPerDay`. Nếu cache của runtime không dùng được thì rerank bị từ chối (`AI_RERANK_QUOTA_UNAVAILABLE`). |
 
 Nội dung nào được index hay được gửi tới provider là policy theo từng site (setting `aiRetrieval`), không phải biến môi trường. Không có setting này thì field `none` và `internal` được index và không có gì được gửi ra provider bên ngoài.
 

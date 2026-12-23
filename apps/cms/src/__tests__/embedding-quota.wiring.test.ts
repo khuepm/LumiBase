@@ -16,7 +16,9 @@ import { describe, expect, it } from 'vitest';
  *     embedding) and `RetrievalService` (query embedding);
  *  3. every `.embed(` call in production code is pinned: a new one fails here
  *     until it is budgeted and listed;
- *  4. embedding providers are only constructed by the provider seam.
+ *  4. embedding providers are only constructed by the provider seam;
+ *  5. every `.rerank(` call is pinned and charged to the site's rerank budget
+ *     (`services/rerank-quota.ts`) before the provider is called.
  */
 function listSourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -34,10 +36,17 @@ function listSourceFiles(dir: string): string[] {
 }
 
 const srcRoot = resolve(__dirname, '..');
+const packagesRoot = resolve(__dirname, '../../../../packages');
 const sources = listSourceFiles(srcRoot).map((file) => ({
   rel: relative(srcRoot, file).split(sep).join('/'),
   source: readFileSync(file, 'utf8'),
 }));
+/** Shared packages' production sources (`packages/<name>/src`), as `packages/<name>/src/…`. */
+const packageSources = readdirSync(packagesRoot)
+  .map((name) => join(packagesRoot, name, 'src'))
+  .filter((dir) => { try { return statSync(dir).isDirectory(); } catch { return false; } })
+  .flatMap((dir) => listSourceFiles(dir))
+  .map((file) => ({ rel: `packages/${relative(packagesRoot, file).split(sep).join('/')}`, source: readFileSync(file, 'utf8') }));
 
 /** Comments are not calls; strip them so a doc mention does not count. */
 const code = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
@@ -88,14 +97,73 @@ describe('document embedding budget wiring', () => {
     });
   });
 
-  it('every .rerank( call in production code is pinned (reranking is not budgeted yet)', () => {
+  it('reranking is budgeted before the provider is called', () => {
+    const service = code(sources.find((f) => f.rel === 'services/retrieval-service.ts')!.source);
+    // The resolved provider is only ever called inside the budget wrapper…
+    expect(service).toMatch(/withRerankQuota\(\{[\s\S]*?rerank: \(q: string, documents: string\[\], topK\?: number\) => provider\.rerank\(q, documents, topK\)[\s\S]*?\}, rerankBudgetFor\(\{/);
+    // …and the one call that sends goes through what the wrapper returned.
+    expect(service).toMatch(/results = await budgeted\.rerank\(/);
+    // Only the explicit marker skips the budget — not the mere presence of a preset.
+    expect(service).toMatch(/const budgeted = preset\?\.budget === UNBUDGETED_RERANKER\s*\? provider\s*: withRerankQuota\(/);
+    // A refusal degrades the answer, it is not an error.
+    expect(service).toMatch(/isRerankQuotaError\(err\)[\s\S]*?degraded\.push\('rerank-quota'\)/);
+    // The budget wrapper calls the inner reranker only after the reservation.
+    const quota = code(sources.find((f) => f.rel === 'services/rerank-quota.ts')!.source);
+    expect(quota.indexOf('.reserve(estimateRerankTokens(')).toBeGreaterThan(-1);
+    expect(quota.indexOf('.reserve(estimateRerankTokens(')).toBeLessThan(quota.indexOf('reranker.rerank('));
+  });
+
+  it('every rerank resolution call site is listed, and none hands out an unbudgeted provider', () => {
+    expect(codeFilesMatching(/\bresolveRerank\s*\(/)).toEqual([
+      'services/ai-provider-resolution.ts',
+      'services/retrieval-service.ts',
+    ]);
+    // A provider-only resolver would let a new caller rerank outside the budget.
+    expect(codeFilesMatching(/\bresolveRerankProvider\b/)).toEqual([]);
+  });
+
+  it('rerank providers are only built by the provider seam', () => {
+    expect(codeFilesMatching(/\bcreateRerankProvider\s*\(/)).toEqual([
+      'services/ai-provider-resolution.ts',
+      'services/rerank-service.ts',
+    ]);
+    expect(codeFilesMatching(/\bnew\s+\w*RerankProvider\s*\(/)).toEqual(['services/rerank-service.ts']);
+  });
+
+  it('only RetrievalService knows the unbudgeted reranker marker', () => {
+    expect(codeFilesMatching(/\bUNBUDGETED_RERANKER\b/)).toEqual(['services/retrieval-service.ts']);
+    // …and no shared package reaches for it either.
+    expect(packageSources.filter((f) => /\bUNBUDGETED_RERANKER\b/.test(code(f.source))).map((f) => f.rel)).toEqual([]);
+  });
+
+  it('shared packages make no rerank or embedding call and build no such provider', () => {
+    expect(packageSources.length).toBeGreaterThan(0);
+    const offenders = packageSources
+      .filter((f) => /\.rerank\(|\.embed\(|\bnew\s+\w*(Rerank|Embedding)Provider\s*\(|\bcreate(Rerank|Embedding)Provider\s*\(/.test(code(f.source)))
+      .map((f) => f.rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it('production code never hands RetrievalService an unbudgeted preset', () => {
+    // `queryEmbedding` / `reranker` presets skip the site budget (eval harness and tests only).
+    const builders = codeFilesMatching(/\bnew\s+RetrievalService\s*\(/);
+    expect(builders).toEqual(['services/retrieval-request.ts']);
+    for (const rel of builders) {
+      expect(code(sources.find((f) => f.rel === rel)!.source)).not.toMatch(/\b(queryEmbedding|reranker)\b/);
+    }
+  });
+
+  it('every .rerank( call in production code is pinned and budgeted', () => {
     const counts = Object.fromEntries(sources
       .map((f) => [f.rel, (code(f.source).match(/\.rerank\(/g) ?? []).length] as const)
       .filter(([, n]) => n > 0));
     expect(counts).toEqual({
+      // The provider seam: calls the vendor client inside the wrapper it hands out.
       'services/ai-provider-resolution.ts': 1,
-      // `this.rerank(` (the method) and the provider call inside it. Follow-up: charge it.
-      'services/retrieval-service.ts': 2,
+      // The budget wrapper itself: the inner call after the reservation.
+      'services/rerank-quota.ts': 1,
+      // `this.rerank(` (the method), the provider inside `withRerankQuota`, and the budgeted call.
+      'services/retrieval-service.ts': 3,
     });
   });
 
