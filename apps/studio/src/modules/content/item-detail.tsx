@@ -259,6 +259,8 @@ function ItemEditor({
   const mayLearnTm = perms.can('lumibase_translation_memory', 'create');
   /** Why the last save's translations were not all learned into translation memory, if they were not. */
   const [learnTmNotice, setLearnTmNotice] = useState<string | null>(null);
+  // Without the grant, the editor is told once per open editor, not on every save (round 3).
+  const learnTmPermissionTold = useRef(false);
 
   const itemQuery = useQuery({
     queryKey: ['item', collection, id],
@@ -464,7 +466,8 @@ function ItemEditor({
             toLearn.map((entry) => client.tm.upsert({ ...entry, source: 'human', quality: 100 })),
           );
           setLearnTmNotice(learnTmFailureNotice(results));
-        } else {
+        } else if (!learnTmPermissionTold.current) {
+          learnTmPermissionTold.current = true;
           setLearnTmNotice('Your translations were saved but not added to translation memory: you do not have permission to add entries.');
         }
         setLearnFields(new Set());

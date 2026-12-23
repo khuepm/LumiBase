@@ -17,6 +17,12 @@
  *      equal share of {@link TM_FUZZY_SCAN_CHARS}; a text whose candidates
  *      did not all fit reports `limited`, so flooding the memory can make a
  *      lookup incomplete but never silently. Target texts are not loaded.
+ *      This is a cut-off, not a similarity search: when more rows than a
+ *      text's candidate limit sit closer in length than its near match, the
+ *      match is missed (reported `limited`). On short UI strings that starts
+ *      above about 5,000 entries; recall at 20,000 and 50,000 entries is
+ *      measured in `tm-fuzzy-recall.db.integration.test.ts`. An indexed
+ *      similarity search (pg_trgm) is the follow-up.
  *      Machine-translation rows (`source = 'mt'`) are never fuzzy
  *      candidates: an unreviewed provider answer served for a NEAR match
  *      returns "$10 per month" for "$90 per month".
@@ -35,6 +41,8 @@ import { readBound } from './decision-provider';
 import {
   TM_FUZZY_MAX_CHARS,
   bestMatch,
+  codePointLength,
+  lengthCeiling,
   effectiveTmThreshold,
   newTmWorkBudget,
   type TmEntry,
@@ -68,6 +76,23 @@ export interface TmMatches extends TmLookup {
   /** A comparison was skipped for the work bound: a fuzzy match may have been missed. */
   readonly limited: boolean;
   readonly threshold: number;
+}
+
+/**
+ * Candidate lengths (code points) that can still reach `threshold` against a
+ * text of `len` code points (round 3): the same formula and rounding as
+ * `similarity` ({@link lengthCeiling}), so a match of exactly the threshold
+ * at the edge of the window is loaded. `ceil(len · t)` dropped 41 of 55
+ * characters at 75, which `similarity` rounds up to 75.
+ */
+export function tmLengthWindow(len: number, threshold: number): { lo: number; hi: number } {
+  let lo = Math.max(1, Math.floor((len * (threshold - 0.5)) / 100));
+  while (lo > 1 && lengthCeiling(lo - 1, len) >= threshold) lo -= 1;
+  while (lo < len && lengthCeiling(lo, len) < threshold) lo += 1;
+  let hi = Math.max(len, Math.ceil((len * 100) / (threshold - 0.5)));
+  while (hi > len && lengthCeiling(len, hi) < threshold) hi -= 1;
+  while (lengthCeiling(len, hi + 1) >= threshold) hi += 1;
+  return { lo, hi: Math.min(TM_FUZZY_MAX_CHARS, hi) };
 }
 
 /** An `int[]` column as numbers: an array from postgres-js, the `{1,2}` literal from other drivers. */
@@ -124,13 +149,13 @@ export async function matchTranslationMemory(
   }
 
   // 2. Fuzzy candidates per text: lengths that can reach the threshold, closest first, bounded, no target text.
-  const fuzzyTexts = texts.filter((text) => !exact.has(text) && text.length <= TM_FUZZY_MAX_CHARS);
-  const ratio = threshold / 100;
+  // Lengths in code points on both sides, as SQL `char_length` counts them (round 3).
+  const fuzzyTexts = texts.filter((text) => !exact.has(text) && codePointLength(text) <= TM_FUZZY_MAX_CHARS);
   const share = fuzzyTexts.length > 0 ? Math.floor(TM_FUZZY_SCAN_CHARS / fuzzyTexts.length) : 0;
   const plans = fuzzyTexts.map((text) => {
-    const lo = Math.ceil(text.length * ratio);
-    const hi = Math.min(TM_FUZZY_MAX_CHARS, Math.floor(text.length / ratio));
-    return { text, lo, hi, rows: Math.min(TM_FUZZY_ROWS_PER_TEXT, Math.floor(share / Math.max(1, hi))) };
+    const len = codePointLength(text);
+    const { lo, hi } = tmLengthWindow(len, threshold);
+    return { text, len, lo, hi, rows: Math.min(TM_FUZZY_ROWS_PER_TEXT, Math.floor(share / Math.max(1, hi))) };
   });
   const candidateRows = new Map<string, TmEntry>();
   const candidatesOf = new Map<string, string[]>();
@@ -140,7 +165,7 @@ export async function matchTranslationMemory(
     const runnable = chunk.filter((plan) => plan.rows >= 1);
     if (runnable.length === 0) continue;
     const values = sql.join(
-      runnable.map((plan, k) => sql`(${k}::int, ${plan.text.length}::int, ${plan.lo}::int, ${plan.hi}::int, ${plan.rows + 1}::int)`),
+      runnable.map((plan, k) => sql`(${k}::int, ${plan.len}::int, ${plan.lo}::int, ${plan.hi}::int, ${plan.rows + 1}::int)`),
       sql`, `,
     );
     // One row past the limit tells "complete" from "cut short". A row that is

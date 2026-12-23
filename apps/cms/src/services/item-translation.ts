@@ -156,14 +156,16 @@ export async function translateItemValues(input: {
     rule: g.rule as 'do-not-translate' | 'prefer' | 'forbidden',
   }));
 
-  // 3. What was paid for before (exact text, same glossary and style guide) is free.
-  const paid = mtResultCache({ cache: input.cache, siteId, provider: providerName, from, to, glossary: glossaryHits, styleGuide });
+  // 3. What was paid for before (exact text, same glossary, style guide and model) is free.
+  // Read concurrently, bounded (round 3); still one cache operation per text.
+  const paid = mtResultCache({ cache: input.cache, siteId, provider: providerName, from, to, glossary: glossaryHits, styleGuide, model: provider.model });
   const translated = new Map<string, string>();
   const cachedKeys = new Set<string>();
   const byFormat = new Map<MtTextFormat, string[]>();
-  for (const [key, { text, format }] of wanted) {
-    if (memory.match(text)) continue;
-    const hit = await paid.get(text, format);
+  const unmatched = [...wanted].filter(([, { text }]) => !memory.match(text));
+  const hits = await paid.getMany(unmatched.map(([, w]) => w));
+  for (const [i, [key, { text, format }]] of unmatched.entries()) {
+    const hit = hits[i] ?? null;
     if (hit !== null) {
       translated.set(key, hit);
       cachedKeys.add(key);
@@ -193,6 +195,7 @@ export async function translateItemValues(input: {
         ? await provider.translateBatch({ ...common, texts: batch })
         : [await provider.translate({ ...common, text: batch[0]! })];
       result.providerRequests += 1;
+      const answered: Array<{ text: string; format: MtTextFormat; translated: string }> = [];
       for (const [i, text] of batch.entries()) {
         const answer = out[i];
         const key = textKey(text, format);
@@ -203,9 +206,10 @@ export async function translateItemValues(input: {
           continue;
         }
         translated.set(key, answer);
-        // Remembered as soon as it is paid for, so a later failure of the plan keeps it.
-        await paid.set(text, format, answer);
+        answered.push({ text, format, translated: answer });
       }
+      // Remembered as soon as the batch is paid for, so a later failure of the plan keeps it.
+      await paid.setMany(answered);
     }
   } finally {
     await provider.releaseUnused?.();

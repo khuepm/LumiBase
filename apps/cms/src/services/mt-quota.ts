@@ -20,7 +20,7 @@
  *   MT_SITE_CHARS_PER_DAY           source characters per site per UTC day              (1,000,000)
  *   MT_PRINCIPAL_REQUESTS_PER_HOUR  provider calls per user / API key per site per hour (300)
  *   MT_PRINCIPAL_CHARS_PERCENT      share of the site's daily characters one user / API key
- *                                   may use per UTC day, in percent                        (25)
+ *                                   may use per UTC day, in percent                        (50)
  *
  * Mechanics are the other quotas' (`quota-ledger.ts`): atomic
  * `CacheProvider.increment` from the runtime (never a CF binding, never the
@@ -55,7 +55,9 @@ export interface MtQuota {
   /**
    * Percent of `charsPerDay` one principal may use per UTC day (round 2).
    * Requests alone let one member spend the whole site's characters in 300
-   * large calls. `0` admits none; `100` is no per-principal share.
+   * large calls. `0` admits none; `100` is no per-principal share. Default
+   * 50 (round 3): at 25 a single-editor site could never translate an item
+   * of more than a quarter of its daily characters.
    */
   principalCharsPercent: number;
 }
@@ -64,7 +66,7 @@ export const DEFAULT_MT_QUOTA: MtQuota = {
   requestsPerHour: 1_000,
   charsPerDay: 1_000_000,
   principalRequestsPerHour: 300,
-  principalCharsPercent: 25,
+  principalCharsPercent: 50,
 };
 
 export interface MtQuotaEnv {
@@ -270,8 +272,9 @@ export class MtQuotaLedger {
   /**
    * Takes `requests` provider calls and `chars` characters at once, all or
    * nothing (security hardening, MT budget). A job that needs more than a
-   * whole window is refused as `too_large` without touching a counter; one
-   * that does not fit what is left of the window is refused with
+   * whole window of the site (or of the background share) is refused as
+   * `too_large` without touching a counter; one over a principal's daily
+   * share, or that does not fit what is left of a window, is refused with
    * `retryAfterSeconds` and nothing stays taken.
    */
   async reserve(requests: number, chars: number): Promise<MtReservation> {
@@ -287,13 +290,28 @@ export class MtQuotaLedger {
     ) {
       throw new MtQuotaError('MT_BUDGET_EXCEEDED', 'Machine translation is switched off for this site.', undefined, 'switched_off');
     }
-    const charLimit = background ? bgChars : principalChars;
+    // Larger than the whole budget it draws on: waiting never helps.
+    const charLimit = background ? bgChars : q.charsPerDay;
     if (chars > charLimit) {
       throw new MtQuotaError(
         'MT_BUDGET_EXCEEDED',
-        `This translation of ${chars} characters exceeds the daily machine translation budget of ${charLimit}${background ? ' for background work' : ' per user or API key'} on this site.`,
+        `This translation of ${chars} characters exceeds the daily machine translation budget of ${charLimit}${background ? ' for background work' : ''} on this site.`,
         undefined,
         'too_large',
+      );
+    }
+    const at = this.now();
+    const day = Math.floor(at / DAY_MS);
+    const nextDay = secondsUntil(at, (day + 1) * DAY_MS);
+    // Within the site budget but over one principal's share (round 3): a 429
+    // with Retry-After, not `too_large`. The share is a policy an operator can
+    // change (`MT_PRINCIPAL_CHARS_PERCENT`, `principalCharsPercent`); nothing is taken.
+    if (this.principal && chars > principalChars) {
+      throw new MtQuotaError(
+        'MT_PRINCIPAL_QUOTA_EXCEEDED',
+        `This translation of ${chars} characters is more than your daily share of ${principalChars} machine translation characters on this site. Translate it in parts, or ask an administrator to raise the share (MT_PRINCIPAL_CHARS_PERCENT, or principalCharsPercent in the site's machineTranslation setting).`,
+        nextDay,
+        'window',
       );
     }
     const requestLimit = Math.min(q.requestsPerHour, this.principal ? q.principalRequestsPerHour : bgRequests);
@@ -305,13 +323,10 @@ export class MtQuotaLedger {
         'too_large',
       );
     }
-    const at = this.now();
     const hour = Math.floor(at / HOUR_MS);
-    const day = Math.floor(at / DAY_MS);
     const hourTtl = HOUR_MS / 1000 + 600;
     const dayTtl = DAY_MS / 1000 + 600;
     const nextHour = secondsUntil(at, (hour + 1) * HOUR_MS);
-    const nextDay = secondsUntil(at, (day + 1) * DAY_MS);
     const keys = {
       preq: this.principal ? `mq:${this.siteId}:preq:${principalKey(this.principal)}:${hour}` : null,
       // At 100% the share is the site's own limit: no second counter.
@@ -503,6 +518,7 @@ export function withMtQuota(provider: MtProvider, budget: MtBudget): MtProvider 
   };
   const wrapped: MtProvider = {
     name: provider.name,
+    ...(provider.model ? { model: provider.model } : {}),
     translate: async (input) => {
       await spend(input.text.length);
       return provider.translate(input);

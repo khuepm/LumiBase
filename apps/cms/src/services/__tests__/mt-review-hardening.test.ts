@@ -4,9 +4,9 @@ import type { AppEnv } from '../../env';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { DeepLProvider, MT_BATCH_MAX_TEXTS, planMtBatches } from '../machine-translation';
 import { SettingWriteError, assertSettingWritable } from '../settings-write-guard';
-import { DEFAULT_MT_QUOTA, MtQuotaError, MtQuotaLedger, effectiveMtQuota, mtBudgetForRequest, parseMtSettings, withMtQuota, type MtBudget, type MtQuota } from '../mt-quota';
+import { DEFAULT_MT_QUOTA, MtQuotaError, MtQuotaLedger, effectiveMtQuota, mtBudgetForRequest, mtQuotaFromEnv, parseMtSettings, withMtQuota, type MtBudget, type MtQuota } from '../mt-quota';
 import { rng } from './tm-fuzzy-recall.fixture';
-import { TM_FUZZY_CELL_BUDGET, TM_FUZZY_TEXT_CELL_BUDGET, bestMatch, newTmWorkBudget, type MtProvider, type TmEntry } from '../translation-memory';
+import { TM_FUZZY_CELL_BUDGET, TM_FUZZY_TEXT_CELL_BUDGET, bestMatch, newTmWorkBudget, similarity, type MtProvider, type TmEntry } from '../translation-memory';
 
 /**
  * Review follow-ups on the machine-translation budget (security hardening):
@@ -101,6 +101,16 @@ describe('bounded fuzzy matching (A2)', () => {
     expect(budget.cellsUsed).toBeLessThanOrEqual(TM_FUZZY_CELL_BUDGET);
   });
 
+  it('counts code points, as PostgreSQL char_length does (round 3)', () => {
+    // UTF-16 counted the emoji twice: one appended letter scored 80, so the
+    // matcher accepted what the store's code-point length window never loads.
+    expect(similarity('\u{1F600}\u{1F600}a', '\u{1F600}\u{1F600}')).toBe(67);
+    expect(similarity('\u{1F389}'.repeat(11), '\u{1F389}'.repeat(10))).toBe(91);
+    expect(bestMatch('\u{1F600}\u{1F600}a', [entry('\u{1F600}\u{1F600}')], 75)).toBeNull();
+    // Two different emoji share their high surrogate: one code point apart, not half a match.
+    expect(similarity('\u{1F600}', '\u{1F601}')).toBe(0);
+  });
+
   it('positive control: an exact match wins without edit distance; a close one still matches', () => {
     const long = 'a'.repeat(6_000);
     expect(bestMatch(long, [entry('b'), entry(long, 1)], 75)?.entry.id).toBe('e1');
@@ -150,6 +160,39 @@ describe('whole-job reservation (A3)', () => {
     expect((error as MtQuotaError).reason).toBe('too_large');
     expect((error as MtQuotaError).retryAfterSeconds).toBeUndefined();
     expect(calls).toHaveLength(0);
+  });
+
+  it('defaults a principal to half of the site\'s daily characters (round 3)', () => {
+    expect(DEFAULT_MT_QUOTA.principalCharsPercent).toBe(50);
+    expect(mtQuotaFromEnv({}).principalCharsPercent).toBe(50);
+  });
+
+  it('a job over the principal share only is a 429 with Retry-After, not too_large, and takes nothing (round 3)', async () => {
+    const cache = new MemoryCacheProvider();
+    // A single-editor site: 1,000 characters a day, the editor's share 500.
+    const quota: MtQuota = { ...DEFAULT_MT_QUOTA, charsPerDay: 1_000, principalCharsPercent: 50 };
+    const { calls, inner } = counting();
+    const provider = withMtQuota(inner, budget(cache, quota));
+    const error = (await provider.reserve!({ requests: 1, chars: 600 }).catch((e: unknown) => e)) as MtQuotaError;
+    expect(error).toBeInstanceOf(MtQuotaError);
+    expect(error.code).toBe('MT_PRINCIPAL_QUOTA_EXCEEDED');
+    expect(error.status).toBe(429);
+    expect(error.reason).toBe('window');
+    // Until the next UTC day (the clock is 10:30 UTC).
+    expect(error.retryAfterSeconds).toBe(13.5 * 3_600);
+    expect(error.message).toMatch(/MT_PRINCIPAL_CHARS_PERCENT|principalCharsPercent/);
+    expect(calls).toHaveLength(0);
+    // Nothing was taken: the whole share is still there.
+    await expect(provider.reserve!({ requests: 1, chars: 500 })).resolves.toBeUndefined();
+  });
+
+  it('too_large only when the job exceeds the whole site budget (round 3)', async () => {
+    const quota: MtQuota = { ...DEFAULT_MT_QUOTA, charsPerDay: 1_000, principalCharsPercent: 50 };
+    const provider = withMtQuota(counting().inner, budget(new MemoryCacheProvider(), quota));
+    const error = (await provider.reserve!({ requests: 1, chars: 1_001 }).catch((e: unknown) => e)) as MtQuotaError;
+    expect(error.code).toBe('MT_BUDGET_EXCEEDED');
+    expect(error.reason).toBe('too_large');
+    expect(error.retryAfterSeconds).toBeUndefined();
   });
 
   it('refuses a job that does not fit what is left, with Retry-After, and takes nothing', async () => {

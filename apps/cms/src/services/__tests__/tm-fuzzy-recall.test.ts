@@ -14,10 +14,9 @@ import { fullScanBest, mutate, rng, tmEntries, uiStrings, type Mutation } from '
  */
 const THRESHOLD = 75;
 
-function measure(size: number, kind: Mutation) {
+function measure(size: number, kind: Mutation, queries = Math.min(300, size)) {
   const entries = tmEntries(uiStrings(size, size));
   const next = rng(size * 7 + (kind === 'typo' ? 1 : 0));
-  const queries = Math.min(300, size);
   let eligible = 0;
   let found = 0;
   let limited = 0;
@@ -51,6 +50,30 @@ describe('fuzzy recall against a full scan (A-B1)', () => {
         expect(result.maxCells).toBeLessThanOrEqual(TM_FUZZY_CELL_BUDGET);
         // The reference full scan dominates (up to 300 queries × 5,000 edit distances); allow slow CI runners.
       }, 60_000);
+    }
+  }
+});
+
+/**
+ * The matcher on a large memory (round 3): `bestMatch` given EVERY entry of a
+ * 20,000- or 50,000-entry memory (the default cap) still finds what a full
+ * scan finds, within the cell budget. Recall above 5,000 entries is lost
+ * earlier, in the store's candidate selection (closest length first, at most
+ * 5,000 rows per text): that loss is measured, and its `limited` report
+ * checked, in `tm-fuzzy-recall.db.integration.test.ts`. Fewer queries here,
+ * because the reference scan of 50,000 entries dominates the run time.
+ */
+describe('bestMatch over a large memory (round 3)', () => {
+  for (const [size, queries] of [[20_000, 100], [50_000, 50]] as const) {
+    for (const kind of ['appended-word', 'typo'] as const) {
+      it(`${size} entries, ${kind}: finds what a full scan finds, within the cell budget`, () => {
+        const result = measure(size, kind, queries);
+        console.info(`[tm-recall] ${JSON.stringify(result)}`);
+        expect(result.eligible).toBeGreaterThan(queries * 0.6);
+        expect(result.recall).toBe(1);
+        expect(result.limited).toBe(0);
+        expect(result.maxCells).toBeLessThanOrEqual(TM_FUZZY_CELL_BUDGET);
+      }, 90_000);
     }
   }
 });

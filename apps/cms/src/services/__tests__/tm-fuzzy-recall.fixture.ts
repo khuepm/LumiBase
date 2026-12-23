@@ -3,7 +3,7 @@
  * strings built from a fixed vocabulary with a seeded generator, so every run
  * sees the same memory and the same queries.
  */
-import { similarity, type TmEntry } from '../translation-memory';
+import { codePointLength, lengthCeiling, similarity, type TmEntry } from '../translation-memory';
 
 const WORDS = [
   'save', 'cancel', 'delete', 'edit', 'open', 'close', 'new', 'item', 'items', 'page', 'pages', 'post', 'posts',
@@ -53,24 +53,48 @@ export function mutate(text: string, kind: Mutation, next: () => number): string
   return text.slice(0, at) + replacement + text.slice(at + 1);
 }
 
-/** The best score an unbounded scan of every entry finds (the reference). */
+/** Entries grouped by length in code points, built once per entry list. */
+const byLength = new WeakMap<readonly TmEntry[], Map<number, TmEntry[]>>();
+function lengthBuckets(entries: readonly TmEntry[]): Map<number, TmEntry[]> {
+  let buckets = byLength.get(entries);
+  if (!buckets) {
+    buckets = new Map();
+    for (const entry of entries) {
+      const n = codePointLength(entry.sourceText);
+      const list = buckets.get(n) ?? [];
+      list.push(entry);
+      buckets.set(n, list);
+    }
+    byLength.set(entries, buckets);
+  }
+  return buckets;
+}
+
 /**
  * Best similarity over EVERY entry, exact whenever it reaches `floor`.
  *
  * Edit distance is at least the length difference, so an entry's similarity is
- * at most round(min/max · 100). Entries whose length bound is below `floor`, or
- * cannot beat the best found so far, are skipped. This is a plain length
- * argument, independent of the multiset bound the matcher under test uses, so
- * the reference stays a full scan for every answer that can reach the threshold.
+ * at most its length bound ({@link lengthCeiling}, code points). Entries are
+ * visited by growing length difference, and the scan stops once that bound is
+ * below `floor` or cannot beat the best found so far: the bound only falls as
+ * the difference grows. This is a plain length argument, independent of the
+ * multiset bound the matcher under test uses, so the reference stays a full
+ * scan for every answer that can reach the threshold.
  */
 export function fullScanBest(query: string, entries: readonly TmEntry[], floor = 0): number {
+  const buckets = lengthBuckets(entries);
+  const la = codePointLength(query);
+  let longest = 0;
+  for (const n of buckets.keys()) longest = Math.max(longest, n);
   let best = 0;
-  for (const entry of entries) {
-    const la = query.length;
-    const lb = entry.sourceText.length;
-    const lengthBound = la === lb ? 100 : Math.round((Math.min(la, lb) / Math.max(la, lb)) * 100);
-    if (lengthBound < floor || lengthBound <= best) continue;
-    best = Math.max(best, similarity(query, entry.sourceText));
+  for (let d = 0; la - d >= 0 || la + d <= longest; d++) {
+    // The longer side has the higher bound at the same difference.
+    const bound = lengthCeiling(la, la + d);
+    if (bound < floor || bound <= best) break;
+    for (const n of d === 0 ? [la] : [la - d, la + d]) {
+      if (lengthCeiling(la, n) < floor || lengthCeiling(la, n) <= best) continue;
+      for (const entry of buckets.get(n) ?? []) best = Math.max(best, similarity(query, entry.sourceText));
+    }
   }
   return best;
 }

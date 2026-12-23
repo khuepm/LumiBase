@@ -892,7 +892,13 @@ export async function decideSuggestion(
   return { id, status: 'approved' };
 }
 
-/** A reviewed translation is worth remembering: it feeds the next TM lookup. */
+/**
+ * A reviewed translation is worth remembering: it feeds the next TM lookup.
+ * Approved as suggested or edited, a person reviewed it, so it is stored as
+ * `human` (round 3): `mt` rows are exact-match only, and an approved
+ * suggestion must serve fuzzy matches too. Quality 90 (100 when edited) and
+ * the kept `provider` say it started as a machine suggestion.
+ */
 async function learn(db: Database, row: SuggestionRow, text: string, edited: boolean): Promise<void> {
   if (row.origin === 'tm' && !edited) return; // already in memory
   await db.insert(translationMemory).values({
@@ -903,7 +909,7 @@ async function learn(db: Database, row: SuggestionRow, text: string, edited: boo
     targetText: text,
     context: row.kind === 'item' ? `${row.collection}.${row.field}` : `${row.uiNamespace}.${row.uiKey}`,
     quality: edited ? 100 : 90,
-    source: edited ? 'human' : 'mt',
+    source: 'human',
     provider: row.provider,
   });
 }

@@ -191,7 +191,11 @@ export function translationInstructions(input: {
 
 export class LlmMtProvider implements MtProvider {
   readonly name = 'llm';
-  constructor(private readonly provider: LLMProvider) {}
+  constructor(
+    private readonly provider: LLMProvider,
+    /** `{LLM_PROVIDER}/{model}` of the configured model, for the paid-result cache key. */
+    readonly model?: string,
+  ) {}
 
   async translate({ text, from, to, glossary, format, styleGuide }: MtTranslateInput): Promise<string> {
     const response = await completeWithInstructions(
@@ -216,16 +220,23 @@ export class LlmMtProvider implements MtProvider {
 export function buildMtProviders(input: {
   env: Record<string, unknown> | undefined;
   llm: LLMProvider | null;
+  /** The configured model of `llm` (`{LLM_PROVIDER}/{model}`, `llmModelId`), keyed into the paid-result cache. */
+  llmModel?: string;
   mtBudget: MtBudget | null;
   fetchImpl?: typeof fetch;
 }): Map<string, MtProvider> {
   const map = new Map<string, MtProvider>();
-  if (input.llm) map.set('llm', new LlmMtProvider(input.llm));
+  if (input.llm) map.set('llm', new LlmMtProvider(input.llm, input.llmModel));
   const deeplKey = input.env?.['DEEPL_API_KEY'];
   if (typeof deeplKey === 'string' && deeplKey.length > 0 && input.mtBudget) {
     map.set('deepl', withMtQuota(new DeepLProvider(deeplKey, input.fetchImpl), input.mtBudget));
   }
   return map;
+}
+
+/** The cache identity of a configured model: `{LLM_PROVIDER}/{model}`. */
+export function llmModelId(configured: { name: string; model: string } | null | undefined): string | undefined {
+  return configured ? `${configured.name}/${configured.model}` : undefined;
 }
 
 /** The provider used when the caller names none. Throws when nothing is configured. */

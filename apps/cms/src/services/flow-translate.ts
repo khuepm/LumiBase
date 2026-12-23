@@ -14,7 +14,7 @@ import type { FlowRunContext } from './flow-service';
 import { generationBudgetForJob } from './generation-quota';
 import { translateItemValues, UnknownCollectionError, type ItemTranslationResult } from './item-translation';
 import { readLanguageRegistry } from './language-registry';
-import { buildMtProviders, MtNotConfiguredError, MtProviderError, MtRequestTooLargeError } from './machine-translation';
+import { buildMtProviders, llmModelId, MtNotConfiguredError, MtProviderError, MtRequestTooLargeError } from './machine-translation';
 import { MtQuotaError, mtBudgetForJob } from './mt-quota';
 import { MtProviderUnavailableError, type MtProvider } from './translation-memory';
 
@@ -95,6 +95,7 @@ export async function runTranslateNode(
       providers = buildMtProviders({
         env: processEnv,
         llm: configured?.provider ?? null,
+        llmModel: llmModelId(configured),
         mtBudget: mtBudgetForJob({ db, siteId, cache, principal: null, env: processEnv }),
       });
     } catch (err) {

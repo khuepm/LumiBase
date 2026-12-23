@@ -26,6 +26,7 @@ import {
   MtProviderError,
   MtRequestTooLargeError,
   buildMtProviders,
+  llmModelId,
   defaultMtProvider,
 } from '../services/machine-translation';
 import { MtQuotaError, mtBudgetForRequest } from '../services/mt-quota';
@@ -53,6 +54,7 @@ export async function requestMtProviders(c: Context<AppEnv>): Promise<Map<string
   return buildMtProviders({
     env: c.env as unknown as Record<string, unknown>,
     llm: configured?.provider ?? null,
+    llmModel: llmModelId(configured),
     mtBudget: mtBudgetForRequest(c),
   });
 }
@@ -331,6 +333,7 @@ tmRouter.post('/translate', async (c) => {
       // A repeat of a paid translation is free (round 2, A-B2).
       resultCache: (provider) => mtResultCache({
         cache: c.get('runtime')?.cache, siteId, provider, from: parsed.data.from, to: parsed.data.to, glossary: glossaryHits, styleGuide,
+        model: providers.get(provider)?.model,
       }),
     });
     return c.json({ data: result, meta: { limited: memory.limited } });

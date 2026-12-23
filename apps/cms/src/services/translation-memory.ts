@@ -45,6 +45,13 @@ export type MtBatchInput = Omit<MtTranslateInput, 'text'> & { texts: string[] };
 export interface MtProvider {
   /** Name used in the `translation_memory.provider` column. */
   name: string;
+  /**
+   * The model behind the answers, when the provider can be configured with
+   * different ones (`llm`: `{LLM_PROVIDER}/{model}`). Part of the paid-result
+   * cache key (`mt-result-cache.ts`), so a model change is never served the
+   * previous model's answer.
+   */
+  readonly model?: string;
   /** Translate `text` from `from` → `to` (BCP-47 language tags). */
   translate(input: MtTranslateInput): Promise<string>;
   /** Several texts in ONE provider request, answers in the same order. Optional. */
@@ -72,10 +79,40 @@ export interface GlossaryHit {
  */
 export const TM_FUZZY_MAX_CHARS = 2_000;
 
-/** Levenshtein-based similarity 0–100. Used as a cheap fuzzy match score. */
-export function similarity(a: string, b: string): number {
-  if (a === b) return 100;
-  if (!a || !b) return 0;
+const SURROGATE = /[\uD800-\uDFFF]/;
+
+/**
+ * The text as code points (round 3): itself when it has no surrogate pair,
+ * else one element per code point. Every length and edit distance here counts
+ * code points, as PostgreSQL `char_length` does, so the store's length window
+ * and the score agree on emoji and other astral characters.
+ */
+function codePoints(text: string): string | string[] {
+  return SURROGATE.test(text) ? Array.from(text) : text;
+}
+
+/** Length in code points (PostgreSQL `char_length`). */
+export function codePointLength(text: string): number {
+  return codePoints(text).length;
+}
+
+/**
+ * The highest {@link similarity} two texts of these lengths can have: the edit
+ * distance is at least the length difference. Same formula and rounding as
+ * `similarity`, so a length window built on it never drops a reachable match.
+ */
+export function lengthCeiling(la: number, lb: number): number {
+  const maxLen = Math.max(la, lb);
+  if (maxLen === 0) return 100;
+  return Math.round((1 - Math.abs(la - lb) / maxLen) * 100);
+}
+
+/** Levenshtein-based similarity 0–100 over code points. Used as a cheap fuzzy match score. */
+export function similarity(textA: string, textB: string): number {
+  if (textA === textB) return 100;
+  if (!textA || !textB) return 0;
+  const a = codePoints(textA);
+  const b = codePoints(textB);
   if (a.length > TM_FUZZY_MAX_CHARS || b.length > TM_FUZZY_MAX_CHARS) return 0;
 
   const la = a.length;
@@ -143,37 +180,64 @@ export interface TmLookup {
   match(text: string): TmMatch | null;
 }
 
-/** Per-code-unit counts of the current query; reset after every use. */
+/** Per-code-point counts of the current query (BMP in the array, astral in the map); reset after every use. */
 const queryCounts = new Int32Array(65_536);
+const queryAstral = new Map<number, number>();
+
+/** Adds `by` to the count of every code point of `text`; returns how many of those counts were positive before, and the length in code points. */
+function countCodePoints(text: string, by: 1 | -1): { shared: number; length: number } {
+  let shared = 0;
+  let length = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.codePointAt(i)!;
+    if (code > 0xffff) i += 1;
+    length += 1;
+    if (code <= 0xffff) {
+      if (queryCounts[code]! > 0) shared += 1;
+      queryCounts[code]! += by;
+    } else {
+      const n = queryAstral.get(code) ?? 0;
+      if (n > 0) shared += 1;
+      queryAstral.set(code, n + by);
+    }
+  }
+  return { shared, length };
+}
 
 /**
- * Upper bound on {@link similarity} for every candidate, in O(length) each.
+ * Upper bound on {@link similarity} for every candidate, in O(length) each,
+ * and each candidate's length in code points.
  *
  * With `m` the size of the multiset intersection of the two strings' code
- * units, every alignment pairs at most `m` equal units, so the edit distance
- * is at least `max(la, lb) - m` and the similarity at most `m / max(la, lb)`.
- * It also covers the length bound (`m <= min(la, lb)`).
+ * points, every alignment pairs at most `m` equal code points, so the edit
+ * distance is at least `max(la, lb) - m` and the similarity at most
+ * `m / max(la, lb)`. It also covers the length bound (`m <= min(la, lb)`).
  */
-function similarityCeilings(query: string, candidates: readonly TmEntry[]): Int16Array {
-  const out = new Int16Array(candidates.length);
-  for (let i = 0; i < query.length; i++) queryCounts[query.charCodeAt(i)]! += 1;
+function similarityCeilings(query: string, candidates: readonly TmEntry[]): { ceilings: Int16Array; lengths: Int32Array; queryLength: number } {
+  const ceilings = new Int16Array(candidates.length);
+  const lengths = new Int32Array(candidates.length);
+  const queryLength = countCodePoints(query, 1).length;
   for (let k = 0; k < candidates.length; k++) {
     const text = candidates[k]!.sourceText;
-    if (text.length === 0 || text.length > TM_FUZZY_MAX_CHARS) {
-      out[k] = -1;
+    // At least half as many code points as code units: too long without counting them.
+    if (text.length === 0 || text.length > 2 * TM_FUZZY_MAX_CHARS) {
+      ceilings[k] = -1;
+      lengths[k] = text.length;
       continue;
     }
-    let shared = 0;
-    for (let i = 0; i < text.length; i++) {
-      const code = text.charCodeAt(i);
-      if (queryCounts[code]! > 0) shared += 1;
-      queryCounts[code]! -= 1;
-    }
-    for (let i = 0; i < text.length; i++) queryCounts[text.charCodeAt(i)]! += 1;
-    out[k] = Math.round((shared / Math.max(query.length, text.length)) * 100);
+    // Takes the candidate's code points from the query's counts, then puts them back.
+    const { shared, length } = countCodePoints(text, -1);
+    countCodePoints(text, 1);
+    lengths[k] = length;
+    ceilings[k] = length === 0 || length > TM_FUZZY_MAX_CHARS ? -1 : Math.round((shared / Math.max(queryLength, length)) * 100);
   }
-  for (let i = 0; i < query.length; i++) queryCounts[query.charCodeAt(i)] = 0;
-  return out;
+  for (let i = 0; i < query.length; i++) {
+    const code = query.codePointAt(i)!;
+    if (code > 0xffff) i += 1;
+    else queryCounts[code] = 0;
+  }
+  queryAstral.clear();
+  return { ceilings, lengths, queryLength };
 }
 
 /**
@@ -202,12 +266,12 @@ export function bestMatch(
     if (entry.sourceText === query && (!exact || entry.quality > exact.quality)) exact = entry;
   }
   if (exact) return { entry: exact, score: 100 };
-  if (query.length === 0 || query.length > TM_FUZZY_MAX_CHARS) return null;
+  if (query.length === 0 || codePointLength(query) > TM_FUZZY_MAX_CHARS) return null;
 
-  const ceilings = similarityCeilings(query, candidates);
+  const { ceilings, lengths, queryLength } = similarityCeilings(query, candidates);
   const order: number[] = [];
   for (let k = 0; k < candidates.length; k++) if (ceilings[k]! >= floor) order.push(k);
-  const gap = (k: number) => Math.abs(candidates[k]!.sourceText.length - query.length);
+  const gap = (k: number) => Math.abs(lengths[k]! - queryLength);
   order.sort((a, b) => ceilings[b]! - ceilings[a]! || gap(a) - gap(b) || a - b);
 
   let best: TmMatch | null = null;
@@ -216,7 +280,7 @@ export function bestMatch(
     // Sorted by bound: nothing after this can score higher than `best`.
     if (best && ceilings[k]! <= best.score) break;
     const entry = candidates[k]!;
-    const cells = query.length * entry.sourceText.length;
+    const cells = queryLength * lengths[k]!;
     if (cells > budget.cells || cells > textCells) {
       budget.limited = true;
       break;

@@ -36,7 +36,7 @@ import {
   type ReviewItemAccess,
 } from '../services/locale-generation-service';
 import { requestMtProviders } from './translation-memory';
-import { buildMtProviders } from '../services/machine-translation';
+import { buildMtProviders, llmModelId } from '../services/machine-translation';
 import { backgroundAiScope, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
 import { generationBudgetForJob } from '../services/generation-quota';
 import { mtBudgetForJob } from '../services/mt-quota';
@@ -68,6 +68,7 @@ export function localeJobDeps(db: LocaleJobDeps['db'], env: AppEnv['Bindings'], 
       return buildMtProviders({
         env: envRecord,
         llm: configured?.provider ?? null,
+        llmModel: llmModelId(configured),
         mtBudget: mtBudgetForJob({ db, siteId, cache, principal: null, env: envRecord }),
       });
     },

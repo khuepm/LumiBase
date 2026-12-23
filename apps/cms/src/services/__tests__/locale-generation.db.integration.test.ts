@@ -15,6 +15,7 @@ import {
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { ItemService } from '../item-service';
 import type { MtProvider } from '../translation-memory';
+import { matchTranslationMemory } from '../translation-memory-store';
 import {
   LocaleGenerationError,
   cancelLocaleJob,
@@ -226,6 +227,13 @@ describe.skipIf(!hasDbIntegrationUrl)('locale generator — DB integration', () 
     await decideSuggestion(db, SITE, ui.id, { decision: 'approve' }, { userId: null }, access());
     const [saved] = await db.select().from(translations).where(and(eq(translations.siteId, SITE), eq(translations.language, 'ja'), eq(translations.key, 'save')));
     expect(saved!.value).toBe('ja:SAVE');
+    // An approved, unedited machine suggestion is reviewed by a person (round 3):
+    // remembered as `human` (quality 90, provider kept), so it serves fuzzy
+    // matches; only unreviewed provider output (`mt`) is exact-only.
+    const [approvedTm] = await db.select().from(translationMemory).where(and(eq(translationMemory.siteId, SITE), eq(translationMemory.sourceText, 'Save')));
+    expect(approvedTm).toMatchObject({ targetText: 'ja:SAVE', source: 'human', quality: 90, provider: 'fake' });
+    const near = await matchTranslationMemory(db, { siteId: SITE, from: 'en', to: 'ja', texts: ['Saves'], threshold: 75 });
+    expect(near.match('Saves')?.entry.targetText).toBe('ja:SAVE');
 
     // Another site cannot decide this site's suggestion.
     await expect(decideSuggestion(db, OTHER, ui.id, { decision: 'reject' }, { userId: null }, access(OTHER))).rejects.toMatchObject({ code: 'NOT_FOUND' });

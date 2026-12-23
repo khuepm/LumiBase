@@ -176,17 +176,32 @@ describe.skipIf(!hasDbIntegrationUrl)('MT budget on /api/v1/tm (real PostgreSQL,
 
     it('one principal cannot spend the whole daily character budget (round 2)', async () => {
       const env = { DEEPL_API_KEY: KEY, MT_SITE_CHARS_PER_DAY: '100' };
-      // 25% of 100 characters per user or API key per day by default.
-      expect((await post('/translate', { text: 'x'.repeat(20), from: 'en', to: 'vi' }, { env })).status).toBe(200);
-      const over = await post('/translate', { text: 'y'.repeat(10), from: 'en', to: 'vi' }, { env });
+      // 50% of 100 characters per user or API key per day by default (round 3).
+      expect((await post('/translate', { text: 'x'.repeat(40), from: 'en', to: 'vi' }, { env })).status).toBe(200);
+      const over = await post('/translate', { text: 'y'.repeat(20), from: 'en', to: 'vi' }, { env });
       expect(over.status).toBe(429);
       expect(over.body.errors?.[0]?.code).toBe('MT_PRINCIPAL_QUOTA_EXCEEDED');
       expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0);
       expect(calls).toHaveLength(1);
       // Another member still has their share of the site's characters.
-      const other = await post('/translate', { text: 'z'.repeat(20), from: 'en', to: 'vi' }, { env, auth: { userId: 'u_mtq_chars', siteId: SITE, roles: ['editor'] } });
+      const other = await post('/translate', { text: 'z'.repeat(40), from: 'en', to: 'vi' }, { env, auth: { userId: 'u_mtq_chars', siteId: SITE, roles: ['editor'] } });
       expect(other.status).toBe(200);
       expect(calls).toHaveLength(2);
+    });
+
+    it('one job over the principal share but within the site budget is 429 with Retry-After; over the site budget, without (round 3)', async () => {
+      const env = { DEEPL_API_KEY: KEY, MT_SITE_CHARS_PER_DAY: '100' };
+      const share = await post('/translate', { text: 'x'.repeat(60), from: 'en', to: 'vi' }, { env });
+      expect(share.status).toBe(429);
+      expect(share.body.errors?.[0]?.code).toBe('MT_PRINCIPAL_QUOTA_EXCEEDED');
+      expect(Number(share.headers.get('retry-after'))).toBeGreaterThan(0);
+      const site = await post('/translate', { text: 'x'.repeat(101), from: 'en', to: 'vi' }, { env });
+      expect(site.status).toBe(429);
+      expect(site.body.errors?.[0]?.code).toBe('MT_BUDGET_EXCEEDED');
+      expect(site.headers.get('retry-after')).toBeNull();
+      expect(calls).toHaveLength(0);
+      // Positive control: the share itself still fits.
+      expect((await post('/translate', { text: 'x'.repeat(50), from: 'en', to: 'vi' }, { env })).status).toBe(200);
     });
 
     it('a site setting tightens the platform ceiling and can never raise it', async () => {
