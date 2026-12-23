@@ -109,7 +109,8 @@ function toResponse(res: IncomingMessage, method: string): Response {
     headers.delete('content-encoding');
     headers.delete('content-length');
   }
-  return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+  // node:stream/web and DOM ReadableStream types differ only in BYOB reader typings.
+  return new Response(Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>, {
     status,
     statusText: res.statusMessage ?? '',
     headers,
