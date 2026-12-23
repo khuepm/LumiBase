@@ -9,6 +9,48 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [2.6.0] - 2026-12-24
+
+### Version
+- `v2.6.0`
+
+### Date
+- `2026-12-24`
+
+### Highlights
+- **A language registry per site** (epic #1164): enabled languages with fallbacks, one language switcher for the whole
+  item, per-language write permissions and translation status, real machine translation, and Studio in right-to-left
+  languages.
+- **MCP on the 2026-07-28 revision** (epic #361): resources, prompt templates per site, an event stream and
+  `subscriptions/listen`, next to the older revisions.
+- **GitOps** (part of epic #362): apply schema and intents from the repository behind the approval gate, write back as a pull
+  request, and per-PR preview environments.
+- **End-user authentication** (#1202, #1248, #1250): SDK auth client and hosted login, generic OIDC providers, guest
+  accounts, captcha, and shorter access tokens.
+- **Realtime and Change Feed** (epic #363): updates cross Docker replicas, events are masked per subscriber, and
+  settings changes are events too.
+- **Security hardening**: per-site budgets for machine translation, reranking, agent dispatch and flows, and a stricter
+  guard on outbound requests.
+- Presigned uploads work again; they were always refused from v2.2.1 through v2.5.2.
+
+### Upgrade notes
+- Apply the migrations, then re-apply `rls-policies.sql` if you use it.
+- Docker: a flow `http` step or an extension that calls an internal service by name (`http://n8n:5678`), or any address
+  in `100.64.0.0/10`, needs that host in `OUTBOUND_ALLOW_PRIVATE_HOSTS`. An invalid entry in that variable stops the
+  server at startup.
+- Docker: the bundled object storage is now RustFS instead of MinIO, and the production overlay no longer runs with
+  default credentials; read both entries under Changed before you recreate the containers.
+- Frontend (end-user) access tokens last 15 minutes instead of 30 days; clients must use the refresh token.
+- `/api/v1/tm` needs the two translation permissions. Migration `0093` grants them to policies that could already
+  update content.
+- A flow that ran more than 60 times a minute, or a site past the default machine-translation budget, now gets `429`.
+- Known limit: over MCP, a site API key cannot use the schema and access tools of the stdio server
+  (`403 APP_ACCESS_DENIED`). Use the HTTP endpoint or a user session for those.
+- Known limit: the "forgot admin path" page does not send its email yet (#1346). Recover with a setup backup code
+  at `/recovery/backup-code`.
+
 ### Added
 - **Studio interface languages** (epic #1164, LM14). A per-user **Text direction** choice (automatic, left to right, right to left) saved as `preferences.textDirection`; `pnpm studio-locales:check` fails CI when a bundled interface language lacks a key of `en`; a documented process for adding an interface language.
 - **Preview language** (epic #1164, LM13). Studio's preview pane has a language switcher limited to the site's enabled languages; the choice fills the `{locale}` variable of the collection's preview URL template and is carried in the preview token.
@@ -522,6 +564,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   write; see `docs/en/architecture/platform-extension-points.md`, "Moving site domains to the default
   database"). Hosted auth pages accept `?site=` only on a shared host (`LUMIBASE_PUBLIC_URL`,
   `api.<free suffix>`, the other platform hosts, `localhost`).
+
+### Migrations
+- `0081_account_state_signals` through `0093_translation_permissions_backfill` (13). All add tables or columns, or
+  backfill data. `0092_cdc_occurred_at_millis` rewrites the Change Feed outbox tables under a lock, which is short
+  because retention keeps them small.
 
 ## [2.5.2] - 2026-12-23
 
