@@ -447,6 +447,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **The emailed code no longer stands in for an enrolled TOTP or passkey.** `POST /auth/email-otp/send` and `/auth/verify-email-otp` accepted any frontend challenge on a site that offers the emailed code, so a challenge whose `methods` were `["totp"]` could be finished with a code sent to the account's mailbox — after a social sign-in, often the mailbox the provider had just proved. Both endpoints now answer `403 MFA_NOT_SUPPORTED` unless `email_otp` is a method the challenge could offer (nothing enrolled; after a social sign-in, any passkey counts).
 
 ### Fixed
+- **Studio: Settings → Encryption and the security audit log work again.** Both called the API without the session token
+  and the site header, so the server refused every request; the encryption page could not show or change envelope mode.
+  The password rules on the Security page now follow the instance policy instead of the built-in default.
+- **Studio: publishing no longer looks like someone else's edit.** After Publish or Unpublish the item editor said a newer
+  version had been saved by someone else. A version that changes nothing in the form is now followed silently.
+- Studio: the organization key and site id fields check their format again; their patterns were invalid in browsers that
+  compile them with the `v` flag, which skipped the check.
 - **Settings events arrive in the order the settings were written.** A `settings.*` Change Feed event was published
   after the response, so two quick writes to one key could reach consumers swapped and leave them on the older value.
   The write now waits for its event (#1317).

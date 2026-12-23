@@ -544,24 +544,31 @@ function ItemEditor({
     [id, refetchItem],
   );
   useRealtimeSubscription(collection, onItemEvent);
-  // A co-editing checkpoint (ours or a collaborator's) bumps the item version
-  // while only co-edited fields changed: follow it silently, it is not a
-  // conflict for this form (#854).
-  useEffect(() => {
-    const latest = itemQuery.data;
-    if (!coEdit.fields.size || !latest || baseVersion === undefined || typeof latest.version !== 'number') return;
-    if (latest.version <= baseVersion || saveMutation.isPending) return;
-    const latestData = (latest.data ?? {}) as Record<string, unknown>;
-    if (!jsonEqual(withoutCoEdited(latestData), withoutCoEdited(baseData))) return;
-    if ((latest.publishAt ?? null) !== baseSchedule.publishAt || (latest.unpublishAt ?? null) !== baseSchedule.unpublishAt) return;
-    setBaseVersion(latest.version);
-    setBaseData({ ...latestData });
-  }, [itemQuery.data, baseVersion, baseData, baseSchedule, coEdit, withoutCoEdited, saveMutation.isPending]);
-  const newerElsewhere =
+  const newerVersion =
     !saveMutation.isPending &&
     baseVersion !== undefined &&
     typeof itemQuery.data?.version === 'number' &&
     itemQuery.data.version > baseVersion;
+  // A newer version that changed nothing this form holds is followed silently:
+  // it is not a conflict. Publishing or unpublishing (ours included) bumps the
+  // version that way, and so does a co-editing checkpoint, ours or a
+  // collaborator's, that touched only co-edited fields (#854).
+  const sameContent = useMemo(() => {
+    const latest = itemQuery.data;
+    if (!newerVersion || !latest) return false;
+    return (
+      jsonEqual(withoutCoEdited((latest.data ?? {}) as Record<string, unknown>), withoutCoEdited(baseData)) &&
+      (latest.publishAt ?? null) === baseSchedule.publishAt &&
+      (latest.unpublishAt ?? null) === baseSchedule.unpublishAt
+    );
+  }, [newerVersion, itemQuery.data, baseData, baseSchedule, withoutCoEdited]);
+  useEffect(() => {
+    const latest = itemQuery.data;
+    if (!sameContent || !latest) return;
+    setBaseVersion(latest.version);
+    setBaseData({ ...((latest.data ?? {}) as Record<string, unknown>) });
+  }, [sameContent, itemQuery.data]);
+  const newerElsewhere = newerVersion && !sameContent;
 
   /** Fold the latest version into the draft: theirs where only they changed, mine elsewhere. */
   const mergeWithLatest = async () => {
