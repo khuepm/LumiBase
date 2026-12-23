@@ -1,13 +1,13 @@
 ---
-version: 6
-lastUpdated: 2026-12-13T05:54:57.357Z
+version: 8
+lastUpdated: 2026-12-23T02:08:20.976Z
 sourceLang: en
 translatedFrom: en
-sourceHash: afc9e2f079d64f5f
+sourceHash: 1c4e6e822a0c975d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:54:57.357Z
-codeVerifiedHash: afc9e2f079d64f5f
+codeVerified: 2026-12-23T02:08:20.976Z
+codeVerifiedHash: 1c4e6e822a0c975d
 codeVerifiedClaims: 10
 ---
 
@@ -29,7 +29,7 @@ Owner chỉ có thể chuyển site tới organization mà chính họ cũng là
 
 ## Key và phê duyệt
 
-**Keys** tạo, xoay và thu hồi credential `lbo_`. Key mới hiện trong biên nhận dành cho người dùng có thể đóng; hãy sao chép vào nơi lưu trữ an toàn. Danh sách chỉ chứa metadata của key. **General** có thể bật tool MCP organization; công tắc tắt toàn instance vẫn có hiệu lực.
+**Keys** tạo, xoay và thu hồi credential `lbo_`. Key mới hiện trong biên nhận dành cho người dùng có thể đóng; hãy sao chép vào nơi lưu trữ an toàn. Danh sách chỉ chứa metadata của key. **Expires** cho chọn 3, 7, 30, 60 hoặc 90 ngày (mặc định 90), **1 year** (365 ngày), **Custom date** (bắt buộc chọn ngày; key có hiệu lực đến hết ngày đó, theo múi giờ của trình duyệt) và **Permanent (never expires)**. Hộp thoại **New API key** của site key có cùng các lựa chọn này. Xoay key giữ nguyên ngày hết hạn. **General** có thể bật tool MCP organization; công tắc tắt toàn instance vẫn có hiệu lực.
 
 **Approvals** liệt kê yêu cầu MCP organization. Xem thao tác và tham số rồi duyệt hoặc từ chối. API kiểm tra lại quyền hiện tại của bên yêu cầu và người duyệt. Thao tác dành riêng cho owner vẫn cần owner, kể cả quyền sở hữu cả hai organization khi chuyển site. Token mới chỉ hiện trong biên nhận dành cho người duyệt, không xuất hiện trong phản hồi cho agent. Không thể duyệt yêu cầu của bên đã bị thu hồi quyền; vẫn có thể từ chối yêu cầu đó.
 

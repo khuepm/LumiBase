@@ -8,6 +8,14 @@ import type {
   OrganizationApproval,
   OrganizationSite,
 } from '@/lib/organization-api';
+import {
+  DEFAULT_KEY_EXPIRY,
+  KEY_EXPIRY_OPTIONS,
+  localDateValue,
+  PERMANENT_KEY_WARNING,
+  resolveKeyExpiry,
+  type KeyExpiryChoice,
+} from '@/lib/key-expiry';
 import { OrganizationReleaseFlags } from './release-flags-tab';
 import { useOrganization } from './use-organizations';
 
@@ -492,33 +500,14 @@ function OrganizationSettings({
             Organization keys can administer every site in this organization.
             Site keys remain scoped to one site.
           </p>
-          <form
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const data = new FormData(e.currentTarget);
-              const expiry = String(data.get('expires'));
+          <CreateKeyForm
+            busy={busy}
+            onCreate={(name, expiresAt) =>
               run(async () =>
-                receive(
-                  await api.keys.create(
-                    id,
-                    String(data.get('name')),
-                    expiry ? new Date(expiry).toISOString() : undefined,
-                  ),
-                ),
-              );
-            }}
-          >
-            <Field label="Key name">
-              <input name="name" required maxLength={255} className={input} />
-            </Field>
-            <Field label="Expires (optional)">
-              <input name="expires" type="datetime-local" className={input} />
-            </Field>
-            <button className={button} disabled={busy}>
-              Create organization key
-            </button>
-          </form>
+                receive(await api.keys.create(id, name, expiresAt)),
+              )
+            }
+          />
           <QueryStatus query={keys} />
           {keys.data?.map((key) => (
             <div
@@ -617,6 +606,67 @@ function OrganizationSettings({
         </section>
       )}
     </div>
+  );
+}
+function CreateKeyForm({
+  busy,
+  onCreate,
+}: {
+  busy: boolean;
+  onCreate: (name: string, expiresAt?: string) => void;
+}) {
+  const [expiry, setExpiry] = useState<KeyExpiryChoice>(DEFAULT_KEY_EXPIRY);
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        onCreate(
+          String(data.get('name')),
+          resolveKeyExpiry(expiry, String(data.get('expiresOn') ?? '')) ??
+            undefined,
+        );
+      }}
+    >
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Key name">
+          <input name="name" required maxLength={255} className={input} />
+        </Field>
+        <Field label="Expires">
+          <select
+            className={input}
+            value={expiry}
+            onChange={(e) => setExpiry(e.target.value as KeyExpiryChoice)}
+          >
+            {KEY_EXPIRY_OPTIONS.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {expiry === 'custom' && (
+          <Field label="Expiration date (required)">
+            <input
+              name="expiresOn"
+              type="date"
+              required
+              min={localDateValue()}
+              className={input}
+            />
+          </Field>
+        )}
+        <button className={button} disabled={busy}>
+          Create organization key
+        </button>
+      </div>
+      {expiry === 'never' && (
+        <p className="text-sm text-amber-600 dark:text-amber-400">
+          {PERMANENT_KEY_WARNING}
+        </p>
+      )}
+    </form>
   );
 }
 // Organizations are created through `POST /api/v1/orgs` (bootstrap operator,
