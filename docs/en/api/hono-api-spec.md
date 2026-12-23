@@ -1,10 +1,10 @@
 ---
-version: 100
-lastUpdated: 2026-12-19T10:34:14.988Z
+version: 102
+lastUpdated: 2026-12-23T14:14:25.323Z
 sourceLang: en
-contentHash: 1860136df91ba518
-codeVerified: 2026-12-19T10:34:14.988Z
-codeVerifiedHash: 1860136df91ba518
+contentHash: 1ca5cf9f709d9b68
+codeVerified: 2026-12-23T14:14:25.323Z
+codeVerifiedHash: 1ca5cf9f709d9b68
 codeVerifiedClaims: 956
 ---
 
@@ -989,7 +989,7 @@ active `siteId`.
 | `POST` | `/api/v1/items/:collection` | Create item (or array for bulk) |
 | `GET` | `/api/v1/items/:collection/export` | Stream the collection as CSV or JSON ([Data export](../features/data-export.md)) |
 | `GET` | `/api/v1/items/:collection/:id` | Get single item; sends `ETag`. With `?locale=` (and optional `fallback=`) translatable fields are one value, the response adds `meta.locale`, and no `ETag` is sent |
-| `PATCH` | `/api/v1/items/:collection/:id` | Partial update; honours `If-Match` |
+| `PATCH` | `/api/v1/items/:collection/:id` | Partial update; honours `If-Match`. A translatable field's language map is merged into the stored one; `null` for one language removes that language |
 | `PUT` | `/api/v1/items/:collection/:id` | Full replace; honours `If-Match` |
 | `DELETE` | `/api/v1/items/:collection/:id` | Delete item — **409 if blocked by dependents** |
 | `GET` | `/api/v1/items/:collection/:id/dependents` | List records that reference this item |
@@ -2207,6 +2207,17 @@ User-built dashboards of aggregate panels over collections. Panel queries are
 executed safely: every referenced field must be in the collection's field
 whitelist and the query is scoped to the active site — no user input reaches SQL
 identifiers.
+
+A panel query is a read of its collection and returns only what the caller could
+read through `/items`: without `read` on the collection it answers
+`403 { errors: [{ code: 'FORBIDDEN' }] }` (before saying whether the collection
+exists), the rows are narrowed by the same row rule, and a field the permission
+hides cannot be used as `field`, `groupBy`, `filter` key or `dateRange.field`
+(`400 INVALID_FIELD`). A caller limited to some rows always reads the item store,
+even for a panel on a materialized source. Creating, editing and deleting
+dashboards and panels needs a role with Studio access (or an administrator),
+else `403 FORBIDDEN`; listing, reading and the two query routes are open to every
+principal of the site.
 
 | Method | Path | Description |
 |--------|------|-------------|

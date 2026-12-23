@@ -1,13 +1,13 @@
 ---
-version: 9
+version: 10
 sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-lastUpdated: 2026-12-19T18:37:19.518Z
-sourceHash: c3ed797400890c93
-codeVerified: 2026-12-19T18:37:19.518Z
-codeVerifiedHash: c3ed797400890c93
+lastUpdated: 2026-12-23T16:29:08.190Z
+sourceHash: 4b6549709a83002b
+codeVerified: 2026-12-23T16:29:08.190Z
+codeVerifiedHash: 4b6549709a83002b
 codeVerifiedClaims: 16
 ---
 
@@ -176,7 +176,7 @@ ký tự điều khiển và ký tự bidi, `..`, `\`, `/` ở đầu và segmen
 đâu trong key, rồi áp `validateUploadFilename` cho basename (phần sau `/` cuối
 cùng). `filenameDownload` được kiểm như một tên file. Trước bản sửa này cả key
 bị kiểm như tên file, nên mọi presigned upload đều bị từ chối là `path_traversal`
-(từ v2.2.1 đến v2.5.1). `POST /api/v1/files/presigned-url` chạy cùng phép
+(từ v2.2.1 đến v2.5.2). `POST /api/v1/files/presigned-url` chạy cùng phép
 kiểm key, nên không bao giờ cấp URL mà bước upload sẽ từ chối.
 
 Đuôi cuối cùng vẫn phải khớp MIME khai báo (`415 UPLOAD_EXTENSION_MISMATCH`);

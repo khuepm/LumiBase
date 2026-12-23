@@ -120,7 +120,11 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language permissions and translation 
       expect(res.body.errors?.[0]?.issues).toEqual([expect.objectContaining({ field: 'title', locale: 'en', code: 'LOCALE_FORBIDDEN' })]);
       expect((await stored()).data).toMatchObject({ title: { en: 'Hello', vi: 'Xin chào' } });
       // Removing another language's value is a write to that language too.
-      expect((await rest('PATCH', `/items/posts/${ITEM}`, { data: { summary: {} } })).status).toBe(403);
+      // A PATCH merges language maps, so removing one is `null` for it.
+      expect((await rest('PATCH', `/items/posts/${ITEM}`, { data: { summary: { en: null } } })).status).toBe(403);
+      // An empty map names no language, so it changes nothing.
+      expect((await rest('PATCH', `/items/posts/${ITEM}`, { data: { summary: {} } })).status).toBe(200);
+      expect((await stored()).data).toMatchObject({ title: { en: 'Hello', vi: 'Xin chào' } });
       // Sending the other languages back unchanged is not a write to them.
       expect((await rest('PATCH', `/items/posts/${ITEM}`, { data: { title: { en: 'Hello', vi: 'Xin chào' } } })).status).toBe(200);
     });

@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-19T02:49:21.727Z
+version: 5
+lastUpdated: 2026-12-20T08:54:32.903Z
 sourceLang: en
-contentHash: f6fc9a6c04c3d87a
-codeVerified: 2026-12-19T02:49:21.727Z
-codeVerifiedHash: f6fc9a6c04c3d87a
+contentHash: fb4edf6b5266ab41
+codeVerified: 2026-12-20T08:54:32.903Z
+codeVerifiedHash: fb4edf6b5266ab41
 codeVerifiedClaims: 14
 ---
 
@@ -148,8 +148,10 @@ anonymous principal, the same one the REST read paths use (#356). What it gets:
   rejected at validation with `PUBLIC_READ_ONLY`, before a resolver runs.
 - **Only readable collections.** The schema names only the collections the
   `public` role may `read`; relation fields to other collections are left out,
-  and `_collections` lists only those. A grant or revoke shows up on the next
-  request, not after the 60-second schema cache.
+  and `_collections` lists only those. Each collection type names only the
+  fields the role may read, so asking for a hidden field fails validation with
+  `Cannot query field`, exactly like a field that does not exist. A grant or
+  revoke shows up on the next request, not after the 60-second schema cache.
 - **The REST rules for every read.** Resolvers go through `ItemService` with the
   `public` role: site scoping, row filters (published rows only by default),
   field masks, soft-delete filtering, and the `live` publication cohort whatever

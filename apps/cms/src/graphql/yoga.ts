@@ -13,6 +13,7 @@ import {
   PUBLIC_DEFAULT_MAX_COST,
   PUBLIC_MAX_QUERY_DEPTH,
   publicReadOnlyRule,
+  readFieldMasks,
   readableCollections,
   stripSuggestions,
 } from './public-surface';
@@ -57,12 +58,14 @@ const publicSchemaCache = new Map<string, { schema: GraphQLSchema; expiresAt: nu
 
 async function getPublicSchema(c: Context<AppEnv>): Promise<GraphQLSchema> {
   const siteId = c.get('siteId');
-  const readable = readableCollections(await permissionServiceForRequest(c).bundle());
-  const key = `${siteId}::${[...readable].sort().join(',')}`;
+  const bundle = await permissionServiceForRequest(c).bundle();
+  const readable = readableCollections(bundle);
+  const fieldMasks = readFieldMasks(bundle);
+  const key = `${siteId}::${JSON.stringify([...fieldMasks.entries()].sort(([a], [b]) => a.localeCompare(b)))}`;
   const cached = publicSchemaCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.schema;
   const schemaService = new SchemaService({ db: c.get('db'), siteId, cache: c.get('runtime').cache });
-  const schema = await buildSiteSchema(schemaService, { readOnly: true, collections: readable });
+  const schema = await buildSiteSchema(schemaService, { readOnly: true, collections: readable, fieldMasks });
   publicSchemaCache.set(key, { schema, expiresAt: Date.now() + SCHEMA_TTL_MS });
   return schema;
 }

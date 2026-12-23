@@ -1,10 +1,10 @@
 ---
-version: 9
+version: 10
 sourceLang: en
-lastUpdated: 2026-12-19T18:37:19.518Z
-contentHash: c3ed797400890c93
-codeVerified: 2026-12-19T18:37:19.518Z
-codeVerifiedHash: c3ed797400890c93
+lastUpdated: 2026-12-23T16:29:08.190Z
+contentHash: 4b6549709a83002b
+codeVerified: 2026-12-23T16:29:08.190Z
+codeVerifiedHash: 4b6549709a83002b
 codeVerifiedClaims: 16
 ---
 
@@ -172,7 +172,7 @@ control and bidi characters, `..`, `\`, a leading `/` and an empty segment
 anywhere in the key, then applies `validateUploadFilename` to the basename (the
 part after the last `/`). `filenameDownload` is checked as a filename. Before
 this fix the whole key was checked as a filename, so every presigned upload was
-refused as `path_traversal` (v2.2.1 through v2.5.1). `POST /api/v1/files/presigned-url`
+refused as `path_traversal` (v2.2.1 through v2.5.2). `POST /api/v1/files/presigned-url`
 runs the same key check, so it never mints a URL the upload would refuse.
 
 The last extension must still match the declared MIME type

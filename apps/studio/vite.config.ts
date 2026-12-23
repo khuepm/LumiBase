@@ -74,9 +74,12 @@ export default defineConfig({
     port: 2026,
     proxy: {
       // Proxy API calls to local wrangler so the SPA can use same-origin cookies.
+      // `ws` forwards WebSocket upgrades too: realtime, presence and
+      // co-editing connect to /api/v1/realtime on the Studio origin.
       '/api': {
         target: cmsProxyTarget,
         changeOrigin: true,
+        ws: true,
       },
     },
   },
