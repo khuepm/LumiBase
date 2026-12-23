@@ -35,7 +35,11 @@ function makeDb(flowRows: Record<string, unknown>[]) {
       return {
         values(v: Record<string, unknown>) {
           inserted.push(v);
-          return { returning: () => Promise.resolve([{ id: 'run_1', ...v }]) };
+          return {
+            returning: () => Promise.resolve([{ id: 'run_1', ...v }]),
+            // The aggregated skipped-run row is one upsert on a deterministic id.
+            onConflictDoUpdate: () => Promise.resolve(undefined),
+          };
         },
       };
     },

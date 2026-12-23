@@ -76,7 +76,7 @@ const OPERATION_DOCS: Record<string, { description: string; options?: Record<str
   transform: { description: 'Merge fixed fields into the previous step output', options: { set: 'object — fields to set' } },
   http: {
     description:
-      'Call an external HTTP endpoint (SSRF-guarded, 30s timeout, response body capped at 1 MiB). Redirects are followed up to 5 hops, each hop SSRF-checked; a hop to another origin drops every header except Accept, Accept-Language, Content-Language, Content-Type and User-Agent (so Authorization, cookies and API-key headers are not forwarded), and 303 (or 301/302 after POST) becomes a GET without a body. A blocked hop or a 6th redirect fails the step.',
+      'Call an external HTTP endpoint (SSRF-guarded, 30s timeout, response body capped at 1 MiB). Redirects are followed up to 5 hops, each hop SSRF-checked; a hop that leaves the site drops Authorization, Cookie and Proxy-Authorization while other headers follow, as in fetch (the same host upgraded from http to https, or the same host with or without a leading www., on the same port, is the same site and keeps every header), and 303 (or 301/302 after POST) becomes a GET without a body. A blocked hop or a 6th redirect fails the step.',
     options: { url: 'string', method: 'GET|POST|PATCH|PUT|DELETE', headers: 'object', body: 'object' },
   },
   sleep: {

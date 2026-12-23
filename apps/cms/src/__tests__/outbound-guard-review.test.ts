@@ -162,7 +162,7 @@ describe('flow http op redirects', () => {
   const http = getHandler('http')!;
   const ctx = () => ({ input: {}, steps: {}, env: {} });
 
-  it('follows a redirect to a public origin, without credentials, and returns the final answer', async () => {
+  it('follows a redirect to a public origin, without Authorization, and returns the final answer', async () => {
     const fetchMock = vi.fn(async (url: string | URL, _init?: RequestInit) =>
       String(url).startsWith('https://93.184.216.34/')
         ? new Response(null, { status: 302, headers: { location: 'https://93.184.216.35/final' } })
@@ -177,7 +177,9 @@ describe('flow http op redirects', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const second = new Headers(fetchMock.mock.calls[1]![1]!.headers);
     expect(second.get('authorization')).toBeNull();
-    expect(second.get('x-api-key')).toBeNull();
+    // Round 2: as in native fetch, only Authorization / Cookie / Proxy-Authorization
+    // are dropped cross-site; other caller headers (HMAC, API keys) follow.
+    expect(second.get('x-api-key')).toBe('k');
     expect(second.get('accept')).toBe('application/json');
   });
 

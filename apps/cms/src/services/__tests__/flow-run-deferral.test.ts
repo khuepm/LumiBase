@@ -29,7 +29,11 @@ const flowRow = (id = 'f1') => ({
   graph: { entry: 'n', nodes: [{ id: 'n', key: 'test:deferral-noop' }] },
 });
 
-/** Fake drizzle: canned flow; inserts recorded; the skipped-row update matches once a skipped row exists. */
+/**
+ * Fake drizzle: canned flow; inserts recorded. The skipped row is one upsert
+ * (`onConflictDoUpdate` on its deterministic id): every call is recorded in
+ * `skippedUpdates`, and only a first id adds a row.
+ */
 function makeDb() {
   const inserted: Record<string, unknown>[] = [];
   const skippedUpdates: Record<string, unknown>[] = [];
@@ -38,7 +42,14 @@ function makeDb() {
     insert: () => ({
       values(v: Record<string, unknown>) {
         inserted.push(v);
-        return Object.assign(Promise.resolve(undefined), { returning: async () => [{ id: `run_${inserted.length}`, ...v }] });
+        return Object.assign(Promise.resolve(undefined), {
+          returning: async () => [{ id: `run_${inserted.length}`, ...v }],
+          onConflictDoUpdate: async (cfg: { set: Record<string, unknown> }) => {
+            skippedUpdates.push(cfg.set);
+            // Conflict on the id: the existing row is updated, no new row.
+            if (inserted.filter((r) => r['id'] === v['id']).length > 1) inserted.splice(inserted.lastIndexOf(v), 1);
+          },
+        });
       },
     }),
     update: () => ({
@@ -144,7 +155,7 @@ describe('B1: refused unattended flow runs are not lost', () => {
     expect(enqueued).toHaveLength(0);
     expect(skipped(inserted)).toHaveLength(1);
     expect(skipped(inserted)[0]).toMatchObject({ siteId: 's1', flowId: 'f1', output: { skipped: 1, scope: 'flow' } });
-    expect(skippedUpdates).toHaveLength(50); // 1 miss (insert) + 49 counter increments
+    expect(skippedUpdates).toHaveLength(50); // one upsert per skip: 1 insert + 49 counter increments
     expect(await metric('event', 'skipped')).toBe(before + 50);
   });
 
@@ -199,5 +210,26 @@ describe('B1: refused unattended flow runs are not lost', () => {
     await processFlowEventJob(db, job(), undefined, { cache, queue, processEnv: env });
     await expect(processFlowEventJob(db, job(), undefined, { cache, queue, processEnv: env })).rejects.toThrow(/queue down/);
     expect(FLOW_EVENTS_QUEUE).toBe('flow-events');
+  });
+
+  it('accounting still unavailable on the last delivery is recorded as a skipped run, not dropped into the DLQ', async () => {
+    const { db, inserted } = makeDb();
+    const { queue } = makeQueue();
+    registerFlowEventWorker({ db, queue }); // no cache: accounting unavailable
+    const handler = (queue.process as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![1] as (j: unknown) => Promise<void>;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // Not the last delivery: still thrown, so the queue retries.
+    await expect(handler({ name: 'flow:event', data: job(), attempt: 2, maxAttempts: 3 })).rejects.toThrow(/unavailable/i);
+    expect(inserted).toHaveLength(0);
+    // The last one: recorded and acked.
+    await expect(handler({ name: 'flow:event', data: job(), attempt: 3, maxAttempts: 3 })).resolves.toBeUndefined();
+    await expect(handler({ name: 'flow:scheduled', data: job({ event: undefined, input: {} }), attempt: 3, maxAttempts: 3 })).resolves.toBeUndefined();
+    log.mockRestore();
+    warn.mockRestore();
+    expect(running(inserted)).toHaveLength(0);
+    expect(skipped(inserted)).toEqual([
+      expect.objectContaining({ siteId: 's1', flowId: 'f1', output: expect.objectContaining({ code: 'FLOW_RUN_QUOTA_UNAVAILABLE', skipped: 1 }) }),
+    ]);
   });
 });

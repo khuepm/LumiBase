@@ -60,7 +60,11 @@ function fakeDb(): Database {
     insert: () => ({
       values: (v: Record<string, unknown>) => {
         fake.inserted.push(v);
-        return { returning: async () => [{ id: `run_${fake.inserted.length}`, ...v }] };
+        return {
+          returning: async () => [{ id: `run_${fake.inserted.length}`, ...v }],
+          // The aggregated skipped-run upsert: first id of the hour, a plain insert here.
+          onConflictDoUpdate: async () => undefined,
+        };
       },
     }),
     update: () => ({
@@ -85,8 +89,8 @@ const env: Bindings = {
   FLOW_RUNS_QUEUE: { send: vi.fn(), sendBatch: vi.fn() } as unknown as Queue,
 } as Bindings;
 
-function message(body: unknown, id = 'msg_1') {
-  return { id, timestamp: new Date(), attempts: 1, ack: vi.fn(), retry: vi.fn(), body } as unknown as Message<unknown> & {
+function message(body: unknown, id = 'msg_1', attempts = 1) {
+  return { id, timestamp: new Date(), attempts, ack: vi.fn(), retry: vi.fn(), body } as unknown as Message<unknown> & {
     ack: ReturnType<typeof vi.fn>;
     retry: ReturnType<typeof vi.fn>;
   };
@@ -294,5 +298,36 @@ describe('flow-events on Workers (B118)', () => {
     expect(seen).toHaveLength(0);
     expect(m.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
     log.mockRestore();
+  });
+
+  it('accounting still unavailable on the last delivery (max_retries = 2) is recorded as skipped and acked', async () => {
+    const { MemoryCacheProvider } = await vi.importActual<typeof import('@lumibase/runtime')>('@lumibase/runtime');
+    vi.spyOn(MemoryCacheProvider.prototype, 'increment').mockRejectedValue(new Error('cache down'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const event = { collection: 'posts', action: 'create', itemId: 'itm_1', payload: {} };
+    const body = { id: 'env_u', jobName: 'flow:event', data: { siteId: SITE, flowId: 'flw_1', event } };
+    const early = message(body, 'u1', 2);
+    const last = message(body, 'u3', 3);
+    await processCloudflareFlowEventsQueue(batch(EVENTS, [early, last]), env);
+    log.mockRestore();
+    warn.mockRestore();
+    vi.mocked(MemoryCacheProvider.prototype.increment).mockRestore();
+    expect(early.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
+    expect(early.ack).not.toHaveBeenCalled();
+    expect(last.ack).toHaveBeenCalledOnce();
+    expect(last.retry).not.toHaveBeenCalled();
+    expect(fake.inserted).toEqual([
+      expect.objectContaining({ status: 'skipped', output: expect.objectContaining({ code: 'FLOW_RUN_QUOTA_UNAVAILABLE' }) }),
+    ]);
+  });
+
+  it('the delivery count it assumes matches every flow-events consumer in wrangler.toml', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { FLOW_EVENTS_MAX_DELIVERIES } = await import('../cloudflare-flow-queue');
+    const toml = readFileSync(new URL('../../wrangler.toml', import.meta.url), 'utf8');
+    const consumers = [...toml.matchAll(/\[\[queues\.consumers\]\]\s*\nqueue = "lumibase-flow-events-[^"]+"[\s\S]*?max_retries = (\d+)/g)];
+    expect(consumers.length).toBeGreaterThan(0);
+    for (const m of consumers) expect(Number(m[1]) + 1).toBe(FLOW_EVENTS_MAX_DELIVERIES);
   });
 });

@@ -2,7 +2,7 @@ import { flows, flowRuns, type Database } from '@lumibase/database';
 import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtime';
 import type { AuthEvent, AuthEventType } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { runFlow, type FlowGraph } from './flow-service';
 import { queueAccepts } from './queue-routing';
 import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
@@ -186,6 +186,7 @@ export function flowDeferPolicyFromEnv(env: Readonly<Record<string, string | und
   };
 }
 
+type Refusal = Extract<FlowRunAdmission, { admitted: false }>;
 type RateLimited = Extract<FlowRunAdmission, { code: 'FLOW_RUN_RATE_LIMITED' }>;
 
 /**
@@ -223,47 +224,62 @@ async function deferRefusedRun(
 const HOUR_MS = 3_600_000;
 
 /**
- * Record a run the cap finally refused, in the flow's run history: ONE
- * `skipped` row per flow per clock hour whose `output.skipped` counts the runs,
- * so a flood cannot itself flood `flow_runs`. Update-then-insert; two consumers
- * racing on the first skip of an hour can at worst write two rows.
+ * The id of the skipped row for one (site, flow, hour, refusal code): 21
+ * base64url characters of a SHA-256, the shape of a nanoid. Deterministic, so
+ * concurrent first skips of an hour meet on the primary key instead of each
+ * inserting a row.
+ */
+async function skippedRunId(siteId: string, flowId: string, windowStart: Date, code: Refusal['code']): Promise<string> {
+  const material = new TextEncoder().encode(JSON.stringify(['flow-run-skipped', siteId, flowId, windowStart.toISOString(), code]));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', material));
+  let binary = '';
+  for (const byte of digest) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').slice(0, 21);
+}
+
+/**
+ * Record a run the cap finally refused (rate limited past the deferral bound,
+ * or accounting still unavailable on the queue's last delivery) in the flow's
+ * run history: ONE `skipped` row per flow per clock hour per refusal code,
+ * whose `output.skipped` counts the runs, so a flood cannot itself flood
+ * `flow_runs`. A single upsert on a deterministic id ({@link skippedRunId}):
+ * racing consumers increment the same row.
  */
 export async function recordSkippedRun(
   db: Database,
   job: FlowEventJob,
   trigger: FlowRunTrigger,
-  admission: RateLimited,
+  admission: Refusal,
   now: Date = new Date(),
 ): Promise<void> {
   const windowStart = new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS);
-  const message = `Skipped by the flow run cap: ${admission.message}`;
-  const updated = await db
-    .update(flowRuns)
-    .set({
-      output: sql`jsonb_set(${flowRuns.output}, '{skipped}', to_jsonb(coalesce((${flowRuns.output}->>'skipped')::int, 0) + 1))`,
+  const message = admission.code === 'FLOW_RUN_QUOTA_UNAVAILABLE'
+    ? `Skipped: ${admission.message} (still unavailable on the queue's last delivery)`
+    : `Skipped by the flow run cap: ${admission.message}`;
+  const id = await skippedRunId(job.siteId, job.flowId, windowStart, admission.code);
+  await db
+    .insert(flowRuns)
+    .values({
+      id,
+      siteId: job.siteId,
+      flowId: job.flowId,
+      status: 'skipped',
+      input: { trigger, window: windowStart.toISOString() },
+      output: { skipped: 1, code: admission.code, ...(admission.window ? { scope: admission.window.scope } : {}) },
       error: message,
+      startedAt: now,
       finishedAt: now,
     })
-    .where(
-      and(
-        eq(flowRuns.siteId, job.siteId),
-        eq(flowRuns.flowId, job.flowId),
-        eq(flowRuns.status, 'skipped'),
-        gte(flowRuns.createdAt, windowStart),
-      ),
-    )
-    .returning({ id: flowRuns.id });
-  if (updated.length > 0) return;
-  await db.insert(flowRuns).values({
-    siteId: job.siteId,
-    flowId: job.flowId,
-    status: 'skipped',
-    input: { trigger, window: windowStart.toISOString() },
-    output: { skipped: 1, code: admission.code, scope: admission.window.scope },
-    error: message,
-    startedAt: now,
-    finishedAt: now,
-  });
+    .onConflictDoUpdate({
+      target: flowRuns.id,
+      set: {
+        output: sql`jsonb_set(${flowRuns.output}, '{skipped}', to_jsonb(coalesce((${flowRuns.output}->>'skipped')::int, 0) + 1))`,
+        error: message,
+        finishedAt: now,
+      },
+      // The id already names this site and flow; never touch another row.
+      where: and(eq(flowRuns.siteId, job.siteId), eq(flowRuns.status, 'skipped')),
+    });
 }
 
 /**
@@ -287,6 +303,11 @@ export async function processFlowEventJob(
     processEnv?: Record<string, string | undefined>;
     queue?: QueueProvider;
     jobName?: string;
+    /**
+     * This is the queue's last delivery of the job: unavailable accounting is
+     * recorded as a skipped run instead of thrown into the failed set / DLQ.
+     */
+    finalAttempt?: boolean;
   } = {},
 ): Promise<void> {
   const [flow] = await db
@@ -297,15 +318,19 @@ export async function processFlowEventJob(
 
   // Hard cap before anything is written (flow-run-quota.ts): a flow that
   // triggers itself stalls here. A refused run is never acked away silently:
-  // unavailable accounting throws (the queue retries), a rate-limited run is
-  // re-enqueued to a later window, and one that still cannot run is recorded.
+  // unavailable accounting throws (the queue retries) and is recorded on the
+  // last delivery, a rate-limited run is re-enqueued to a later window, and
+  // one that still cannot run is recorded.
   const jobName = extras.jobName ?? 'flow:event';
   const trigger: FlowRunTrigger = jobName === 'flow:scheduled' ? 'schedule' : 'event';
   const admission = await admitFlowRun(extras.cache, job.siteId, job.flowId, extras.processEnv, Date.now(), trigger);
   if (!admission.admitted) {
     if (admission.code === 'FLOW_RUN_QUOTA_UNAVAILABLE') {
       flowRunRefusalsTotal.inc({ trigger, outcome: 'unavailable' });
-      throw new FlowRunQuotaUnavailableError(admission.message);
+      if (!extras.finalAttempt) throw new FlowRunQuotaUnavailableError(admission.message);
+      console.warn('[flow-events] run skipped: accounting unavailable on the last delivery', { siteId: job.siteId, flowId: job.flowId });
+      await recordSkippedRun(db, job, trigger, admission);
+      return;
     }
     const policy = flowDeferPolicyFromEnv(extras.processEnv);
     if (await deferRefusedRun(job, jobName, admission, extras.queue, extras.cache, policy)) {
@@ -364,6 +389,7 @@ export function registerFlowEventWorker(deps: FlowEventWorkerDeps): void {
           processEnv: env,
           queue,
           jobName: job.name,
+          finalAttempt: job.attempt !== undefined && job.maxAttempts !== undefined && job.attempt >= job.maxAttempts,
         });
       }
     } catch (err) {

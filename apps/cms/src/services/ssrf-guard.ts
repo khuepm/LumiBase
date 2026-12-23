@@ -58,9 +58,17 @@ function isReservedV4(octets: number[]): boolean {
 
 /**
  * Cloud metadata endpoints. Refused even when an operator allowlist names their
- * range, so `OUTBOUND_ALLOW_PRIVATE_HOSTS=169.254.0.0/16` cannot expose them.
+ * range, so `OUTBOUND_ALLOW_PRIVATE_HOSTS=169.254.0.0/16` (or `::/0`) cannot
+ * expose them. Compared by address bytes, so every spelling of an address
+ * (`fd00:ec2:0:0:0:0:0:254`, upper case, leading zeros) is the same entry.
  */
-const HARD_BLOCKED_IPS = new Set(['169.254.169.254', '100.100.100.200', 'fd00:ec2::254']);
+const HARD_BLOCKED_IP_LITERALS = [
+  '169.254.169.254', // AWS / GCP / Azure / OpenStack instance metadata
+  '169.254.170.2', // AWS ECS task metadata and credentials
+  '168.63.129.16', // Azure wireserver (a public-range address)
+  '100.100.100.200', // Alibaba Cloud metadata
+  'fd00:ec2::254', // AWS instance metadata over IPv6
+];
 const HARD_BLOCKED_HOSTS = new Set(['metadata.google.internal']);
 
 // ---------------------------------------------------------------------------
@@ -109,12 +117,19 @@ export function parseOutboundAllowlist(raw: string | undefined): OutboundAllowli
       const max = bytes.length * 8;
       const bits = slash >= 0 ? Number(entry.slice(slash + 1)) : max;
       if (!/^\d{1,3}$/.test(slash >= 0 ? entry.slice(slash + 1) : String(max)) || bits > max) throw invalid();
+      // `10.0.0.1/8` is a typo for an address or a range; refuse rather than guess.
+      if (!hostBitsZero(bytes, bits)) throw invalid();
       cidrs.push({ bytes, bits });
       continue;
     }
     if (slash >= 0) throw invalid();
     const name = normalizeHostname(entry);
-    if (name.startsWith('*.') && HOSTNAME_RE.test(name.slice(2))) {
+    // A name whose last label is a number is an IPv4 address to the URL parser
+    // (`1.2.3`, `999.1.1.1`, `0x7f.1`): valid as neither a host nor an address.
+    if (/^(?:0x[0-9a-f]*|\d+)$/.test(name.slice(name.lastIndexOf('.') + 1))) throw invalid();
+    if (name.startsWith('*.')) {
+      // At least two labels after `*.`: `*.com` / `*.local` would open a whole TLD.
+      if (!HOSTNAME_RE.test(name.slice(2)) || !name.slice(2).includes('.')) throw invalid();
       suffixes.push(name.slice(1));
     } else if (HOSTNAME_RE.test(name)) {
       hosts.add(name);
@@ -123,6 +138,13 @@ export function parseOutboundAllowlist(raw: string | undefined): OutboundAllowli
     }
   }
   return { hosts, suffixes, cidrs };
+}
+
+function hostBitsZero(bytes: readonly number[], bits: number): boolean {
+  for (let bit = bits; bit < bytes.length * 8; bit++) {
+    if (bytes[bit >> 3]! & (0x80 >> (bit % 8))) return false;
+  }
+  return true;
 }
 
 function allowsHost(allow: OutboundAllowlist, hostname: string): boolean {
@@ -142,6 +164,14 @@ function allowsAddress(allow: OutboundAllowlist, literal: string): boolean {
     return true;
   });
 }
+
+/** One key per address, whatever its spelling: the bytes for an IP literal, the text otherwise. */
+function addressKey(literal: string): string {
+  const bytes = addressBytes(literal);
+  return bytes ? `${bytes.length}:${bytes.join('.')}` : literal;
+}
+
+const HARD_BLOCKED_KEYS = new Set(HARD_BLOCKED_IP_LITERALS.map(addressKey));
 
 /** 4 bytes for an IPv4 literal, 16 for IPv6, null otherwise. */
 function addressBytes(literal: string): number[] | null {
@@ -179,7 +209,8 @@ function embeddedV4(groups: number[]): string | null {
 
 /** Refused whatever the allowlist says: listed IPs, cloud metadata, unparseable IPv6. */
 function isHardBlocked(literal: string, blockedIps: ReadonlySet<string>): boolean {
-  if (blockedIps.has(literal) || HARD_BLOCKED_IPS.has(literal)) return true;
+  if (blockedIps.has(literal) || HARD_BLOCKED_KEYS.has(addressKey(literal))) return true;
+  if ([...blockedIps].some((ip) => addressKey(ip) === addressKey(literal))) return true;
   if (!literal.includes(':')) return false;
   const groups = parseV6(literal);
   if (!groups) return true;
@@ -335,7 +366,7 @@ export function validateOutboundUrl(raw: string, options: OutboundUrlGuardOption
   }
 
   const blockedIps = normalizeSet(options.blockedIps ?? DEFAULT_BLOCKED_IPS);
-  if (blockedIps.has(hostname) || HARD_BLOCKED_IPS.has(hostname)) {
+  if (isHardBlocked(hostname, blockedIps)) {
     return { allowed: false, reason: 'IP address is explicitly blocked.' };
   }
 
@@ -427,8 +458,8 @@ export class OutboundBlockedError extends Error {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 export const DEFAULT_MAX_REDIRECTS = 5;
-/** Headers kept when a redirect leaves the origin; everything else may be a credential. */
-const CROSS_ORIGIN_SAFE_HEADERS = new Set(['accept', 'accept-language', 'content-language', 'content-type', 'user-agent']);
+/** Headers dropped when a redirect leaves the site, as `fetch` drops them. */
+const CROSS_SITE_STRIPPED_HEADERS = ['authorization', 'cookie', 'proxy-authorization'];
 
 /**
  * `fetch` through the SSRF guard. Every request, and every redirect hop, is
@@ -436,9 +467,10 @@ const CROSS_ORIGIN_SAFE_HEADERS = new Set(['accept', 'accept-language', 'content
  * address that was vetted, so a DNS answer that changes between the check and
  * the connect is never used. `redirect`:
  *   - `follow` (default): followed by hand, at most `maxRedirects` (5) hops,
- *     each one guarded; a hop to another origin carries no credential headers
- *     (only {@link CROSS_ORIGIN_SAFE_HEADERS}); 303, and 301/302 after POST,
- *     become a GET without a body, as in `fetch`.
+ *     each one guarded; a hop that leaves the site ({@link sameSiteHop})
+ *     drops Authorization, Cookie and Proxy-Authorization, other headers
+ *     follow as in `fetch`; 303, and 301/302 after POST, become a GET without
+ *     a body, as in `fetch`.
  *   - `manual`: the 3xx is returned.
  *   - `error`: a 3xx throws.
  */
@@ -493,20 +525,32 @@ function redirectInit(init: RequestInit, status: number, from: URL, to: URL): Re
   const method = (init.method ?? 'GET').toUpperCase();
   const toGet = status === 303 ? method !== 'HEAD' : (status === 301 || status === 302) && method === 'POST';
   const headers = new Headers(init.headers);
-  const crossOrigin = from.origin !== to.origin;
   const out: RequestInit = { ...init };
   if (toGet) {
     out.method = 'GET';
     delete out.body;
     for (const h of ['content-type', 'content-length', 'content-encoding', 'content-language']) headers.delete(h);
   }
-  if (crossOrigin) {
-    for (const name of [...headers.keys()]) {
-      if (!CROSS_ORIGIN_SAFE_HEADERS.has(name)) headers.delete(name);
-    }
+  if (!sameSiteHop(from, to)) {
+    for (const name of CROSS_SITE_STRIPPED_HEADERS) headers.delete(name);
   }
   out.headers = headers;
   return out;
+}
+
+/**
+ * Whether a redirect stays on the caller's site, so its credentials follow:
+ * the same origin, the same host upgraded from http to https, or the same host
+ * with or without a leading `www.` (apex <-> www). The port must match (an
+ * empty port is the scheme's default on both sides), and https -> http never
+ * counts. Anything else (another host, a sibling subdomain, a downgrade) is
+ * cross-site.
+ */
+export function sameSiteHop(from: URL, to: URL): boolean {
+  if (from.origin === to.origin) return true;
+  const host = (u: URL) => normalizeHostname(u.hostname).replace(/^www\./, '');
+  if (host(from) !== host(to) || from.port !== to.port) return false;
+  return from.protocol === to.protocol || (from.protocol === 'http:' && to.protocol === 'https:');
 }
 
 function isIpLiteral(hostname: string): boolean {

@@ -1,118 +1,125 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
 import type { LookupAddress, LookupOptions } from 'node:dns';
-import { request as httpRequest, type IncomingMessage } from 'node:http';
-import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
-import { Readable, pipeline } from 'node:stream';
-import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
+import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici';
 import type { PinnedOutboundTransport } from '../../interfaces/outbound';
 
 /**
- * Node implementation of {@link PinnedOutboundTransport}: `node:http(s)` with a
- * `lookup` that answers with the vetted address only, so the socket goes to
- * exactly the IP the SSRF guard checked. The hostname is left on the request,
- * so `Host`, TLS SNI and certificate verification all use the URL's name.
+ * Node implementation of {@link PinnedOutboundTransport}: undici's own `fetch`
+ * (the implementation behind Node's global `fetch`) with a dispatcher whose
+ * connector answers DNS with the vetted addresses only. Everything above the
+ * socket — request/response parsing, default headers, decoding, timeouts,
+ * aborts, TLS — is fetch's; only the connect address is chosen here. The
+ * hostname stays on the request, so `Host`, TLS SNI and certificate
+ * verification all use the URL's name.
  *
- * Node-only (imports `node:*`): reached from `serve.ts` through
+ * Each request gets its own `Agent`, closed once the response is done, so a
+ * socket opened to one vetted address can never answer a request pinned to
+ * another (a shared pool is keyed by origin, not by address).
+ *
+ * Node-only (imports `node:*` and `undici`): reached from `serve.ts` through
  * `@lumibase/runtime/docker`, never from the Worker bundle.
  */
 
-/** Headers the transport sets itself; a caller's value is not forwarded. */
-const HOP_HEADERS = new Set(['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'upgrade']);
-/** Statuses whose response never has a body (the Response constructor refuses one). */
-const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
+/** The timeouts Node's global `fetch` uses (undici's defaults), in ms. */
+export const PINNED_FETCH_DEFAULTS = Object.freeze({
+  connectTimeout: 10_000,
+  headersTimeout: 300_000,
+  bodyTimeout: 300_000,
+});
 
-export function createNodePinnedTransport(): PinnedOutboundTransport {
+export interface NodePinnedTransportOptions {
+  /** TCP + TLS handshake limit. Default {@link PINNED_FETCH_DEFAULTS}. */
+  connectTimeout?: number;
+  /** Limit for the response headers after the request is sent. */
+  headersTimeout?: number;
+  /** Limit between two body chunks. */
+  bodyTimeout?: number;
+  /** Trusted CA certificates replacing the default store (tests). */
+  ca?: string | Buffer | Array<string | Buffer>;
+}
+
+/** Node's global fetch identifies as `node`; undici's package as `undici`. Keep what callers had. */
+const DEFAULT_USER_AGENT = 'node';
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+export function createNodePinnedTransport(options: NodePinnedTransportOptions = {}): PinnedOutboundTransport {
   return {
     resolve: async (hostname) => (await dnsLookup(hostname, { all: true, verbatim: true })).map((r) => r.address),
-    fetch: pinnedFetch,
+    fetch: (url, init, addresses) => pinnedFetch(url, init, addresses, options),
   };
 }
 
 type LookupCallback = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void;
 
 /**
- * One request to `url`, connected only to `addresses` (in order; with Node's
- * happy-eyeballs the other family is still tried when the first fails).
- * Redirects are returned, never followed.
+ * One request to `url`, connected only to `addresses` (in order; Node's
+ * happy-eyeballs tries the next one when a connect fails). Redirects are
+ * returned, never followed.
  */
-export async function pinnedFetch(url: URL, init: RequestInit, addresses: string | readonly string[]): Promise<Response> {
-  const pinned = (typeof addresses === 'string' ? [addresses] : [...addresses]).map((address) => ({ address, family: isIP(address) }));
+export async function pinnedFetch(
+  url: URL,
+  init: RequestInit,
+  addresses: string | readonly string[],
+  options: NodePinnedTransportOptions = {},
+): Promise<Response> {
+  const pinned: LookupAddress[] = (typeof addresses === 'string' ? [addresses] : [...addresses])
+    .map((address) => ({ address, family: isIP(address) }));
   if (pinned.length === 0 || pinned.some((p) => p.family === 0)) throw new TypeError('Pinned address is not an IP literal.');
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new TypeError('Only http and https are supported.');
 
-  // `Request` serialises every BodyInit (string, bytes, URLSearchParams, Blob,
-  // FormData) and normalises headers exactly as `fetch` would.
-  const method = (init.method ?? 'GET').toUpperCase();
-  const prepared = new Request(url, { method, headers: init.headers, body: init.body ?? null });
-  const body = prepared.body ? Buffer.from(await prepared.arrayBuffer()) : undefined;
-  const headers: Record<string, string> = {};
-  prepared.headers.forEach((value, key) => {
-    if (!HOP_HEADERS.has(key)) headers[key] = value;
-  });
-  if (!('accept-encoding' in headers)) headers['accept-encoding'] = 'gzip, deflate, br';
-  if (body) headers['content-length'] = String(body.byteLength);
-
-  const lookup = (_hostname: string, options: LookupOptions, callback: LookupCallback): void => {
+  const lookup = (_hostname: string, lookupOptions: LookupOptions, callback: LookupCallback): void => {
     const first = pinned[0]!;
-    if (options?.all) callback(null, pinned);
+    if (lookupOptions?.all) callback(null, pinned);
     else callback(null, first.address, first.family);
   };
-  const hostname = url.hostname.replace(/^\[/, '').replace(/\]$/, '');
-  const isHttps = url.protocol === 'https:';
-  const signal = init.signal ?? undefined;
-  if (signal?.aborted) throw signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
-
-  return new Promise<Response>((resolve, reject) => {
-    const req = (isHttps ? httpsRequest : httpRequest)(
-      {
-        protocol: url.protocol,
-        hostname,
-        port: url.port || undefined,
-        path: `${url.pathname}${url.search}`,
-        method,
-        headers,
-        lookup: lookup as never,
-        ...(signal ? { signal } : {}),
-        // SNI must be a name, never an IP literal.
-        ...(isHttps && isIP(hostname) === 0 ? { servername: hostname } : {}),
-      },
-      (res) => resolve(toResponse(res, method)),
-    );
-    req.on('error', (err) => reject(signal?.aborted ? (signal.reason ?? err) : err));
-    req.end(body);
+  const agent = new Agent({
+    connect: {
+      lookup,
+      timeout: options.connectTimeout ?? PINNED_FETCH_DEFAULTS.connectTimeout,
+      ...(options.ca ? { ca: options.ca } : {}),
+    },
+    headersTimeout: options.headersTimeout ?? PINNED_FETCH_DEFAULTS.headersTimeout,
+    bodyTimeout: options.bodyTimeout ?? PINNED_FETCH_DEFAULTS.bodyTimeout,
   });
-}
 
-function toResponse(res: IncomingMessage, method: string): Response {
-  const status = res.statusCode ?? 502;
-  const headers = new Headers();
-  for (const [key, value] of Object.entries(res.headers)) {
-    if (value === undefined) continue;
-    if (Array.isArray(value)) for (const v of value) headers.append(key, v);
-    else headers.set(key, String(value));
+  const headers = new Headers(init.headers);
+  if (!headers.has('user-agent')) headers.set('user-agent', DEFAULT_USER_AGENT);
+
+  let res: Awaited<ReturnType<typeof undiciFetch>>;
+  try {
+    // The DOM `RequestInit` and undici's describe the same object; their TS
+    // types differ only in nominal body/signal/headers classes.
+    res = await undiciFetch(url.href, {
+      ...(init as unknown as UndiciRequestInit),
+      headers: headers as unknown as UndiciRequestInit['headers'],
+      redirect: 'manual',
+      dispatcher: agent,
+    });
+  } catch (err) {
+    void agent.destroy().catch(() => undefined);
+    throw err;
   }
-  if (method === 'HEAD' || NULL_BODY_STATUSES.has(status)) {
-    res.resume();
-    return new Response(null, { status, statusText: res.statusMessage ?? '', headers });
+  // Graceful: the socket closes once this response's body has been read
+  // (or cancelled, or hit bodyTimeout).
+  void agent.close().catch(() => undefined);
+
+  // undici hands back any 3-digit status; `new Response()` (here and in every
+  // caller that re-wraps one) refuses those outside 200-599.
+  if (res.status < 200 || res.status > 599) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new TypeError('fetch failed', { cause: new Error(`Invalid HTTP status ${res.status}.`) });
   }
-  // `fetch` decodes these transparently; so does this transport.
-  const encoding = String(res.headers['content-encoding'] ?? '').trim().toLowerCase();
-  const decoder =
-    encoding === 'gzip' || encoding === 'x-gzip' ? createGunzip()
-      : encoding === 'deflate' ? createInflate()
-        : encoding === 'br' ? createBrotliDecompress()
-          : null;
-  let stream: Readable = res;
-  if (decoder) {
-    stream = pipeline(res, decoder, () => undefined);
-    headers.delete('content-encoding');
-    headers.delete('content-length');
-  }
-  // node:stream/web and DOM ReadableStream types differ only in BYOB reader typings.
-  return new Response(Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>, {
-    status,
-    statusText: res.statusMessage ?? '',
-    headers,
+
+  // Re-wrap as the global Response so `instanceof Response` (Hono, callers)
+  // holds; the body stream is the same node:stream/web class either way.
+  const body = NULL_BODY_STATUSES.has(res.status) ? null : (res.body as unknown as ReadableStream<Uint8Array> | null);
+  const out = new Response(body, {
+    status: res.status,
+    statusText: res.statusText,
+    // Iteration yields each Set-Cookie on its own, so none are merged.
+    headers: [...res.headers],
   });
+  Object.defineProperty(out, 'url', { value: res.url });
+  return out;
 }

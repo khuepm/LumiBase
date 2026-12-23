@@ -51,8 +51,8 @@ describe.skipIf(!hasDbIntegrationUrl)('skipped flow runs — DB integration', ()
     expect(rows[0]!.status).toBe('skipped');
     expect((rows[0]!.output as { skipped: number }).skipped).toBe(25);
 
-    // createdAt is the real insert time, so the "next hour" is measured from now.
-    await recordSkippedRun(db, job(SITES[0]!), 'event', admission, new Date(Date.now() + 3_600_000));
+    // The hour is the one `now` falls in (the row id is derived from it).
+    await recordSkippedRun(db, job(SITES[0]!), 'event', admission, new Date(hour.getTime() + 3_600_000));
     const after = await db.select().from(flowRuns).where(and(eq(flowRuns.siteId, SITES[0]!), eq(flowRuns.status, 'skipped')));
     expect(after).toHaveLength(2);
     expect(after.reduce((sum, r) => sum + (r.output as { skipped: number }).skipped, 0)).toBe(26);
@@ -66,5 +66,27 @@ describe.skipIf(!hasDbIntegrationUrl)('skipped flow runs — DB integration', ()
     const b = await db.select().from(flowRuns).where(eq(flowRuns.siteId, SITES[1]!));
     expect((a[0]!.output as { skipped: number }).skipped).toBe(1);
     expect((b[0]!.output as { skipped: number }).skipped).toBe(2);
+  });
+
+  it('N parallel first skips of an hour write exactly one row whose count is N', async () => {
+    const now = new Date('2026-12-23T11:30:00Z');
+    const n = 20;
+    await Promise.all(Array.from({ length: n }, () => recordSkippedRun(db, job(SITES[0]!), 'event', admission, now)));
+    const rows = await db.select().from(flowRuns).where(and(eq(flowRuns.siteId, SITES[0]!), eq(flowRuns.status, 'skipped')));
+    expect(rows).toHaveLength(1);
+    expect((rows[0]!.output as { skipped: number }).skipped).toBe(n);
+  });
+
+  it('accounting that stayed unavailable is its own aggregated row (code FLOW_RUN_QUOTA_UNAVAILABLE)', async () => {
+    const now = new Date('2026-12-23T12:10:00Z');
+    const unavailable = { admitted: false as const, code: 'FLOW_RUN_QUOTA_UNAVAILABLE' as const, message: 'Flow run accounting is unavailable.' };
+    await Promise.all([
+      recordSkippedRun(db, job(SITES[0]!), 'event', unavailable, now),
+      recordSkippedRun(db, job(SITES[0]!), 'event', unavailable, now),
+      recordSkippedRun(db, job(SITES[0]!), 'event', admission, now),
+    ]);
+    const rows = await db.select().from(flowRuns).where(and(eq(flowRuns.siteId, SITES[0]!), eq(flowRuns.status, 'skipped')));
+    const byCode = Object.fromEntries(rows.map((r) => [(r.output as { code: string }).code, (r.output as { skipped: number }).skipped]));
+    expect(byCode).toEqual({ FLOW_RUN_QUOTA_UNAVAILABLE: 2, FLOW_RUN_RATE_LIMITED: 1 });
   });
 });
