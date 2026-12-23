@@ -20,11 +20,15 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { MtProviderUnavailableError, TranslationMemoryService, bestMatch } from '../services/translation-memory';
 import {
+  MT_MAX_TEXT_CHARS,
   MtNotConfiguredError,
   MtProviderError,
+  MtRequestTooLargeError,
   buildMtProviders,
   defaultMtProvider,
 } from '../services/machine-translation';
+import { MtQuotaError, mtBudgetForRequest } from '../services/mt-quota';
+import { translationAccessRefusal } from '../services/translation-access';
 import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
 import { GenerationQuotaError, generationBudgetForRequest, generationQuotaResponse } from '../services/generation-quota';
 import { publicLLMFailure } from '../services/llm-provider';
@@ -44,7 +48,11 @@ export const tmRouter = new Hono<AppEnv>();
  */
 export async function requestMtProviders(c: Context<AppEnv>): Promise<Map<string, MtProvider>> {
   const configured = await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c));
-  return buildMtProviders({ env: c.env as unknown as Record<string, unknown>, llm: configured?.provider ?? null });
+  return buildMtProviders({
+    env: c.env as unknown as Record<string, unknown>,
+    llm: configured?.provider ?? null,
+    mtBudget: mtBudgetForRequest(c),
+  });
 }
 
 /** The answer for a translation that could not run: not configured, provider failure, or quota. */
@@ -56,10 +64,34 @@ export function mtFailure(c: Context<AppEnv>, error: unknown): Response | null {
     return c.json({ errors: [{ code: error.code, message: error.message }] }, 502);
   }
   if (error instanceof GenerationQuotaError) return generationQuotaResponse(c, error);
+  if (error instanceof MtQuotaError) {
+    if (error.retryAfterSeconds !== undefined) c.header('Retry-After', String(error.retryAfterSeconds));
+    c.header('Cache-Control', 'no-store');
+    return c.json(
+      {
+        errors: [{
+          code: error.code,
+          message: error.message,
+          ...(error.retryAfterSeconds !== undefined ? { retryAfterSeconds: error.retryAfterSeconds } : {}),
+        }],
+      },
+      error.status,
+    );
+  }
+  if (error instanceof MtRequestTooLargeError) return c.json({ errors: [{ code: error.code, message: error.message }] }, 413);
   const llm = publicLLMFailure(error);
   if (llm) return c.json({ errors: [{ code: llm.code, message: llm.message }] }, llm.status);
   return null;
 }
+
+// ── who may use translation memory and MT ─────────────────────────────────
+
+/** Browser credentials are refused before the body is read (`services/translation-access.ts`). */
+tmRouter.use('*', async (c, next) => {
+  const refused = translationAccessRefusal(c.get('auth'));
+  if (refused) return c.json({ errors: [{ code: 'FORBIDDEN', message: refused }] }, 403);
+  return next();
+});
 
 // ── GET /tm ────────────────────────────────────────────────────────────────
 
@@ -93,10 +125,10 @@ tmRouter.get('/', async (c) => {
 // ── POST /tm  (upsert entry) ───────────────────────────────────────────────
 
 export const upsertSchema = z.object({
-  sourceLang: z.string().min(2),
-  targetLang: z.string().min(2),
-  sourceText: z.string().min(1),
-  targetText: z.string().min(1),
+  sourceLang: z.string().min(2).max(20),
+  targetLang: z.string().min(2).max(20),
+  sourceText: z.string().min(1).max(MT_MAX_TEXT_CHARS),
+  targetText: z.string().min(1).max(MT_MAX_TEXT_CHARS),
   context: z.string().optional(),
   quality: z.number().min(0).max(100).optional(),
   source: z.enum(['human', 'mt', 'imported']).default('human'),
@@ -126,7 +158,7 @@ tmRouter.post('/', async (c) => {
 // ── PATCH /tm/:id  (edit entry) ─────────────────────────────────────────────
 
 export const patchSchema = z.object({
-  targetText: z.string().min(1).optional(),
+  targetText: z.string().min(1).max(MT_MAX_TEXT_CHARS).optional(),
   quality: z.number().min(0).max(100).optional(),
   context: z.string().nullable().optional(),
   source: z.enum(['human', 'mt', 'imported']).optional(),
@@ -178,9 +210,9 @@ tmRouter.delete('/:id', async (c) => {
 // ── POST /tm/lookup  (fuzzy match) ─────────────────────────────────────────
 
 const lookupSchema = z.object({
-  query: z.string().min(1),
-  sourceLang: z.string().min(2),
-  targetLang: z.string().min(2),
+  query: z.string().min(1).max(MT_MAX_TEXT_CHARS),
+  sourceLang: z.string().min(2).max(20),
+  targetLang: z.string().min(2).max(20),
   threshold: z.number().min(0).max(100).optional(),
 });
 
@@ -222,9 +254,9 @@ tmRouter.post('/lookup', async (c) => {
 // ── POST /tm/translate  (full pipeline) ────────────────────────────────────
 
 export const translateSchema = z.object({
-  text: z.string().min(1),
-  from: z.string().min(2),
-  to: z.string().min(2),
+  text: z.string().min(1).max(MT_MAX_TEXT_CHARS),
+  from: z.string().min(2).max(20),
+  to: z.string().min(2).max(20),
   provider: z.string().optional(),
 });
 
@@ -300,9 +332,9 @@ tmRouter.post('/translate', async (c) => {
 // ── POST /tm/translate-item  (fields of one item, one target language) ─────
 
 export const translateItemSchema = z.object({
-  collection: z.string().min(1),
-  from: z.string().min(2),
-  to: z.string().min(2),
+  collection: z.string().min(1).max(100),
+  from: z.string().min(2).max(20),
+  to: z.string().min(2).max(20),
   /** Source-language value per field, as the form holds it (saved or not). */
   values: z.record(z.string(), z.unknown()),
   provider: z.string().optional(),

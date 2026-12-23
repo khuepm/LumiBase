@@ -14,7 +14,8 @@ import type { FlowRunContext } from './flow-service';
 import { generationBudgetForJob } from './generation-quota';
 import { translateItemValues, UnknownCollectionError, type ItemTranslationResult } from './item-translation';
 import { readLanguageRegistry } from './language-registry';
-import { buildMtProviders, MtNotConfiguredError, MtProviderError } from './machine-translation';
+import { buildMtProviders, MtNotConfiguredError, MtProviderError, MtRequestTooLargeError } from './machine-translation';
+import { MtQuotaError, mtBudgetForJob } from './mt-quota';
 import { MtProviderUnavailableError, type MtProvider } from './translation-memory';
 
 export interface TranslateNodeOutput {
@@ -91,7 +92,11 @@ export async function runTranslateNode(
         backgroundAiScope({ runtime: { cache }, env: processEnv, siteId, db }),
         generationBudgetForJob({ db, siteId, cache, principal: null, env: processEnv as never }),
       );
-      providers = buildMtProviders({ env: processEnv, llm: configured?.provider ?? null });
+      providers = buildMtProviders({
+        env: processEnv,
+        llm: configured?.provider ?? null,
+        mtBudget: mtBudgetForJob({ db, siteId, cache, principal: null, env: processEnv }),
+      });
     } catch (err) {
       return fail('MT_NOT_CONFIGURED', err instanceof Error ? err.message : 'No translation provider is available.');
     }
@@ -105,7 +110,8 @@ export async function runTranslateNode(
       out.provider = result.provider;
     } catch (err) {
       if (err instanceof UnknownCollectionError) return fail('NOT_FOUND', err.message);
-      const known = err instanceof MtNotConfiguredError || err instanceof MtProviderUnavailableError || err instanceof MtProviderError;
+      const known = err instanceof MtNotConfiguredError || err instanceof MtProviderUnavailableError || err instanceof MtProviderError
+        || err instanceof MtQuotaError || err instanceof MtRequestTooLargeError;
       // One language failing does not discard the others; an unexpected error keeps no detail.
       out.failed.push({ language: to, code: known ? err.code : 'TRANSLATE_FAILED', message: known ? err.message : 'The translation failed.' });
     }

@@ -325,6 +325,24 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **`POST /api/v1/users/:id/impersonate`** and the SDK's `users.impersonate`: a mock that returned a token nothing
   accepted (#1250).
 ### Security
+- **Bounded machine translation, agent dispatch and flow tools.** DeepL, shared by every site on an instance, had no
+  budget: every DeepL call (`/api/v1/tm/translate`, `/tm/translate-item`, locale generation, the `translate` Flow
+  operation) is now charged to a per-site budget before it is sent (`MT_SITE_REQUESTS_PER_HOUR`,
+  `MT_SITE_CHARS_PER_DAY`, `MT_PRINCIPAL_REQUESTS_PER_HOUR`; a site may only tighten them in its
+  `machineTranslation` setting; fails closed). `/api/v1/tm` refuses publishable API keys and frontend sessions
+  (`403`), caps a text at 20,000 characters and an item translation at 500 texts / 100,000 characters
+  (`413 MT_REQUEST_TOO_LARGE`), and fuzzy translation-memory matching no longer does quadratic work on long texts.
+  Locale generation jobs no longer pay again for values that already have a suggestion, pause (progress kept) when
+  a budget refuses instead of burning through the cursor, and the minute tick shares its time between sites.
+  Reconciler dispatch re-issues a repeatedly deferred goal with exponential backoff (at most hourly), verifies all
+  goals of an intent from one drift scan per pass, and stops a pass at a 40 s budget shared between sites;
+  `maxWritesPerMinute` is counted on the runtime counter instead of per process. The SSRF guard refuses
+  IPv4-mapped / -compatible / NAT64 IPv6 forms of private addresses and the reserved IPv4 ranges (CGNAT, `0/8`,
+  benchmarking, multicast); the Flow `http` step checks resolved addresses, does not follow redirects and reads at
+  most 1 MiB; extension bundle verification has a timeout, no redirects and a 5 MiB cap. Unattended flow runs are
+  capped per flow and per site (`FLOW_RUNS_PER_MINUTE`, `FLOW_SITE_RUNS_PER_HOUR`), so a flow that triggers itself
+  stalls; every run stops after 5 minutes and a graph has at most 200 nodes. **Upgrading:** a site that sent more
+  than the defaults to DeepL, or a flow that ran more than 60 times a minute, now gets `429`.
 - **Co-editing: field permissions inside a session** (#916, epic #854). A rich-text field with a sensitivity
   class (`classification` other than `none`) was still co-edited when it was not encrypted (`internal`): the check
   read a property that does not exist. It is now refused like encrypted fields. When a field is encrypted or

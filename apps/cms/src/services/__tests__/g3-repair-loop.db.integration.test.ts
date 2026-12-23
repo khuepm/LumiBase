@@ -217,15 +217,25 @@ describe.skipIf(!hasDbIntegrationUrl)('G3 reconciler repair loop — DB integrat
     return { scan, reconcile };
   }
 
-  async function dispatcherFor(siteId: string, queue?: never) {
+  async function dispatcherFor(siteId: string, queue?: never, now?: () => Date) {
     const { GoalDispatchService } = await import('../goal-dispatch-service');
-    return new GoalDispatchService({ db, siteId, ...(queue ? { queue } : {}) });
+    return new GoalDispatchService({ db, siteId, ...(queue ? { queue } : {}), ...(now ? { now } : {}) });
   }
+
+  /**
+   * One runtime counter for the whole test, as every worker of a deployment
+   * shares one (Redis / the per-site Durable Object): the write budget is
+   * counted there, not per worker.
+   */
+  let sharedCache = new MemoryCacheProvider();
+  beforeEach(() => {
+    sharedCache = new MemoryCacheProvider();
+  });
 
   /** Runs one captured job through the real consumer entrypoint. */
   async function runJob(job: CapturedJob, env: Record<string, string | undefined> = {}) {
     const { processAgentRunJob } = await import('../agent-run-worker');
-    await processAgentRunJob({ db, env, cache: new MemoryCacheProvider() }, job.payload as never);
+    await processAgentRunJob({ db, env, cache: sharedCache }, job.payload as never);
   }
 
   /** Harness shaped like the worker's, used to take the approval decision. */
@@ -650,11 +660,17 @@ describe.skipIf(!hasDbIntegrationUrl)('G3 reconciler repair loop — DB integrat
     ).toHaveLength(1);
 
     // And the deferral is re-issued rather than blocking the goal, so the repair
-    // resumes once quota returns instead of needing a human to unblock it.
-    const jobsBefore = queue.jobs.length;
-    const next = await dispatcher.dispatchReconcilerGoals();
+    // resumes once quota returns instead of needing a human to unblock it — after
+    // its backoff (one minute for a first deferral), not on the very next pass.
+    const jobsFor = (goalId: string) => queue.jobs.filter((job) => job.payload['goalId'] === goalId).length;
+    const jobsBefore = jobsFor(deferred.goalId);
+    const soon = await dispatcher.dispatchReconcilerGoals();
+    expect(soon.blocked).toBe(0);
+    expect(jobsFor(deferred.goalId)).toBe(jobsBefore);
+    const later = await dispatcherFor(SITE, queue.provider, () => new Date(Date.now() + 61_000));
+    const next = await later.dispatchReconcilerGoals();
     expect(next.blocked).toBe(0);
-    expect(queue.jobs.length).toBeGreaterThan(jobsBefore);
+    expect(jobsFor(deferred.goalId)).toBeGreaterThan(jobsBefore);
     const deferredGoal = (
       await db.select().from(agentGoals).where(eq(agentGoals.id, deferred.goalId))
     )[0]!;

@@ -76,6 +76,8 @@ function buildApp(opts: FakeDbOptions): Hono<AppEnv> {
   app.use('*', async (c, next) => {
     c.set('db', fakeDb(opts));
     c.set('siteId', '__default__');
+    // The real chain always authenticates first (withAuth); a Studio member.
+    c.set('auth', { userId: 'u_tm', siteId: '__default__', roles: ['editor'] } as never);
     await next();
   });
   app.route('/api/v1/tm', tmRouter);

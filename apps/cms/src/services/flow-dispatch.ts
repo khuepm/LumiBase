@@ -8,6 +8,7 @@ import { queueAccepts } from './queue-routing';
 import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { isEnvironmentSite } from './environments/isolation';
 import { jobDbFor } from '../platform/database';
+import { admitFlowRun } from './flow-run-quota';
 
 /**
  * Flow event trigger (visual-flow-builder Req 1).
@@ -179,6 +180,14 @@ export async function processFlowEventJob(
     .from(flows)
     .where(and(eq(flows.id, job.flowId), eq(flows.siteId, job.siteId)));
   if (!flow || flow.status !== 'active') return;
+
+  // Hard cap before anything is written (flow-run-quota.ts): a flow that
+  // triggers itself, or a site flooding the shared queue, stalls here.
+  const admission = await admitFlowRun(extras.cache, job.siteId, job.flowId, extras.processEnv);
+  if (!admission.admitted) {
+    console.warn('[flow-events] run refused', { siteId: job.siteId, flowId: job.flowId, code: admission.code });
+    return;
+  }
 
   const input = job.input ?? ({ event: job.event } as Record<string, unknown>);
   const [run] = await db

@@ -12,6 +12,8 @@ import {
 } from '../machine-translation';
 import type { LLMProvider } from '../llm-provider';
 import { MtProviderUnavailableError, TranslationMemoryService } from '../translation-memory';
+import { DEFAULT_MT_QUOTA, type MtBudget } from '../mt-quota';
+import { MemoryCacheProvider } from '@lumibase/runtime';
 
 /** Real translation providers against mocked HTTP and a mocked model (#1164 LM11). */
 
@@ -120,20 +122,23 @@ describe('LlmMtProvider', () => {
 });
 
 describe('provider selection', () => {
+  const mtBudget: MtBudget = { cache: new MemoryCacheProvider(), siteId: 's', principal: null, quota: async () => DEFAULT_MT_QUOTA };
   it('offers only what is configured, and has no stand-in', () => {
-    expect([...buildMtProviders({ env: {}, llm: null }).keys()]).toEqual([]);
-    expect([...buildMtProviders({ env: { DEEPL_API_KEY: KEY }, llm: null }).keys()]).toEqual(['deepl']);
-    expect([...buildMtProviders({ env: { DEEPL_API_KEY: KEY }, llm: model('x').provider }).keys()]).toEqual(['llm', 'deepl']);
+    expect([...buildMtProviders({ env: {}, llm: null, mtBudget }).keys()]).toEqual([]);
+    expect([...buildMtProviders({ env: { DEEPL_API_KEY: KEY }, llm: null, mtBudget }).keys()]).toEqual(['deepl']);
+    expect([...buildMtProviders({ env: { DEEPL_API_KEY: KEY }, llm: model('x').provider, mtBudget }).keys()]).toEqual(['llm', 'deepl']);
+    // The shared instance key is never offered without a per-site MT budget.
+    expect([...buildMtProviders({ env: { DEEPL_API_KEY: KEY }, llm: null, mtBudget: null }).keys()]).toEqual([]);
   });
   it('prefers the language model, and says so clearly when nothing is configured', () => {
-    expect(defaultMtProvider(buildMtProviders({ env: { DEEPL_API_KEY: KEY }, llm: model('x').provider }))).toBe('llm');
-    expect(defaultMtProvider(buildMtProviders({ env: { DEEPL_API_KEY: KEY }, llm: null }))).toBe('deepl');
+    expect(defaultMtProvider(buildMtProviders({ env: { DEEPL_API_KEY: KEY }, llm: model('x').provider, mtBudget }))).toBe('llm');
+    expect(defaultMtProvider(buildMtProviders({ env: { DEEPL_API_KEY: KEY }, llm: null, mtBudget }))).toBe('deepl');
     expect(() => defaultMtProvider(new Map())).toThrow(MtNotConfiguredError);
   });
   it('the pipeline refuses an unconfigured provider instead of inventing text', async () => {
     const service = new TranslationMemoryService(new Map());
     await expect(service.translate({ text: 'Hello', from: 'en', to: 'vi', tm: [] })).rejects.toBeInstanceOf(MtProviderUnavailableError);
-    const named = new TranslationMemoryService(buildMtProviders({ env: {}, llm: model('x').provider }));
+    const named = new TranslationMemoryService(buildMtProviders({ env: {}, llm: model('x').provider, mtBudget }));
     await expect(named.translate({ text: 'Hello', from: 'en', to: 'vi', tm: [], provider: 'deepl' })).rejects.toThrow(
       'Translation provider "deepl" is not configured.',
     );

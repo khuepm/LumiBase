@@ -263,6 +263,16 @@ export interface Bindings {
   AI_SITE_TOKENS_PER_DAY?: string;
   /** AI generation quota (F3): generation calls per user / API key per site per clock hour. Default 120; `0` admits none. */
   AI_PRINCIPAL_REQUESTS_PER_HOUR?: string;
+  /** Machine-translation budget (DeepL, `services/mt-quota.ts`): provider calls per site per clock hour. Default 1000; `0` admits none. A site may only tighten it (`machineTranslation.requestsPerHour`). */
+  MT_SITE_REQUESTS_PER_HOUR?: string;
+  /** Machine-translation budget: source characters per site per UTC day. Default 1000000; `0` admits none (`machineTranslation.charsPerDay`). */
+  MT_SITE_CHARS_PER_DAY?: string;
+  /** Machine-translation budget: provider calls per user / API key per site per clock hour. Default 300; `0` admits none (`machineTranslation.principalRequestsPerHour`). */
+  MT_PRINCIPAL_REQUESTS_PER_HOUR?: string;
+  /** Unattended flow runs (event, schedule, webhook) of one flow per clock minute (`services/flow-run-quota.ts`). Default 60; `0` admits none. */
+  FLOW_RUNS_PER_MINUTE?: string;
+  /** Unattended flow runs per site per clock hour. Default 3000; `0` admits none. */
+  FLOW_SITE_RUNS_PER_HOUR?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */
   LUMIBASE_AI_IP_RATE_LIMIT?: string;
   /** ActivityPub inbox (`POST /api/ap/inbox`) rate limit per client IP, req/min (default 300; `0` = off). */

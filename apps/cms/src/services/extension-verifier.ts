@@ -27,7 +27,40 @@ import {
   type VerifyResult,
 } from '@lumibase/contracts/extensions';
 import type { Bindings } from '../env';
-import { validateOutboundUrl } from './ssrf-guard';
+import { resolveAndValidateOutboundUrl } from './ssrf-guard';
+
+/** Largest bundle the verifier downloads (the out-of-process host loads at most 5 MiB). */
+export const MAX_VERIFIED_BUNDLE_BYTES = 5 * 1024 * 1024;
+const BUNDLE_FETCH_TIMEOUT_MS = 20_000;
+
+/** The body's bytes, or null once it passes `maxBytes` (the stream is cancelled). */
+async function readCappedBytes(body: ReadableStream<Uint8Array> | null, maxBytes: number): Promise<Uint8Array | null> {
+  if (!body) return new Uint8Array();
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
 
 /** Signature metadata as stored on an `extensions` row. */
 export interface ExtensionSignatureMeta {
@@ -103,19 +136,24 @@ export class ExtensionVerifierService {
       return { ...result, isOfficial: false };
     }
 
-    const guard = validateOutboundUrl(meta.bundleUrl);
-    if (!guard.allowed) {
+    // The URL is admin-supplied: DNS-checked, no redirects (a public URL that
+    // redirects inward must not be fetched), a deadline, and a size cap read
+    // while streaming so a huge or endless body is never buffered.
+    const guard = await resolveAndValidateOutboundUrl(meta.bundleUrl);
+    if (!guard.allowed || !guard.url) {
       const result: VerifyResult = { ok: false, reason: 'bad-signature' };
       return { ...result, isOfficial: false };
     }
 
-    let bundleBytes: ArrayBuffer;
+    let bundleBytes: Uint8Array;
     try {
-      const res = await fetch(meta.bundleUrl);
+      const res = await fetch(guard.url, { redirect: 'error', signal: AbortSignal.timeout(BUNDLE_FETCH_TIMEOUT_MS) });
       if (!res.ok) {
         return { ok: false, reason: 'bad-signature', isOfficial: false };
       }
-      bundleBytes = await res.arrayBuffer();
+      const bytes = await readCappedBytes(res.body, MAX_VERIFIED_BUNDLE_BYTES);
+      if (!bytes) return { ok: false, reason: 'bad-signature', isOfficial: false };
+      bundleBytes = bytes;
     } catch {
       return { ok: false, reason: 'bad-signature', isOfficial: false };
     }

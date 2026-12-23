@@ -57,7 +57,7 @@ import {
 } from './approval-requester';
 import { AUTONOMY_LEVELS, AutonomyService } from './autonomy-service';
 import { KillSwitchService } from './kill-switch-service';
-import { getLoadGuard } from './load-guard-service';
+import { consumeWriteBudget, getLoadGuard } from './load-guard-service';
 import { ToolRegistryService, type AgentToolDefinition } from './tool-registry-service';
 import {
   HUMAN_REQUIRED_APPROVAL_POLICY,
@@ -3578,8 +3578,8 @@ export class AISecureHarness {
     // it resumes when quota returns to the sliding window.
     const writeLimit = Number((envelope.budget ?? {})['maxWritesPerMinute'] ?? 0);
     if (writeLimit > 0 && isWriteSkill(tool)) {
-      const scopeKey = `${this.siteId}:${envelope.intentId ?? run.goalId}`;
-      const budgetCheck = loadGuard.tryConsumeWrite(scopeKey, writeLimit);
+      // Atomic and shared across isolates (consumeWriteBudget); fails closed.
+      const budgetCheck = await consumeWriteBudget(this.cache, this.siteId, envelope.intentId ?? run.goalId, writeLimit);
       if (!budgetCheck.allowed) {
         const message = `write_budget_exceeded: retry in ${Math.ceil(budgetCheck.retryAfterMs / 1000)}s`;
         await this.runService.finishToolCall(toolCallId, {

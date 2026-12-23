@@ -5,6 +5,7 @@ import {
   agentWriteBudgetDenialsTotal,
   agentWriteFlushesTotal,
 } from './agent-metrics';
+import type { CacheProvider } from '@lumibase/runtime';
 
 /**
  * Load Guard — load-aware autonomy (Content OS task 9).
@@ -92,6 +93,43 @@ export class WriteRateLimiter {
     this.windows.set(key, timestamps);
     return { allowed: true, retryAfterMs: 0 };
   }
+}
+
+/**
+ * The write budget on the runtime's atomic counter (security hardening, agent
+ * budgets). {@link WriteRateLimiter} lives in process memory: per isolate on
+ * Cloudflare and per process on Docker, so N isolates admitted N × the limit,
+ * and its map grew with every goal it ever saw. This counts one fixed minute
+ * window per scope with `CacheProvider.increment` (`wb:{siteId}:…`, its own
+ * prefix, the site id in colon-segment 2) and FAILS CLOSED: no counter, or one
+ * that errors, denies the write — a deferral the dispatcher retries with
+ * backoff, never a write past the limit.
+ */
+export async function consumeWriteBudget(
+  cache: CacheProvider | undefined,
+  siteId: string,
+  scope: string,
+  maxWritesPerMinute: number,
+  now = Date.now(),
+): Promise<WriteBudgetCheck> {
+  const limit = Math.max(1, Math.trunc(maxWritesPerMinute));
+  const minute = Math.floor(now / WINDOW_MS);
+  const retryAfterMs = (minute + 1) * WINDOW_MS - now;
+  if (!cache) return { allowed: false, retryAfterMs };
+  const key = `wb:${siteId}:${encodeURIComponent(scope)}:${minute}`;
+  let value: number;
+  try {
+    value = await cache.increment(key, 1, { ttl: 180 });
+  } catch {
+    return { allowed: false, retryAfterMs };
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) return { allowed: false, retryAfterMs };
+  if (value > limit) {
+    await cache.increment(key, -1, { ttl: 180 }).catch(() => undefined);
+    agentWriteBudgetDenialsTotal.inc();
+    return { allowed: false, retryAfterMs };
+  }
+  return { allowed: true, retryAfterMs: 0 };
 }
 
 // ---------------------------------------------------------------------------

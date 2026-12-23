@@ -12,7 +12,24 @@
 import { slugify } from '@lumibase/contracts/field';
 import { isTranslatableField } from '@lumibase/contracts/field';
 import { completeWithInstructions, untrustedBlock, UNTRUSTED_CONTENT_RULE, type LLMProvider } from './llm-provider';
+import { withMtQuota, type MtBudget } from './mt-quota';
 import type { GlossaryHit, MtProvider, MtTextFormat } from './translation-memory';
+
+/** Longest single text one translation call takes (characters). */
+export const MT_MAX_TEXT_CHARS = 20_000;
+/** Most provider texts one item translation may fan out into (fields × rich-text nodes). */
+export const MT_MAX_TEXTS_PER_ITEM = 500;
+/** Most source characters one item translation may send. */
+export const MT_MAX_CHARS_PER_ITEM = 100_000;
+
+/** One request would fan out into more translation than a single call may spend. */
+export class MtRequestTooLargeError extends Error {
+  readonly code = 'MT_REQUEST_TOO_LARGE';
+  constructor(message: string) {
+    super(message);
+    this.name = 'MtRequestTooLargeError';
+  }
+}
 
 export class MtNotConfiguredError extends Error {
   readonly code = 'MT_NOT_CONFIGURED';
@@ -149,16 +166,25 @@ export class LlmMtProvider implements MtProvider {
   }
 }
 
-/** The providers this call can use: `llm` when the site has a model configured, `deepl` when the instance has a key. */
+/**
+ * The providers this call can use: `llm` when the site has a model configured
+ * (already charged to the generation quota by its budgeted provider), `deepl`
+ * when the instance has a key, charged to the site's MT budget
+ * (`mt-quota.ts`). Without a budget DeepL is not offered: the shared instance
+ * key is never spent unaccounted.
+ */
 export function buildMtProviders(input: {
   env: Record<string, unknown> | undefined;
   llm: LLMProvider | null;
+  mtBudget: MtBudget | null;
   fetchImpl?: typeof fetch;
 }): Map<string, MtProvider> {
   const map = new Map<string, MtProvider>();
   if (input.llm) map.set('llm', new LlmMtProvider(input.llm));
   const deeplKey = input.env?.['DEEPL_API_KEY'];
-  if (typeof deeplKey === 'string' && deeplKey.length > 0) map.set('deepl', new DeepLProvider(deeplKey, input.fetchImpl));
+  if (typeof deeplKey === 'string' && deeplKey.length > 0 && input.mtBudget) {
+    map.set('deepl', withMtQuota(new DeepLProvider(deeplKey, input.fetchImpl), input.mtBudget));
+  }
   return map;
 }
 

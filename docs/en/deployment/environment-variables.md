@@ -1,11 +1,11 @@
 ---
-version: 51
-lastUpdated: 2026-12-19T09:55:20.990Z
+version: 52
+lastUpdated: 2026-12-23T08:32:27.544Z
 sourceLang: en
-contentHash: f7ecb806819cdffa
-codeVerified: 2026-12-19T09:55:20.990Z
-codeVerifiedHash: f7ecb806819cdffa
-codeVerifiedClaims: 170
+contentHash: d246e064ea53ca60
+codeVerified: 2026-12-23T08:32:27.544Z
+codeVerifiedHash: d246e064ea53ca60
+codeVerifiedClaims: 174
 ---
 
 # Environment Variables Reference
@@ -226,6 +226,29 @@ Invalid values fall back to the default with a warning; the ranges and the meani
 > version runs. A site that made more than 300 generation calls an hour, or a
 > member that made more than 120, now gets `429`. Raise the platform ceilings in
 > the environment if that is expected traffic.
+
+### Machine translation budget
+
+DeepL (`DEEPL_API_KEY`) is an instance credential shared by every site. Every DeepL call — `POST /api/v1/tm/translate`, `POST /api/v1/tm/translate-item`, locale generation jobs and the `translate` Flow operation — is charged to a per-site budget **before** DeepL is called. The site's language model, when it translates, is charged to the generation quota above instead. A translation-memory hit is free.
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `MT_SITE_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on DeepL calls per site per clock hour (default `1000`, range 0–1000000; `0` admits none). Over it → `429 MT_QUOTA_EXCEEDED` with `Retry-After`. |
+| `MT_SITE_CHARS_PER_DAY` | ✗ | Platform ceiling on source characters sent to DeepL per site per UTC day (default `1000000`, range 0–1000000000; `0` admits none). Over it → `429 MT_BUDGET_EXCEEDED`. |
+| `MT_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on DeepL calls per user or API key per site per clock hour (default `300`, range 0–1000000; `0` admits none). Background work (locale jobs, the `translate` Flow operation) counts against the site limits only. Over it → `429 MT_PRINCIPAL_QUOTA_EXCEEDED`. |
+
+A site can tighten these ceilings, never raise them, through its `machineTranslation` setting (`requestsPerHour`, `charsPerDay`, `principalRequestsPerHour`). The budget **fails closed**: without a working runtime counter the call is refused with `503 MT_QUOTA_UNAVAILABLE` and DeepL is not called. A locale generation job that meets a refusal pauses with its progress kept and resumes when the window resets. Translation memory and machine translation (`/api/v1/tm`) refuse publishable API keys and frontend (subscriber) sessions with `403`; one text is at most 20,000 characters, and one item translation at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`).
+
+### Unattended flow runs
+
+Event, schedule and webhook flow runs start without a person, and a flow can trigger itself (an `http` step that writes an item through the public API, or calls its own trigger URL). These hard caps bound how often that can turn; refused event runs are dropped with a warning, a refused webhook call answers `429 FLOW_RUN_RATE_LIMITED` with `Retry-After`.
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `FLOW_RUNS_PER_MINUTE` | ✗ | Runs of one flow per clock minute (default `60`, range 0–100000; `0` admits none). |
+| `FLOW_SITE_RUNS_PER_HOUR` | ✗ | Unattended flow runs per site per clock hour (default `3000`, range 0–10000000; `0` admits none). |
+
+Counters live in the runtime cache and fail closed. Every run also stops after 5 minutes, a graph has at most 200 nodes, and the `http` step reads at most 1 MiB of a response and does not follow redirects.
 
 ### Decision model (TypeSafe Jev)
 

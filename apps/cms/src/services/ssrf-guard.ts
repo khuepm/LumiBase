@@ -12,6 +12,83 @@ const DEFAULT_BLOCKED_IPS = new Set([
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
 
+function parseV4(ip: string): number[] | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  const octets = parts.map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : NaN));
+  return octets.every((o) => Number.isInteger(o) && o >= 0 && o <= 255) ? octets : null;
+}
+
+/** Expands an IPv6 literal into its eight 16-bit groups, or null when it is not one. */
+function parseV6(ip: string): number[] | null {
+  let text = ip.toLowerCase();
+  const zone = text.indexOf('%');
+  if (zone >= 0) text = text.slice(0, zone);
+  // A trailing dotted IPv4 (`::ffff:1.2.3.4`) is two groups.
+  const lastColon = text.lastIndexOf(':');
+  const tail = text.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const v4 = parseV4(tail);
+    if (!v4) return null;
+    text = `${text.slice(0, lastColon + 1)}${((v4[0]! << 8) | v4[1]!).toString(16)}:${((v4[2]! << 8) | v4[3]!).toString(16)}`;
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const rest = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - head.length - rest.length;
+  if (halves.length === 1 ? head.length !== 8 : missing < 1) return null;
+  const groups = [...head, ...Array<string>(halves.length === 2 ? missing : 0).fill('0'), ...rest];
+  const values = groups.map((g) => (/^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
+  return values.length === 8 && values.every((v) => Number.isInteger(v)) ? values : null;
+}
+
+/** IPv4 ranges never reachable as a public service, beyond the private/loopback/link-local set. */
+function isReservedV4(octets: number[]): boolean {
+  const [a, b] = octets as [number, number, number, number];
+  return (
+    a === 0 // 0.0.0.0/8 "this network" (0.0.0.1 reaches the local host on Linux)
+    || (a === 100 && b >= 64 && b <= 127) // 100.64.0.0/10 carrier-grade NAT
+    || (a === 192 && b === 0 && octets[2] === 0) // 192.0.0.0/24 IETF protocol assignments
+    || (a === 198 && (b === 18 || b === 19)) // 198.18.0.0/15 benchmarking
+    || a >= 224 // multicast and reserved (224.0.0.0/3)
+  );
+}
+
+/**
+ * Whether an address literal must never be an outbound target. Unwraps IPv6
+ * forms that carry an IPv4 address — IPv4-mapped `::ffff:a.b.c.d` (which the
+ * URL parser rewrites to `::ffff:a9fe:a9fe`), IPv4-compatible `::a.b.c.d`,
+ * SIIT `::ffff:0:a.b.c.d` and NAT64 `64:ff9b::/96` — and checks the IPv4 inside,
+ * so `[::ffff:169.254.169.254]` cannot reach the metadata service.
+ */
+export function isBlockedOutboundAddress(ip: string, blockedIps: ReadonlySet<string> = DEFAULT_BLOCKED_IPS): boolean {
+  const literal = normalizeHostname(ip);
+  if (blockedIps.has(literal)) return true;
+  const v4 = parseV4(literal);
+  if (v4) return isPrivateOrLoopback(literal) || isReservedV4(v4);
+  if (!literal.includes(':')) return false;
+  const groups = parseV6(literal);
+  // Not a parseable IPv6 literal: refuse rather than guess.
+  if (!groups) return true;
+  const zeroTo = (n: number) => groups.slice(0, n).every((g) => g === 0);
+  const embedded =
+    (zeroTo(5) && groups[5] === 0xffff) // ::ffff:a.b.c.d
+    || (zeroTo(4) && groups[4] === 0xffff && groups[5] === 0) // ::ffff:0:a.b.c.d
+    || (zeroTo(6) && !(groups[6] === 0 && groups[7]! <= 1)) // ::a.b.c.d (not :: or ::1)
+    || (groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((g) => g === 0)); // 64:ff9b::/96
+  if (embedded) {
+    const inner = `${groups[6]! >> 8}.${groups[6]! & 0xff}.${groups[7]! >> 8}.${groups[7]! & 0xff}`;
+    return isBlockedOutboundAddress(inner, blockedIps);
+  }
+  if (groups.every((g) => g === 0) || (zeroTo(7) && groups[7] === 1)) return true; // :: and ::1
+  const first = groups[0]!;
+  if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((first & 0xffc0) === 0xfe80 || (first & 0xffc0) === 0xfec0) return true; // link-local, site-local
+  if ((first & 0xff00) === 0xff00) return true; // multicast
+  return false;
+}
+
 /**
  * Resolve a hostname to its IP address literals. Injectable so the SSRF guard
  * stays runtime-agnostic: on Node a `node:dns` resolver is wired in by default,
@@ -90,7 +167,7 @@ export function validateOutboundUrl(raw: string, options: OutboundUrlGuardOption
     return { allowed: false, reason: 'IP address is explicitly blocked.' };
   }
 
-  if (!options.allowPrivateNetwork && isPrivateOrLoopback(hostname)) {
+  if (!options.allowPrivateNetwork && (isPrivateOrLoopback(hostname) || isBlockedOutboundAddress(hostname, blockedIps))) {
     return { allowed: false, reason: 'Private, loopback, link-local, and metadata IPs are not allowed.' };
   }
 
@@ -153,7 +230,7 @@ export async function resolveAndValidateOutboundUrl(
     if (blockedIps.has(normalized)) {
       return { allowed: false, reason: 'Hostname resolves to a blocked IP address.', resolvedIps: ips };
     }
-    if (isPrivateOrLoopback(normalized)) {
+    if (isPrivateOrLoopback(normalized) || isBlockedOutboundAddress(normalized, blockedIps)) {
       return {
         allowed: false,
         reason: 'Hostname resolves to a private, loopback, link-local, or metadata IP.',

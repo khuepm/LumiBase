@@ -186,6 +186,11 @@ export function noRunInFlight(now: Date): SQL {
   )`;
 }
 
+/** Runs read to measure a goal's deferral streak (2^12 minutes is past the backoff cap). */
+const DEFERRAL_STREAK_WINDOW = 12;
+/** `metrics.stopReason` of a deferred run (`DEFERRED_STOP_REASON` in agent-run-worker.ts). */
+const DEFERRED_STOP_REASON_VALUE = 'deferred';
+
 /** Phase recorded on the goal so a dispatch decision is auditable. */
 export type RepairPhase = 'drafting' | 'promoting';
 
@@ -218,6 +223,24 @@ export interface GoalDispatchState {
   draftExists: boolean;
   /** Drift status, or null when the drift row is gone. */
   driftStatus: string | null;
+  /** Consecutive latest runs of this goal that ended `deferred` (0 when the latest was not). */
+  deferredStreak?: number;
+  /** Time since the latest run was created. */
+  latestRunAgeMs?: number;
+}
+
+/** Longest wait between two re-dispatches of a goal that keeps being deferred. */
+export const MAX_DEFERRAL_BACKOFF_MS = 3_600_000;
+
+/**
+ * How long a goal waits after its `streak`-th consecutive deferral before it is
+ * re-dispatched: 1, 2, 4 … minutes, at most an hour. Re-dispatching on every
+ * tick made a goal under sustained backpressure (or a tight write budget)
+ * create a run row and a queue job every minute, forever.
+ */
+export function deferralBackoffMs(streak: number): number {
+  if (streak <= 0) return 0;
+  return Math.min(MAX_DEFERRAL_BACKOFF_MS, 60_000 * 2 ** Math.min(streak - 1, 20));
 }
 
 /**
@@ -271,6 +294,10 @@ export function decideGoalAction(state: GoalDispatchState): GoalDispatchAction {
   // rate limits: the work is still wanted, just not right now. Blocking here would
   // turn "the site is busy" into a goal a human has to unblock by hand.
   if (state.latestRunStopReason === 'deferred') {
+    const wait = deferralBackoffMs(state.deferredStreak ?? 1);
+    if (state.latestRunAgeMs !== undefined && state.latestRunAgeMs < wait) {
+      return { action: 'skip', reason: 'DEFERRED_BACKOFF' };
+    }
     return state.repairPhase === 'promoting'
       ? { action: 'dispatch_promote' }
       : { action: 'dispatch_draft' };
@@ -548,6 +575,9 @@ export class GoalDispatchService {
    */
   private readonly instanceId: string;
 
+  /** Verification scans of the running pass, by intent; null outside a pass. */
+  private verifyScans: Map<string, Promise<void>> | null = null;
+
   constructor(private readonly deps: GoalDispatchServiceDeps) {
     this.instanceId =
       deps.instanceId ?? `${process.env['HOSTNAME'] ?? 'local'}:${process.pid}`;
@@ -558,7 +588,7 @@ export class GoalDispatchService {
    *
    * @param limit maximum goals inspected in one pass
    */
-  async dispatchReconcilerGoals(limit = 25): Promise<GoalDispatchResult> {
+  async dispatchReconcilerGoals(limit = 25, options: { deadline?: number } = {}): Promise<GoalDispatchResult> {
     const result: GoalDispatchResult = {
       dispatched: 0,
       completed: 0,
@@ -617,9 +647,17 @@ export class GoalDispatchService {
       .orderBy(sql`${agentGoals.dispatchAttemptedAt} asc nulls first`, asc(agentGoals.createdAt))
       .limit(Math.max(1, Math.trunc(limit)));
 
-    for (const goal of pending) {
-      const outcome = await this.advanceGoal(goal, result);
-      result.outcomes.push(outcome);
+    this.verifyScans = new Map();
+    try {
+      for (const goal of pending) {
+        // Time share of this pass (runGoalDispatchTick): goals not reached keep
+      // their rotation key, so they are the first served next tick.
+        if (options.deadline !== undefined && Date.now() >= options.deadline) break;
+        const outcome = await this.advanceGoal(goal, result);
+        result.outcomes.push(outcome);
+      }
+    } finally {
+      this.verifyScans = null;
     }
     return result;
   }
@@ -743,7 +781,9 @@ export class GoalDispatchService {
       )
       .limit(1);
 
-    const [latestRun] = await this.deps.db
+    // The latest runs, newest first: the first is the one that decides; the
+    // run of leading deferrals sets the re-dispatch backoff.
+    const recentRuns = await this.deps.db
       .select({
         id: agentRuns.id,
         status: agentRuns.status,
@@ -753,7 +793,15 @@ export class GoalDispatchService {
       .from(agentRuns)
       .where(and(eq(agentRuns.siteId, this.deps.siteId), eq(agentRuns.goalId, goal.id)))
       .orderBy(desc(agentRuns.createdAt))
-      .limit(1);
+      .limit(DEFERRAL_STREAK_WINDOW);
+    const latestRun = recentRuns[0];
+    const stopReasonOf = (run: (typeof recentRuns)[number]) =>
+      ((run.metrics ?? {}) as Record<string, unknown>)['stopReason'];
+    let deferredStreak = 0;
+    for (const run of recentRuns) {
+      if (stopReasonOf(run) !== DEFERRED_STOP_REASON_VALUE) break;
+      deferredStreak += 1;
+    }
 
     const repair = drift
       ? repairArgumentsForDrift({
@@ -781,6 +829,8 @@ export class GoalDispatchService {
         : undefined;
 
     const decision = decideGoalAction({
+      deferredStreak,
+      ...(latestRun?.createdAt ? { latestRunAgeMs: now.getTime() - new Date(latestRun.createdAt).getTime() } : {}),
       latestRunStatus: latestRun?.status ?? null,
       latestRunStopReason: typeof latestStopReason === 'string' ? latestStopReason : null,
       queuedRunAgeMs,
@@ -1094,7 +1144,19 @@ export class GoalDispatchService {
     const { DriftService } = await import('./drift-service');
     const drift = new DriftService({ db: this.deps.db, siteId: this.deps.siteId });
     try {
-      await drift.scanIntent(goal.intentId!);
+      // One full-collection scan per intent per pass, not one per goal: every
+      // goal of the intent reads its drift from the same fresh scan.
+      const scans = this.verifyScans;
+      let scan = scans?.get(goal.intentId!);
+      if (!scan) {
+        scan = drift.scanIntent(goal.intentId!).then(() => undefined);
+        if (scans) {
+          scans.set(goal.intentId!, scan);
+          // A failed scan is not reused: the next goal of the intent retries it.
+          scan.catch(() => scans.delete(goal.intentId!));
+        }
+      }
+      await scan;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await this.blockGoal(goal.id, `VERIFY_SCAN_FAILED: ${message}`.slice(0, 200));
@@ -1177,7 +1239,12 @@ export interface GoalDispatchTickResult {
   completed: number;
   skipped: number;
   blocked: number;
+  /** Sites left for the next tick because the pass used its time budget. */
+  deferredSites?: number;
 }
+
+/** Default wall-clock budget of one dispatch pass; below the cron leader lock (50 s). */
+export const GOAL_DISPATCH_TICK_BUDGET_MS = 40_000;
 
 /**
  * One dispatch pass across every tenant that has pending reconciler goals.
@@ -1209,6 +1276,8 @@ export async function runGoalDispatchTick(deps: {
   tenantGate?: SiteWorkGate;
   /** Sites this pass may touch (#1110); `undefined` = every site, as before. */
   scope?: SiteScope;
+  /** Wall-clock budget of the pass (default {@link GOAL_DISPATCH_TICK_BUDGET_MS}). */
+  budgetMs?: number;
 }): Promise<GoalDispatchTickResult> {
   const summary: GoalDispatchTickResult = {
     sites: 0,
@@ -1263,7 +1332,18 @@ export async function runGoalDispatchTick(deps: {
     .orderBy(sql`min(${agentGoals.dispatchAttemptedAt}) asc nulls first`, asc(agentGoals.siteId))
     .limit(Math.max(1, Math.trunc(deps.sitesLimit ?? 500))));
 
-  for (const row of rows) {
+  // Wall-clock budget of the whole pass, shared out between the sites still to
+  // visit (security hardening, per-site fairness): one site whose goals each
+  // run a slow verification scan must not hold the pass — and every other
+  // tenant's dispatch — past the cron's leader lock. Sites not reached keep
+  // their rotation key and go first next tick.
+  const tickDeadline = Date.now() + Math.max(1, deps.budgetMs ?? GOAL_DISPATCH_TICK_BUDGET_MS);
+  for (const [index, row] of rows.entries()) {
+    const left = tickDeadline - Date.now();
+    if (left <= 0) {
+      summary.deferredSites = (summary.deferredSites ?? 0) + (rows.length - index);
+      break;
+    }
     const service = new GoalDispatchService({
       db: deps.db,
       siteId: row.siteId,
@@ -1271,7 +1351,9 @@ export async function runGoalDispatchTick(deps: {
       ...(deps.now ? { now: deps.now } : {}),
     });
     try {
-      const result = await service.dispatchReconcilerGoals(deps.limitPerSite ?? 25);
+      const result = await service.dispatchReconcilerGoals(deps.limitPerSite ?? 25, {
+        deadline: Date.now() + Math.max(1, Math.floor(left / (rows.length - index))),
+      });
       summary.sites += 1;
       summary.dispatched += result.dispatched;
       summary.completed += result.completed;

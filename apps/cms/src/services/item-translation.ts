@@ -8,7 +8,15 @@
 import { collections, fields, glossary, settings, translationMemory, type Database } from '@lumibase/database';
 import { TM_DEFAULT_THRESHOLD } from '@lumibase/contracts';
 import { and, eq } from 'drizzle-orm';
-import { defaultMtProvider, translateFieldValue, type FieldSkipReason } from './machine-translation';
+import {
+  MT_MAX_CHARS_PER_ITEM,
+  MT_MAX_TEXT_CHARS,
+  MT_MAX_TEXTS_PER_ITEM,
+  MtRequestTooLargeError,
+  defaultMtProvider,
+  translateFieldValue,
+  type FieldSkipReason,
+} from './machine-translation';
 import { TranslationMemoryService, type MtProvider } from './translation-memory';
 
 export const TRANSLATION_SETTING_KEY = 'translation';
@@ -85,6 +93,30 @@ export async function translateItemValues(input: {
     translation: g.translation,
     rule: g.rule as 'do-not-translate' | 'prefer' | 'forbidden',
   }));
+
+  // Size the work before the first paid call (security hardening, MT budget):
+  // every rich-text node is a provider call of its own, so one request could
+  // otherwise fan out into thousands of them. A dry pass walks the same values
+  // with a translator that only counts.
+  let texts = 0;
+  let chars = 0;
+  for (const [name, value] of Object.entries(values)) {
+    const field = byName.get(name);
+    if (!field) continue;
+    await translateFieldValue(field as never, value, async (text) => {
+      texts += 1;
+      chars += text.length;
+      if (text.length > MT_MAX_TEXT_CHARS) {
+        throw new MtRequestTooLargeError(`A text of field "${name}" is longer than ${MT_MAX_TEXT_CHARS} characters.`);
+      }
+      return text;
+    });
+  }
+  if (texts > MT_MAX_TEXTS_PER_ITEM || chars > MT_MAX_CHARS_PER_ITEM) {
+    throw new MtRequestTooLargeError(
+      `This item has ${texts} texts (${chars} characters) to translate; one call takes at most ${MT_MAX_TEXTS_PER_ITEM} texts and ${MT_MAX_CHARS_PER_ITEM} characters.`,
+    );
+  }
 
   const service = new TranslationMemoryService(input.providers, { defaultProvider: providerName, tmThreshold: TM_DEFAULT_THRESHOLD });
   const result: ItemTranslationResult = { from, to, values: {}, skipped: [], provider: providerName, texts: { memory: 0, provider: 0 } };

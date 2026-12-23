@@ -47,30 +47,34 @@ export interface GlossaryHit {
   rule: 'do-not-translate' | 'prefer' | 'forbidden';
 }
 
+/**
+ * Longest text compared by edit distance. Edit distance is O(n·m) in time, so
+ * an unbounded text made one request do quadratic work (15,000 characters took
+ * seconds of CPU and about 2 GB). Beyond this length only an exact match counts.
+ */
+export const TM_FUZZY_MAX_CHARS = 2_000;
+
 /** Levenshtein-based similarity 0–100. Used as a cheap fuzzy match score. */
 export function similarity(a: string, b: string): number {
   if (a === b) return 100;
   if (!a || !b) return 0;
+  if (a.length > TM_FUZZY_MAX_CHARS || b.length > TM_FUZZY_MAX_CHARS) return 0;
 
   const la = a.length;
   const lb = b.length;
-  const dp: number[][] = Array.from({ length: la + 1 }, () => new Array(lb + 1).fill(0));
-
-  for (let i = 0; i <= la; i++) dp[i]![0] = i;
-  for (let j = 0; j <= lb; j++) dp[0]![j] = j;
-
+  // Two rows instead of the full matrix: O(m) memory.
+  let prev = Array.from({ length: lb + 1 }, (_, j) => j);
+  let curr = new Array<number>(lb + 1).fill(0);
   for (let i = 1; i <= la; i++) {
+    curr[0] = i;
     for (let j = 1; j <= lb; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[i]![j] = Math.min(
-        dp[i - 1]![j]! + 1,
-        dp[i]![j - 1]! + 1,
-        dp[i - 1]![j - 1]! + cost,
-      );
+      curr[j] = Math.min(prev[j]! + 1, curr[j - 1]! + 1, prev[j - 1]! + cost);
     }
+    [prev, curr] = [curr, prev];
   }
 
-  const distance = dp[la]![lb]!;
+  const distance = prev[lb]!;
   const maxLen = Math.max(la, lb);
   return Math.round((1 - distance / maxLen) * 100);
 }
@@ -83,6 +87,12 @@ export function bestMatch(
 ): { entry: TmEntry; score: number } | null {
   let best: { entry: TmEntry; score: number } | null = null;
   for (const entry of candidates) {
+    // Edit distance is at least the length difference, so similarity is at
+    // most shorter/longer: skip what can never reach the threshold (or the best so far).
+    const shorter = Math.min(query.length, entry.sourceText.length);
+    const longer = Math.max(query.length, entry.sourceText.length);
+    const ceiling = longer === 0 ? 100 : Math.round((shorter / longer) * 100);
+    if (ceiling < threshold || (best && ceiling <= best.score)) continue;
     const score = similarity(query, entry.sourceText);
     if (score >= threshold && (!best || score > best.score)) {
       best = { entry, score };

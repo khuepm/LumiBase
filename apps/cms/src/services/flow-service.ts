@@ -10,7 +10,8 @@
  */
 
 import type { CacheProvider, KeyProvider } from '@lumibase/runtime';
-import { validateOutboundUrl } from './ssrf-guard';
+import { resolveAndValidateOutboundUrl, type HostnameResolver } from './ssrf-guard';
+import { readCappedText } from './read-capped-body';
 
 export interface FlowNode {
   id: string;
@@ -220,6 +221,13 @@ registerHandler('transform', async (ctx, options) => {
   return { ...(ctx.steps['previous'] ?? {}), ...(options['set'] as Record<string, unknown>) };
 });
 
+/** Largest response body the `http` operation reads (bytes). */
+export const FLOW_HTTP_MAX_BODY_BYTES = 1024 * 1024;
+/** Most nodes one flow graph may have; each node runs at most once per run. */
+export const FLOW_MAX_NODES = 200;
+/** Wall-clock limit of one run when the caller sets none (event, schedule and webhook runs). */
+export const FLOW_RUN_MAX_MS = 300_000;
+
 registerHandler('http', async (ctx, options) => {
   const url = String(options['url'] ?? '');
   const method = String(options['method'] ?? 'GET').toUpperCase();
@@ -228,8 +236,11 @@ registerHandler('http', async (ctx, options) => {
   if (!url) throw new Error('http operation requires url');
 
   // Flow URLs are user-supplied; apply the same SSRF policy as the
-  // extension sandbox's http:fetch capability.
-  const guard = validateOutboundUrl(url);
+  // extension sandbox's http:fetch capability, plus the resolved addresses of
+  // the hostname (DNS rebinding). `_resolveHost` is a server-side test seam.
+  const guard = await resolveAndValidateOutboundUrl(url, {
+    resolve: ctx.env['_resolveHost'] as HostnameResolver | undefined,
+  });
   if (!guard.allowed || !guard.url) {
     throw new Error(
       `http operation blocked: ${guard.reason ?? 'outbound URL is not allowed'}`,
@@ -242,17 +253,26 @@ registerHandler('http', async (ctx, options) => {
     ? AbortSignal.any([parentSignal, timeoutSignal])
     : timeoutSignal;
 
+  // Redirects are not followed: a public URL that answers 302 to an internal
+  // address must not be fetched. The step returns the 3xx and its Location.
   const res = await fetch(guard.url, {
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined,
     signal,
+    redirect: 'manual',
   });
 
+  // The body is returned to the caller and stored in `flow_runs.steps`: cap it
+  // while streaming, so a huge or endless answer is never buffered.
+  const text = await readCappedText(res.body, FLOW_HTTP_MAX_BODY_BYTES);
+  const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
   return {
     status: res.status,
     ok: res.ok,
-    body: await res.text(),
+    body: text ?? '',
+    ...(text === null ? { truncated: true } : {}),
+    ...(location ? { location } : {}),
   };
 });
 
@@ -460,19 +480,42 @@ function branchOf(output: unknown): string | null {
 }
 
 export async function runFlow(graph: FlowGraph, input: Record<string, unknown>, env: Record<string, unknown> = {}): Promise<FlowRunResult> {
+  if (graph.nodes.length > FLOW_MAX_NODES) {
+    return { status: 'error', steps: {}, error: `Flow graph has ${graph.nodes.length} nodes; at most ${FLOW_MAX_NODES} are allowed` };
+  }
   const nodesById = new Map(graph.nodes.map((n) => [n.id, n]));
   const entry = graph.entry ?? graph.nodes[0]?.id;
   if (!entry) return { status: 'error', steps: {}, error: 'Empty flow graph' };
 
+  // Every run has a deadline: the caller's (manual runs) and the platform's,
+  // so an event or webhook run of sleeps and slow requests cannot hold a
+  // worker for as long as its graph is long.
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(new Error('Flow run deadline exceeded')), FLOW_RUN_MAX_MS);
+  const parent = env['_signal'] as AbortSignal | undefined;
+  const signal = parent ? AbortSignal.any([parent, deadline.signal]) : deadline.signal;
+  try {
+    return await executeGraph(nodesById, entry, input, { ...env, _signal: signal }, signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function executeGraph(
+  nodesById: Map<string, FlowNode>,
+  entry: string,
+  input: Record<string, unknown>,
+  env: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<FlowRunResult> {
   const ctx: FlowRunContext = { input, steps: {}, env };
   let cursor: string | null = entry;
   const visited = new Set<string>();
-  const signal = env['_signal'] as AbortSignal | undefined;
 
   while (cursor) {
     // A cancelled or timed-out run starts no further node, so no downstream
     // side effect runs after the caller gave up (J10, #517).
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return { status: 'error', steps: ctx.steps, error: `Flow cancelled before node ${cursor}` };
     }
     if (visited.has(cursor)) {

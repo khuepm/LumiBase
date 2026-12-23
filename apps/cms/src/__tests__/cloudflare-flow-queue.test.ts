@@ -33,7 +33,8 @@ vi.mock('@lumibase/runtime', async (importOriginal) => {
     // The queue provider is the REAL Cloudflare one built from the Worker env;
     // the other providers are markers so the test can check they are passed on.
     createCloudflareRuntime: vi.fn((workerEnv: Record<string, unknown>) => ({
-      cache: { marker: 'cache' },
+      // A working counter (the flow run cap needs one), still identifiable.
+      cache: Object.assign(new actual.MemoryCacheProvider(), { marker: 'cache' }),
       search: { marker: 'search' },
       storage: { marker: 'storage' },
       keys: { marker: 'keys' },

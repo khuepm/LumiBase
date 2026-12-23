@@ -38,6 +38,8 @@ import { nanoid } from 'nanoid';
 import { TranslationMemoryService, type GlossaryHit, type MtProvider, type TmEntry } from './translation-memory';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 import { ensureLanguage } from './language-registry';
+import { MtQuotaError } from './mt-quota';
+import { GenerationQuotaError } from './generation-quota';
 
 export const UI_NAMESPACE = 'ui';
 export const LOCALE_RE = /^[a-z]{2,3}(-[A-Z][a-z]{3})?(-(?:[A-Z]{2}|\d{3}))?$/;
@@ -273,7 +275,32 @@ export interface LocaleJobDeps {
   config?: LocaleJobConfig;
 }
 
-export type LocaleStepOutcome = 'progressed' | 'done' | 'busy';
+/**
+ * `deferred`: the translation budget refused a call. The job keeps its cursor,
+ * holds its lease until the budget's window resets and is resumed by a later
+ * tick — never retried in a loop against a refusing budget.
+ */
+export type LocaleStepOutcome = 'progressed' | 'done' | 'busy' | 'deferred';
+
+/** Longest a deferred job waits before a tick looks at it again. */
+const MAX_DEFER_MS = 3_600_000;
+
+/** A budget refusal stops the chunk: carries how long to wait, or `null` when waiting cannot help. */
+class BudgetRefusal extends Error {
+  constructor(readonly waitMs: number | null, message: string) {
+    super(message);
+    this.name = 'BudgetRefusal';
+  }
+}
+
+function budgetRefusal(err: unknown): BudgetRefusal | null {
+  if (!(err instanceof MtQuotaError) && !(err instanceof GenerationQuotaError)) return null;
+  const transient = err.code === 'MT_QUOTA_UNAVAILABLE' || err.code === 'AI_GENERATION_QUOTA_UNAVAILABLE';
+  if (transient) return new BudgetRefusal(60_000, err.message);
+  // No reset time (kill switch, over the whole budget): waiting cannot help.
+  if (err.retryAfterSeconds === undefined) return new BudgetRefusal(null, err.message);
+  return new BudgetRefusal(Math.min(MAX_DEFER_MS, Math.max(60_000, err.retryAfterSeconds * 1000)), err.message);
+}
 
 async function loadPairMemory(db: Database, siteId: string, from: string, to: string) {
   const [tmRows, glossaryRows] = await Promise.all([
@@ -384,9 +411,27 @@ export async function runLocaleJobStep(deps: LocaleJobDeps, jobId: string): Prom
       if (result.source === 'tm') counters.fromTm += 1;
       else counters.fromMt += 1;
     } catch (err) {
+      const refusal = budgetRefusal(err);
+      if (refusal) throw refusal;
       counters.failed += 1;
       lastError = err instanceof Error ? err.message : String(err);
     }
+  };
+
+  /** Target keys that already have a suggestion (any status): translating them again is paid for and then dropped. */
+  const suggested = async (keys: string[]): Promise<Set<string>> => {
+    if (keys.length === 0) return new Set();
+    const rows = await db
+      .select({ key: translationSuggestions.targetKey })
+      .from(translationSuggestions)
+      .where(
+        and(
+          eq(translationSuggestions.siteId, job.siteId),
+          eq(translationSuggestions.locale, job.locale),
+          inArray(translationSuggestions.targetKey, keys),
+        ),
+      );
+    return new Set(rows.map((row) => row.key));
   };
 
   try {
@@ -422,8 +467,9 @@ export async function runLocaleJobStep(deps: LocaleJobDeps, jobId: string): Prom
               )
           ).map((r) => r.key),
         );
+        const already = await suggested(sources.map((source) => uiTargetKey(UI_NAMESPACE, source.key)));
         for (const source of sources) {
-          if (existing.has(source.key) || !hasText(source.value)) {
+          if (existing.has(source.key) || !hasText(source.value) || already.has(uiTargetKey(UI_NAMESPACE, source.key))) {
             counters.skipped += 1;
             continue;
           }
@@ -462,12 +508,16 @@ export async function runLocaleJobStep(deps: LocaleJobDeps, jobId: string): Prom
         if (rows.length === 0) {
           Object.assign(cursor, { collectionIndex: cursor.collectionIndex + 1, afterId: null });
         } else {
+          const already = await suggested(rows.flatMap((row) => meta!.fields.map((field) => itemTargetKey(name, row.id, field))));
           for (const row of rows) {
             counters.items += 1;
             const data = isPlainObject(row.data) ? row.data : {};
             for (const field of meta!.fields) {
               const map = data[field];
-              if (!isPlainObject(map) || !hasText(map[job.sourceLocale]) || hasText(map[job.locale])) {
+              if (
+                !isPlainObject(map) || !hasText(map[job.sourceLocale]) || hasText(map[job.locale])
+                || already.has(itemTargetKey(name, row.id, field))
+              ) {
                 counters.skipped += 1;
                 continue;
               }
@@ -486,6 +536,25 @@ export async function runLocaleJobStep(deps: LocaleJobDeps, jobId: string): Prom
       }
     }
   } catch (err) {
+    if (err instanceof BudgetRefusal) {
+      if (err.waitMs === null) {
+        await finish(db, job, owner, 'failed', `Translation budget refused: ${err.message}`, counters, cursor);
+        return 'done';
+      }
+      // Keep the cursor and counters as they were before this chunk: the
+      // suggestions it already stored are skipped (not paid) when it reruns.
+      // Hold the lease until the budget resets so no tick pokes it sooner.
+      await db
+        .update(localeGenerationJobs)
+        .set({
+          leaseOwner: null,
+          leaseUntil: new Date(Date.now() + err.waitMs),
+          updatedAt: new Date(),
+          message: `Paused until the translation budget resets: ${err.message}`,
+        })
+        .where(and(eq(localeGenerationJobs.id, job.id), eq(localeGenerationJobs.leaseOwner, owner)));
+      return 'deferred';
+    }
     await finish(db, job, owner, 'failed', err instanceof Error ? err.message : String(err), counters, cursor);
     return 'done';
   }
@@ -535,11 +604,16 @@ export async function runLocaleJobTick(
     )
     .orderBy(asc(localeGenerationJobs.createdAt))
     .limit(20));
+  // Per-site fairness: one job per site per tick, and each gets an equal
+  // share of what is left. Oldest-first with the whole remaining budget let a
+  // single site with a large job hold every tick until it finished.
+  const seen = new Set<string>();
+  const fair = due.filter((job) => (seen.has(job.siteId) ? false : (seen.add(job.siteId), true)));
   let resumed = 0;
-  for (const job of due) {
+  for (const [index, job] of fair.entries()) {
     const left = deadline - Date.now();
     if (left <= 0) break;
-    await driveLocaleJob(deps, job.id, left);
+    await driveLocaleJob(deps, job.id, Math.max(1, Math.floor(left / (fair.length - index))));
     resumed += 1;
   }
   return { resumed };

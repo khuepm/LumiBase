@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 51
-lastUpdated: 2026-12-19T09:55:20.990Z
+version: 52
+lastUpdated: 2026-12-23T08:32:27.544Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f7ecb806819cdffa
+sourceHash: d246e064ea53ca60
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T09:55:20.990Z
-codeVerifiedHash: f7ecb806819cdffa
-codeVerifiedClaims: 170
+codeVerified: 2026-12-23T08:32:27.544Z
+codeVerifiedHash: d246e064ea53ca60
+codeVerifiedClaims: 174
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -232,6 +232,29 @@ Giá trị không hợp lệ quay về mặc định kèm cảnh báo; khoảng 
 > bản mới chạy. Site nào từng gọi generation hơn 300 lần một giờ, hoặc thành
 > viên nào hơn 120 lần, giờ sẽ nhận `429`. Nếu đó là lưu lượng bình thường, hãy
 > nâng mức trần của nền tảng trong biến môi trường.
+
+### Budget dịch máy
+
+DeepL (`DEEPL_API_KEY`) là thông tin xác thực của instance, dùng chung cho mọi site. Mỗi lệnh gọi DeepL — `POST /api/v1/tm/translate`, `POST /api/v1/tm/translate-item`, job tạo locale và thao tác Flow `translate` — được tính vào budget theo site **trước khi** gọi DeepL. Khi mô hình ngôn ngữ của site dịch, lệnh gọi đó được tính vào quota generation ở trên. Trúng translation memory thì không tính.
+
+| Biến | Bắt buộc | Mô tả |
+|----------|----------|-------------|
+| `MT_SITE_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lệnh gọi DeepL mỗi site mỗi giờ đồng hồ (mặc định `1000`, khoảng 0–1000000; `0` là không nhận lệnh nào). Vượt → `429 MT_QUOTA_EXCEEDED` kèm `Retry-After`. |
+| `MT_SITE_CHARS_PER_DAY` | ✗ | Mức trần của nền tảng cho số ký tự nguồn gửi tới DeepL mỗi site mỗi ngày UTC (mặc định `1000000`, khoảng 0–1000000000; `0` là không nhận lệnh nào). Vượt → `429 MT_BUDGET_EXCEEDED`. |
+| `MT_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lệnh gọi DeepL của mỗi user hoặc API key trên mỗi site mỗi giờ đồng hồ (mặc định `300`, khoảng 0–1000000; `0` là không nhận lệnh nào). Việc nền (job tạo locale, thao tác Flow `translate`) chỉ tính vào giới hạn của site. Vượt → `429 MT_PRINCIPAL_QUOTA_EXCEEDED`. |
+
+Site có thể siết các mức trần này, nhưng không thể nâng lên, qua setting `machineTranslation` (`requestsPerHour`, `charsPerDay`, `principalRequestsPerHour`). Budget **fail closed**: không có bộ đếm runtime hoạt động thì lệnh gọi bị từ chối với `503 MT_QUOTA_UNAVAILABLE` và DeepL không được gọi. Job tạo locale gặp từ chối sẽ tạm dừng, giữ nguyên tiến độ, và chạy tiếp khi cửa sổ được đặt lại. Translation memory và dịch máy (`/api/v1/tm`) từ chối publishable API key và session frontend (subscriber) với `403`; một đoạn văn bản tối đa 20.000 ký tự, một lần dịch item tối đa 500 đoạn và 100.000 ký tự (`413 MT_REQUEST_TOO_LARGE`).
+
+### Lượt chạy flow không người trực
+
+Flow chạy theo event, lịch và webhook bắt đầu mà không có người, và một flow có thể tự kích hoạt lại chính nó (bước `http` ghi item qua API công khai, hoặc gọi URL trigger của chính nó). Các giới hạn cứng này chặn số vòng lặp đó; lượt chạy event bị từ chối sẽ bị bỏ kèm cảnh báo, lệnh gọi webhook bị từ chối trả `429 FLOW_RUN_RATE_LIMITED` kèm `Retry-After`.
+
+| Biến | Bắt buộc | Mô tả |
+|----------|----------|-------------|
+| `FLOW_RUNS_PER_MINUTE` | ✗ | Số lượt chạy của một flow mỗi phút đồng hồ (mặc định `60`, khoảng 0–100000; `0` là không nhận lượt nào). |
+| `FLOW_SITE_RUNS_PER_HOUR` | ✗ | Số lượt chạy flow không người trực mỗi site mỗi giờ đồng hồ (mặc định `3000`, khoảng 0–10000000; `0` là không nhận lượt nào). |
+
+Bộ đếm nằm trong cache của runtime và fail closed. Mỗi lượt chạy cũng dừng sau 5 phút, một graph có tối đa 200 node, và bước `http` đọc tối đa 1 MiB của response và không đi theo redirect.
 
 ### Decision model (TypeSafe Jev)
 

@@ -11,6 +11,7 @@ import {
 } from '../flow-dispatch';
 import { registerHandler } from '../flow-service';
 import { semanticDriftRuntimeFromEnv } from '../semantic-drift-scan';
+import { MemoryCacheProvider } from '@lumibase/runtime';
 
 /**
  * Flow event trigger (visual-flow-builder task 3.4).
@@ -156,7 +157,8 @@ describe('processFlowEventJob (Req 1.4)', () => {
 
   it('records a flow run and persists the outcome', async () => {
     const { db, inserted, updates } = makeDb([flow('f1', {})]);
-    await processFlowEventJob(db, job);
+    // Workers always pass the runtime counter (the flow run cap fails closed without it).
+    await processFlowEventJob(db, job, undefined, { cache: new MemoryCacheProvider() });
     expect(inserted[0]).toMatchObject({
       siteId: 's1',
       flowId: 'f1',
@@ -176,7 +178,7 @@ describe('processFlowEventJob (Req 1.4)', () => {
     });
     const row = { ...flow('f1', {}), graph: { entry: 'n1', nodes: [{ id: 'n1', key: 'test:capture-event-env' }] } };
     const { db } = makeDb([row]);
-    const cache = { marker: 'cache' } as never;
+    const cache = Object.assign(new MemoryCacheProvider(), { marker: 'cache' }) as never;
     await processFlowEventJob(db, job, undefined, { cache, processEnv: { DECISION_PROVIDER: 'typesafe' } });
     expect(seen).toMatchObject({ siteId: 's1', runId: 'run_1', cache, processEnv: { DECISION_PROVIDER: 'typesafe' } });
     // No principal is added: ai:decision still refuses an event run.
@@ -195,7 +197,7 @@ describe('processFlowEventJob (Req 1.4)', () => {
     const row = { ...flow('f1', {}), graph: { entry: 'n1', nodes: [{ id: 'n1', key: 'test:capture-worker-env' }] } };
     const { db } = makeDb([row]);
     const { queue } = makeQueue();
-    const cache = { marker: 'cache' } as never;
+    const cache = Object.assign(new MemoryCacheProvider(), { marker: 'cache' }) as never;
     registerFlowEventWorker({ db, queue, cache, env: { DECISION_PROVIDER: 'typesafe' } });
     const handler = (queue.process as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![1] as (j: unknown) => Promise<void>;
     await handler({ name: 'flow:scheduled', data: job });
@@ -205,6 +207,47 @@ describe('processFlowEventJob (Req 1.4)', () => {
   it('skips flows deactivated between enqueue and consume', async () => {
     const { db, inserted } = makeDb([flow('f1', {}, 'inactive')]);
     await processFlowEventJob(db, job);
+    expect(inserted).toHaveLength(0);
+  });
+});
+
+describe('flow run budget (a flow that triggers itself)', () => {
+  const job = (flowId = 'f1', siteId = 's1'): FlowEventJob => ({ siteId, flowId, event: EVENT });
+
+  it('caps the runs of one flow per minute, so a self-triggering loop stops', async () => {
+    // An event flow whose `http` step writes an item through the public API
+    // triggers itself again; each hop is one more job. Simulate 100 hops.
+    const { db, inserted } = makeDb([flow('f1', {})]);
+    const cache = new MemoryCacheProvider();
+    for (let i = 0; i < 100; i++) await processFlowEventJob(db, job(), undefined, { cache, processEnv: { FLOW_RUNS_PER_MINUTE: '10' } });
+    expect(inserted).toHaveLength(10);
+  });
+
+  it('caps a site per hour across its flows, and isolates other sites', async () => {
+    const cache = new MemoryCacheProvider();
+    const env = { FLOW_SITE_RUNS_PER_HOUR: '5' };
+    const a = makeDb([flow('f1', {})]);
+    for (let i = 0; i < 4; i++) await processFlowEventJob(a.db, job('f1'), undefined, { cache, processEnv: env });
+    for (let i = 0; i < 4; i++) await processFlowEventJob(a.db, job('f2'), undefined, { cache, processEnv: env });
+    expect(a.inserted).toHaveLength(5);
+    const b = makeDb([flow('f9', {})]);
+    await processFlowEventJob(b.db, job('f9', 's2'), undefined, { cache, processEnv: env });
+    expect(b.inserted).toHaveLength(1);
+  });
+
+  it('holds under a concurrent burst, and 0 is a kill switch', async () => {
+    const cache = new MemoryCacheProvider();
+    const burst = makeDb([flow('f1', {})]);
+    await Promise.all(Array.from({ length: 40 }, () => processFlowEventJob(burst.db, job(), undefined, { cache, processEnv: { FLOW_RUNS_PER_MINUTE: '7' } })));
+    expect(burst.inserted).toHaveLength(7);
+    const off = makeDb([flow('f3', {})]);
+    await processFlowEventJob(off.db, job('f3'), undefined, { cache, processEnv: { FLOW_RUNS_PER_MINUTE: '0' } });
+    expect(off.inserted).toHaveLength(0);
+  });
+
+  it('fails closed without a counter', async () => {
+    const { db, inserted } = makeDb([flow('f1', {})]);
+    await processFlowEventJob(db, job());
     expect(inserted).toHaveLength(0);
   });
 });

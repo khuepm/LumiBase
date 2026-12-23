@@ -1,4 +1,5 @@
 import { patchSchema } from '../utils/patch-schema';
+import { admitFlowRun } from '../services/flow-run-quota';
 /**
  * Flows routes — POST-GA3.
  *
@@ -83,6 +84,17 @@ flowsRouter.post('/:id/trigger', async (c) => {
   const presented = c.req.header('x-flow-token') ?? (header.startsWith('Bearer ') ? header.slice(7) : '');
   if (!presented || !(await tokensMatch(presented, expected))) {
     return c.json({ errors: [{ code: 'UNAUTHENTICATED', message: 'Invalid webhook token.' }] }, 401);
+  }
+
+  // Same hard cap as event runs (flow-run-quota.ts): a webhook flow that
+  // calls its own trigger URL stalls instead of recursing without end.
+  const admission = await admitFlowRun(c.get('runtime')?.cache, siteId, id, c.env as unknown as Record<string, string | undefined>);
+  if (!admission.admitted) {
+    if (admission.retryAfterSeconds !== undefined) c.header('Retry-After', String(admission.retryAfterSeconds));
+    return c.json(
+      { errors: [{ code: admission.code, message: admission.message }] },
+      admission.code === 'FLOW_RUN_QUOTA_UNAVAILABLE' ? 503 : 429,
+    );
   }
 
   const body = await c.req.json().catch(() => ({}));
