@@ -59,3 +59,4 @@ export type {
   CaptchaVerifier,
   CaptchaVerifyInput,
 } from './captcha';
+export type { PinnedOutboundTransport } from './outbound';

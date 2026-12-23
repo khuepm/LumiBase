@@ -70,7 +70,8 @@ function fakeDb(): Database {
           throw new Error('db down');
         }
         fake.updates.push(set);
-        return { where: async () => undefined };
+        // `.returning()` for the aggregated skipped-run upsert: no row matches.
+        return { where: () => Object.assign(Promise.resolve(undefined), { returning: async () => [] }) };
       },
     }),
   } as unknown as Database;
@@ -264,6 +265,26 @@ describe('flow-events on Workers (B118)', () => {
     await processCloudflareFlowEventsQueue(batch(EVENTS, [m]), env);
     expect(fake.inserted[0]).toMatchObject({ siteId: SITE, input: { event } });
     expect(m.ack).toHaveBeenCalledOnce();
+  });
+
+  it('a rate-limited run is re-enqueued with a delay and its deferral count survives the envelope schema', async () => {
+    const send = vi.fn(async () => undefined);
+    const capped = { ...env, FLOW_RUNS_PER_MINUTE: '1', FLOW_EVENTS_QUEUE: { send, sendBatch: vi.fn() } as unknown as Queue } as Bindings;
+    const event = { collection: 'posts', action: 'create', itemId: 'itm_1', payload: {} };
+    const first = message({ id: 'env_1', jobName: 'flow:event', data: { siteId: SITE, flowId: 'flw_1', event } }, 'm1');
+    const second = message({ id: 'env_2', jobName: 'flow:event', data: { siteId: SITE, flowId: 'flw_1', event } }, 'm2');
+    // Already at the deferral bound (10): recorded in run history, not re-sent.
+    const exhausted = message({ id: 'env_3', jobName: 'flow:event', data: { siteId: SITE, flowId: 'flw_1', event, deferrals: 10 } }, 'm3');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await processCloudflareFlowEventsQueue(batch(EVENTS, [first, second, exhausted]), capped);
+    warn.mockRestore();
+    expect(fake.inserted.filter((r) => r['status'] === 'running')).toHaveLength(1);
+    expect(send).toHaveBeenCalledOnce();
+    const [body, opts] = send.mock.calls[0] as unknown as [{ jobName: string; data: Record<string, unknown> }, { delaySeconds: number }];
+    expect(body).toMatchObject({ jobName: 'flow:event', data: { flowId: 'flw_1', deferrals: 1 } });
+    expect(opts.delaySeconds).toBeGreaterThan(0);
+    expect(fake.inserted.filter((r) => r['status'] === 'skipped')).toHaveLength(1);
+    for (const m of [first, second, exhausted]) expect(m.ack).toHaveBeenCalledOnce();
   });
 
   it('retries an envelope meant for another queue', async () => {

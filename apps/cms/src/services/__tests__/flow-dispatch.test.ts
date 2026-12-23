@@ -43,7 +43,9 @@ function makeDb(flowRows: Record<string, unknown>[]) {
       return {
         set(set: Record<string, unknown>) {
           updates.push(set);
-          return { where: () => Promise.resolve(undefined) };
+          // `.returning()` for the aggregated skipped-run upsert: no row matches.
+          const done = Object.assign(Promise.resolve(undefined), { returning: () => Promise.resolve([]) });
+          return { where: () => done };
         },
       };
     },
@@ -211,6 +213,8 @@ describe('processFlowEventJob (Req 1.4)', () => {
   });
 });
 
+const running = (rows: Record<string, unknown>[]) => rows.filter((r) => r['status'] === 'running');
+
 describe('flow run budget (a flow that triggers itself)', () => {
   const job = (flowId = 'f1', siteId = 's1'): FlowEventJob => ({ siteId, flowId, event: EVENT });
 
@@ -220,7 +224,9 @@ describe('flow run budget (a flow that triggers itself)', () => {
     const { db, inserted } = makeDb([flow('f1', {})]);
     const cache = new MemoryCacheProvider();
     for (let i = 0; i < 100; i++) await processFlowEventJob(db, job(), undefined, { cache, processEnv: { FLOW_RUNS_PER_MINUTE: '10' } });
-    expect(inserted).toHaveLength(10);
+    // Refused runs are no longer acked away: without a queue to defer to they
+    // are recorded as `skipped`. Ten ran.
+    expect(running(inserted)).toHaveLength(10);
   });
 
   it('caps a site per hour across its flows, and isolates other sites', async () => {
@@ -229,25 +235,26 @@ describe('flow run budget (a flow that triggers itself)', () => {
     const a = makeDb([flow('f1', {})]);
     for (let i = 0; i < 4; i++) await processFlowEventJob(a.db, job('f1'), undefined, { cache, processEnv: env });
     for (let i = 0; i < 4; i++) await processFlowEventJob(a.db, job('f2'), undefined, { cache, processEnv: env });
-    expect(a.inserted).toHaveLength(5);
+    expect(running(a.inserted)).toHaveLength(5);
     const b = makeDb([flow('f9', {})]);
     await processFlowEventJob(b.db, job('f9', 's2'), undefined, { cache, processEnv: env });
-    expect(b.inserted).toHaveLength(1);
+    expect(running(b.inserted)).toHaveLength(1);
   });
 
   it('holds under a concurrent burst, and 0 is a kill switch', async () => {
     const cache = new MemoryCacheProvider();
     const burst = makeDb([flow('f1', {})]);
     await Promise.all(Array.from({ length: 40 }, () => processFlowEventJob(burst.db, job(), undefined, { cache, processEnv: { FLOW_RUNS_PER_MINUTE: '7' } })));
-    expect(burst.inserted).toHaveLength(7);
+    expect(running(burst.inserted)).toHaveLength(7);
     const off = makeDb([flow('f3', {})]);
     await processFlowEventJob(off.db, job('f3'), undefined, { cache, processEnv: { FLOW_RUNS_PER_MINUTE: '0' } });
-    expect(off.inserted).toHaveLength(0);
+    expect(running(off.inserted)).toHaveLength(0);
   });
 
   it('fails closed without a counter', async () => {
     const { db, inserted } = makeDb([flow('f1', {})]);
-    await processFlowEventJob(db, job());
+    // Throws (the queue retries the job) instead of acking it away; nothing runs.
+    await expect(processFlowEventJob(db, job())).rejects.toThrow(/unavailable/i);
     expect(inserted).toHaveLength(0);
   });
 });

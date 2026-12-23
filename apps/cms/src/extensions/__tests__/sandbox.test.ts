@@ -121,7 +121,10 @@ describe('ExtensionSandbox data access', () => {
     const ctx = await loadCtx(['http:fetch']);
 
     await expect((ctx.fetch as any)('https://example.com/api')).resolves.toBeInstanceOf(Response);
-    expect(fetchMock).toHaveBeenCalledWith('https://example.com/api', undefined);
+    // Through the SSRF guard now (redirects followed by hand, so `manual` here).
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]![0])).toBe('https://example.com/api');
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ redirect: 'manual' });
   });
 
   it('audits service-account raw DB reads and writes', async () => {

@@ -50,6 +50,9 @@ const flowEventData = z.object({
     payload: record,
   }).optional(),
   input: record.optional(),
+  // Set by the run cap's delayed re-enqueue; dropping it would reset the
+  // deferral bound on every redelivery.
+  deferrals: z.number().int().min(0).max(1_000).optional(),
 }) satisfies z.ZodType<FlowEventJob>;
 const flowEventsMessage = z.object({ id, jobName: z.enum(['flow:event', 'flow:scheduled']), data: flowEventData });
 

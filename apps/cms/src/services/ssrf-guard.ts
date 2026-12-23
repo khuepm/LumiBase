@@ -1,3 +1,4 @@
+import type { PinnedOutboundTransport } from '@lumibase/runtime';
 import { isPrivateOrLoopback } from '../modules/anomaly/private-ip';
 
 const DEFAULT_BLOCKED_HOSTS = new Set([
@@ -56,33 +57,152 @@ function isReservedV4(octets: number[]): boolean {
 }
 
 /**
- * Whether an address literal must never be an outbound target. Unwraps IPv6
- * forms that carry an IPv4 address — IPv4-mapped `::ffff:a.b.c.d` (which the
- * URL parser rewrites to `::ffff:a9fe:a9fe`), IPv4-compatible `::a.b.c.d`,
- * SIIT `::ffff:0:a.b.c.d` and NAT64 `64:ff9b::/96` — and checks the IPv4 inside,
- * so `[::ffff:169.254.169.254]` cannot reach the metadata service.
+ * Cloud metadata endpoints. Refused even when an operator allowlist names their
+ * range, so `OUTBOUND_ALLOW_PRIVATE_HOSTS=169.254.0.0/16` cannot expose them.
  */
-export function isBlockedOutboundAddress(ip: string, blockedIps: ReadonlySet<string> = DEFAULT_BLOCKED_IPS): boolean {
-  const literal = normalizeHostname(ip);
-  if (blockedIps.has(literal)) return true;
+const HARD_BLOCKED_IPS = new Set(['169.254.169.254', '100.100.100.200', 'fd00:ec2::254']);
+const HARD_BLOCKED_HOSTS = new Set(['metadata.google.internal']);
+
+// ---------------------------------------------------------------------------
+// Operator allowlist (OUTBOUND_ALLOW_PRIVATE_HOSTS)
+// ---------------------------------------------------------------------------
+
+interface Cidr {
+  bytes: number[];
+  bits: number;
+}
+
+/**
+ * Private destinations an operator allows outbound calls to: exact hostnames,
+ * `*.suffix` wildcards, IPs and CIDRs. Platform configuration only (an env var
+ * read at startup), never a tenant setting. It lifts the private/reserved range
+ * check only: cloud metadata addresses and hosts stay refused.
+ */
+export interface OutboundAllowlist {
+  hosts: ReadonlySet<string>;
+  /** `*.svc.cluster.local` is stored as `.svc.cluster.local`. */
+  suffixes: readonly string[];
+  cidrs: readonly Cidr[];
+}
+
+export const EMPTY_OUTBOUND_ALLOWLIST: OutboundAllowlist = { hosts: new Set(), suffixes: [], cidrs: [] };
+
+const HOSTNAME_RE = /^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*$/;
+
+/**
+ * Parses `OUTBOUND_ALLOW_PRIVATE_HOSTS` (comma or whitespace separated). An
+ * entry that is not a hostname, `*.domain`, IP or CIDR throws, so a typo fails
+ * the start instead of silently allowing nothing (or everything).
+ */
+export function parseOutboundAllowlist(raw: string | undefined): OutboundAllowlist {
+  const entries = (raw ?? '').split(/[\s,]+/).map((e) => e.trim()).filter(Boolean);
+  if (entries.length === 0) return EMPTY_OUTBOUND_ALLOWLIST;
+  const hosts = new Set<string>();
+  const suffixes: string[] = [];
+  const cidrs: Cidr[] = [];
+  for (const entry of entries) {
+    const invalid = () => new Error(`OUTBOUND_ALLOW_PRIVATE_HOSTS: "${entry}" is not a hostname, *.domain, IP address or CIDR.`);
+    const slash = entry.indexOf('/');
+    const addressPart = slash >= 0 ? entry.slice(0, slash) : entry;
+    const bytes = addressBytes(normalizeHostname(addressPart));
+    if (bytes) {
+      const max = bytes.length * 8;
+      const bits = slash >= 0 ? Number(entry.slice(slash + 1)) : max;
+      if (!/^\d{1,3}$/.test(slash >= 0 ? entry.slice(slash + 1) : String(max)) || bits > max) throw invalid();
+      cidrs.push({ bytes, bits });
+      continue;
+    }
+    if (slash >= 0) throw invalid();
+    const name = normalizeHostname(entry);
+    if (name.startsWith('*.') && HOSTNAME_RE.test(name.slice(2))) {
+      suffixes.push(name.slice(1));
+    } else if (HOSTNAME_RE.test(name)) {
+      hosts.add(name);
+    } else {
+      throw invalid();
+    }
+  }
+  return { hosts, suffixes, cidrs };
+}
+
+function allowsHost(allow: OutboundAllowlist, hostname: string): boolean {
+  return allow.hosts.has(hostname) || allow.suffixes.some((s) => hostname.endsWith(s));
+}
+
+function allowsAddress(allow: OutboundAllowlist, literal: string): boolean {
+  if (allow.cidrs.length === 0) return false;
+  const bytes = addressBytes(literal);
+  if (!bytes) return false;
+  return allow.cidrs.some((cidr) => {
+    if (cidr.bytes.length !== bytes.length) return false;
+    for (let bit = 0; bit < cidr.bits; bit++) {
+      const mask = 0x80 >> (bit % 8);
+      if ((bytes[bit >> 3]! & mask) !== (cidr.bytes[bit >> 3]! & mask)) return false;
+    }
+    return true;
+  });
+}
+
+/** 4 bytes for an IPv4 literal, 16 for IPv6, null otherwise. */
+function addressBytes(literal: string): number[] | null {
+  const v4 = parseV4(literal);
+  if (v4) return v4;
+  if (!literal.includes(':')) return null;
+  const groups = parseV6(literal);
+  return groups ? groups.flatMap((g) => [g >> 8, g & 0xff]) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Address classification
+// ---------------------------------------------------------------------------
+
+/**
+ * The IPv4 address an IPv6 form carries: IPv4-mapped `::ffff:a.b.c.d` (which
+ * the URL parser rewrites to `::ffff:a9fe:a9fe`), SIIT `::ffff:0:a.b.c.d`,
+ * IPv4-compatible `::a.b.c.d`, well-known NAT64 `64:ff9b::/96` and 6to4
+ * `2002:AABB:CCDD::/48`.
+ */
+function embeddedV4(groups: number[]): string | null {
+  const zeroTo = (n: number) => groups.slice(0, n).every((g) => g === 0);
+  const fromGroups = (hi: number, lo: number) => `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+  if (
+    (zeroTo(5) && groups[5] === 0xffff)
+    || (zeroTo(4) && groups[4] === 0xffff && groups[5] === 0)
+    || (zeroTo(6) && !(groups[6] === 0 && groups[7]! <= 1))
+    || (groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((g) => g === 0))
+  ) {
+    return fromGroups(groups[6]!, groups[7]!);
+  }
+  if (groups[0] === 0x2002) return fromGroups(groups[1]!, groups[2]!);
+  return null;
+}
+
+/** Refused whatever the allowlist says: listed IPs, cloud metadata, unparseable IPv6. */
+function isHardBlocked(literal: string, blockedIps: ReadonlySet<string>): boolean {
+  if (blockedIps.has(literal) || HARD_BLOCKED_IPS.has(literal)) return true;
+  if (!literal.includes(':')) return false;
+  const groups = parseV6(literal);
+  if (!groups) return true;
+  const inner = embeddedV4(groups);
+  return inner ? isHardBlocked(inner, blockedIps) : false;
+}
+
+/** Private, loopback, link-local, reserved or special-purpose: no public service lives there. */
+function isNonPublic(literal: string): boolean {
   const v4 = parseV4(literal);
   if (v4) return isPrivateOrLoopback(literal) || isReservedV4(v4);
   if (!literal.includes(':')) return false;
   const groups = parseV6(literal);
-  // Not a parseable IPv6 literal: refuse rather than guess.
   if (!groups) return true;
+  const inner = embeddedV4(groups);
+  if (inner) return isNonPublic(inner);
   const zeroTo = (n: number) => groups.slice(0, n).every((g) => g === 0);
-  const embedded =
-    (zeroTo(5) && groups[5] === 0xffff) // ::ffff:a.b.c.d
-    || (zeroTo(4) && groups[4] === 0xffff && groups[5] === 0) // ::ffff:0:a.b.c.d
-    || (zeroTo(6) && !(groups[6] === 0 && groups[7]! <= 1)) // ::a.b.c.d (not :: or ::1)
-    || (groups[0] === 0x64 && groups[1] === 0xff9b && groups.slice(2, 6).every((g) => g === 0)); // 64:ff9b::/96
-  if (embedded) {
-    const inner = `${groups[6]! >> 8}.${groups[6]! & 0xff}.${groups[7]! >> 8}.${groups[7]! & 0xff}`;
-    return isBlockedOutboundAddress(inner, blockedIps);
-  }
-  if (groups.every((g) => g === 0) || (zeroTo(7) && groups[7] === 1)) return true; // :: and ::1
+  if (zeroTo(8) || (zeroTo(7) && groups[7] === 1)) return true; // :: and ::1
   const first = groups[0]!;
+  // Teredo 2001:0::/32 tunnels to an obfuscated IPv4 client and to a relay of
+  // the peer's choosing: refused as a whole rather than decoded.
+  if (first === 0x2001 && groups[1] === 0) return true;
+  if (first === 0x64 && groups[1] === 0xff9b && groups[2] === 1) return true; // 64:ff9b:1::/48 local-use NAT64
   if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
   if ((first & 0xffc0) === 0xfe80 || (first & 0xffc0) === 0xfec0) return true; // link-local, site-local
   if ((first & 0xff00) === 0xff00) return true; // multicast
@@ -90,11 +210,57 @@ export function isBlockedOutboundAddress(ip: string, blockedIps: ReadonlySet<str
 }
 
 /**
- * Resolve a hostname to its IP address literals. Injectable so the SSRF guard
- * stays runtime-agnostic: on Node a `node:dns` resolver is wired in by default,
- * on Workers (where no DNS module exists) resolution is simply skipped.
+ * Whether an address literal must never be an outbound target. Unwraps IPv6
+ * forms that carry an IPv4 address ({@link embeddedV4}) and checks the IPv4
+ * inside, so `[::ffff:169.254.169.254]` or `[2002:a9fe:a9fe::]` cannot reach
+ * the metadata service. Teredo and local-use NAT64 are refused whole. An
+ * operator allowlist lifts the private/reserved check for the ranges it names,
+ * never for metadata addresses.
  */
+export function isBlockedOutboundAddress(
+  ip: string,
+  blockedIps: ReadonlySet<string> = DEFAULT_BLOCKED_IPS,
+  allow: OutboundAllowlist = EMPTY_OUTBOUND_ALLOWLIST,
+): boolean {
+  const literal = normalizeHostname(ip);
+  if (isHardBlocked(literal, blockedIps)) return true;
+  if (!isNonPublic(literal)) return false;
+  if (allowsAddress(allow, literal)) return false;
+  // `::ffff:10.0.0.5` is allowed when the allowlist names 10.0.0.0/8.
+  const groups = literal.includes(':') ? parseV6(literal) : null;
+  const inner = groups ? embeddedV4(groups) : null;
+  return !(inner && allowsAddress(allow, inner));
+}
+
+// ---------------------------------------------------------------------------
+// Runtime wiring
+// ---------------------------------------------------------------------------
+
+/** Resolve a hostname to its IP address literals. */
 export type HostnameResolver = (hostname: string) => Promise<string[]>;
+
+interface OutboundGuardConfig {
+  transport: PinnedOutboundTransport | null;
+  allow: OutboundAllowlist;
+}
+
+let guardConfig: OutboundGuardConfig = { transport: null, allow: EMPTY_OUTBOUND_ALLOWLIST };
+
+/**
+ * Wires the runtime into the guard. Called once by the Node entry (`serve.ts`)
+ * with the Node pinned transport and `OUTBOUND_ALLOW_PRIVATE_HOSTS`. Not called
+ * on Workers: no transport means no DNS check and no pinning there, only the
+ * literal URL checks (Workers has no DNS API and no connect-address control).
+ * Throws on an invalid allowlist entry.
+ */
+export function configureOutboundGuard(next: { transport?: PinnedOutboundTransport | null; allowPrivateHosts?: string | undefined }): void {
+  guardConfig = { transport: next.transport ?? null, allow: parseOutboundAllowlist(next.allowPrivateHosts) };
+}
+
+/** What the guard can do in this process: `pinned` (Node) or `literal-only` (Workers, tests). */
+export function outboundGuardMode(): 'pinned' | 'literal-only' {
+  return guardConfig.transport ? 'pinned' : 'literal-only';
+}
 
 export interface OutboundUrlGuardOptions {
   allowPrivateNetwork?: boolean;
@@ -102,18 +268,22 @@ export interface OutboundUrlGuardOptions {
   blockedHosts?: Iterable<string>;
   blockedIps?: Iterable<string>;
   /**
-   * DNS resolver used to defeat DNS-rebinding: a public hostname that resolves
-   * to a private/metadata IP. When omitted, {@link defaultHostnameResolver} is
-   * used (Node only). Pass `null` to disable resolution entirely.
+   * DNS resolver used to defeat DNS rebinding (a public hostname that resolves
+   * to a private/metadata IP). When omitted, the configured runtime transport's
+   * resolver is used (Node); with none (Workers) resolution is skipped. Pass
+   * `null` to disable resolution entirely.
    */
   resolve?: HostnameResolver | null;
   /**
-   * When `true`, a hostname whose DNS resolution fails (or cannot run because no
-   * resolver is available) is REJECTED rather than allowed through on the
-   * literal-string check alone. Defaults to `false` (best-effort: the sync
-   * checks still apply, resolution only adds protection when it succeeds).
+   * What to do when a resolver ran but the hostname did not resolve (an error
+   * or no address). Default: REJECT (fail closed). `false` keeps the literal
+   * verdict instead. `true` additionally rejects when no resolver exists.
    */
   requireDnsResolution?: boolean;
+  /** Overrides the configured operator allowlist (tests). */
+  allowPrivateHosts?: OutboundAllowlist;
+  /** Most redirects {@link guardedFetch} follows when `redirect` is `follow` (default 5). */
+  maxRedirects?: number;
 }
 
 export interface OutboundUrlGuardResult {
@@ -127,13 +297,13 @@ export interface OutboundUrlGuardResult {
 /**
  * Synchronous, literal-string validation of a user-supplied outbound URL. This
  * blocks classic SSRF targets by inspecting the URL as written: localhost,
- * RFC1918/link-local IP literals, cloud metadata endpoints, userinfo tricks,
- * and unsupported protocols.
+ * private/reserved/link-local IP literals (including IPv6 forms that embed
+ * one), cloud metadata endpoints, userinfo tricks, unsupported protocols. A
+ * trailing dot (`localhost.`) is the same host and gets the same verdict.
  *
  * It CANNOT catch a public hostname that resolves to a private IP
- * (DNS-rebinding). For that, use {@link resolveAndValidateOutboundUrl} or
- * {@link guardedFetch}, which additionally resolve DNS and re-check every
- * resolved IP.
+ * (DNS rebinding). For that, use {@link resolveAndValidateOutboundUrl} or
+ * {@link guardedFetch}.
  */
 export function validateOutboundUrl(raw: string, options: OutboundUrlGuardOptions = {}): OutboundUrlGuardResult {
   let url: URL;
@@ -154,20 +324,22 @@ export function validateOutboundUrl(raw: string, options: OutboundUrlGuardOption
   const hostname = normalizeHostname(url.hostname);
   if (!hostname) return { allowed: false, reason: 'URL host is required.' };
 
+  const allow = options.allowPrivateHosts ?? guardConfig.allow;
+  const listed = allowsHost(allow, hostname);
   const blockedHosts = normalizeSet(options.blockedHosts ?? DEFAULT_BLOCKED_HOSTS);
-  if (!options.allowLocalhost && (hostname === 'localhost' || hostname.endsWith('.localhost'))) {
+  if (!options.allowLocalhost && !listed && (hostname === 'localhost' || hostname.endsWith('.localhost'))) {
     return { allowed: false, reason: 'Localhost targets are not allowed.' };
   }
-  if (blockedHosts.has(hostname)) {
+  if (HARD_BLOCKED_HOSTS.has(hostname) || (!listed && blockedHosts.has(hostname))) {
     return { allowed: false, reason: 'Host is explicitly blocked.' };
   }
 
   const blockedIps = normalizeSet(options.blockedIps ?? DEFAULT_BLOCKED_IPS);
-  if (blockedIps.has(hostname)) {
+  if (blockedIps.has(hostname) || HARD_BLOCKED_IPS.has(hostname)) {
     return { allowed: false, reason: 'IP address is explicitly blocked.' };
   }
 
-  if (!options.allowPrivateNetwork && (isPrivateOrLoopback(hostname) || isBlockedOutboundAddress(hostname, blockedIps))) {
+  if (!options.allowPrivateNetwork && isBlockedOutboundAddress(hostname, blockedIps, allow)) {
     return { allowed: false, reason: 'Private, loopback, link-local, and metadata IPs are not allowed.' };
   }
 
@@ -176,11 +348,10 @@ export function validateOutboundUrl(raw: string, options: OutboundUrlGuardOption
 
 /**
  * Full outbound-URL validation: the synchronous checks above PLUS DNS
- * resolution of the hostname, re-checking each resolved IP against the blocked
- * IP set and the private/loopback/link-local/metadata ranges.
- *
- * This closes the DNS-rebinding gap where `evil.example.com` (a public name)
- * points at `169.254.169.254` or `10.0.0.5`.
+ * resolution of the hostname, re-checking each resolved IP. Fails closed when
+ * a resolver ran and the name did not resolve. Use {@link guardedFetch} to
+ * also CONNECT to a vetted address: checking here and then calling `fetch`
+ * resolves the name again, which a rebinding DNS server can answer differently.
  */
 export async function resolveAndValidateOutboundUrl(
   raw: string,
@@ -198,10 +369,11 @@ export async function resolveAndValidateOutboundUrl(
   // Already an IP literal — the sync check has fully vetted it, DNS adds nothing.
   if (isIpLiteral(hostname)) return base;
 
-  const resolver = options.resolve === undefined ? defaultHostnameResolver : options.resolve;
+  const resolver = options.resolve === undefined ? (guardConfig.transport?.resolve ?? null) : options.resolve;
   if (!resolver) {
-    // No resolver available (e.g. Workers). Honour fail-closed if requested.
-    if (options.requireDnsResolution) {
+    // No resolver in this runtime (Workers): literal checks only, unless the
+    // caller requires resolution.
+    if (options.requireDnsResolution === true) {
       return { allowed: false, reason: 'DNS resolution is required but unavailable in this runtime.' };
     }
     return base;
@@ -211,26 +383,29 @@ export async function resolveAndValidateOutboundUrl(
   try {
     ips = await resolver(hostname);
   } catch {
-    if (options.requireDnsResolution) {
+    if (options.requireDnsResolution !== false) {
       return { allowed: false, reason: 'Hostname could not be resolved.' };
     }
-    return base; // best-effort: keep the sync verdict
+    return base;
   }
 
   if (ips.length === 0) {
-    if (options.requireDnsResolution) {
+    if (options.requireDnsResolution !== false) {
       return { allowed: false, reason: 'Hostname resolved to no addresses.' };
     }
     return base;
   }
 
+  const allow = options.allowPrivateHosts ?? guardConfig.allow;
+  const listed = allowsHost(allow, hostname);
   const blockedIps = normalizeSet(options.blockedIps ?? DEFAULT_BLOCKED_IPS);
   for (const ip of ips) {
     const normalized = normalizeHostname(ip);
-    if (blockedIps.has(normalized)) {
+    if (isHardBlocked(normalized, blockedIps)) {
       return { allowed: false, reason: 'Hostname resolves to a blocked IP address.', resolvedIps: ips };
     }
-    if (isPrivateOrLoopback(normalized) || isBlockedOutboundAddress(normalized, blockedIps)) {
+    // An allowlisted name may resolve to private addresses (that is the point).
+    if (!listed && isBlockedOutboundAddress(normalized, blockedIps, allow)) {
       return {
         allowed: false,
         reason: 'Hostname resolves to a private, loopback, link-local, or metadata IP.',
@@ -242,46 +417,96 @@ export async function resolveAndValidateOutboundUrl(
   return { ...base, resolvedIps: ips };
 }
 
+/** {@link guardedFetch} refused a URL or a redirect hop (the request was not sent). */
+export class OutboundBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OutboundBlockedError';
+  }
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+export const DEFAULT_MAX_REDIRECTS = 5;
+/** Headers kept when a redirect leaves the origin; everything else may be a credential. */
+const CROSS_ORIGIN_SAFE_HEADERS = new Set(['accept', 'accept-language', 'content-language', 'content-type', 'user-agent']);
+
+/**
+ * `fetch` through the SSRF guard. Every request, and every redirect hop, is
+ * validated; on Node (a configured transport) the connection goes to the
+ * address that was vetted, so a DNS answer that changes between the check and
+ * the connect is never used. `redirect`:
+ *   - `follow` (default): followed by hand, at most `maxRedirects` (5) hops,
+ *     each one guarded; a hop to another origin carries no credential headers
+ *     (only {@link CROSS_ORIGIN_SAFE_HEADERS}); 303, and 301/302 after POST,
+ *     become a GET without a body, as in `fetch`.
+ *   - `manual`: the 3xx is returned.
+ *   - `error`: a 3xx throws.
+ */
 export async function guardedFetch(
   input: string,
   init?: RequestInit,
   options?: OutboundUrlGuardOptions,
 ): Promise<Response> {
-  const result = await resolveAndValidateOutboundUrl(input, options ?? {});
+  const mode = init?.redirect ?? 'follow';
+  const maxRedirects = options?.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
+  let url = input;
+  let hopInit: RequestInit = { ...init, redirect: mode === 'follow' ? 'manual' : mode };
+  for (let hop = 0; ; hop++) {
+    const res = await guardedFetchOnce(url, hopInit, options ?? {});
+    if (mode !== 'follow' || !REDIRECT_STATUSES.has(res.status)) return res;
+    const location = res.headers.get('location');
+    if (!location) return res;
+    await res.body?.cancel().catch(() => undefined);
+    if (hop >= maxRedirects) throw new Error(`Too many redirects (more than ${maxRedirects}).`);
+    const from = new URL(url);
+    let next: URL;
+    try {
+      next = new URL(location, from);
+    } catch {
+      throw new OutboundBlockedError('Redirect location is invalid.');
+    }
+    hopInit = redirectInit(hopInit, res.status, from, next);
+    url = next.href;
+  }
+}
+
+async function guardedFetchOnce(url: string, init: RequestInit, options: OutboundUrlGuardOptions): Promise<Response> {
+  const result = await resolveAndValidateOutboundUrl(url, options);
   if (!result.allowed || !result.url) {
-    throw new Error(result.reason ?? 'Outbound URL is not allowed.');
+    throw new OutboundBlockedError(result.reason ?? 'Outbound URL is not allowed.');
+  }
+  const transport = guardConfig.transport;
+  const pinned = (result.resolvedIps ?? []).map(normalizeHostname);
+  if (transport && pinned.length > 0) {
+    // Every address was vetted above; the socket may use only these.
+    const res = await transport.fetch(result.url, init, pinned);
+    if (init.redirect === 'error' && REDIRECT_STATUSES.has(res.status)) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new TypeError('Redirect refused (redirect: error).');
+    }
+    return res;
   }
   return fetch(result.url, init);
 }
 
-/**
- * Node `dns` resolver, loaded lazily so the module bundles cleanly for the
- * Cloudflare Workers build (no static `node:dns` import). Returns `null` when
- * DNS is unavailable (non-Node runtimes), which callers treat as "skip".
- */
-let cachedResolver: HostnameResolver | null | undefined;
-export const defaultHostnameResolver: HostnameResolver = async (hostname) => {
-  if (cachedResolver === undefined) {
-    cachedResolver = await loadNodeResolver();
+function redirectInit(init: RequestInit, status: number, from: URL, to: URL): RequestInit {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const toGet = status === 303 ? method !== 'HEAD' : (status === 301 || status === 302) && method === 'POST';
+  const headers = new Headers(init.headers);
+  const crossOrigin = from.origin !== to.origin;
+  const out: RequestInit = { ...init };
+  if (toGet) {
+    out.method = 'GET';
+    delete out.body;
+    for (const h of ['content-type', 'content-length', 'content-encoding', 'content-language']) headers.delete(h);
   }
-  if (!cachedResolver) return [];
-  return cachedResolver(hostname);
-};
-
-async function loadNodeResolver(): Promise<HostnameResolver | null> {
-  const isNode = typeof process !== 'undefined' && Boolean(process.versions?.node);
-  if (!isNode) return null;
-  try {
-    // Variable specifier keeps bundlers from statically pulling in node:dns.
-    const mod = 'node:dns/promises';
-    const dns = (await import(/* @vite-ignore */ mod)) as typeof import('node:dns/promises');
-    return async (hostname: string) => {
-      const records = await dns.lookup(hostname, { all: true });
-      return records.map((r) => r.address);
-    };
-  } catch {
-    return null;
+  if (crossOrigin) {
+    for (const name of [...headers.keys()]) {
+      if (!CROSS_ORIGIN_SAFE_HEADERS.has(name)) headers.delete(name);
+    }
   }
+  out.headers = headers;
+  return out;
 }
 
 function isIpLiteral(hostname: string): boolean {
@@ -294,6 +519,7 @@ function normalizeSet(values: Iterable<string>): Set<string> {
   return new Set([...values].map(normalizeHostname).filter(Boolean));
 }
 
+/** Lowercase, brackets off, trailing dots off: `LOCALHOST.` and `localhost` are one host. */
 function normalizeHostname(value: string): string {
-  return value.trim().replace(/^\[/, '').replace(/\]$/, '').toLowerCase();
+  return value.trim().replace(/^\[/, '').replace(/\]$/, '').replace(/\.+$/, '').toLowerCase();
 }

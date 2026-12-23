@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveAndValidateOutboundUrl, validateOutboundUrl } from '../services/ssrf-guard';
-import { getHandler, runFlow, type FlowGraph } from '../services/flow-service';
+import { getHandler, registerHandler, runFlow, type FlowGraph } from '../services/flow-service';
 import { ExtensionVerifierService } from '../services/extension-verifier';
 
 /**
@@ -55,11 +55,11 @@ describe('flow `http` operation', () => {
         : new Response('metadata-secret', { status: 200 }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    const out = (await http(ctx(), { url: 'https://93.184.216.34/' }, { id: 'n', key: 'http' })) as { status: number; body: string };
+    // The hop is checked like the first URL: the step fails, the metadata
+    // address is never fetched (it used to "succeed" with the 302 and do nothing).
+    await expect(http(ctx(), { url: 'https://93.184.216.34/' }, { id: 'n', key: 'http' })).rejects.toThrow(/blocked/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]![1]?.redirect).toBe('manual');
-    expect(out.status).toBe(302);
-    expect(out.body).not.toContain('metadata-secret');
   });
 
   it('checks the resolved address of a hostname (DNS rebinding)', async () => {
@@ -107,12 +107,17 @@ describe('flow run bounds', () => {
 
   it('stops a run without a caller deadline at the platform deadline', async () => {
     vi.useFakeTimers();
-    const nodes = Array.from({ length: 20 }, (_, i) => ({ id: `s${i}`, key: 'sleep', options: { ms: 60_000 }, next: i < 19 ? `s${i + 1}` : undefined }));
+    // Active work (not `sleep`): each node holds the worker one minute.
+    registerHandler('test:busy-minute', (ctx) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve({ done: true }), 60_000);
+      (ctx.env['_signal'] as AbortSignal).addEventListener('abort', () => { clearTimeout(timer); reject(new Error('aborted')); }, { once: true });
+    }));
+    const nodes = Array.from({ length: 20 }, (_, i) => ({ id: `s${i}`, key: 'test:busy-minute', next: i < 19 ? `s${i + 1}` : undefined }));
     const pending = runFlow({ nodes } as FlowGraph, {});
     await vi.advanceTimersByTimeAsync(20 * 60_000);
     const result = await pending;
     expect(result.status).toBe('error');
-    // 20 one-minute sleeps would hold the worker 20 minutes; the deadline is 5.
+    // 20 one-minute nodes would hold the worker 20 minutes; the budget is 5.
     expect(Object.keys(result.steps).filter((k) => k.startsWith('s') && !(result.steps[k] as { error?: string })?.error).length).toBeLessThanOrEqual(5);
   });
 });
