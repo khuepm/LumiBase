@@ -1,10 +1,10 @@
 ---
-version: 52
-lastUpdated: 2026-12-23T08:20:55.524Z
+version: 53
+lastUpdated: 2026-12-23T09:30:19.806Z
 sourceLang: en
-contentHash: df59b3d9624bac97
-codeVerified: 2026-12-23T08:20:55.524Z
-codeVerifiedHash: df59b3d9624bac97
+contentHash: b48957ea96d6c7d3
+codeVerified: 2026-12-23T09:30:19.806Z
+codeVerifiedHash: b48957ea96d6c7d3
 codeVerifiedClaims: 170
 ---
 
@@ -220,7 +220,7 @@ Every paid generation call outside the decision model is charged to a per-site q
 | `AI_SITE_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated input + output tokens per site per UTC day (default `5000000`, range 0–1000000000; `0` admits none). A Copilot turn is about 8,000 tokens because of the tool catalogue, so the default is roughly 600 turns a day. Each call reserves an estimate and is settled with the provider-reported usage. Over it → `429 AI_GENERATION_BUDGET_EXCEEDED`. |
 | `AI_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on generation calls per user or API key per site per clock hour (default `120`, range 0–1000000; `0` admits none), so one member cannot use the whole site budget. Background work with no principal (reconciler agent runs) counts against the site limits only. Over it → `429 AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED`. |
 
-Invalid values fall back to the default with a warning; the ranges and the meaning of `0` match the `DECISION_SITE_*` variables. A site can tighten these ceilings, never raise them, through its `aiGeneration` setting (`requestsPerHour`, `maxConcurrent`, `budgetPerDay`, `principalRequestsPerHour`). Counters live in the runtime cache (Redis on Docker, the per-site Durable Object counter on Workers). The quota **fails closed**: if the counters cannot be read or updated, the call is refused with `503 AI_GENERATION_QUOTA_UNAVAILABLE` and the provider is not called. It does not depend on the request rate limiter below.
+Invalid values fall back to the default with a warning; the ranges and the meaning of `0` match the `DECISION_SITE_*` variables. A site can tighten these ceilings, never raise them, through its `aiGeneration` setting (`requestsPerHour`, `maxConcurrent`, `budgetPerDay`, `principalRequestsPerHour`). Each field of a site setting (`aiGeneration`, `aiEmbedding`, `aiRerank`) is read on its own: one that is present but not a whole number at or above its minimum reads as that minimum (`0`, or `1` for `maxConcurrent`), never as "no site limit". Counters live in the runtime cache (Redis on Docker, the per-site Durable Object counter on Workers). The quota **fails closed**: if the counters cannot be read or updated, the call is refused with `503 AI_GENERATION_QUOTA_UNAVAILABLE` and the provider is not called. It does not depend on the request rate limiter below.
 
 > **Upgrading:** these limits apply to existing deployments as soon as the new
 > version runs. A site that made more than 300 generation calls an hour, or a

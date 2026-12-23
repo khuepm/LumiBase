@@ -102,7 +102,7 @@ export interface RetrievalResult {
     mode: RetrievalMode;
     reranked: boolean;
     /** Why a requested hybrid search or rerank did not happen. */
-    degraded?: Array<'query-embedding-unavailable' | 'query-embedding-quota' | 'query-transfer-denied' | 'rerank-unavailable' | 'rerank-transfer-denied' | 'rerank-quota'>;
+    degraded?: Array<'query-embedding-unavailable' | 'query-embedding-quota' | 'query-transfer-denied' | 'rerank-unavailable' | 'rerank-transfer-denied' | 'rerank-quota' | 'rerank-failed'>;
     /** Only for an unrestricted caller. */
     diagnostics?: RetrievalDiagnostics;
   };
@@ -142,12 +142,18 @@ export interface RetrievalServiceDeps {
    */
   queryEmbedding?: { destinationId: string; provider: Pick<EmbeddingProvider, 'embed' | 'model' | 'dimensions'> };
   /**
-   * A reranker already resolved by the caller (evaluation harness only). The
-   * B179 transfer check still runs on its `destinationId`; it is NOT charged to
-   * a site budget. Production code passes `ai` instead, whose reranker always
-   * is (`embedding-quota.wiring.test.ts` pins that no production code sets this).
+   * A reranker already resolved by the caller (evaluation harness, tests). The
+   * B179 transfer check still runs on its `destinationId`, and the call is still
+   * charged to the site's rerank budget through `ai` (no `ai`: refused, fail
+   * closed) — unless `budget` is {@link UNBUDGETED_RERANKER}, which only the
+   * evaluation harness passes. Production code passes `ai` alone
+   * (`embedding-quota.wiring.test.ts` pins both).
    */
-  reranker?: { destinationId: string; provider: Pick<RerankProvider, 'rerank' | 'model'> };
+  reranker?: {
+    destinationId: string;
+    provider: Pick<RerankProvider, 'rerank' | 'model'>;
+    budget?: typeof UNBUDGETED_RERANKER;
+  };
   /** Candidate window as a multiple of `k`. */
   overFetch?: number;
   /** Field metadata loader; defaults to the site-scoped schema read. */
@@ -167,8 +173,28 @@ const MAX_WINDOW = 200;
 export const MAX_RERANK_DOCUMENTS = 100;
 /** Characters of one candidate's text sent to the reranker (a chunk is already at most this). */
 export const MAX_RERANK_DOCUMENT_CHARS = CHUNK_MAX_CHARS;
-/** Characters of the query sent to the reranker (billed once per document). */
+/** Characters (code points) of the query sent to the reranker (billed once per document). */
 export const MAX_RERANK_QUERY_CHARS = 2_000;
+
+/**
+ * Marks a preset reranker as deliberately outside the site budget (the
+ * evaluation harness has no quota accounting). Nothing else skips the budget:
+ * passing a preset next to `ai` does not.
+ */
+export const UNBUDGETED_RERANKER: unique symbol = Symbol('lumibase.retrieval.unbudgeted-reranker');
+
+/** At most `max` code points of `text`; never splits a surrogate pair. */
+export function truncateCodePoints(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let out = '';
+  let count = 0;
+  for (const ch of text) {
+    if (count === max) break;
+    out += ch;
+    count += 1;
+  }
+  return out;
+}
 
 function fieldRestricted(permission: CompiledPermission): boolean {
   return !(permission.fields.length === 1 && permission.fields[0] === '*');
@@ -495,26 +521,33 @@ export class RetrievalService {
     }
     // Charged to the site's rerank budget before the provider is called. A
     // refusal (or unavailable accounting) keeps the engine order: no call is made.
-    const budgeted = this.deps.ai && !preset
-      ? withRerankQuota({
+    // Only the explicit marker skips the budget — not the mere presence of a preset.
+    const budgeted = preset?.budget === UNBUDGETED_RERANKER
+      ? provider
+      : withRerankQuota({
           rerank: (q: string, documents: string[], topK?: number) => provider.rerank(q, documents, topK),
           reportedUsageTokens: () => ('lastUsageTokens' in provider ? provider.lastUsageTokens : undefined),
         }, rerankBudgetFor({
           db: this.deps.db,
           siteId: this.deps.siteId,
-          cache: this.deps.ai.ctx.runtime?.cache,
-          env: this.deps.ai.env,
-        }))
-      : provider;
+          cache: this.deps.ai?.ctx.runtime?.cache,
+          env: this.deps.ai?.env,
+        }));
     let results: Awaited<ReturnType<RerankProvider['rerank']>>;
     try {
       results = await budgeted.rerank(
-        query.slice(0, MAX_RERANK_QUERY_CHARS),
-        head.map((a) => a.snippet.slice(0, MAX_RERANK_DOCUMENT_CHARS)),
+        truncateCodePoints(query, MAX_RERANK_QUERY_CHARS),
+        head.map((a) => truncateCodePoints(a.snippet, MAX_RERANK_DOCUMENT_CHARS)),
       );
     } catch (err) {
-      if (!isRerankQuotaError(err)) throw err;
-      degraded.push('rerank-quota');
+      if (isRerankQuotaError(err)) {
+        degraded.push('rerank-quota');
+        return null;
+      }
+      // A failed provider call (the charge is kept: it may have been billed)
+      // costs the ordering, not the answer: engine order, reported.
+      console.warn(`[retrieval] rerank failed; answering in engine order (${err instanceof Error ? err.name : 'error'})`);
+      degraded.push('rerank-failed');
       return null;
     }
     const reranked = results.map(({ index, score }) => ({

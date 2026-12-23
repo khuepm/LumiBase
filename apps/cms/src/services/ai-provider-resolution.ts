@@ -365,13 +365,12 @@ function embeddingFrom(
   };
 }
 
-/** Reranking, or `null` when it is disabled. */
-export async function resolveRerankProvider(scope: AiCallScope): Promise<RerankProvider | null> {
-  const resolved = await effectiveEnv(scope, 'reranking');
-  return resolved ? rerankFrom(resolved) : null;
-}
-
-/** Route and rerank provider from ONE resolution — see {@link resolveEmbedding}. */
+/**
+ * Route and rerank provider from ONE resolution — see {@link resolveEmbedding}.
+ * `null` when reranking is disabled. The provider is not budgeted: its only
+ * caller, `RetrievalService`, charges every call (`rerank-quota.ts`). There is
+ * deliberately no provider-only variant.
+ */
 export async function resolveRerank(scope: AiCallScope): Promise<{ route: ModelRoute; provider: RerankProvider } | null> {
   const resolved = await effectiveEnv(scope, 'reranking');
   if (!resolved) return null;

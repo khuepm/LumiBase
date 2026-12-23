@@ -8,7 +8,8 @@ import { itemServiceForSystem } from '../item-service-factory';
 import { reconcileRetrievalItems } from '../retrieval-index';
 import { createRetrievalIndexer } from '../retrieval-indexer';
 import { RETRIEVAL_SETTINGS_KEY, readRetrievalPolicy } from '../retrieval-policy';
-import { RetrievalService } from '../retrieval-service';
+import { RetrievalService, UNBUDGETED_RERANKER } from '../retrieval-service';
+import { VoyageRerankProvider } from '../rerank-service';
 import { MemorySearch } from './helpers/memory-search';
 
 /**
@@ -25,13 +26,22 @@ const ENV = {
   VOYAGE_API_KEY: 'test-voyage-key-not-a-credential',
 };
 
+/** No lone surrogate (what `String.prototype.isWellFormed` checks). */
+const wellFormed = (text: string) => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text);
+
 interface RerankCall { url: string; query: string; documents: string[] }
 
-/** Scores the LAST document highest, so a reranked answer is the engine order reversed. */
+/**
+ * Scores the LAST document highest, so a reranked answer is the engine order
+ * reversed. Like the real API, refuses text that is not well-formed UTF-16.
+ */
 function voyageStub(calls: RerankCall[], usage?: (body: { query: string; documents: string[] }) => number) {
   return vi.fn(async (url: unknown, init?: { body?: unknown }) => {
     const body = JSON.parse(String(init?.body)) as { query: string; documents: string[] };
     calls.push({ url: String(url), query: body.query, documents: body.documents });
+    if (![body.query, ...body.documents].every(wellFormed)) {
+      return new Response(JSON.stringify({ detail: 'invalid text' }), { status: 400 });
+    }
     return new Response(JSON.stringify({
       data: body.documents.map((_, index) => ({ index, relevance_score: (index + 1) / body.documents.length })),
       ...(usage ? { usage: { total_tokens: usage(body) } } : {}),
@@ -254,5 +264,56 @@ describe.skipIf(!hasDbIntegrationUrl)('retrieval rerank budget — DB integratio
     expect(reranks()[0]!.documents.length).toBe(100);
     expect(reranks()[0]!.documents.every((d) => d.length <= 1200)).toBe(true);
     expect(result.items).toHaveLength(50);
+  });
+
+  // ── Follow-up review ──────────────────────────────────────────────────────
+
+  it('truncates the query by code point, never splitting a surrogate pair', async () => {
+    const query = `${'solar '.repeat(333)}s😀 tail`; // the emoji straddles UTF-16 unit 2000
+    expect(wellFormed(query.slice(0, 2000))).toBe(false);
+    const result = await (await service(SITE_A)).retrieve({ collection: 'articles', query, k: 4, rerank: true });
+    expect(reranks()).toHaveLength(1);
+    expect(wellFormed(reranks()[0]!.query)).toBe(true);
+    expect([...reranks()[0]!.query]).toHaveLength(2000);
+    expect(result.meta.reranked).toBe(true);
+  });
+
+  it('degrades, and keeps the charge, when the rerank provider fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown, init?: { body?: unknown }) => {
+      const body = JSON.parse(String(init?.body)) as { query: string; documents: string[] };
+      calls.push({ url: String(url), query: body.query, documents: body.documents });
+      return new Response('upstream down', { status: 503 });
+    }));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const result = await retrieve(SITE_A);
+    error.mockRestore();
+    expect(reranks()).toHaveLength(1);
+    expect(result.meta.reranked).toBe(false);
+    expect(result.meta.degraded).toContain('rerank-failed');
+    expect(result.items.map((i) => i.id)).toEqual(await engineOrder(SITE_A));
+    const day = Math.floor(Date.now() / 86_400_000);
+    expect(await cache.get<number>(`rq:${SITE_A}:tok:${day}`)).toBeGreaterThan(0);
+  });
+
+  it('budgets a preset reranker unless it carries the explicit unbudgeted marker', async () => {
+    const env = { AI_SITE_RERANK_REQUESTS_PER_HOUR: '0' };
+    const provider = new VoyageRerankProvider({ apiKey: 'test-voyage-key-not-a-credential' });
+    const build = async (reranker: unknown) => new RetrievalService({
+      db, siteId: SITE_A, search,
+      items: { list: (c, p) => itemServiceForSystem({ db, siteId: SITE_A }, 'test-fixture' as never).list(c, p as never) },
+      permissions: { canAccess: async () => ({ allowed: true, fields: ['*'], filter: null }) as never },
+      policy: await readRetrievalPolicy(db, SITE_A),
+      ai: { env: { ...ENV, ...env }, ctx: { runtime: { cache } as never, requestId: null }, tenant: async () => ({ siteId: SITE_A, organizationId: null }) },
+      reranker: reranker as never,
+    });
+    const request = { collection: 'articles', query: 'solar panel', k: 4, rerank: true } as const;
+    // A preset next to `ai`, without the marker: still charged, so refused here.
+    const unmarked = await (await build({ destinationId: 'voyage', provider })).retrieve(request);
+    expect(reranks()).toHaveLength(0);
+    expect(unmarked.meta.degraded).toContain('rerank-quota');
+    // Only the explicit marker (eval harness) skips the budget.
+    const marked = await (await build({ destinationId: 'voyage', provider, budget: UNBUDGETED_RERANKER })).retrieve(request);
+    expect(reranks()).toHaveLength(1);
+    expect(marked.meta.reranked).toBe(true);
   });
 });

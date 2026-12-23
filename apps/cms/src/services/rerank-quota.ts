@@ -39,11 +39,10 @@
 import { settings, type Database } from '@lumibase/database';
 import type { CacheProvider } from '@lumibase/runtime';
 import { and, eq } from 'drizzle-orm';
-import { z } from 'zod';
 import { aiRerankRefusalsTotal } from '../routes/metrics';
 import { readBound } from './decision-provider';
 import { estimateEmbeddingTokens } from './embedding-quota';
-import { DAY_MS, HOUR_MS, secondsUntil, takeQuotaCounters } from './quota-ledger';
+import { DAY_MS, HOUR_MS, parseSiteLimits, secondsUntil, takeQuotaCounters } from './quota-ledger';
 import type { RerankResult } from './rerank-service';
 
 /** `lumibase_settings` key holding a site's tighter rerank limits. */
@@ -83,22 +82,22 @@ export function rerankQuotaFromEnv(env: Record<string, unknown> | undefined): Re
   };
 }
 
-const siteSettingsSchema = z.object({
-  requestsPerHour: z.number().int().min(0).optional(),
+/** Site fields and the tightest value each can take. */
+const SITE_LIMIT_MINIMUMS = {
+  requestsPerHour: 0,
   // Not `tokensPerDay`: the settings read API redacts any key containing "token".
-  budgetPerDay: z.number().int().min(0).optional(),
-});
+  budgetPerDay: 0,
+} as const;
 
-export type RerankSiteSettings = z.infer<typeof siteSettingsSchema>;
+export type RerankSiteSettings = Partial<Record<keyof typeof SITE_LIMIT_MINIMUMS, number>>;
 
-/** Malformed reads as "no site limits": the platform ceilings still apply. */
+/**
+ * Each field on its own; a present but unusable field reads as its tightest
+ * value, never as "no site limit" (`parseSiteLimits`). The platform ceilings
+ * still bound whatever the site writes.
+ */
 export function parseRerankSettings(value: unknown): RerankSiteSettings {
-  const parsed = siteSettingsSchema.safeParse(value ?? {});
-  if (!parsed.success) {
-    console.warn(`[ai-rerank] ignoring malformed "${RERANK_SETTINGS_KEY}" setting; platform limits apply`);
-    return {};
-  }
-  return parsed.data;
+  return parseSiteLimits(value, SITE_LIMIT_MINIMUMS, 'ai-rerank', RERANK_SETTINGS_KEY);
 }
 
 export async function readRerankSettings(db: Database, siteId: string): Promise<RerankSiteSettings> {

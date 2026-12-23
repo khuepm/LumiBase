@@ -46,7 +46,7 @@ import { backgroundAiScope, resolveEmbeddingProvider, resolveModelRoute, resolve
 import type { CompiledPermission } from '../../src/services/permission-service';
 import { syncItemChunks, type ChunkEmbedder, type IndexableField } from '../../src/services/retrieval-index';
 import type { RetrievalPolicy } from '../../src/services/retrieval-policy';
-import { fieldReadable, RetrievalService, type RetrievalMode, type RetrievalServiceDeps } from '../../src/services/retrieval-service';
+import { fieldReadable, RetrievalService, UNBUDGETED_RERANKER, type RetrievalMode, type RetrievalServiceDeps } from '../../src/services/retrieval-service';
 import { PgVectorStore } from '../../src/services/retrieval-vector-store';
 import { voyageDestinationId } from '../../src/services/embedding-service';
 import type { VectorCandidateSource } from '../../src/services/retrieval-service';
@@ -283,7 +283,7 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
   if (reranks && ai) {
     const resolved = await resolveRerank(ai);
     if (!resolved) throw new Error(`${name}: no rerank provider resolved`);
-    reranker = { destinationId: resolved.route.destinationId, provider: resolved.provider };
+    reranker = { destinationId: resolved.route.destinationId, provider: resolved.provider, budget: UNBUDGETED_RERANKER };
     notes.push('rerank outside the site quota (eval runner has no quota accounting)');
   }
   const pg = PG_STRATEGIES.has(name);

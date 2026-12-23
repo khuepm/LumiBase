@@ -25,11 +25,11 @@ describe('rerank quota', () => {
     warn.mockRestore();
   });
 
-  it('lets a site tighten, never raise, and treats a malformed setting as none', () => {
+  it('lets a site tighten, never raise, and reads a malformed field as its tightest value', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const platform = { requestsPerHour: 10, budgetPerDay: 100 };
     expect(effectiveRerankQuota(platform, { requestsPerHour: 2, budgetPerDay: 1_000 })).toEqual({ requestsPerHour: 2, budgetPerDay: 100 });
-    expect(parseRerankSettings({ requestsPerHour: 'lots' })).toEqual({});
+    expect(parseRerankSettings({ requestsPerHour: 'lots' })).toEqual({ requestsPerHour: 0 });
     warn.mockRestore();
   });
 

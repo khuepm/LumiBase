@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 52
-lastUpdated: 2026-12-23T08:20:55.524Z
+version: 53
+lastUpdated: 2026-12-23T09:30:19.806Z
 sourceLang: en
 translatedFrom: en
-sourceHash: df59b3d9624bac97
+sourceHash: b48957ea96d6c7d3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T08:20:55.524Z
-codeVerifiedHash: df59b3d9624bac97
+codeVerified: 2026-12-23T09:30:19.806Z
+codeVerifiedHash: b48957ea96d6c7d3
 codeVerifiedClaims: 170
 ---
 
@@ -226,7 +226,7 @@ Mọi lệnh gọi generation trả phí ngoài decision model đều bị tính
 | `AI_SITE_TOKENS_PER_DAY` | ✗ | Mức trần của nền tảng cho số token input + output ước lượng mỗi site mỗi ngày UTC (mặc định `5000000`, khoảng 0–1000000000; `0` là không nhận lệnh nào). Một lượt Copilot khoảng 8.000 token vì danh mục tool, nên mặc định tương đương khoảng 600 lượt mỗi ngày. Mỗi lệnh gọi giữ trước một ước lượng rồi được quyết toán theo usage provider trả về. Vượt → `429 AI_GENERATION_BUDGET_EXCEEDED`. |
 | `AI_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lệnh gọi generation của mỗi user hoặc API key trên mỗi site mỗi giờ đồng hồ (mặc định `120`, khoảng 0–1000000; `0` là không nhận lệnh nào), để một thành viên không dùng hết budget của cả site. Việc nền không có principal (agent run do reconciler tạo) chỉ tính vào giới hạn của site. Vượt → `429 AI_GENERATION_PRINCIPAL_QUOTA_EXCEEDED`. |
 
-Giá trị không hợp lệ quay về mặc định kèm cảnh báo; khoảng giá trị và ý nghĩa của `0` giống các biến `DECISION_SITE_*`. Site có thể siết các mức trần này, nhưng không thể nâng lên, qua setting `aiGeneration` (`requestsPerHour`, `maxConcurrent`, `budgetPerDay`, `principalRequestsPerHour`). Bộ đếm nằm trong cache của runtime (Redis trên Docker, counter Durable Object theo site trên Workers). Quota **fail closed**: nếu không đọc hay cập nhật được bộ đếm, lệnh gọi bị từ chối với `503 AI_GENERATION_QUOTA_UNAVAILABLE` và provider không được gọi. Nó không phụ thuộc vào rate limiter request bên dưới.
+Giá trị không hợp lệ quay về mặc định kèm cảnh báo; khoảng giá trị và ý nghĩa của `0` giống các biến `DECISION_SITE_*`. Site có thể siết các mức trần này, nhưng không thể nâng lên, qua setting `aiGeneration` (`requestsPerHour`, `maxConcurrent`, `budgetPerDay`, `principalRequestsPerHour`). Mỗi field của setting site (`aiGeneration`, `aiEmbedding`, `aiRerank`) được đọc riêng: field có mặt nhưng không phải số nguyên lớn hơn hoặc bằng mức tối thiểu thì được hiểu là mức tối thiểu đó (`0`, hoặc `1` với `maxConcurrent`), không bao giờ là "không có giới hạn của site". Bộ đếm nằm trong cache của runtime (Redis trên Docker, counter Durable Object theo site trên Workers). Quota **fail closed**: nếu không đọc hay cập nhật được bộ đếm, lệnh gọi bị từ chối với `503 AI_GENERATION_QUOTA_UNAVAILABLE` và provider không được gọi. Nó không phụ thuộc vào rate limiter request bên dưới.
 
 > **Khi nâng cấp:** các giới hạn này áp dụng cho deployment đang chạy ngay khi
 > bản mới chạy. Site nào từng gọi generation hơn 300 lần một giờ, hoặc thành
