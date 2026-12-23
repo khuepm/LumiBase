@@ -1,4 +1,4 @@
--- 0092_translation_permissions_backfill — keep translation working for the
+-- 0093_translation_permissions_backfill — keep translation working for the
 -- editors and API keys that had it before the translation permissions existed
 -- (security hardening round 2, A-B3).
 --

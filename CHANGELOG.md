@@ -390,13 +390,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   octet or prefix length or a zone id, or names a metadata address or host now stops the server at startup; a flow or
   extension request that relied on `Authorization` or `Cookie` surviving an `http`→`https` or apex↔`www.` redirect
   must target the final URL; a stored `maxWritesPerMinute` above `AGENT_MAX_WRITES_PER_MINUTE` is clamped to the ceiling; a site that sent more than the
-  defaults to DeepL, or a flow that ran more than 60 times a minute, now gets `429`; migration `0092_translation_permissions_backfill` grants the two
+  defaults to DeepL, or a flow that ran more than 60 times a minute, now gets `429`; migration `0093_translation_permissions_backfill` grants the two
   translation permissions to every policy with content `update` (and TM `delete` with content `delete`), live within
   ~60 s; other principals get `403` on `/api/v1/tm` until granted; `MT_PRINCIPAL_CHARS_PERCENT=100` restores the old
   per-user character behaviour; `translate-item` results drop `memory.notSaved` and add `cached` and `failed`; an existing `machineTranslation`
   setting with a string, negative or fractional field now reads as `0` (that limit switched off) until it is fixed —
   list such sites with `SELECT site_id, value FROM lumibase_settings WHERE key = 'machineTranslation' AND CASE WHEN jsonb_typeof(value) <> 'object' THEN true ELSE EXISTS (SELECT 1 FROM jsonb_each(value) f(name, v) WHERE f.name IN ('requestsPerHour','charsPerDay','principalRequestsPerHour','principalCharsPercent') AND CASE jsonb_typeof(f.v) WHEN 'null' THEN false WHEN 'number' THEN f.v::numeric < 0 OR f.v::numeric <> trunc(f.v::numeric) ELSE true END) END`;
-  migration 0092 grants only to policies that existed when it ran and had `update` on a real collection, so a policy
+  migration 0093 grants only to policies that existed when it ran and had `update` on a real collection, so a policy
   created later, or one whose only `update` is on a pseudo-collection, needs the grant from the Translation group of
   the Access screen; locale suggestions approved unedited before this version are `mt` entries and stay exact-only
   until their origin is set to `human`; on Docker an internal service reached by

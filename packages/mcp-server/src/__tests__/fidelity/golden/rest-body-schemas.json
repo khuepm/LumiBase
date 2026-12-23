@@ -377,6 +377,13 @@
         "type": "array",
         "items": {}
       },
+      "translations": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      },
       "required": {
         "type": "boolean"
       },
@@ -698,6 +705,13 @@
             "conditions": {
               "type": "array",
               "items": {}
+            },
+            "translations": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
             },
             "required": {
               "type": "boolean"
@@ -1116,6 +1130,13 @@
             "conditions": {
               "type": "array",
               "items": {}
+            },
+            "translations": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
             },
             "required": {
               "type": "boolean"

@@ -1,10 +1,10 @@
 ---
-version: 105
-lastUpdated: 2026-12-23T15:13:17.127Z
+version: 106
+lastUpdated: 2026-12-23T16:27:47.127Z
 sourceLang: en
-contentHash: cb2187de683e0511
-codeVerified: 2026-12-23T15:13:17.127Z
-codeVerifiedHash: cb2187de683e0511
+contentHash: 505f988ebb3820d2
+codeVerified: 2026-12-23T16:27:47.127Z
+codeVerifiedHash: 505f988ebb3820d2
 codeVerifiedClaims: 958
 ---
 
@@ -989,7 +989,7 @@ active `siteId`.
 | `POST` | `/api/v1/items/:collection` | Create item (or array for bulk) |
 | `GET` | `/api/v1/items/:collection/export` | Stream the collection as CSV or JSON ([Data export](../features/data-export.md)) |
 | `GET` | `/api/v1/items/:collection/:id` | Get single item; sends `ETag`. With `?locale=` (and optional `fallback=`) translatable fields are one value, the response adds `meta.locale`, and no `ETag` is sent |
-| `PATCH` | `/api/v1/items/:collection/:id` | Partial update; honours `If-Match` |
+| `PATCH` | `/api/v1/items/:collection/:id` | Partial update; honours `If-Match`. A translatable field's language map is merged into the stored one; `null` for one language removes that language |
 | `PUT` | `/api/v1/items/:collection/:id` | Full replace; honours `If-Match` |
 | `DELETE` | `/api/v1/items/:collection/:id` | Delete item — **409 if blocked by dependents** |
 | `GET` | `/api/v1/items/:collection/:id/dependents` | List records that reference this item |

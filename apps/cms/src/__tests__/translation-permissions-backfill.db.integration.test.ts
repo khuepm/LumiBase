@@ -19,18 +19,18 @@ import { tmRouter } from '../routes/translation-memory';
 import { PermissionService } from '../services/permission-service';
 
 /**
- * Migration 0092 (security hardening round 2, A-B3), REAL PostgreSQL: the
+ * Migration 0093 (security hardening round 2, A-B3), REAL PostgreSQL: the
  * migration file itself is executed against seeded roles and policies, then
  * `/api/v1/tm` is asked through the real permission service. Every DeepL
  * request is a stubbed `fetch`.
  *
- * Before 0092, `/tm` needed `lumibase_translation_memory` /
+ * Before 0093, `/tm` needed `lumibase_translation_memory` /
  * `lumibase_machine_translation` grants that nothing had ever written, so the
  * upgrade took translation away from every existing non-admin editor and key.
  */
 const SITE = 'tmgrant_site';
 const KEY = 'tmgrant-test-deepl-key';
-const MIGRATION = fileURLToPath(new URL('../../../../packages/database/drizzle/0092_translation_permissions_backfill.sql', import.meta.url));
+const MIGRATION = fileURLToPath(new URL('../../../../packages/database/drizzle/0093_translation_permissions_backfill.sql', import.meta.url));
 
 const ROLE = {
   editor: 'tmgrant_role_editor',
@@ -44,7 +44,7 @@ const editorKey = { type: 'api_key', apiKeyId: 'k_tmgrant', siteId: SITE, roles:
 
 type Body = { data?: Record<string, unknown>; errors?: Array<{ code: string }> };
 
-describe.skipIf(!hasDbIntegrationUrl)('0092 translation permission backfill (real PostgreSQL)', () => {
+describe.skipIf(!hasDbIntegrationUrl)('0093 translation permission backfill (real PostgreSQL)', () => {
   let db: Database;
   const cache = new MemoryCacheProvider();
   const policyIds: Record<string, string> = {};

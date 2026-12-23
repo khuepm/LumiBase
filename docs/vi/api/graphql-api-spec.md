@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-19T02:49:21.727Z
+version: 5
+lastUpdated: 2026-12-20T08:54:32.903Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f6fc9a6c04c3d87a
+sourceHash: fb4edf6b5266ab41
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:49:21.727Z
-codeVerifiedHash: f6fc9a6c04c3d87a
+codeVerified: 2026-12-20T08:54:32.903Z
+codeVerifiedHash: fb4edf6b5266ab41
 codeVerifiedClaims: 14
 ---
 
@@ -150,7 +150,9 @@ với principal ẩn danh, cũng là principal mà các đường đọc REST d�
   phải query bị từ chối ở bước validate với `PUBLIC_READ_ONLY`, trước khi resolver chạy.
 - **Chỉ các collection đọc được.** Schema chỉ nêu tên các collection mà role
   `public` được `read`; field quan hệ tới collection khác bị bỏ, và
-  `_collections` chỉ liệt kê những collection đó. Một lần cấp hay thu hồi quyền
+  `_collections` chỉ liệt kê những collection đó. Mỗi kiểu collection chỉ nêu
+  các field mà role được đọc, nên hỏi một field bị ẩn sẽ lỗi validate
+  `Cannot query field`, y như một field không tồn tại. Một lần cấp hay thu hồi quyền
   có hiệu lực ngay request kế tiếp, không phải đợi cache schema 60 giây.
 - **Luật REST cho mọi lần đọc.** Resolver đi qua `ItemService` với role
   `public`: scope theo site, bộ lọc dòng (mặc định chỉ dòng đã publish), mask

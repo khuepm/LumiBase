@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 104
-lastUpdated: 2026-12-23T15:13:17.127Z
+version: 105
+lastUpdated: 2026-12-23T16:27:47.127Z
 sourceLang: en
 translatedFrom: en
-sourceHash: cb2187de683e0511
+sourceHash: 505f988ebb3820d2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T15:13:17.127Z
-codeVerifiedHash: cb2187de683e0511
+codeVerified: 2026-12-23T16:27:47.127Z
+codeVerifiedHash: 505f988ebb3820d2
 codeVerifiedClaims: 958
 ---
 
@@ -882,7 +882,7 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 | `POST` | `/api/v1/items/:collection` | Tạo mục (hoặc mảng cho hàng loạt) |
 | `GET` | `/api/v1/items/:collection/export` | Xuất collection dạng CSV hoặc JSON theo luồng ([Data export](../features/data-export.md)) |
 | `GET` | `/api/v1/items/:collection/:id` | Lấy một mục duy nhất; trả `ETag`. Với `?locale=` (và `fallback=` tùy chọn) field translatable là một giá trị, phản hồi thêm `meta.locale`, và không gửi `ETag` |
-| `PATCH` | `/api/v1/items/:collection/:id` | Cập nhật một phần; tôn trọng `If-Match` |
+| `PATCH` | `/api/v1/items/:collection/:id` | Cập nhật một phần; tôn trọng `If-Match`. Map ngôn ngữ của field translatable được gộp vào giá trị đang lưu; `null` cho một ngôn ngữ xoá ngôn ngữ đó |
 | `PUT` | `/api/v1/items/:collection/:id` | Thay thế hoàn toàn; tôn trọng `If-Match` |
 | `DELETE` | `/api/v1/items/:collection/:id` | Xóa mục — **409 nếu bị chặn bởi phụ thuộc** |
 | `GET` | `/api/v1/items/:collection/:id/dependents` | Liệt kê các bản ghi tham chiếu tới mục này |

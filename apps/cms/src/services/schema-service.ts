@@ -185,6 +185,7 @@ export interface FieldInput {
   displayOptions?: Record<string, unknown>;
   validation?: Record<string, unknown>;
   conditions?: unknown[];
+  translations?: Record<string, unknown>;
   required?: boolean;
   readonly?: boolean;
   hidden?: boolean;
@@ -2227,6 +2228,7 @@ const FIELD_DIFF_KEYS = [
   'displayOptions',
   'validation',
   'conditions',
+  'translations',
   'required',
   'readonly',
   'hidden',

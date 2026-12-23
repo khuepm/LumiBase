@@ -99,6 +99,8 @@ export const fieldInputSchema = z.object({
   displayOptions: z.record(z.string(), z.unknown()).optional(),
   validation: z.record(z.string(), z.unknown()).optional(),
   conditions: z.array(z.unknown()).optional(),
+  /** Per-language label and note, `{ "<code>": { label?, note? } }` — same shape as a collection's. */
+  translations: z.record(z.string(), z.unknown()).optional(),
   required: z.boolean().optional(),
   readonly: z.boolean().optional(),
   hidden: z.boolean().optional(),

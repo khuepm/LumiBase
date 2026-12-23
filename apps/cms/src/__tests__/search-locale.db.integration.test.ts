@@ -67,14 +67,23 @@ class LeafSearch implements SearchProvider {
         throw Object.assign(new Error(`Attribute \`${attribute}\` is not searchable.`), { code: 'invalid_search_attributes_to_search_on' });
       }
     }
+    // The one filter the route sends on its own: documents indexed under another language setup.
+    let keep: (doc: Record<string, unknown>) => boolean = () => true;
+    if (options.filter) {
+      const stale = /^_l10nv NOT EXISTS OR _l10nv != "([^"]*)"$/.exec(options.filter);
+      if (!stale) throw new Error(`LeafSearch: unsupported filter ${options.filter}`);
+      keep = (doc) => doc._l10nv !== stale[1];
+    }
     for (const doc of this.docs(index).values()) {
+      if (!keep(doc)) continue;
       const leaves = leavesOf(doc);
       const searched = options.attributesToSearchOn ? options.attributesToSearchOn.flatMap((a) => leaves.get(a) ?? []) : [...leaves.values()].flat();
       const words = searched.flatMap((text) => text.split(/[^\p{L}\p{N}]+/u));
       if (terms.every((term) => words.some((word) => word.startsWith(term)))) hits.push(structuredClone(doc));
     }
     hits.sort((a, b) => String(a.id).localeCompare(String(b.id)));
-    return { hits: hits as T[], totalHits: hits.length, processingTimeMs: 0 };
+    const from = options.offset ?? 0;
+    return { hits: hits.slice(from, from + (options.limit ?? hits.length)) as T[], totalHits: hits.length, processingTimeMs: 0 };
   }
 }
 
@@ -235,8 +244,38 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language search (real PostgreSQL)', (
     expect(await ids('q=apple')).toEqual([B]);
   });
 
+  it('older documents still ask for a reindex once one document was written again (LM-07)', async () => {
+    // An index built before per-language search, then one item edited: the
+    // edited document has the per-language leaves, so the engine no longer
+    // refuses the search and the older documents simply do not match.
+    await search.index(`${SITE}__posts`, [
+      { id: A, _collection: 'posts', _title: A, title: { en: 'Zebra crossing', vi: 'Ngựa vằn' }, sku: 'SKU-77' },
+      { id: B, _collection: 'posts', _title: B, title: { en: 'Apple pie' }, sku: 'SKU-78' },
+    ]);
+    await settle();
+    const svc = itemServiceForSystem({ db, siteId: SITE, search }, 'test-fixture' as never);
+    await svc.patch('posts', A, { data: { sku: 'SKU-77' } });
+    await settle();
+    const { status, body } = await find('q=apple&locale=vi');
+    expect(status).toBe(200);
+    expect(body.data).toEqual([]);
+    expect(body.meta.reindexRequired).toEqual(['posts']);
+    // The cross-collection search reports it too.
+    const all = await app().request(`/api/v1/search?q=apple&locale=vi`);
+    expect(((await all.json()) as { meta: Record<string, unknown> }).meta.reindexRequired).toEqual(['posts']);
+    // A fully rebuilt index is fresh again.
+    await svc.patch('posts', B, { data: { sku: 'SKU-78' } });
+    await settle();
+    const fresh = await find('q=apple&locale=vi');
+    expect(fresh.body.data.map((h) => h.id)).toEqual([B]);
+    expect(fresh.body.meta.reindexRequired).toBeUndefined();
+  });
+
   it('reindex pages through the collection and rebuilds the documents', async () => {
     await search.delete(`${SITE}__posts`, [A, B]);
+    // A document whose item was deleted without leaving the index (LM-07):
+    // the reindex cannot rewrite it, so it must remove it.
+    await search.index(`${SITE}__posts`, [{ id: 'orphan_1', _collection: 'posts', _title: 'orphan_1', title: { en: 'Apple ghost' }, sku: 'X' }]);
     await settle();
     expect(await ids('q=apple&locale=vi')).toEqual([]);
     const post = async (body: unknown) => {
@@ -251,9 +290,11 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language search (real PostgreSQL)', (
     expect(second.body.data.indexed).toBe(1);
     expect(new Set([first.body.data.nextCursor, second.body.data.nextCursor])).toEqual(new Set([firstId, secondId]));
     const last = await post({ collection: 'posts', limit: 1, cursor: second.body.data.nextCursor });
-    expect(last.body.data).toMatchObject({ indexed: 0, nextCursor: null });
+    expect(last.body.data).toMatchObject({ indexed: 0, nextCursor: null, removed: 1 });
     await settle();
     expect(await ids('q=apple&locale=vi')).toEqual([B]);
+    expect((await find('q=apple&locale=vi')).body.meta.reindexRequired).toBeUndefined();
+    expect(await ids('q=ghost')).toEqual([]);
     expect((await post({ collection: 'nope' })).status).toBe(404);
     expect((await post({})).status).toBe(400);
   });
