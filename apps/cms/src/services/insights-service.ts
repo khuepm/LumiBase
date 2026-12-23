@@ -11,6 +11,11 @@
  *     (schema fields + a fixed set of system columns), else `INVALID_FIELD`.
  *   - `filter` is evaluated with the shared `evaluateRule`, the same evaluator
  *     used elsewhere — no bespoke condition logic.
+ *   - A query reads only what the caller could read through `/items`: it needs
+ *     `read` on the collection (else `403 FORBIDDEN`), its rows are narrowed by
+ *     the same row rule (`whereFor`), and the field whitelist is cut down to the
+ *     fields that permission exposes. A grouped label or a filter is a read of
+ *     the field it names, so an unreadable field is `INVALID_FIELD` too.
  *
  * In-memory aggregation is the safe v1. Panels over very large collections can
  * later be pointed at a materialized source (Req 9); the security invariants
@@ -27,6 +32,8 @@ import {
 } from '@lumibase/contracts';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { type ConditionRule, evaluateRule } from './conditions';
+import { applyFieldMask } from './permission-dsl';
+import type { CompiledPermission, PermissionService } from './permission-service';
 import { sanitizeTableName } from './materialize-service';
 import { SchemaService } from './schema-service';
 
@@ -51,6 +58,11 @@ interface Deps {
   db: Database;
   siteId: string;
   schema: SchemaService;
+  /**
+   * The caller's permissions. Required: an aggregate over a collection is a
+   * read of it, so there is no unchecked mode.
+   */
+  permissions: Pick<PermissionService, 'canAccess' | 'whereFor'>;
 }
 
 export class InsightsService {
@@ -71,11 +83,17 @@ export class InsightsService {
     const start = Date.now();
     const q: PanelQuery = { ...query, ...override };
 
+    // Permission first: a caller without `read` learns nothing, not even
+    // whether the collection exists.
+    const perm = await this.deps.permissions.canAccess(q.collection, 'read');
+    if (!perm) {
+      throw new InsightsServiceError('FORBIDDEN', `Action "read" on "${q.collection}" is not allowed.`, 403);
+    }
     const collection = await this.assertCollection(q.collection);
-    const allowed = await this.fieldWhitelist(q.collection);
+    const allowed = await this.fieldWhitelist(q.collection, perm);
     this.assertFields(q, allowed);
 
-    const records = await this.loadRecords(q.collection, collection.id, options?.source ?? 'items');
+    const records = await this.loadRecords(q.collection, collection.id, options?.source ?? 'items', perm);
 
     const filtered = q.filter
       ? records.filter((rec) => evaluateRule(q.filter as ConditionRule, rec))
@@ -110,8 +128,12 @@ export class InsightsService {
     collectionName: string,
     collectionId: string,
     source: PanelSource,
+    perm: CompiledPermission,
   ): Promise<Record<string, unknown>[]> {
-    if (source === 'materialized') {
+    // The row rule compiles against the item store's columns, which a `mat_*`
+    // projection does not have. A caller limited to some rows therefore reads
+    // the item store, where the rule applies, never the whole projection.
+    if (source === 'materialized' && !perm.rule) {
       const [mat] = await this.deps.db
         .select({ id: materializedCollections.id })
         .from(materializedCollections)
@@ -149,6 +171,8 @@ export class InsightsService {
           eq(items.siteId, this.deps.siteId),
           eq(items.collectionId, collectionId),
           isNull(items.deletedAt),
+          // The same row rule `/items` applies; `undefined` when unrestricted.
+          this.deps.permissions.whereFor(perm),
         ),
       );
     // Each item's queryable record = its JSONB data. For v1 only data fields are
@@ -157,10 +181,14 @@ export class InsightsService {
     return rows.map((r) => (r.data ?? {}) as Record<string, unknown>);
   }
 
-  private async fieldWhitelist(collectionName: string): Promise<Set<string>> {
+  /**
+   * Schema fields the caller's `read` permission exposes, plus the system
+   * columns (which `/items` never masks either).
+   */
+  private async fieldWhitelist(collectionName: string, perm: CompiledPermission): Promise<Set<string>> {
     const fieldRows = await this.deps.schema.listFields(collectionName);
     const set = new Set<string>(SYSTEM_FIELDS);
-    for (const f of fieldRows) set.add(f.name);
+    for (const name of applyFieldMask(fieldRows.map((f) => f.name), perm.fields)) set.add(name);
     return set;
   }
 
