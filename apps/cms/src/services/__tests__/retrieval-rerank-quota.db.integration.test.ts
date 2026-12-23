@@ -284,10 +284,10 @@ describe.skipIf(!hasDbIntegrationUrl)('retrieval rerank budget — DB integratio
       calls.push({ url: String(url), query: body.query, documents: body.documents });
       return new Response('upstream down', { status: 503 });
     }));
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const result = await retrieve(SITE_A);
-    error.mockRestore();
     expect(reranks()).toHaveLength(1);
+    // The cause is logged (status, never the key), not swallowed.
+    expect(warn.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n')).toContain('Voyage Rerank API error 503');
     expect(result.meta.reranked).toBe(false);
     expect(result.meta.degraded).toContain('rerank-failed');
     expect(result.items.map((i) => i.id)).toEqual(await engineOrder(SITE_A));

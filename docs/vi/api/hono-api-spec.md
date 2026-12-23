@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 100
-lastUpdated: 2026-12-22T20:30:31.120Z
+version: 101
+lastUpdated: 2026-12-23T10:19:31.930Z
 sourceLang: en
 translatedFrom: en
-sourceHash: bc285e36a2105baf
+sourceHash: 3fa39492f5ce1ae2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-22T20:30:31.120Z
-codeVerifiedHash: bc285e36a2105baf
+codeVerified: 2026-12-23T10:19:31.930Z
+codeVerifiedHash: 3fa39492f5ce1ae2
 codeVerifiedClaims: 956
 ---
 
@@ -345,7 +345,7 @@ lỗi mà các đường này thêm vào:
 | `MAGIC_LINK_INVALID` | 401 | Link đăng nhập không tồn tại, hết hạn hoặc đã dùng |
 | `PASSKEY_NOT_ENABLED` | 403 | Passkey frontend đang tắt với site này |
 | `PASSKEY_REALM_MISMATCH` | 403 | Passkey frontend của một tài khoản đăng nhập qua Studio |
-| `SETTING_INVALID` | 400 | `POST /settings` với giá trị `auth.frontendMfa` không hợp lệ |
+| `SETTING_INVALID` | 400 | `POST /settings` với giá trị `auth.frontendMfa` không hợp lệ, hoặc một setting quota AI (`aiGeneration`, `aiEmbedding`, `aiRerank`) có field không xác định hoặc không phải số nguyên lớn hơn hoặc bằng mức tối thiểu |
 
 **Quản lý chấp thuận (Consent management)** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 

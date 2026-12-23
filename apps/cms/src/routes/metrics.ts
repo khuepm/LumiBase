@@ -217,6 +217,14 @@ export const aiRerankRefusalsTotal = new Counter({
   registers: [register],
 });
 
+/** Rerank calls that failed at the provider (auth, client, server, timeout, invalid answer, network), by reason. */
+export const aiRerankFailuresTotal = new Counter({
+  name: 'lumibase_ai_rerank_failures_total',
+  help: 'AI rerank calls that failed at the provider; retrieval answered in engine order. By reason',
+  labelNames: ['reason'] as const,
+  registers: [register],
+});
+
 /** Retrieval items whose vectors a budget refusal deferred, by what happened to the deferral. */
 export const retrievalEmbeddingDeferralsTotal = new Counter({
   name: 'lumibase_retrieval_embedding_deferrals_total',

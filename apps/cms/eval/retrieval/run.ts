@@ -345,6 +345,10 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
     // fallback: refuse to report it under a vector or hybrid name.
     const unembedded = result.meta.degraded?.find((d) => d === 'query-embedding-quota' || d === 'query-embedding-unavailable');
     if (semantic && unembedded) throw new Error(`${name} ${q.id}: query not embedded (${unembedded}); the result would be lexical, not ${mode}`);
+    // Likewise a rerank strategy whose rerank was refused or failed measured the engine order.
+    if (reranks && !result.meta.reranked) {
+      throw new Error(`${name} ${q.id}: not reranked (${result.meta.degraded?.join(',') || 'no reason'}); the result would be the engine order`);
+    }
     if (Object.keys(result.meta).some((key) => key === 'diagnostics')) notes.push(`${q.id}: diagnostics exposed to a restricted principal`);
     if (result.items.some((i) => i.score !== undefined)) notes.push(`${q.id}: score exposed to a restricted principal`);
     scores.push(scoreQuery(q, result.items.map((i) => i.id), dataset.k, latency));

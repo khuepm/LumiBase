@@ -132,6 +132,8 @@ describe('document embedding budget wiring', () => {
 
   it('only RetrievalService knows the unbudgeted reranker marker', () => {
     expect(codeFilesMatching(/\bUNBUDGETED_RERANKER\b/)).toEqual(['services/retrieval-service.ts']);
+    // …and no shared package reaches for it either.
+    expect(packageSources.filter((f) => /\bUNBUDGETED_RERANKER\b/.test(code(f.source))).map((f) => f.rel)).toEqual([]);
   });
 
   it('shared packages make no rerank or embedding call and build no such provider', () => {

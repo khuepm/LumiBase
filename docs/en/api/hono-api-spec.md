@@ -1,10 +1,10 @@
 ---
-version: 101
-lastUpdated: 2026-12-22T20:30:31.120Z
+version: 102
+lastUpdated: 2026-12-23T10:19:31.930Z
 sourceLang: en
-contentHash: bc285e36a2105baf
-codeVerified: 2026-12-22T20:30:31.120Z
-codeVerifiedHash: bc285e36a2105baf
+contentHash: 3fa39492f5ce1ae2
+codeVerified: 2026-12-23T10:19:31.930Z
+codeVerifiedHash: 3fa39492f5ce1ae2
 codeVerifiedClaims: 956
 ---
 
@@ -385,7 +385,7 @@ codes added by these paths:
 | `MAGIC_LINK_INVALID` | 401 | Unknown, expired or used sign-in link |
 | `PASSKEY_NOT_ENABLED` | 403 | Frontend passkeys are off for this site |
 | `PASSKEY_REALM_MISMATCH` | 403 | A frontend passkey for an account that signs in through the Studio |
-| `SETTING_INVALID` | 400 | `POST /settings` with an `auth.frontendMfa` value that does not validate |
+| `SETTING_INVALID` | 400 | `POST /settings` with an `auth.frontendMfa` value that does not validate, or an AI quota setting (`aiGeneration`, `aiEmbedding`, `aiRerank`) with a field that is unknown or not a whole number at or above its minimum |
 
 **Consent management** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 

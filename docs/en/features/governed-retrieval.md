@@ -1,10 +1,10 @@
 ---
-version: 11
+version: 12
 sourceLang: en
-lastUpdated: 2026-12-23T09:30:17.817Z
-contentHash: 5fd36a436c919e67
-codeVerified: 2026-12-23T09:30:17.817Z
-codeVerifiedHash: 5fd36a436c919e67
+lastUpdated: 2026-12-23T10:19:03.871Z
+contentHash: 0406887d8d6ca062
+codeVerified: 2026-12-23T10:19:03.871Z
+codeVerifiedHash: 0406887d8d6ca062
 codeVerifiedClaims: 24
 ---
 
@@ -67,7 +67,7 @@ POST /api/v1/settings
 - Encrypted fields are never chunked: the indexer reads stored data and does not decrypt it.
 - Hybrid search embeds the query only with a `transfer` grant for `internal` content to the embedding provider; otherwise it runs lexical and reports `query-transfer-denied`. The query embedding is charged to the site's embedding budget; when the budget refuses it (or its accounting is unavailable) the provider is not called, the search runs lexical and reports `query-embedding-quota`.
 - Reranking runs only when the query and every candidate may be sent to the reranker; otherwise it is skipped and reported as `rerank-transfer-denied`.
-- Reranking is charged to the site's rerank budget before the call (`apps/cms/src/services/rerank-quota.ts`): `AI_SITE_RERANK_REQUESTS_PER_HOUR` (default `1000`) and `AI_SITE_RERANK_TOKENS_PER_DAY` (default `5000000`), which a site may tighten in its `aiRerank` setting (`requestsPerHour`, `budgetPerDay`), never raise; `0` turns reranking off. Tokens are the unit because that is how the reranker bills: query tokens × documents + document tokens, reserved from the embedding budget's estimate and settled with the count the provider reports. A refused call, or accounting that is unavailable, makes no provider call: the items come back in the engine's order, reported as `rerank-quota`. A rerank call that fails at the provider keeps its charge and also answers in the engine's order, reported as `rerank-failed`. One call sends at most 100 candidates (the rest keep engine order after them), each candidate's text at most one chunk (1200 characters), and the query at most 2000 characters, cut by code point so a character is never split. A field of the `aiRerank` or `aiEmbedding` setting that is present but invalid reads as `0`, never as no site limit. Refusals are counted in `lumibase_ai_rerank_refusals_total`.
+- Reranking is charged to the site's rerank budget before the call (`apps/cms/src/services/rerank-quota.ts`): `AI_SITE_RERANK_REQUESTS_PER_HOUR` (default `1000`) and `AI_SITE_RERANK_TOKENS_PER_DAY` (default `5000000`), which a site may tighten in its `aiRerank` setting (`requestsPerHour`, `budgetPerDay`), never raise; `0` turns reranking off. Tokens are the unit because that is how the reranker bills: query tokens × documents + document tokens, reserved from the embedding budget's estimate and settled with the count the provider reports. A refused call, or accounting that is unavailable, makes no provider call: the items come back in the engine's order, reported as `rerank-quota`. A rerank call that fails at the provider, or takes longer than 10 seconds, keeps its charge and also answers in the engine's order, reported as `rerank-failed`; the cause is logged with its status and counted in `lumibase_ai_rerank_failures_total` by reason (`auth`, `client`, `server`, `timeout`, `invalid`, `network`, `other`). One call sends at most 100 candidates (the rest keep engine order after them), each candidate's text at most one chunk (1200 characters), and the query at most 2000 characters, cut by code point so a character is never split. A field of the `aiRerank` or `aiEmbedding` setting that is present but invalid reads as `0`, never as no site limit, and the settings API refuses to store one (`400 SETTING_INVALID`). Refusals are counted in `lumibase_ai_rerank_refusals_total`.
 
 ## What a caller can observe
 

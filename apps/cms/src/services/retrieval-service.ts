@@ -41,7 +41,8 @@ import {
 } from './ai-provider-resolution';
 import { embeddingBudgetForJob, isEmbeddingQuotaError, withEmbeddingQuota } from './embedding-quota';
 import { isRerankQuotaError, rerankBudgetFor, withRerankQuota } from './rerank-quota';
-import type { RerankProvider } from './rerank-service';
+import { rerankFailureReason, type RerankProvider } from './rerank-service';
+import { aiRerankFailuresTotal } from '../routes/metrics';
 import type { EmbedOptions, EmbeddingProvider } from './embedding-service';
 import type { CompiledPermission } from './permission-service';
 import type { VectorCandidateQuery } from './retrieval-vector-store';
@@ -545,8 +546,12 @@ export class RetrievalService {
         return null;
       }
       // A failed provider call (the charge is kept: it may have been billed)
-      // costs the ordering, not the answer: engine order, reported.
-      console.warn(`[retrieval] rerank failed; answering in engine order (${err instanceof Error ? err.name : 'error'})`);
+      // costs the ordering, not the answer: engine order, reported. The cause
+      // is logged and counted, so a revoked key is told apart from an outage.
+      const reason = rerankFailureReason(err);
+      aiRerankFailuresTotal.inc({ reason });
+      const detail = err instanceof Error ? `${err.name}: ${err.message}` : 'unknown error';
+      console.warn(`[retrieval] rerank failed (${reason}); answering in engine order: ${detail.slice(0, 300)}`);
       degraded.push('rerank-failed');
       return null;
     }

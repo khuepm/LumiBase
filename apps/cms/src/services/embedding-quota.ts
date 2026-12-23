@@ -37,7 +37,7 @@ import { and, eq } from 'drizzle-orm';
 import { aiEmbeddingRefusalsTotal } from '../routes/metrics';
 import { readBound } from './decision-provider';
 import type { EmbedOptions } from './embedding-service';
-import { DAY_MS, HOUR_MS, parseSiteLimits, secondsUntil, takeQuotaCounters } from './quota-ledger';
+import { checkSiteLimits, DAY_MS, HOUR_MS, parseSiteLimits, secondsUntil, takeQuotaCounters } from './quota-ledger';
 
 /** `lumibase_settings` key holding a site's tighter embedding limits. */
 export const EMBEDDING_SETTINGS_KEY = 'aiEmbedding';
@@ -92,6 +92,11 @@ export type EmbeddingSiteSettings = Partial<Record<keyof typeof SITE_LIMIT_MINIM
  */
 export function parseEmbeddingSettings(value: unknown): EmbeddingSiteSettings {
   return parseSiteLimits(value, SITE_LIMIT_MINIMUMS, 'ai-embedding', EMBEDDING_SETTINGS_KEY);
+}
+
+/** Write-time check (`assertSettingWritable`): `null` when acceptable, else the problem. */
+export function validateEmbeddingSettings(value: unknown): string | null {
+  return checkSiteLimits(value, SITE_LIMIT_MINIMUMS, EMBEDDING_SETTINGS_KEY);
 }
 
 export async function readEmbeddingSettings(db: Database, siteId: string): Promise<EmbeddingSiteSettings> {

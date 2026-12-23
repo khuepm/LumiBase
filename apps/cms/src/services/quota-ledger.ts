@@ -128,3 +128,29 @@ export function parseSiteLimits<K extends string>(
   }
   return out;
 }
+
+/**
+ * Write-time check for the same settings (`assertSettingWritable`): what
+ * {@link parseSiteLimits} would have to read as its tightest value is refused
+ * instead of stored. A plain object of known fields, each a whole number at or
+ * above its minimum. `null` when the value is acceptable, else the problem.
+ */
+export function checkSiteLimits<K extends string>(
+  value: unknown,
+  minimums: Readonly<Record<K, number>>,
+  settingKey: string,
+): string | null {
+  const fields = Object.keys(minimums);
+  const shape = `{ ${fields.map((f) => `"${f}"?: integer`).join(', ')} }`;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return `${settingKey} must be an object ${shape}.`;
+  }
+  for (const [field, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!fields.includes(field)) return `${settingKey}.${field} is not a known limit; expected ${shape}.`;
+    const min = minimums[field as K];
+    if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < min) {
+      return `${settingKey}.${field} must be a whole number of at least ${min}.`;
+    }
+  }
+  return null;
+}

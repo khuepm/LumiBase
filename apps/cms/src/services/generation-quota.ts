@@ -53,7 +53,7 @@ import {
   type LLMProviderEnv,
   type LLMResponse,
 } from './llm-provider';
-import { DAY_MS, HOUR_MS, parseSiteLimits, secondsUntil, takeQuotaCounters } from './quota-ledger';
+import { checkSiteLimits, DAY_MS, HOUR_MS, parseSiteLimits, secondsUntil, takeQuotaCounters } from './quota-ledger';
 import { SkillError } from './skill-error';
 
 /** `lumibase_settings` key holding a site's tighter generation limits. */
@@ -124,6 +124,11 @@ export type GenerationSiteSettings = Partial<Record<keyof typeof SITE_LIMIT_MINI
  */
 export function parseGenerationSettings(value: unknown): GenerationSiteSettings {
   return parseSiteLimits(value, SITE_LIMIT_MINIMUMS, 'ai-generation', GENERATION_SETTINGS_KEY);
+}
+
+/** Write-time check (`assertSettingWritable`): `null` when acceptable, else the problem. */
+export function validateGenerationSettings(value: unknown): string | null {
+  return checkSiteLimits(value, SITE_LIMIT_MINIMUMS, GENERATION_SETTINGS_KEY);
 }
 
 export async function readGenerationSettings(db: Database, siteId: string): Promise<GenerationSiteSettings> {

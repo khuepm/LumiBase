@@ -42,7 +42,7 @@ import { and, eq } from 'drizzle-orm';
 import { aiRerankRefusalsTotal } from '../routes/metrics';
 import { readBound } from './decision-provider';
 import { estimateEmbeddingTokens } from './embedding-quota';
-import { DAY_MS, HOUR_MS, parseSiteLimits, secondsUntil, takeQuotaCounters } from './quota-ledger';
+import { checkSiteLimits, DAY_MS, HOUR_MS, parseSiteLimits, secondsUntil, takeQuotaCounters } from './quota-ledger';
 import type { RerankResult } from './rerank-service';
 
 /** `lumibase_settings` key holding a site's tighter rerank limits. */
@@ -98,6 +98,11 @@ export type RerankSiteSettings = Partial<Record<keyof typeof SITE_LIMIT_MINIMUMS
  */
 export function parseRerankSettings(value: unknown): RerankSiteSettings {
   return parseSiteLimits(value, SITE_LIMIT_MINIMUMS, 'ai-rerank', RERANK_SETTINGS_KEY);
+}
+
+/** Write-time check (`assertSettingWritable`): `null` when acceptable, else the problem. */
+export function validateRerankSettings(value: unknown): string | null {
+  return checkSiteLimits(value, SITE_LIMIT_MINIMUMS, RERANK_SETTINGS_KEY);
 }
 
 export async function readRerankSettings(db: Database, siteId: string): Promise<RerankSiteSettings> {
