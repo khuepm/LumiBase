@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 101
-lastUpdated: 2026-12-23T14:14:25.323Z
+version: 107
+lastUpdated: 2026-12-23T18:59:38.115Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1ca5cf9f709d9b68
+sourceHash: 1647a7663169eac0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T14:14:25.323Z
-codeVerifiedHash: 1ca5cf9f709d9b68
-codeVerifiedClaims: 956
+codeVerified: 2026-12-23T18:59:38.115Z
+codeVerifiedHash: 1647a7663169eac0
+codeVerifiedClaims: 958
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -345,7 +345,7 @@ lỗi mà các đường này thêm vào:
 | `MAGIC_LINK_INVALID` | 401 | Link đăng nhập không tồn tại, hết hạn hoặc đã dùng |
 | `PASSKEY_NOT_ENABLED` | 403 | Passkey frontend đang tắt với site này |
 | `PASSKEY_REALM_MISMATCH` | 403 | Passkey frontend của một tài khoản đăng nhập qua Studio |
-| `SETTING_INVALID` | 400 | `POST /settings` với giá trị `auth.frontendMfa` không hợp lệ |
+| `SETTING_INVALID` | 400 | `POST /settings` với giá trị `auth.frontendMfa` không hợp lệ, hoặc một setting quota AI (`aiGeneration`, `aiEmbedding`, `aiRerank`) có field không xác định hoặc không phải số nguyên lớn hơn hoặc bằng mức tối thiểu |
 
 **Quản lý chấp thuận (Consent management)** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 
@@ -1258,9 +1258,11 @@ Phạm vi được suy ra từ các cột sở hữu: `userId` được đặt �
 | `POST` | `/api/v1/tm` | Upsert một mục |
 | `PATCH` | `/api/v1/tm/:id` | Sửa target/quality/source (phạm vi siteId, 404 cross-tenant) |
 | `DELETE` | `/api/v1/tm/:id` | Xóa một mục (phạm vi siteId) |
-| `POST` | `/api/v1/tm/lookup` | Trực quan khớp mờ tốt nhất `{ query, sourceLang, targetLang, threshold? }` → `{ match }` |
+| `POST` | `/api/v1/tm/lookup` | Trực quan khớp mờ tốt nhất `{ query, sourceLang, targetLang, threshold? }` → `{ match: { entry, score } | null }`, `meta { threshold, limited }` |
 | `POST` | `/api/v1/tm/translate` | Pipeline dịch máy `{ text, from, to, provider? }` (TM → thuật ngữ → nhà cung cấp). `503 MT_NOT_CONFIGURED` khi site chưa có nhà cung cấp dịch |
 | `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → giá trị field đã dịch cho một ngôn ngữ; không có gì được lưu |
+
+Mọi route `/api/v1/tm` từ chối publishable API key và session frontend (subscriber) với `403 FORBIDDEN`; caller khác cần quyền `lumibase_translation_memory` read (liệt kê, tra cứu), create, update hoặc delete, và `lumibase_machine_translation` `create` cùng quyền đọc memory cho `translate` và `translate-item` (quản trị site được miễn). `POST /tm` trả `409 TM_FULL` khi chạm `TM_MAX_ENTRIES_PER_SITE`. Một đoạn văn bản tối đa 20.000 ký tự; một lần gọi `translate-item` nhận tối đa 500 đoạn và 100.000 ký tự (`413 MT_REQUEST_TOO_LARGE`). Lệnh gọi DeepL được tính vào budget MT của site (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` kèm `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); xem `MT_SITE_*` trong `deployment/environment-variables.md`. `translate` và `translate-item` dùng lại bản dịch đã trả phí của đúng văn bản đó (cùng provider và model, cặp ngôn ngữ, thuật ngữ và hướng dẫn văn phong) trong 24 giờ mà không tính phí (`cached`); kết quả của provider không bao giờ được ghi vào translation memory, mục `mt` (kết quả provider chưa được duyệt) chỉ được khớp chính xác, và gợi ý locale được duyệt riêng được lưu là `human` (gợi ý duyệt qua `decide-bulk` vẫn là `mt`). `MT_PRINCIPAL_QUOTA_EXCEEDED` kèm `Retry-After` nghĩa là job vừa với phần mỗi ngày của một user hoặc key nhưng không vừa phần còn lại trong ngày; không kèm `Retry-After` nghĩa là job lớn hơn cả phần đó (hãy chia nhỏ); `MT_BUDGET_EXCEEDED` không kèm `Retry-After` nghĩa là job lớn hơn cả budget ngày của site. Tra cứu mờ lấy ứng viên của từng đoạn theo độ dài gần nhất trước (code point), tối đa 5.000 mỗi đoạn: trong giới hạn đó kết quả bằng một lần quét toàn bộ; vượt quá thì bản khớp gần có thể bị bỏ lỡ (với chuỗi ngắn, khi vượt khoảng 5.000 mục), và khi đó `meta.limited` / `memory.limited` là `true`, cũng như khi giới hạn công việc cắt ngắn một lần tra cứu. Một lần bỏ lỡ không bao giờ im lặng. Tìm kiếm tương tự có chỉ mục (`pg_trgm`) là bước tiếp theo.
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Học-TM (Studio) upsert các bản dịch người dùng khi lưu nếu `translations.learnTm` được bật. Xem `.kiro/specs/translation-memory-ui`.
 

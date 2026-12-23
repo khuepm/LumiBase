@@ -350,6 +350,92 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **`POST /api/v1/users/:id/impersonate`** and the SDK's `users.impersonate`: a mock that returned a token nothing
   accepted (#1250).
 ### Security
+- **An anomaly lock no longer confirms the password of an end user in a site's own pool.** With `anomalyAction: "lock"`
+  the sign-in answered `423 ANOMALY_LOCK` only when the password was right. A pooled account now gets the same
+  `401 INVALID_CREDENTIALS` as a wrong password; the account is still locked and its owner still gets the recovery
+  email. Staff and accounts in the default pool keep the `423` (#1252).
+- **Bounded machine translation, agent dispatch and flow tools.** DeepL, shared by every site on an instance, had no
+  budget: every DeepL call (`/api/v1/tm/translate`, `/tm/translate-item`, locale generation, the `translate` Flow
+  operation) is now charged to a per-site budget before it is sent (`MT_SITE_REQUESTS_PER_HOUR`,
+  `MT_SITE_CHARS_PER_DAY`, `MT_PRINCIPAL_REQUESTS_PER_HOUR`; a site may only tighten them in its
+  `machineTranslation` setting, each field read on its own; fails closed). An item translation is sized and
+  reserved against that budget before its first paid call, batched per DeepL request and kept for 24 hours in an
+  exact-match result cache (never translation memory, never fuzzy-matched), so a retry or repeat never pays twice; an
+  empty DeepL answer fails only its text; background work gets at most half the budget, and one user or API key at
+  most `MT_PRINCIPAL_CHARS_PERCENT` (default 50) of the site's daily characters (a job that fits the share but not
+  today's remainder is a `429` with `Retry-After`; one larger than the whole share is a `429` without it, asking to
+  split the job or raise the share); the
+  cache key includes the LLM model, and its reads and writes run concurrently. Invalid `machineTranslation`
+  settings are refused on write and read as `0`. `/api/v1/tm` refuses
+  publishable API keys and frontend sessions (`403`) and now requires the `lumibase_translation_memory` and
+  `lumibase_machine_translation` permissions; it caps a text at 20,000 characters and an item translation at 500
+  texts / 100,000 characters (`413 MT_REQUEST_TOO_LARGE`); fuzzy lookups rank each text's candidates by a cheap bound
+  and compare best-first within a per-request cell budget (lengths in code points; recall equal to a full scan up to the per-text candidate limit, measured exact
+  on 100–5,000 entries with 100 texts per request; above it, e.g. 20,000 or 50,000 entries, a near match closer in
+  length than the limit can be missed and the lookup reports `limited`, never a silent miss; an indexed similarity
+  search is the follow-up; a locale suggestion approved on its own is stored as `human` and matches fuzzily, one approved
+  through `decide-bulk` stays `mt`;
+  `meta.limited` when a budget cuts one short, exposed by the SDK's `tm.lookupWithMeta` and shown in Studio; threshold
+  floor 50) and a site holds at most `TM_MAX_ENTRIES_PER_SITE` entries (`409 TM_FULL`).
+  Locale generation jobs no longer pay again for values that already have a suggestion, pause (progress kept) when
+  a budget refuses, fail a single value that can never fit instead of the whole job, rotate fairly across sites and
+  cancel immediately while paused; one site's failing job no longer aborts the tick. Studio surfaces Learn-TM failures
+  (`TM_FULL`, `403`) and gates the translation-memory page, menu and suggestions on the permissions.
+  Reconciler dispatch has one time budget per tick across all database passes, advances at least one goal per
+  visited site and counts work it leaves behind (`lumibase_agent_dispatch_deferred_total`); a repeatedly deferred
+  goal backs off (from the run's finish, jittered, filtered in SQL, capped at one hour) and is never blocked for it:
+  it resumes on its own, its streak is visible as `metadata.deferredStreak` / `deferredUntil` and in
+  `lumibase_agent_goal_deferrals_total`, and a human retry clears the backoff; a site whose dispatch pass fails is
+  counted (`failedSites`, `lumibase_agent_dispatch_site_failures_total`); reconciler runs are admitted through the `agent.runs` entitlement. The agent write budget is
+  an atomic shared counter per scope and per site with platform ceilings (`AGENT_MAX_WRITES_PER_MINUTE` 600,
+  `AGENT_SITE_MAX_WRITES_PER_MINUTE` 1200) that a run's `maxWritesPerMinute` may only lower; a missing or invalid
+  value no longer means unlimited. A write the budget denies on a synchronous path (Copilot, MCP) settles its run as
+  `cancelled` / `deferred` at once; every harness (REST, MCP, chat and flow workers) reads the ceilings from the
+  deployment env, so Workers bindings apply. Agent writes require the shared counter (Redis / `PAGEVIEW_COUNTER`) and
+  fail closed without it.
+  The SSRF guard refuses IPv4-mapped / -compatible / 6to4 / NAT64 / Teredo IPv6 forms of private addresses, the
+  reserved IPv4 ranges (CGNAT, `0/8`, benchmarking, multicast) and trailing-dot hosts; every guarded outbound call
+  resolves the hostname, refuses a name that does not resolve and on Docker/Node connects only to the addresses it
+  checked (DNS rebinding); redirects are followed by hand with the check on every hop (at most 5; a cross-origin
+  hop, meaning any change of scheme, host or port including `http`→`https` and apex↔`www.`, drops Authorization,
+  Cookie and Proxy-Authorization, exactly as fetch does). On Docker/Node the request is undici's `fetch` over a
+  per-request connection pool that may only connect to the vetted addresses, so a malformed status (`HTTP/1.1 999`) no
+  longer crashes the process and default headers, decoding and timeouts match `fetch`; the transport also keeps an
+  unread response body alive across garbage collection, sends a `FormData` body as multipart, and refuses a literal-IP
+  URL that is not among the vetted addresses. Metadata addresses are compared by bytes; ECS `169.254.170.2`, EKS Pod
+  Identity `169.254.170.23` / `fd00:ec2::23`, Azure `168.63.129.16`, Oracle `192.0.0.192` and GCP `fd20:ce::254` join
+  the metadata set, which is refused with its embedded IPv6 forms (mapped, compatible, NAT64 including
+  `64:ff9b:1::/48`, 6to4, Teredo) even inside an allowlisted range; `OUTBOUND_ALLOW_PRIVATE_HOSTS` fails startup on an
+  entry naming a metadata address or host, malformed IPs, leading-zero octets (`010.0.0.1`) or prefix lengths
+  (`/08`; IPv6 groups such as `fd00::0001` are
+  unaffected), IPv6 zone ids, TLD wildcards (a two-label rule, not a public-suffix list) and CIDRs with host bits. The Flow `http` step reads at most 1 MiB; extension bundle verification, the sandbox
+  bundle download and extension `ctx.fetch` go through the same guard with timeouts and streaming caps, and an MCP
+  tool timeout aborts its requests. On Cloudflare Workers the guard applies its literal URL checks only: Workers has
+  no DNS API and no way to choose the connect address. Unattended flow runs are capped per flow and per site
+  (`FLOW_RUNS_PER_MINUTE`, `FLOW_SITE_RUNS_PER_HOUR`, and `FLOW_SITE_SCHEDULED_RUNS_PER_HOUR` for schedules), so a
+  flow that triggers itself stalls; a refused event or scheduled run is re-enqueued to a later window and, if it
+  still cannot run, recorded as a `skipped` run (one row per flow, hour and refusal code, written by a
+  deterministic-id upsert) and counted in `lumibase_flow_run_refusals_total`; a run whose accounting is still
+  unavailable on the queue's last delivery is recorded the same way instead of vanishing into the dead-letter queue; a run has a 5-minute active-execution budget that sleeps do not consume
+  (`FLOW_RUN_MAX_ACTIVE_MS`) and a graph has at most 200 nodes. **Upgrading:** `168.63.129.16` (Azure wireserver) and the other new metadata
+  addresses are now refused, and an `OUTBOUND_ALLOW_PRIVATE_HOSTS` entry that is malformed, uses a leading-zero
+  octet or prefix length or a zone id, or names a metadata address or host now stops the server at startup; a flow or
+  extension request that relied on `Authorization` or `Cookie` surviving an `http`→`https` or apex↔`www.` redirect
+  must target the final URL; a stored `maxWritesPerMinute` above `AGENT_MAX_WRITES_PER_MINUTE` is clamped to the ceiling; a site that sent more than the
+  defaults to DeepL, or a flow that ran more than 60 times a minute, now gets `429`; migration `0093_translation_permissions_backfill` grants the two
+  translation permissions to every policy with content `update` (and TM `delete` with content `delete`), live within
+  ~60 s; other principals get `403` on `/api/v1/tm` until granted; `MT_PRINCIPAL_CHARS_PERCENT=100` restores the old
+  per-user character behaviour; `translate-item` results drop `memory.notSaved` and add `cached` and `failed`; an existing `machineTranslation`
+  setting with a string, negative or fractional field now reads as `0` (that limit switched off) until it is fixed —
+  list such sites with `SELECT site_id, value FROM lumibase_settings WHERE key = 'machineTranslation' AND CASE WHEN jsonb_typeof(value) <> 'object' THEN true ELSE EXISTS (SELECT 1 FROM jsonb_each(value) f(name, v) WHERE f.name IN ('requestsPerHour','charsPerDay','principalRequestsPerHour','principalCharsPercent') AND CASE jsonb_typeof(f.v) WHEN 'null' THEN false WHEN 'number' THEN f.v::numeric < 0 OR f.v::numeric <> trunc(f.v::numeric) ELSE true END) END`;
+  migration 0093 grants only to policies that existed when it ran and had `update` on a real collection, so a policy
+  created later, or one whose only `update` is on a pseudo-collection, needs the grant from the Translation group of
+  the Access screen; locale suggestions approved unedited before this version are `mt` entries and stay exact-only
+  until their origin is set to `human`; on Docker an internal service reached by
+  name (`http://n8n:5678`) from a flow `http` step or extension, or any destination in `100.64.0.0/10`, must be
+  listed in `OUTBOUND_ALLOW_PRIVATE_HOSTS` (CDC webhooks, revalidation, commerce and federation already refused
+  hostnames resolving to RFC 1918 addresses).
+- **Reranking is charged to a per-site budget.** A governed-retrieval rerank call reached the paid provider without any quota, unlike generation and embedding. Every rerank call is now charged before it is sent (`services/rerank-quota.ts`): `AI_SITE_RERANK_REQUESTS_PER_HOUR` (default 1000) and `AI_SITE_RERANK_TOKENS_PER_DAY` (default 5,000,000 estimated billed tokens, counted as query tokens × documents + document tokens and settled with the provider-reported usage); the `aiRerank` site setting (`requestsPerHour`, `budgetPerDay`) can only tighten them, `0` turns reranking off, and accounting that is unavailable refuses the call. A refusal makes no provider call and returns the engine's order with `degraded: rerank-quota`. One call sends at most 100 candidates and a query of at most 2000 characters. A provider failure during rerank answers in the engine's order too (`degraded: rerank-failed`, charge kept), is logged with its status and counted in `lumibase_ai_rerank_failures_total{reason}`; a rerank call times out after 10 seconds. New metric `lumibase_ai_rerank_refusals_total`. **Also changed for `aiGeneration` and `aiEmbedding`:** each field of a site quota setting is now read on its own, and a field that is present but invalid reads as its tightest value (`0`, `1` for `maxConcurrent`) instead of discarding the whole setting, which silently dropped a valid `0` kill switch next to a typo; every generic settings writer (`POST /settings`, the `upsertSetting` skill, config import, restore) now refuses such a value with `400 SETTING_INVALID`. **Upgrade note:** a row written before this release with a non-integer field (for example `"100"` as a string) now reads as `0` and switches that feature off for the site; find such rows with `SELECT site_id, key, value FROM lumibase_settings WHERE key IN ('aiGeneration', 'aiEmbedding', 'aiRerank') AND (jsonb_typeof(value) <> 'object' OR EXISTS (SELECT 1 FROM jsonb_each(value) f WHERE jsonb_typeof(f.value) <> 'number' OR f.value::text !~ '^[0-9]+$'));` and rewrite them with whole numbers. No migration; no production caller enables reranking today (content assist does not), so this closes a latent path. See [Governed retrieval](docs/en/features/governed-retrieval.md).
 - **Co-editing: field permissions inside a session** (#916, epic #854). A rich-text field with a sensitivity
   class (`classification` other than `none`) was still co-edited when it was not encrypted (`internal`): the check
   read a property that does not exist. It is now refused like encrypted fields. When a field is encrypted or
@@ -361,6 +447,25 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **The emailed code no longer stands in for an enrolled TOTP or passkey.** `POST /auth/email-otp/send` and `/auth/verify-email-otp` accepted any frontend challenge on a site that offers the emailed code, so a challenge whose `methods` were `["totp"]` could be finished with a code sent to the account's mailbox — after a social sign-in, often the mailbox the provider had just proved. Both endpoints now answer `403 MFA_NOT_SUPPORTED` unless `email_otp` is a method the challenge could offer (nothing enrolled; after a social sign-in, any passkey counts).
 
 ### Fixed
+- **Studio: Settings → Encryption and the security audit log work again.** Both called the API without the session token
+  and the site header, so the server refused every request; the encryption page could not show or change envelope mode.
+  The password rules on the Security page now follow the instance policy instead of the built-in default.
+- **Invitation links work in a browser that has never opened the site.** The accept page sent no site, so the server
+  answered `X-Lumi-Site header is required` and an invited teammate could not set a password or join, unless a proxy
+  or the site's own domain named the site. The page now names the site of the invitation and signs in there.
+- **Studio: publishing no longer looks like someone else's edit.** After Publish or Unpublish the item editor said a newer
+  version had been saved by someone else. A version that changes nothing in the form is now followed silently.
+- Studio: the organization key and site id fields check their format again; their patterns were invalid in browsers that
+  compile them with the `v` flag, which skipped the check.
+- **Settings events arrive in the order the settings were written.** A `settings.*` Change Feed event was published
+  after the response, so two quick writes to one key could reach consumers swapped and leave them on the older value.
+  The write now waits for its event (#1317).
+- **MCP streams resume after a disconnect that came before the first notification.** The resume cursor was sent as a
+  bare `id` line, which SSE parsers drop, so a tool or prompt change made while the client was away was missed. A quiet
+  stream now opens with a `cursor` event that has an `id` and empty `data` (#892).
+- **Redis cache on Docker: concurrent first requests share one connection attempt.** While the first connection was
+  opening, every other command failed at once, so a cold replica could answer a shared-counter check as unavailable
+  (#1252).
 - **Presigned uploads are accepted again** (v2.2.1 through v2.5.2). `PUT /api/v1/files/upload/:key` on a URL from
   `POST /api/v1/files/presigned-url` was always refused with `400 UPLOAD_UNSAFE_FILENAME (path_traversal)`, and
   `POST /api/v1/files` refused every `filenameDisk`: the upload guard checked the whole site-scoped key

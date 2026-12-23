@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 10
-lastUpdated: 2026-12-19T02:37:12.537Z
+version: 11
+lastUpdated: 2026-12-23T18:49:44.554Z
 translatedFrom: en
-sourceHash: 99ad4021c3c7dd28
+sourceHash: f63f304d9dbdfa80
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:37:12.537Z
-codeVerifiedHash: 99ad4021c3c7dd28
+codeVerified: 2026-12-23T18:49:44.554Z
+codeVerifiedHash: f63f304d9dbdfa80
 codeVerifiedClaims: 48
 ---
 
@@ -126,8 +126,8 @@ kiểm tra rằng mọi bản sao hội tụ dù update tới theo thứ tự n�
   `DOC_GRANT_RENEW`) và loại mọi thành viên không quay lại với grant mới trong
   10 giây (`REGRANT_GRACE_MS`). Người vừa mất quyền bị từ chối grant mới; những
   người khác gia hạn và không bỏ lỡ gì. Nếu tín hiệu bị mất (phòng khởi động
-  lại, hoặc một bản sao Docker thứ hai trước #354), thời hạn một phút ở trên
-  vẫn áp dụng.
+  lại, hoặc một replica Docker mất liên lạc với các replica khác), thời hạn một
+  phút ở trên vẫn áp dụng.
 - Một thao tác ghi bị từ chối (update, checkpoint hay reset trên field mà người
   đó không được cập nhật) không ảnh hưởng gì tới những người cùng chỉnh sửa
   khác và được ghi vào activity log (`coedit.denied`: ai, field nào, thao tác
@@ -342,9 +342,21 @@ chỗ trong một isolate Workers 128 MB.
 
 - **Giá trị rich-text đa ngôn ngữ** (field `json` chứa `{ locale: document }`)
   chưa được cùng chỉnh sửa; id của tài liệu đã có sẵn locale cho lúc đó.
-- **Docker nhiều node**: hub trong process chỉ chuyển tiếp giữa các phiên trên
-  cùng process. Thay đổi vẫn được lưu và gộp ở lần đồng bộ lại kế tiếp, nhưng
-  update trực tiếp giữa hai replica cần hub dùng chung của #354.
+- **Nhiều replica Docker**: update đã lưu, việc chuyển sang generation mới và
+  tín hiệu đổi quyền tới được người đang sửa trên mọi replica qua transport
+  realtime (Redis, hoặc Postgres `LISTEN/NOTIFY`; xem
+  [Nhiều replica Docker](./websockets-realtime.md#nhiều-replica-docker)).
+  Hai thứ chỉ nằm trong một replica:
+  - Con trỏ và vùng chọn chỉ được chuyển giữa những người kết nối tới cùng một
+    replica. Người ở hai replica khác nhau thấy văn bản của nhau, nhưng không
+    thấy con trỏ của nhau.
+  - Giới hạn số kết nối cho mỗi tài liệu trong bảng ở trên được từng replica
+    đếm riêng.
+
+  Khi không có transport (`LUMIBASE_REALTIME_TRANSPORT=memory`, hoặc không có
+  Redis lẫn URL database), hay khi transport đang ngừng hoạt động, update từ
+  replica khác không tới ngay. Chúng vẫn được lưu, và Studio lấy về khi gia hạn
+  doc grant, khoảng 45 giây một lần.
 - **Phòng Studio chia theo region** nhận sự kiện item và frame cùng chỉnh sửa
   theo cùng một cách: qua phòng của site.
 

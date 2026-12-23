@@ -193,7 +193,11 @@ const CALLER_CLASS_NON_DECISION = ['services/agent-run-worker.ts', 'services/ai-
  * Read-only consumers: refuse a Copilot chat turn from the grant's class
  * (like `authorizeDecision`), and never write a class themselves.
  */
-const CALLER_CLASS_READERS = ['services/copilot-chat-authorization.ts'];
+const CALLER_CLASS_READERS = [
+  'services/copilot-chat-authorization.ts',
+  // `/api/v1/tm` gate: reads the class from `callerClassFromAuth`, writes none.
+  'services/translation-access.ts',
+];
 const RESOLVER_CALL = /\bresolveRequestCapabilities\s*\(|\bresolvePrincipalCapabilities\s*\(|\.\s*resolveGrant\s*\(/;
 
 function callerClassOffenders(

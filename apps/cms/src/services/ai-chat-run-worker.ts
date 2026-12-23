@@ -148,6 +148,9 @@ export async function executeAiChatRun(
       llm: await resolveBudgetedConfiguredLLM(aiScope, generationBudget),
       keys,
       cache,
+      // Write ceilings (AGENT_*_WRITES_PER_MINUTE) come from the worker's env;
+      // absent, the harness reads process.env.
+      env,
     });
 
     const result = capabilities.allowed

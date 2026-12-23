@@ -140,6 +140,16 @@ export const DECISION_PERMISSION_COLLECTION = 'lumibase_ai_decisions';
 export const DECISION_CAPABILITY = 'ai:decide';
 
 /**
+ * Translation memory and machine translation (`/api/v1/tm`) ride the same
+ * permission language (security hardening): reserved pseudo-collections,
+ * never an item grant.
+ *   `lumibase_translation_memory`  read / create / update / delete entries
+ *   `lumibase_machine_translation` create = run a paid translation
+ */
+export const TM_PERMISSION_COLLECTION = 'lumibase_translation_memory';
+export const MT_PERMISSION_COLLECTION = 'lumibase_machine_translation';
+
+/**
  * Deployment permissions (#743) ride the permission language the same way
  * `ai:decide` does: a policy row on the reserved pseudo-collection
  * `lumibase_deploy:<scope>` where `<scope>` is an environment key, a
@@ -196,6 +206,10 @@ export function capabilitiesFromPermissionBundle(bundle: PermissionBundle): stri
     if (permission.collection === DECISION_PERMISSION_COLLECTION) {
       // Never an item grant: `create` here must not mint items:write.
       if (action === 'create') capabilities.add(DECISION_CAPABILITY);
+      continue;
+    }
+    if (permission.collection === TM_PERMISSION_COLLECTION || permission.collection === MT_PERMISSION_COLLECTION) {
+      // Never an item grant: `create` on the memory must not mint items:write.
       continue;
     }
     if (permission.collection.startsWith(DEPLOY_PERMISSION_COLLECTION_PREFIX)) {

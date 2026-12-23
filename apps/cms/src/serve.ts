@@ -7,7 +7,8 @@ import type { Server as HttpServer } from 'node:http';
 // package root, because doing so put them in the Cloudflare Worker bundle and
 // broke Worker startup — see the note atop `packages/runtime/src/index.ts`.
 import { createRuntime, leaderLockedCallback } from '@lumibase/runtime/node';
-import { createRealtimeTransportFromEnv, getSharedRealtimeHub } from '@lumibase/runtime/docker';
+import { createNodePinnedTransport, createRealtimeTransportFromEnv, getSharedRealtimeHub } from '@lumibase/runtime/docker';
+import { configureOutboundGuard } from './services/ssrf-guard';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Sql } from 'postgres';
 import { schema, type Database } from '@lumibase/database';
@@ -48,6 +49,14 @@ async function main() {
   // Every environment, not only production: a mistyped token lifetime must
   // fail the start, not silently issue tokens with another lifetime.
   assertSessionTtlConfig(process.env);
+  // SSRF guard (services/ssrf-guard.ts): resolve every outbound hostname,
+  // refuse private answers, and connect to the address that was checked (DNS
+  // rebinding). `OUTBOUND_ALLOW_PRIVATE_HOSTS` names the internal services an
+  // operator allows; an invalid entry fails the start here.
+  configureOutboundGuard({
+    transport: createNodePinnedTransport(),
+    allowPrivateHosts: process.env.OUTBOUND_ALLOW_PRIVATE_HOSTS,
+  });
 
   // Bootstrap Node observability before importing the Hono app so optional
   // OpenTelemetry auto-instrumentations can patch supported modules early.
@@ -1058,16 +1067,20 @@ async function main() {
     );
   }
 
-  const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
-  const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue, tenantGate };
+  const { runGoalDispatchTick, GOAL_DISPATCH_TICK_BUDGET_MS } = await import('./services/goal-dispatch-service');
+  // `runtime` admits each dispatched run through the `agent.runs` entitlement.
+  const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue, tenantGate, runtime };
   goalDispatchTask = cron.schedule(
     '* * * * *',
     leaderLockedCallback(
       'goal-dispatch',
       50_000,
       async () => {
+        // ONE deadline for the whole tick, shared by every database pass: a
+        // budget per pass added up past the 50 s leader lock with N databases.
+        const deadline = Date.now() + GOAL_DISPATCH_TICK_BUDGET_MS;
         await perDatabase('goal-dispatch', (pass) =>
-          runGoalDispatchTick({ ...goalDispatchDeps, db: pass.db, scope: pass.scope }),
+          runGoalDispatchTick({ ...goalDispatchDeps, db: pass.db, scope: pass.scope, deadline }),
         )
           .then((summaries) => {
             for (const summary of summaries) {

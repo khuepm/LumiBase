@@ -156,7 +156,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
     const quiet = await collect(ADMIN);
     expect(quiet.events).toEqual([]);
     expect(quiet.text.startsWith('retry: 40\n\n')).toBe(true);
-    expect(quiet.text).toContain(': keep-alive\nid: 2-');
+    expect(quiet.text).toContain('event: cursor\nid: 2-');
     expect(decodeCursor(quiet.lastId)).not.toBeNull();
   });
 

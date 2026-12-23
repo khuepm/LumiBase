@@ -53,23 +53,14 @@ function renderWithClient(ui: ReactElement) {
   );
 }
 
-/** Build a minimal JSON `Response`-like stub for the fetch mock. */
+/** A real JSON `Response`: the shared Studio client reads and clones it. */
 function jsonResponse(status: number, body: unknown): Response {
-  return {
-    status,
-    headers: { get: () => null },
-    json: async () => body,
-  } as unknown as Response;
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
-/** Build a 200 `Response`-like stub whose `.blob()` resolves (export). */
+/** A real NDJSON `Response` for the export. */
 function blobResponse(status: number, text = ''): Response {
-  return {
-    status,
-    headers: { get: () => null },
-    blob: async () => ({ size: text.length, type: 'application/x-ndjson' }) as Blob,
-    json: async () => ({}),
-  } as unknown as Response;
+  return new Response(text, { status, headers: { 'content-type': 'application/x-ndjson' } });
 }
 
 function makeEntry(overrides: Partial<AuditLogEntry> = {}): AuditLogEntry {

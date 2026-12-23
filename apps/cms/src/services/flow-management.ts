@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { validateGraph, type FlowGraph as SharedFlowGraph } from '@lumibase/contracts';
 import { flows, type Database } from '@lumibase/database';
-import { listOperations } from './flow-service';
+import { FLOW_MAX_NODES, listOperations } from './flow-service';
 import { isValidCron, nextCronRun } from './flow-scheduler';
 
 export const flowSchema = z.object({
@@ -24,6 +24,7 @@ export const flowSchema = z.object({
           branches: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), z.string().nullable()).optional(),
         }),
       )
+      .max(FLOW_MAX_NODES)
       .default([]),
   }),
 });

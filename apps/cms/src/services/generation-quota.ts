@@ -33,7 +33,6 @@ import { settings, type Database } from '@lumibase/database';
 import type { CacheProvider } from '@lumibase/runtime';
 import { and, eq } from 'drizzle-orm';
 import type { Context } from 'hono';
-import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { readBound } from './decision-provider';
 import { principalRefFromAuth, type AuthenticatedPrincipalRef } from './effective-capability-service';
@@ -54,7 +53,7 @@ import {
   type LLMProviderEnv,
   type LLMResponse,
 } from './llm-provider';
-import { DAY_MS, HOUR_MS, secondsUntil, takeQuotaCounters } from './quota-ledger';
+import { checkSiteLimits, DAY_MS, HOUR_MS, parseSiteLimits, secondsUntil, takeQuotaCounters } from './quota-ledger';
 import { SkillError } from './skill-error';
 
 /** `lumibase_settings` key holding a site's tighter generation limits. */
@@ -107,28 +106,29 @@ export function generationQuotaFromEnv(env: GenerationQuotaEnv | Readonly<Record
   };
 }
 
-const siteSettingsSchema = z.object({
-  requestsPerHour: z.number().int().min(0).optional(),
-  maxConcurrent: z.number().int().min(1).optional(),
+/** Site fields and the tightest value each can take. */
+const SITE_LIMIT_MINIMUMS = {
+  requestsPerHour: 0,
+  maxConcurrent: 1,
   // Not `tokensPerDay`: the settings read API redacts any key containing "token".
-  budgetPerDay: z.number().int().min(0).optional(),
-  principalRequestsPerHour: z.number().int().min(0).optional(),
-});
+  budgetPerDay: 0,
+  principalRequestsPerHour: 0,
+} as const;
 
-export type GenerationSiteSettings = z.infer<typeof siteSettingsSchema>;
+export type GenerationSiteSettings = Partial<Record<keyof typeof SITE_LIMIT_MINIMUMS, number>>;
 
 /**
- * Parses the stored `aiGeneration` value. Malformed reads as "no site limits":
- * the platform ceilings still apply, so nothing a site writes can open more
- * than the platform allows.
+ * Each field on its own; a present but unusable field reads as its tightest
+ * value, never as "no site limit" (`parseSiteLimits`). The platform ceilings
+ * still bound whatever the site writes.
  */
 export function parseGenerationSettings(value: unknown): GenerationSiteSettings {
-  const parsed = siteSettingsSchema.safeParse(value ?? {});
-  if (!parsed.success) {
-    console.warn(`[ai-generation] ignoring malformed "${GENERATION_SETTINGS_KEY}" setting; platform limits apply`);
-    return {};
-  }
-  return parsed.data;
+  return parseSiteLimits(value, SITE_LIMIT_MINIMUMS, 'ai-generation', GENERATION_SETTINGS_KEY);
+}
+
+/** Write-time check (`assertSettingWritable`): `null` when acceptable, else the problem. */
+export function validateGenerationSettings(value: unknown): string | null {
+  return checkSiteLimits(value, SITE_LIMIT_MINIMUMS, GENERATION_SETTINGS_KEY);
 }
 
 export async function readGenerationSettings(db: Database, siteId: string): Promise<GenerationSiteSettings> {

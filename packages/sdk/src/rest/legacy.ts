@@ -792,6 +792,48 @@ export function legacyRest() {
       delete: (id: string) => client.rawRequest<null>(`/api/v1/translations/${id}`, { method: "DELETE" }),
     };
 
+    /**
+     * `/tm/lookup` answers `{ match: { entry: { id, targetText, source? }, score } | null }`
+     * with `meta: { threshold, limited }`. (The previous normalizer read
+     * `match.targetText`, which the route never sent, so `targetText` was
+     * always undefined.)
+     */
+    const lookupWithMeta = async (input: {
+      query: string;
+      sourceLang: string;
+      targetLang: string;
+      threshold?: number;
+    }): Promise<{ match: TmSuggestion | null; limited: boolean; threshold: number | null }> => {
+      const res = await client.rawRequest<{
+        match: {
+          entry?: { id?: string; targetText?: string; source?: TmSource };
+          targetText?: string;
+          score: number;
+          source?: TmSource;
+          id?: string;
+        } | null;
+      }>("/api/v1/tm/lookup", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+      const meta = (res.meta ?? {}) as { limited?: unknown; threshold?: unknown };
+      const limited = meta.limited === true;
+      const threshold = typeof meta.threshold === "number" ? meta.threshold : null;
+      const m = res.data.match;
+      const targetText = m?.entry?.targetText ?? m?.targetText;
+      if (!m || typeof targetText !== "string") return { match: null, limited, threshold };
+      return {
+        match: {
+          targetText,
+          similarity: m.score,
+          source: m.entry?.source ?? m.source ?? "human",
+          entryId: m.entry?.id ?? m.id,
+        },
+        limited,
+        threshold,
+      };
+    };
+
     const tm = {
       /** List TM entries. Filters: source/target lang pair + `entrySource` (human|mt|imported). Returns the full response so callers can read pagination `meta`. */
       list: (params?: {
@@ -834,31 +876,22 @@ export function legacyRest() {
         }),
       delete: (id: string) =>
         client.rawRequest<{ id: string }>(`/api/v1/tm/${id}`, { method: "DELETE" }),
-      /** Fuzzy TM lookup. Normalizes the route's `{ match: { targetText, score } | null }` to a `TmSuggestion | null`. */
+      /** Fuzzy TM lookup. Normalizes the route's `{ match: { entry, score } | null }` to a `TmSuggestion | null`. */
       lookup: async (input: {
         query: string;
         sourceLang: string;
         targetLang: string;
         threshold?: number;
-      }): Promise<TmSuggestion | null> => {
-        const res = await client.rawRequest<{
-          match: { targetText: string; score: number; source?: TmSource; id?: string } | null;
-        }>("/api/v1/tm/lookup", {
-          method: "POST",
-          body: JSON.stringify(input),
-        });
-        const m = res.data.match;
-        if (!m) return null;
-        return {
-          targetText: m.targetText,
-          similarity: m.score,
-          source: m.source ?? "human",
-          entryId: m.id,
-        };
-      },
-      /** Full MT pipeline (TM → glossary → provider). */
+      }): Promise<TmSuggestion | null> => (await lookupWithMeta(input)).match,
+      /**
+       * Fuzzy TM lookup with the route's `meta`: `limited` is true when the
+       * server's work bound skipped candidates, so a match may have been
+       * missed (show it); `threshold` is the threshold actually applied.
+       */
+      lookupWithMeta,
+      /** Full MT pipeline (TM → glossary → provider). `cached`: a repeat of a paid translation, not charged. */
       translate: (input: { text: string; from: string; to: string; provider?: string }) =>
-        client.rawRequest<{ text: string; source?: string; provider?: string }>(
+        client.rawRequest<{ text: string; source?: string; provider?: string; tmScore?: number; cached?: boolean }>(
           "/api/v1/tm/translate",
           { method: "POST", body: JSON.stringify(input) },
         ),

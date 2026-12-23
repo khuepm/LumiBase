@@ -56,6 +56,7 @@ export { ImgproxyMediaProcessor } from './media';
 export { createDockerKeyProvider, createDockerSigningKeyProvider } from './keys';
 export { RedisRateLimiter } from '../redis-rate-limiter';
 export { NodeClamdClient, clamdFromEnv } from './clamd';
+export { createNodePinnedTransport, pinnedFetch } from './pinned-fetch';
 
 /**
  * Creates a RuntimeContext configured for Docker/Node.js environments.

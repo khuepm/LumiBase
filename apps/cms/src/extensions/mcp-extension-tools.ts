@@ -42,6 +42,7 @@ import {
   type ExternalActionToolDefinition,
 } from '../services/external-action-tools';
 import { ExtensionSandbox, type ExtensionActorDataAccess, type ExtensionModule } from './sandbox';
+import { runWithInvocationSignal } from './invocation-signal';
 
 type ExtensionRow = typeof extensions.$inferSelect;
 
@@ -125,10 +126,21 @@ export function extensionToolGovernance(tool: Pick<ExtensionMcpToolDeclaration, 
   };
 }
 
-function withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
+/**
+ * Runs `work` with a deadline that ABORTS it, not only stops waiting: the
+ * signal is carried by the async context of `work`, so every
+ * `ctx.fetch` the extension starts during this call is aborted at the deadline
+ * (`invocation-signal.ts`) instead of running on after the caller gave up.
+ */
+function withAbortingTimeout<T>(work: () => Promise<T>, ms: number, label: string): Promise<T> {
+  const controller = new AbortController();
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`EXTENSION_TOOL_TIMEOUT: ${label} did not finish in ${ms}ms`)), ms);
-    work.then(
+    const timer = setTimeout(() => {
+      const err = new Error(`EXTENSION_TOOL_TIMEOUT: ${label} did not finish in ${ms}ms`);
+      controller.abort(err);
+      reject(err);
+    }, ms);
+    runWithInvocationSignal(controller.signal, () => Promise.resolve().then(work)).then(
       (value) => {
         clearTimeout(timer);
         resolve(value);
@@ -181,8 +193,8 @@ function toolDefinition(
           `EXTENSION_TOOL_UNAVAILABLE: extension "${key}" did not load or does not implement "${declaration.name}"`,
         );
       }
-      return withTimeout(
-        Promise.resolve(impl.handler(args, { siteId: context.siteId, runId: context.runId })),
+      return withAbortingTimeout(
+        async () => impl.handler(args, { siteId: context.siteId, runId: context.runId }),
         timeoutMs,
         advertised,
       );

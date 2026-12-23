@@ -57,11 +57,8 @@ describe('flow http operation — SSRF guard', () => {
   });
 
   it('fetches an allowed public URL and returns status/ok/body', async () => {
-    fetchMock.mockResolvedValue({
-      status: 200,
-      ok: true,
-      text: async () => 'pong',
-    });
+    // A real Response: the handler streams the body under a size cap.
+    fetchMock.mockResolvedValue(new Response('pong', { status: 200 }));
 
     const result = await httpHandler(ctx, {
       url: 'https://example.com/api/ping',
