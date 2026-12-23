@@ -1,11 +1,11 @@
 ---
-version: 9
+version: 10
 sourceLang: en
-lastUpdated: 2026-12-10T17:51:24.866Z
-contentHash: 8eef7b3fc125db0d
-codeVerified: 2026-12-10T17:51:24.866Z
-codeVerifiedHash: 8eef7b3fc125db0d
-codeVerifiedClaims: 22
+lastUpdated: 2026-12-23T08:20:55.285Z
+contentHash: 8cc3a75905be7539
+codeVerified: 2026-12-23T08:20:55.285Z
+codeVerifiedHash: 8cc3a75905be7539
+codeVerifiedClaims: 24
 ---
 
 # Governed retrieval
@@ -67,6 +67,7 @@ POST /api/v1/settings
 - Encrypted fields are never chunked: the indexer reads stored data and does not decrypt it.
 - Hybrid search embeds the query only with a `transfer` grant for `internal` content to the embedding provider; otherwise it runs lexical and reports `query-transfer-denied`. The query embedding is charged to the site's embedding budget; when the budget refuses it (or its accounting is unavailable) the provider is not called, the search runs lexical and reports `query-embedding-quota`.
 - Reranking runs only when the query and every candidate may be sent to the reranker; otherwise it is skipped and reported as `rerank-transfer-denied`.
+- Reranking is charged to the site's rerank budget before the call (`apps/cms/src/services/rerank-quota.ts`): `AI_SITE_RERANK_REQUESTS_PER_HOUR` (default `1000`) and `AI_SITE_RERANK_TOKENS_PER_DAY` (default `5000000`), which a site may tighten in its `aiRerank` setting (`requestsPerHour`, `budgetPerDay`), never raise; `0` turns reranking off. Tokens are the unit because that is how the reranker bills: query tokens × documents + document tokens, reserved from the embedding budget's estimate and settled with the count the provider reports. A refused call, or accounting that is unavailable, makes no provider call: the items come back in the engine's order, reported as `rerank-quota`. One call sends at most 100 candidates (the rest keep engine order after them), each candidate's text at most one chunk (1200 characters), and the query at most 2000 characters. Refusals are counted in `lumibase_ai_rerank_refusals_total`.
 
 ## What a caller can observe
 

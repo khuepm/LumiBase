@@ -21,6 +21,8 @@ export interface RerankResult {
 
 export interface RerankProvider {
   readonly model: string;
+  /** Billed tokens the provider reported for the last call, when it reports any. */
+  readonly lastUsageTokens?: number;
   /** Results ordered by descending relevance, at most `topK`. */
   rerank(query: string, documents: string[], topK?: number): Promise<RerankResult[]>;
 }

@@ -384,11 +384,17 @@ function rerankFrom(resolved: EffectiveEnv): RerankProvider | null {
   const provider = createRerankProvider(resolved.env);
   if (!provider) return null;
   const name = resolved.route?.provider ?? resolved.env.RERANK_PROVIDER ?? 'unknown';
+  let lastUsageTokens: number | undefined;
   return {
     model: provider.model,
+    // What the provider reported for the last call (the rerank budget settles with it).
+    get lastUsageTokens() { return lastUsageTokens; },
     async rerank(query, documents, topK) {
+      lastUsageTokens = undefined;
       const results = await provider.rerank(query, documents, topK);
-      reportTokens(name, provider.model, 'reranking', (provider as { lastUsageTokens?: number }).lastUsageTokens ?? 0);
+      const tokens = provider.lastUsageTokens ?? 0;
+      lastUsageTokens = tokens > 0 ? tokens : undefined;
+      reportTokens(name, provider.model, 'reranking', tokens);
       return results;
     },
   };

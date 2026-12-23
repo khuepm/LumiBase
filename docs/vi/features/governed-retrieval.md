@@ -1,14 +1,14 @@
 ---
-version: 9
+version: 10
 sourceLang: en
-lastUpdated: 2026-12-10T17:51:24.866Z
+lastUpdated: 2026-12-23T08:20:55.285Z
 translatedFrom: en
-sourceHash: 8eef7b3fc125db0d
+sourceHash: 8cc3a75905be7539
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T17:51:24.866Z
-codeVerifiedHash: 8eef7b3fc125db0d
-codeVerifiedClaims: 22
+codeVerified: 2026-12-23T08:20:55.285Z
+codeVerifiedHash: 8cc3a75905be7539
+codeVerifiedClaims: 24
 ---
 
 # Governed retrieval
@@ -70,6 +70,7 @@ POST /api/v1/settings
 - Field mã hoá không bao giờ được chia chunk: indexer đọc dữ liệu đã lưu và không giải mã.
 - Hybrid search chỉ embed query khi có grant `transfer` lớp `internal` tới provider embedding; nếu không, nó chạy lexical và báo `query-transfer-denied`. Embedding query bị trừ vào budget embedding của site; khi budget từ chối (hoặc không đếm được) thì provider không được gọi, search chạy lexical và báo `query-embedding-quota`.
 - Rerank chỉ chạy khi query và mọi candidate đều được phép gửi tới reranker; nếu không thì bỏ qua và báo `rerank-transfer-denied`.
+- Rerank bị trừ vào budget rerank của site trước khi gọi (`apps/cms/src/services/rerank-quota.ts`): `AI_SITE_RERANK_REQUESTS_PER_HOUR` (mặc định `1000`) và `AI_SITE_RERANK_TOKENS_PER_DAY` (mặc định `5000000`); site có thể siết chặt cả hai trong setting `aiRerank` (`requestsPerHour`, `budgetPerDay`), không bao giờ nới rộng; `0` là tắt rerank. Đơn vị là token vì reranker tính tiền theo token: token của query × số tài liệu + token của các tài liệu, giữ chỗ theo ước tính của budget embedding và chốt theo số token provider báo về. Lời gọi bị từ chối, hoặc khi không đếm được quota, không gọi provider: các item được trả về theo thứ tự của engine, báo là `rerank-quota`. Mỗi lời gọi gửi tối đa 100 candidate (phần còn lại giữ thứ tự của engine phía sau), text của mỗi candidate tối đa một chunk (1200 ký tự), và query tối đa 2000 ký tự. Các lần từ chối được đếm trong `lumibase_ai_rerank_refusals_total`.
 
 ## Caller quan sát được gì
 

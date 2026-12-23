@@ -16,7 +16,9 @@ import { describe, expect, it } from 'vitest';
  *     embedding) and `RetrievalService` (query embedding);
  *  3. every `.embed(` call in production code is pinned: a new one fails here
  *     until it is budgeted and listed;
- *  4. embedding providers are only constructed by the provider seam.
+ *  4. embedding providers are only constructed by the provider seam;
+ *  5. every `.rerank(` call is pinned and charged to the site's rerank budget
+ *     (`services/rerank-quota.ts`) before the provider is called.
  */
 function listSourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -88,14 +90,48 @@ describe('document embedding budget wiring', () => {
     });
   });
 
-  it('every .rerank( call in production code is pinned (reranking is not budgeted yet)', () => {
+  it('reranking is budgeted before the provider is called', () => {
+    const service = code(sources.find((f) => f.rel === 'services/retrieval-service.ts')!.source);
+    // The resolved provider is only ever called inside the budget wrapper…
+    expect(service).toMatch(/withRerankQuota\(\{[\s\S]*?rerank: \(q: string, documents: string\[\], topK\?: number\) => provider\.rerank\(q, documents, topK\)[\s\S]*?\}, rerankBudgetFor\(\{/);
+    // …and the one call that sends goes through what the wrapper returned.
+    expect(service).toMatch(/results = await budgeted\.rerank\(/);
+    expect(service).toMatch(/const budgeted = this\.deps\.ai && !preset\s*\? withRerankQuota\(/);
+    // A refusal degrades the answer, it is not an error.
+    expect(service).toMatch(/isRerankQuotaError\(err\)[\s\S]*?degraded\.push\('rerank-quota'\)/);
+    // The budget wrapper calls the inner reranker only after the reservation.
+    const quota = code(sources.find((f) => f.rel === 'services/rerank-quota.ts')!.source);
+    expect(quota.indexOf('.reserve(estimateRerankTokens(')).toBeGreaterThan(-1);
+    expect(quota.indexOf('.reserve(estimateRerankTokens(')).toBeLessThan(quota.indexOf('reranker.rerank('));
+  });
+
+  it('every rerank resolution call site is listed', () => {
+    expect(codeFilesMatching(/\bresolveRerank(Provider)?\s*\(/)).toEqual([
+      'services/ai-provider-resolution.ts',
+      'services/retrieval-service.ts',
+    ]);
+  });
+
+  it('production code never hands RetrievalService an unbudgeted preset', () => {
+    // `queryEmbedding` / `reranker` presets skip the site budget (eval harness and tests only).
+    const builders = codeFilesMatching(/\bnew\s+RetrievalService\s*\(/);
+    expect(builders).toEqual(['services/retrieval-request.ts']);
+    for (const rel of builders) {
+      expect(code(sources.find((f) => f.rel === rel)!.source)).not.toMatch(/\b(queryEmbedding|reranker)\b/);
+    }
+  });
+
+  it('every .rerank( call in production code is pinned and budgeted', () => {
     const counts = Object.fromEntries(sources
       .map((f) => [f.rel, (code(f.source).match(/\.rerank\(/g) ?? []).length] as const)
       .filter(([, n]) => n > 0));
     expect(counts).toEqual({
+      // The provider seam: calls the vendor client inside the wrapper it hands out.
       'services/ai-provider-resolution.ts': 1,
-      // `this.rerank(` (the method) and the provider call inside it. Follow-up: charge it.
-      'services/retrieval-service.ts': 2,
+      // The budget wrapper itself: the inner call after the reservation.
+      'services/rerank-quota.ts': 1,
+      // `this.rerank(` (the method), the provider inside `withRerankQuota`, and the budgeted call.
+      'services/retrieval-service.ts': 3,
     });
   });
 

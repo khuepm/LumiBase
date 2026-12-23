@@ -1,10 +1,10 @@
 ---
-version: 51
-lastUpdated: 2026-12-19T09:55:20.990Z
+version: 52
+lastUpdated: 2026-12-23T08:20:55.524Z
 sourceLang: en
-contentHash: f7ecb806819cdffa
-codeVerified: 2026-12-19T09:55:20.990Z
-codeVerifiedHash: f7ecb806819cdffa
+contentHash: df59b3d9624bac97
+codeVerified: 2026-12-23T08:20:55.524Z
+codeVerifiedHash: df59b3d9624bac97
 codeVerifiedClaims: 170
 ---
 
@@ -271,6 +271,8 @@ Configured separately from `LLM_PROVIDER`. Every model call — generation, deci
 | `RETRIEVAL_INDEX_DESTINATION` | ✗ | Destination id of the search engine when it is hosted outside the deployment. Indexing then also needs a `transfer` grant to that destination. |
 | `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on document-embedding provider calls per site per clock hour (default `2000`, range 0–1000000). The retrieval indexer charges every call before it is sent; over it the items are indexed without vectors and deferred (logged `AI_EMBEDDING_QUOTA_EXCEEDED`, re-queued for the next hour); query embedding falls back to lexical search. `0` turns embedding off. A site may only tighten it with `aiEmbedding.requestsPerHour`. |
 | `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated document-embedding input tokens per site per UTC day (default `5000000`, range 0–1000000000). Over it → `AI_EMBEDDING_BUDGET_EXCEEDED`, items deferred to the next UTC day. A site may only tighten it with `aiEmbedding.budgetPerDay`. Counters live in the runtime cache; if it is unavailable, embedding is refused (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |
+| `AI_SITE_RERANK_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on rerank provider calls per site per clock hour (default `1000`, range 0–1000000). Retrieval charges every rerank call before it is sent; over it no call is made and the items are returned in the engine's order with `degraded: rerank-quota` (`AI_RERANK_QUOTA_EXCEEDED`). `0` turns reranking off. A site may only tighten it with `aiRerank.requestsPerHour`. |
+| `AI_SITE_RERANK_TOKENS_PER_DAY` | ✗ | Platform ceiling on estimated billed rerank tokens per site per UTC day (default `5000000`, range 0–1000000000), counted as the reranker bills them: query tokens × documents + document tokens. Over it → `AI_RERANK_BUDGET_EXCEEDED`, same un-reranked answer. A site may only tighten it with `aiRerank.budgetPerDay`. If the runtime cache is unavailable, reranking is refused (`AI_RERANK_QUOTA_UNAVAILABLE`). |
 
 What content may be indexed or sent to a provider is a per-site policy (setting `aiRetrieval`), not an environment variable. Without it, `none` and `internal` fields are indexed and nothing is sent to an external provider.
 

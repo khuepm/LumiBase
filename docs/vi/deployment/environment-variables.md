@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 51
-lastUpdated: 2026-12-19T09:55:20.990Z
+version: 52
+lastUpdated: 2026-12-23T08:20:55.524Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f7ecb806819cdffa
+sourceHash: df59b3d9624bac97
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T09:55:20.990Z
-codeVerifiedHash: f7ecb806819cdffa
+codeVerified: 2026-12-23T08:20:55.524Z
+codeVerifiedHash: df59b3d9624bac97
 codeVerifiedClaims: 170
 ---
 
@@ -277,6 +277,8 @@ Cấu hình tách khỏi `LLM_PROVIDER`. Mọi lời gọi model — generation,
 | `RETRIEVAL_INDEX_DESTINATION` | ✗ | Mã đích của search engine khi nó được host bên ngoài deployment. Khi đó việc index còn cần thêm grant `transfer` tới đích này. |
 | `AI_SITE_EMBEDDING_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lần gọi provider để embedding tài liệu mỗi site mỗi giờ (mặc định `2000`, khoảng 0–1000000). Indexer retrieval trừ quota cho mỗi lần gọi trước khi gửi; vượt mức thì các item được index không có vector và bị hoãn (ghi log `AI_EMBEDDING_QUOTA_EXCEEDED`, xếp hàng lại cho giờ kế tiếp); embedding query chuyển sang tìm kiếm lexical. `0` là tắt embedding. Site chỉ có thể siết chặt hơn bằng `aiEmbedding.requestsPerHour`. |
 | `AI_SITE_EMBEDDING_TOKENS_PER_DAY` | ✗ | Mức trần của nền tảng cho số token đầu vào ước tính khi embedding tài liệu mỗi site mỗi ngày UTC (mặc định `5000000`, khoảng 0–1000000000). Vượt mức → `AI_EMBEDDING_BUDGET_EXCEEDED`, các item bị hoãn sang ngày UTC kế tiếp. Site chỉ có thể siết chặt hơn bằng `aiEmbedding.budgetPerDay`. Bộ đếm nằm trong cache của runtime; nếu cache không dùng được thì embedding bị từ chối (`AI_EMBEDDING_QUOTA_UNAVAILABLE`). |
+| `AI_SITE_RERANK_REQUESTS_PER_HOUR` | ✗ | Mức trần của nền tảng cho số lần gọi provider rerank mỗi site mỗi giờ (mặc định `1000`, khoảng 0–1000000). Retrieval trừ quota cho mỗi lần rerank trước khi gửi; vượt mức thì không gọi provider và các item được trả về theo thứ tự của engine kèm `degraded: rerank-quota` (`AI_RERANK_QUOTA_EXCEEDED`). `0` là tắt rerank. Site chỉ có thể siết chặt hơn bằng `aiRerank.requestsPerHour`. |
+| `AI_SITE_RERANK_TOKENS_PER_DAY` | ✗ | Mức trần của nền tảng cho số token rerank tính phí ước tính mỗi site mỗi ngày UTC (mặc định `5000000`, khoảng 0–1000000000), đếm theo cách reranker tính tiền: token của query × số tài liệu + token của các tài liệu. Vượt mức → `AI_RERANK_BUDGET_EXCEEDED`, vẫn trả kết quả không rerank. Site chỉ có thể siết chặt hơn bằng `aiRerank.budgetPerDay`. Nếu cache của runtime không dùng được thì rerank bị từ chối (`AI_RERANK_QUOTA_UNAVAILABLE`). |
 
 Nội dung nào được index hay được gửi tới provider là policy theo từng site (setting `aiRetrieval`), không phải biến môi trường. Không có setting này thì field `none` và `internal` được index và không có gì được gửi ra provider bên ngoài.
 
