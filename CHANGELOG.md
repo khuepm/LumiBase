@@ -442,6 +442,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **The emailed code no longer stands in for an enrolled TOTP or passkey.** `POST /auth/email-otp/send` and `/auth/verify-email-otp` accepted any frontend challenge on a site that offers the emailed code, so a challenge whose `methods` were `["totp"]` could be finished with a code sent to the account's mailbox — after a social sign-in, often the mailbox the provider had just proved. Both endpoints now answer `403 MFA_NOT_SUPPORTED` unless `email_otp` is a method the challenge could offer (nothing enrolled; after a social sign-in, any passkey counts).
 
 ### Fixed
+- **Presigned uploads are accepted again** (v2.2.1 through v2.5.2). `PUT /api/v1/files/upload/:key` on a URL from
+  `POST /api/v1/files/presigned-url` was always refused with `400 UPLOAD_UNSAFE_FILENAME (path_traversal)`, and
+  `POST /api/v1/files` refused every `filenameDisk`: the upload guard checked the whole site-scoped key
+  (`sites/<siteId>/files/…`) as a filename. A key is now checked as a key (`validateUploadStorageKey`: no control or
+  bidi character, `..`, `\`, leading `/` or empty segment) and its basename as the filename; `filenameDownload` is
+  still checked as a filename, and the MIME, extension and content checks are unchanged. Studio (TUS) was not
+  affected; the SDK's `files.getPresignedUrl` flow and direct API clients were.
 - **Config import `replace-managed` now deletes the collections its diff reports.** A managed collection missing from
   the manifest was shown as a deletion in the dry run but kept on apply. It is now deleted, still only with
   `allowDestructive`.

@@ -187,6 +187,56 @@ describe('file upload policy middleware', () => {
     expect(await res.json()).toMatchObject({ errors: [{ code: 'UPLOAD_EXTENSION_MISMATCH' }] });
   });
 
+  // Tripwire (DoD §6): `filenameDisk` is a storage key (`sites/<id>/files/…`,
+  // #993) and always holds `/`; checked as a filename it was refused as
+  // path traversal, so no presigned upload could be registered.
+  describe('POST /files filenameDisk is checked as a storage key', () => {
+    function registerApp() {
+      const app = new Hono<AppEnv>();
+      app.use('*', async (c, next) => {
+        c.set('auth', { roles: ['editor'], raw: {} });
+        await next();
+      });
+      app.use('*', withFileUploadPolicy());
+      app.post('/api/v1/files', (c) => c.json({ ok: true }));
+      return (body: Record<string, unknown>) =>
+        app.request('/api/v1/files', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ mime: 'image/png', ...body }),
+        });
+    }
+
+    it('accepts a key minted by POST /files/presigned-url', async () => {
+      const res = await registerApp()({ filenameDisk: 'sites/site_1/files/1734567890123_abcDEF123456_p.png', filenameDownload: 'p.png' });
+      expect(res.status).toBe(200);
+    });
+
+    it.each([
+      ['sites/site_1/files/../../other/x.png', 'path_traversal'],
+      ['sites/site_1\\files\\x.png', 'path_traversal'],
+      ['/sites/site_1/files/x.png', 'path_traversal'],
+      ['sites/site_1/fi\u0000les/x.png', 'control_char'],
+      ['sites/site_1/files/1_abc_shell.php.png', 'dangerous_extension'],
+    ])('refuses filenameDisk %j (%s)', async (filenameDisk, issue) => {
+      const res = await registerApp()({ filenameDisk, filenameDownload: 'p.png' });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ errors: [{ code: 'UPLOAD_UNSAFE_FILENAME', message: expect.stringContaining(issue) }] });
+    });
+
+    it('still checks filenameDownload as a plain filename', async () => {
+      const res = await registerApp()({ filenameDisk: 'sites/site_1/files/1_abc_p.png', filenameDownload: 'dir/p.png' });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ errors: [{ code: 'UPLOAD_UNSAFE_FILENAME', message: expect.stringContaining('path_traversal') }] });
+    });
+
+    it('compares the key basename extension when there is no download name', async () => {
+      const res = await registerApp()({ filenameDisk: 'sites/site_1/files/1_abc_p.gif' });
+      expect(res.status).toBe(415);
+      expect(await res.json()).toMatchObject({ errors: [{ code: 'UPLOAD_EXTENSION_MISMATCH' }] });
+    });
+  });
+
   it('rejects signed upload bytes that do not match the declared image MIME type', async () => {
     const app = new Hono<AppEnv>();
     app.use('*', withFileUploadPolicy());
