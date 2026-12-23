@@ -72,6 +72,18 @@ export const healthRouter = new Hono<AppEnv>();
 
 const HEALTH_PROBE_TIMEOUT_MS = 750;
 
+/**
+ * Budget for probes of dependencies that may sit across a network hop: the
+ * database, the queue and the search engine. Meilisearch is often a separate
+ * host (on Cloudflare it is reached over the public internet, and in the
+ * Enterprise deployment through a Cloudflare Tunnel), where a healthy
+ * `/indexes/_health/stats` round trip regularly takes 0.5–1.7 s. At 750 ms
+ * those slow-but-alive answers were reported as `unhealthy` and made
+ * `/health/ready` flap to 503. Matching the database budget keeps the
+ * endpoint's worst-case latency unchanged (the probes run in parallel).
+ */
+const REMOTE_PROBE_TIMEOUT_MS = 3000;
+
 async function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs = HEALTH_PROBE_TIMEOUT_MS,
@@ -138,7 +150,7 @@ export async function collectHealth(c: Context<AppEnv>): Promise<HealthResponse>
         await system`SELECT 1`;
       }
       return true;
-    }, 3000),
+    }, REMOTE_PROBE_TIMEOUT_MS),
     probeCache(runtime),
     probeService(async () => {
       try {
@@ -148,7 +160,7 @@ export async function collectHealth(c: Context<AppEnv>): Promise<HealthResponse>
         const message = err instanceof Error ? err.message : String(err);
         return message.includes('index_not_found') || message.includes('not found');
       }
-    }),
+    }, REMOTE_PROBE_TIMEOUT_MS),
     probeService(async () => {
       await runtime.storage.list('__health__');
       return true;
@@ -161,7 +173,7 @@ export async function collectHealth(c: Context<AppEnv>): Promise<HealthResponse>
         { attempts: 1 },
       );
       return Boolean(jobId);
-    }, 3000),
+    }, REMOTE_PROBE_TIMEOUT_MS),
   ]);
 
   const results: HealthResponse['services'] = {
