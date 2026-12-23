@@ -333,12 +333,17 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   reserved against that budget before its first paid call, batched per DeepL request and kept for 24 hours in an
   exact-match result cache (never translation memory, never fuzzy-matched), so a retry or repeat never pays twice; an
   empty DeepL answer fails only its text; background work gets at most half the budget, and one user or API key at
-  most `MT_PRINCIPAL_CHARS_PERCENT` (default 25) of the site's daily characters. Invalid `machineTranslation`
+  most `MT_PRINCIPAL_CHARS_PERCENT` (default 50) of the site's daily characters (a job over that share but within
+  the site budget is a `429` with `Retry-After`; only one over the site budget is refused as never fitting); the
+  cache key includes the LLM model, and its reads and writes run concurrently. Invalid `machineTranslation`
   settings are refused on write and read as `0`. `/api/v1/tm` refuses
   publishable API keys and frontend sessions (`403`) and now requires the `lumibase_translation_memory` and
   `lumibase_machine_translation` permissions; it caps a text at 20,000 characters and an item translation at 500
   texts / 100,000 characters (`413 MT_REQUEST_TOO_LARGE`); fuzzy lookups rank each text's candidates by a cheap bound
-  and compare best-first within a per-request cell budget (recall equal to a full scan on 100–5,000 entries;
+  and compare best-first within a per-request cell budget (lengths in code points; recall equal to a full scan up to the per-text candidate limit, measured exact
+  on 100–5,000 entries with 100 texts per request; above it, e.g. 20,000 or 50,000 entries, a near match closer in
+  length than the limit can be missed and the lookup reports `limited`, never a silent miss; an indexed similarity
+  search is the follow-up; an approved locale suggestion is stored as `human` and matches fuzzily;
   `meta.limited` when a budget cuts one short, exposed by the SDK's `tm.lookupWithMeta` and shown in Studio; threshold
   floor 50) and a site holds at most `TM_MAX_ENTRIES_PER_SITE` entries (`409 TM_FULL`).
   Locale generation jobs no longer pay again for values that already have a suggestion, pause (progress kept) when
@@ -360,13 +365,18 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   The SSRF guard refuses IPv4-mapped / -compatible / 6to4 / NAT64 / Teredo IPv6 forms of private addresses, the
   reserved IPv4 ranges (CGNAT, `0/8`, benchmarking, multicast) and trailing-dot hosts; every guarded outbound call
   resolves the hostname, refuses a name that does not resolve and on Docker/Node connects only to the addresses it
-  checked (DNS rebinding); redirects are followed by hand with the check on every hop (at most 5; a hop that
-  leaves the site drops Authorization, Cookie and Proxy-Authorization, as fetch does). On Docker/Node the request is
-  undici's `fetch` over a per-request connection pool that may only connect to the vetted addresses, so a malformed
-  status (`HTTP/1.1 999`) no longer crashes the process and default headers, decoding and timeouts match `fetch`;
-  metadata addresses are compared by bytes, and ECS `169.254.170.2` and Azure `168.63.129.16` (with their embedded
-  IPv6 forms) can never be allowlisted; `OUTBOUND_ALLOW_PRIVATE_HOSTS` rejects malformed IPs, TLD wildcards and CIDRs
-  with host bits. The Flow `http` step reads at most 1 MiB; extension bundle verification, the sandbox
+  checked (DNS rebinding); redirects are followed by hand with the check on every hop (at most 5; a cross-origin
+  hop, meaning any change of scheme, host or port including `http`→`https` and apex↔`www.`, drops Authorization,
+  Cookie and Proxy-Authorization, exactly as fetch does). On Docker/Node the request is undici's `fetch` over a
+  per-request connection pool that may only connect to the vetted addresses, so a malformed status (`HTTP/1.1 999`) no
+  longer crashes the process and default headers, decoding and timeouts match `fetch`; the transport also keeps an
+  unread response body alive across garbage collection, sends a `FormData` body as multipart, and refuses a literal-IP
+  URL that is not among the vetted addresses. Metadata addresses are compared by bytes; ECS `169.254.170.2`, EKS Pod
+  Identity `169.254.170.23` / `fd00:ec2::23`, Azure `168.63.129.16`, Oracle `192.0.0.192` and GCP `fd20:ce::254` join
+  the metadata set, which is refused with its embedded IPv6 forms (mapped, compatible, NAT64 including
+  `64:ff9b:1::/48`, 6to4, Teredo) even inside an allowlisted range; `OUTBOUND_ALLOW_PRIVATE_HOSTS` fails startup on an
+  entry naming a metadata address or host, malformed IPs, leading-zero octets (`010.0.0.1`) or prefix lengths
+  (`/08`), IPv6 zone ids, TLD wildcards (a two-label rule, not a public-suffix list) and CIDRs with host bits. The Flow `http` step reads at most 1 MiB; extension bundle verification, the sandbox
   bundle download and extension `ctx.fetch` go through the same guard with timeouts and streaming caps, and an MCP
   tool timeout aborts its requests. On Cloudflare Workers the guard applies its literal URL checks only: Workers has
   no DNS API and no way to choose the connect address. Unattended flow runs are capped per flow and per site
@@ -375,12 +385,21 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   still cannot run, recorded as a `skipped` run (one row per flow, hour and refusal code, written by a
   deterministic-id upsert) and counted in `lumibase_flow_run_refusals_total`; a run whose accounting is still
   unavailable on the queue's last delivery is recorded the same way instead of vanishing into the dead-letter queue; a run has a 5-minute active-execution budget that sleeps do not consume
-  (`FLOW_RUN_MAX_ACTIVE_MS`) and a graph has at most 200 nodes. **Upgrading:** `168.63.129.16` (Azure wireserver) is
-  now refused and malformed `OUTBOUND_ALLOW_PRIVATE_HOSTS` entries fail startup; a stored `maxWritesPerMinute` above `AGENT_MAX_WRITES_PER_MINUTE` is clamped to the ceiling; a site that sent more than the
+  (`FLOW_RUN_MAX_ACTIVE_MS`) and a graph has at most 200 nodes. **Upgrading:** `168.63.129.16` (Azure wireserver) and the other new metadata
+  addresses are now refused, and an `OUTBOUND_ALLOW_PRIVATE_HOSTS` entry that is malformed, uses a leading-zero
+  octet or prefix length or a zone id, or names a metadata address or host now stops the server at startup; a flow or
+  extension request that relied on `Authorization` or `Cookie` surviving an `http`→`https` or apex↔`www.` redirect
+  must target the final URL; a stored `maxWritesPerMinute` above `AGENT_MAX_WRITES_PER_MINUTE` is clamped to the ceiling; a site that sent more than the
   defaults to DeepL, or a flow that ran more than 60 times a minute, now gets `429`; migration `0092_translation_permissions_backfill` grants the two
   translation permissions to every policy with content `update` (and TM `delete` with content `delete`), live within
   ~60 s; other principals get `403` on `/api/v1/tm` until granted; `MT_PRINCIPAL_CHARS_PERCENT=100` restores the old
-  per-user character behaviour; `translate-item` results drop `memory.notSaved` and add `cached` and `failed`; on Docker an internal service reached by
+  per-user character behaviour; `translate-item` results drop `memory.notSaved` and add `cached` and `failed`; an existing `machineTranslation`
+  setting with a string, negative or fractional field now reads as `0` (that limit switched off) until it is fixed —
+  list such sites with `SELECT site_id, value FROM lumibase_settings WHERE key = 'machineTranslation' AND CASE WHEN jsonb_typeof(value) <> 'object' THEN true ELSE EXISTS (SELECT 1 FROM jsonb_each(value) f(name, v) WHERE f.name IN ('requestsPerHour','charsPerDay','principalRequestsPerHour','principalCharsPercent') AND CASE jsonb_typeof(f.v) WHEN 'null' THEN false WHEN 'number' THEN f.v::numeric < 0 OR f.v::numeric <> trunc(f.v::numeric) ELSE true END) END`;
+  migration 0092 grants only to policies that existed when it ran and had `update` on a real collection, so a policy
+  created later, or one whose only `update` is on a pseudo-collection, needs the grant from the Translation group of
+  the Access screen; locale suggestions approved unedited before this version are `mt` entries and stay exact-only
+  until their origin is set to `human`; on Docker an internal service reached by
   name (`http://n8n:5678`) from a flow `http` step or extension, or any destination in `100.64.0.0/10`, must be
   listed in `OUTBOUND_ALLOW_PRIVATE_HOSTS` (CDC webhooks, revalidation, commerce and federation already refused
   hostnames resolving to RFC 1918 addresses).

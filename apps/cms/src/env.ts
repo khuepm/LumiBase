@@ -269,7 +269,7 @@ export interface Bindings {
   MT_SITE_CHARS_PER_DAY?: string;
   /** Machine-translation budget: provider calls per user / API key per site per clock hour. Default 300; `0` admits none (`machineTranslation.principalRequestsPerHour`). */
   MT_PRINCIPAL_REQUESTS_PER_HOUR?: string;
-  /** Machine-translation budget: percent of the site's daily characters one user / API key may use per UTC day. Default 25, 0–100; `0` admits none, `100` = no per-principal share (`machineTranslation.principalCharsPercent`). */
+  /** Machine-translation budget: percent of the site's daily characters one user / API key may use per UTC day. Default 50, 0–100; `0` admits none, `100` = no per-principal share (`machineTranslation.principalCharsPercent`). */
   MT_PRINCIPAL_CHARS_PERCENT?: string;
   /** Most translation-memory rows per site (default 50000, 0–10000000). POST /tm answers 409 TM_FULL at the cap. Provider translations are never stored in translation memory (they go to the TTL-bounded paid-result cache), so they do not count toward it. */
   TM_MAX_ENTRIES_PER_SITE?: string;

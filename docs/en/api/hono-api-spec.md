@@ -1,10 +1,10 @@
 ---
-version: 104
-lastUpdated: 2026-12-23T13:13:41.471Z
+version: 105
+lastUpdated: 2026-12-23T15:13:17.127Z
 sourceLang: en
-contentHash: c8e2c2c28be46e36
-codeVerified: 2026-12-23T13:13:41.471Z
-codeVerifiedHash: c8e2c2c28be46e36
+contentHash: cb2187de683e0511
+codeVerified: 2026-12-23T15:13:17.127Z
+codeVerifiedHash: cb2187de683e0511
 codeVerifiedClaims: 958
 ---
 
@@ -1442,7 +1442,7 @@ See `.kiro/specs/presets-inheritance`.
 | `POST` | `/api/v1/tm/translate` | MT pipeline `{ text, from, to, provider? }` (TM → glossary → provider). `503 MT_NOT_CONFIGURED` when the site has no translation provider |
 | `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → translated field values for one language; nothing is saved |
 
-Every `/api/v1/tm` route refuses publishable API keys and frontend (subscriber) sessions with `403 FORBIDDEN`; other callers need `lumibase_translation_memory` read (list, lookup), create, update or delete, and `lumibase_machine_translation` `create` plus memory read for `translate` and `translate-item` (site admins bypass). `POST /tm` answers `409 TM_FULL` at `TM_MAX_ENTRIES_PER_SITE`. A text is at most 20,000 characters; one `translate-item` call takes at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`). DeepL calls are charged to the site's MT budget (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` with `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); see `MT_SITE_*` in `deployment/environment-variables.md`. `translate` and `translate-item` reuse a paid translation of the exact same text (same provider, pair, glossary and style guide) for 24 hours at no charge (`cached`); provider output is never written to translation memory, and `mt` entries are matched exactly only. `meta.limited` / `memory.limited` is `true` when the fuzzy-match work bound cut a lookup short.
+Every `/api/v1/tm` route refuses publishable API keys and frontend (subscriber) sessions with `403 FORBIDDEN`; other callers need `lumibase_translation_memory` read (list, lookup), create, update or delete, and `lumibase_machine_translation` `create` plus memory read for `translate` and `translate-item` (site admins bypass). `POST /tm` answers `409 TM_FULL` at `TM_MAX_ENTRIES_PER_SITE`. A text is at most 20,000 characters; one `translate-item` call takes at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`). DeepL calls are charged to the site's MT budget (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` with `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); see `MT_SITE_*` in `deployment/environment-variables.md`. `translate` and `translate-item` reuse a paid translation of the exact same text (same provider and model, pair, glossary and style guide) for 24 hours at no charge (`cached`); provider output is never written to translation memory, `mt` entries (unreviewed provider output) are matched exactly only, and an approved locale suggestion is stored as `human`. `MT_PRINCIPAL_QUOTA_EXCEEDED` also answers a single job larger than one user's or key's daily share (with `Retry-After`); `MT_BUDGET_EXCEEDED` without `Retry-After` means the job is larger than the site's whole daily budget. Fuzzy lookups take each text's candidates closest in length first (code points), at most 5,000 per text: within that the answer is a full scan's; above it a near match can be missed (on short strings, above about 5,000 entries), and `meta.limited` / `memory.limited` is then `true`, as it is when the work bound cut a lookup short. A possible miss is never silent. An indexed similarity search (`pg_trgm`) is the follow-up.
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Learn-TM (Studio) upserts
 human translations on save when `translations.learnTm` is enabled.
