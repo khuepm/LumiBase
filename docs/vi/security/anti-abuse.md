@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 10
-lastUpdated: 2026-12-23T11:02:18.126Z
+version: 11
+lastUpdated: 2026-12-23T13:13:49.672Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8fed4125d064c385
+sourceHash: 2eb96080594cfb55
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T11:02:18.126Z
-codeVerifiedHash: 8fed4125d064c385
+codeVerified: 2026-12-23T13:13:49.672Z
+codeVerifiedHash: 2eb96080594cfb55
 codeVerifiedClaims: 84
 ---
 
@@ -251,14 +251,15 @@ private/loopback/metadata; whitelist protocol; từ chối credential nhúng.
 
 - `apps/cms/src/services/ssrf-guard.ts` cung cấp `validateOutboundUrl()` và wrapper
   `guardedFetch()`. Nó chặn `localhost`/`.localhost`, dải RFC 1918 / link-local /
-  loopback, endpoint metadata cloud (`169.254.169.254`, `100.100.100.200`,
+  loopback, endpoint metadata cloud (`169.254.169.254`, `169.254.170.2`,
+  `168.63.129.16`, `100.100.100.200`, `fd00:ec2::254`,
   `metadata.google.internal`), URL `user:pass@`, và mọi protocol ngoài
   `http`/`https`.
 - **Phòng thủ DNS-rebinding:** trên Node, transport ghim địa chỉ của runtime
   (`createNodePinnedTransport`, nối trong `serve.ts`) resolve tên và
   `guardedFetch()` chỉ kết nối tới các địa chỉ đã kiểm tra; tên không resolve
   được bị từ chối. Redirect được đi theo thủ công, kiểm tra ở mọi bước (tối đa
-  5). Host có dấu chấm cuối, 6to4, Teredo và NAT64 dùng cục bộ bị từ chối.
+  5); bước rời khỏi site bỏ Authorization, Cookie và Proxy-Authorization. Host có dấu chấm cuối, 6to4, Teredo và NAT64 dùng cục bộ bị từ chối.
   Operator mở host nội bộ bằng `OUTBOUND_ALLOW_PRIVATE_HOSTS`. Trên Workers chỉ
   áp các kiểm tra theo chuỗi.
 - **Quy tắc:** mọi tính năng fetch URL do người dùng cung cấp (import, webhook,

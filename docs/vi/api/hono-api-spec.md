@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 102
-lastUpdated: 2026-12-23T11:02:13.871Z
+version: 103
+lastUpdated: 2026-12-23T13:13:41.471Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7571c487a2ca44f7
+sourceHash: c8e2c2c28be46e36
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T11:02:13.871Z
-codeVerifiedHash: 7571c487a2ca44f7
+codeVerified: 2026-12-23T13:13:41.471Z
+codeVerifiedHash: c8e2c2c28be46e36
 codeVerifiedClaims: 958
 ---
 
@@ -1258,11 +1258,11 @@ Phạm vi được suy ra từ các cột sở hữu: `userId` được đặt �
 | `POST` | `/api/v1/tm` | Upsert một mục |
 | `PATCH` | `/api/v1/tm/:id` | Sửa target/quality/source (phạm vi siteId, 404 cross-tenant) |
 | `DELETE` | `/api/v1/tm/:id` | Xóa một mục (phạm vi siteId) |
-| `POST` | `/api/v1/tm/lookup` | Trực quan khớp mờ tốt nhất `{ query, sourceLang, targetLang, threshold? }` → `{ match }` |
+| `POST` | `/api/v1/tm/lookup` | Trực quan khớp mờ tốt nhất `{ query, sourceLang, targetLang, threshold? }` → `{ match: { entry, score } | null }`, `meta { threshold, limited }` |
 | `POST` | `/api/v1/tm/translate` | Pipeline dịch máy `{ text, from, to, provider? }` (TM → thuật ngữ → nhà cung cấp). `503 MT_NOT_CONFIGURED` khi site chưa có nhà cung cấp dịch |
 | `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → giá trị field đã dịch cho một ngôn ngữ; không có gì được lưu |
 
-Mọi route `/api/v1/tm` từ chối publishable API key và session frontend (subscriber) với `403 FORBIDDEN`; caller khác cần quyền `lumibase_translation_memory` read (liệt kê, tra cứu), create, update hoặc delete, và `lumibase_machine_translation` `create` cùng quyền đọc memory cho `translate` và `translate-item` (quản trị site được miễn). `POST /tm` trả `409 TM_FULL` khi chạm `TM_MAX_ENTRIES_PER_SITE`. Một đoạn văn bản tối đa 20.000 ký tự; một lần gọi `translate-item` nhận tối đa 500 đoạn và 100.000 ký tự (`413 MT_REQUEST_TOO_LARGE`). Lệnh gọi DeepL được tính vào budget MT của site (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` kèm `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); xem `MT_SITE_*` trong `deployment/environment-variables.md`.
+Mọi route `/api/v1/tm` từ chối publishable API key và session frontend (subscriber) với `403 FORBIDDEN`; caller khác cần quyền `lumibase_translation_memory` read (liệt kê, tra cứu), create, update hoặc delete, và `lumibase_machine_translation` `create` cùng quyền đọc memory cho `translate` và `translate-item` (quản trị site được miễn). `POST /tm` trả `409 TM_FULL` khi chạm `TM_MAX_ENTRIES_PER_SITE`. Một đoạn văn bản tối đa 20.000 ký tự; một lần gọi `translate-item` nhận tối đa 500 đoạn và 100.000 ký tự (`413 MT_REQUEST_TOO_LARGE`). Lệnh gọi DeepL được tính vào budget MT của site (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` kèm `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); xem `MT_SITE_*` trong `deployment/environment-variables.md`. `translate` và `translate-item` dùng lại bản dịch đã trả phí của đúng văn bản đó (cùng provider, cặp ngôn ngữ, thuật ngữ và hướng dẫn văn phong) trong 24 giờ mà không tính phí (`cached`); kết quả của provider không bao giờ được ghi vào translation memory, và mục `mt` chỉ được khớp chính xác. `meta.limited` / `memory.limited` là `true` khi giới hạn công việc của khớp mờ cắt ngắn một lần tra cứu.
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Học-TM (Studio) upsert các bản dịch người dùng khi lưu nếu `translations.learnTm` được bật. Xem `.kiro/specs/translation-memory-ui`.
 

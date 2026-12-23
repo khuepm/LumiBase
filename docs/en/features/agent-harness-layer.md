@@ -1,11 +1,11 @@
 ---
-version: 9
-lastUpdated: 2026-12-23T11:02:17.893Z
+version: 10
+lastUpdated: 2026-12-23T13:13:47.980Z
 sourceLang: en
-contentHash: 87652784c7b2dbf6
-codeVerified: 2026-12-23T11:02:17.893Z
-codeVerifiedHash: 87652784c7b2dbf6
-codeVerifiedClaims: 30
+contentHash: dbb60ce72d1094e0
+codeVerified: 2026-12-23T13:13:47.980Z
+codeVerifiedHash: dbb60ce72d1094e0
+codeVerifiedClaims: 31
 ---
 
 # Agent Harness Layer
@@ -357,7 +357,7 @@ Rollout metrics (Prometheus): `lumibase_agent_autonomous_operations_total{level}
 A system that generates load must also sense load. Three guards bound agent-originated work:
 
 - **Write coalescing** — every skill handler runs inside a coalescing window: item writes defer their materialized-view refresh and flush exactly once per collection at the tool-call boundary (N writes to one collection cost one invalidation), on success and failure alike.
-- **Write rate budget** — every write-capable tool call is counted on the runtime's shared counter, per scope (the intent, or the run's goal when there is none) and per site. The per-scope limit is the run's `budget.maxWritesPerMinute`, capped by `AGENT_MAX_WRITES_PER_MINUTE` (default 600); a missing or invalid value means the ceiling, never unlimited. The per-site limit is `AGENT_SITE_MAX_WRITES_PER_MINUTE` (default 1200). An exhausted budget defers the call with `write_budget_exceeded` and a retry hint — the run is not failed. A reconciler goal whose runs keep being deferred is re-dispatched after 1, 2, 4 … minutes (at most an hour, from when the run finished, with per-goal jitter), and after 24 consecutive deferrals it is blocked with `DEFERRAL_LIMIT`; retrying the run resumes it. Fail-closed budget checks are counted in `lumibase_agent_write_budget_unavailable_total{reason}`, and reconciler work a dispatch tick leaves behind in `lumibase_agent_dispatch_deferred_total{kind}`.
+- **Write rate budget** — every write-capable tool call is counted on the runtime's shared counter, per scope (the intent, or the run's goal when there is none) and per site. The per-scope limit is the run's `budget.maxWritesPerMinute`, capped by `AGENT_MAX_WRITES_PER_MINUTE` (default 600); a missing or invalid value means the ceiling, never unlimited. The per-site limit is `AGENT_SITE_MAX_WRITES_PER_MINUTE` (default 1200). An exhausted budget defers the call with `write_budget_exceeded` and a retry hint — the run is not failed. A denied call settles its run at once as `cancelled` with `stopReason: deferred`, on synchronous paths (Copilot, MCP) as on the queue. A reconciler goal whose runs keep being deferred is re-dispatched after 1, 2, 4 … minutes (at most an hour, from when the run finished, with per-goal jitter) — at most 24 runs per goal per day — for as long as the deferral lasts; it is never blocked for it and resumes on its own once the cause is gone. While it waits, the goal's `metadata.deferredStreak` (consecutive deferrals) and `metadata.deferredUntil` (earliest next dispatch) are visible in `GET /api/v1/agent/goals`; both clear when a run finishes without being deferred, or when a human retries the run. Fail-closed budget checks are counted in `lumibase_agent_write_budget_unavailable_total{reason}`, deferrals in `lumibase_agent_goal_deferrals_total{backoff}` (a sustained `capped` rate means goals are waiting out an outage), reconciler work a dispatch tick leaves behind in `lumibase_agent_dispatch_deferred_total{kind}`, and site passes that fail in `lumibase_agent_dispatch_site_failures_total`.
 - **Backpressure** — the Node entrypoint feeds event-loop pressure samples into the guard every 5s. Overload pauses **reconciler-origin runs only** (human-triggered work is never auto-paused) with a `load_guard` incident recorded once per activation per site; a hold-down of continuous calm auto-resumes. Activations are counted in `lumibase_agent_backpressure_activations_total`, budget deferrals in `lumibase_agent_write_budget_denials_total`.
 - **Maintenance windows** — intents may declare `{ tz, windows: [{ dow, start, end }] }`; outside the window the reconciliation cycle is a no-op and open drifts queue until the window opens. Overnight windows span midnight; an invalid timezone fails open.
 

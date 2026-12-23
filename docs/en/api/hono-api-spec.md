@@ -1,10 +1,10 @@
 ---
-version: 103
-lastUpdated: 2026-12-23T11:02:13.871Z
+version: 104
+lastUpdated: 2026-12-23T13:13:41.471Z
 sourceLang: en
-contentHash: 7571c487a2ca44f7
-codeVerified: 2026-12-23T11:02:13.871Z
-codeVerifiedHash: 7571c487a2ca44f7
+contentHash: c8e2c2c28be46e36
+codeVerified: 2026-12-23T13:13:41.471Z
+codeVerifiedHash: c8e2c2c28be46e36
 codeVerifiedClaims: 958
 ---
 
@@ -1438,11 +1438,11 @@ See `.kiro/specs/presets-inheritance`.
 | `POST` | `/api/v1/tm` | Upsert an entry |
 | `PATCH` | `/api/v1/tm/:id` | Edit target/quality/source (siteId-scoped, 404 cross-tenant) |
 | `DELETE` | `/api/v1/tm/:id` | Delete an entry (siteId-scoped) |
-| `POST` | `/api/v1/tm/lookup` | Best fuzzy match `{ query, sourceLang, targetLang, threshold? }` → `{ match }` |
+| `POST` | `/api/v1/tm/lookup` | Best fuzzy match `{ query, sourceLang, targetLang, threshold? }` → `{ match: { entry, score } | null }`, `meta { threshold, limited }` |
 | `POST` | `/api/v1/tm/translate` | MT pipeline `{ text, from, to, provider? }` (TM → glossary → provider). `503 MT_NOT_CONFIGURED` when the site has no translation provider |
 | `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → translated field values for one language; nothing is saved |
 
-Every `/api/v1/tm` route refuses publishable API keys and frontend (subscriber) sessions with `403 FORBIDDEN`; other callers need `lumibase_translation_memory` read (list, lookup), create, update or delete, and `lumibase_machine_translation` `create` plus memory read for `translate` and `translate-item` (site admins bypass). `POST /tm` answers `409 TM_FULL` at `TM_MAX_ENTRIES_PER_SITE`. A text is at most 20,000 characters; one `translate-item` call takes at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`). DeepL calls are charged to the site's MT budget (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` with `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); see `MT_SITE_*` in `deployment/environment-variables.md`.
+Every `/api/v1/tm` route refuses publishable API keys and frontend (subscriber) sessions with `403 FORBIDDEN`; other callers need `lumibase_translation_memory` read (list, lookup), create, update or delete, and `lumibase_machine_translation` `create` plus memory read for `translate` and `translate-item` (site admins bypass). `POST /tm` answers `409 TM_FULL` at `TM_MAX_ENTRIES_PER_SITE`. A text is at most 20,000 characters; one `translate-item` call takes at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`). DeepL calls are charged to the site's MT budget (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` with `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); see `MT_SITE_*` in `deployment/environment-variables.md`. `translate` and `translate-item` reuse a paid translation of the exact same text (same provider, pair, glossary and style guide) for 24 hours at no charge (`cached`); provider output is never written to translation memory, and `mt` entries are matched exactly only. `meta.limited` / `memory.limited` is `true` when the fuzzy-match work bound cut a lookup short.
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Learn-TM (Studio) upserts
 human translations on save when `translations.learnTm` is enabled.

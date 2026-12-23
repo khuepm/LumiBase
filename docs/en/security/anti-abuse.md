@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-23T11:02:18.126Z
+version: 11
+lastUpdated: 2026-12-23T13:13:49.672Z
 sourceLang: en
-contentHash: 8fed4125d064c385
-codeVerified: 2026-12-23T11:02:18.126Z
-codeVerifiedHash: 8fed4125d064c385
+contentHash: 2eb96080594cfb55
+codeVerified: 2026-12-23T13:13:49.672Z
+codeVerifiedHash: 2eb96080594cfb55
 codeVerifiedClaims: 84
 ---
 
@@ -254,7 +254,8 @@ credentials.
   literal-string checks), `resolveAndValidateOutboundUrl()` (adds DNS
   resolution), and the `guardedFetch()` wrapper. It blocks `localhost`/
   `.localhost`, RFC 1918 / link-local / loopback ranges, cloud metadata
-  endpoints (`169.254.169.254`, `100.100.100.200`, `metadata.google.internal`),
+  endpoints (`169.254.169.254`, `169.254.170.2`, `168.63.129.16`,
+  `100.100.100.200`, `fd00:ec2::254`, `metadata.google.internal`),
   `user:pass@` URLs, and any protocol other than `http`/`https`.
 - **DNS-rebinding defence:** `guardedFetch()` / `resolveAndValidateOutboundUrl()`
   additionally **resolve the hostname and re-check every resolved IP** against
@@ -263,7 +264,8 @@ credentials.
   transport (`createNodePinnedTransport`, wired in `serve.ts`) resolves the name
   and `guardedFetch()` connects only to the checked addresses; a name that does
   not resolve is refused. Redirects are followed by hand with the check on every
-  hop (at most 5). Trailing-dot hosts, 6to4, Teredo and local-use NAT64 are
+  hop (at most 5); a hop that leaves the site drops Authorization, Cookie and
+  Proxy-Authorization. Trailing-dot hosts, 6to4, Teredo and local-use NAT64 are
   refused. Operators open internal hosts with `OUTBOUND_ALLOW_PRIVATE_HOSTS`. On
   Workers only the literal checks apply. The resolver is injectable
   (`options.resolve`) for testing.

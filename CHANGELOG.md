@@ -330,37 +330,57 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   operation) is now charged to a per-site budget before it is sent (`MT_SITE_REQUESTS_PER_HOUR`,
   `MT_SITE_CHARS_PER_DAY`, `MT_PRINCIPAL_REQUESTS_PER_HOUR`; a site may only tighten them in its
   `machineTranslation` setting, each field read on its own; fails closed). An item translation is sized and
-  reserved against that budget before its first paid call, batched per DeepL request and remembered in translation
-  memory, so a retry never pays twice; background work gets at most half the budget. `/api/v1/tm` refuses
+  reserved against that budget before its first paid call, batched per DeepL request and kept for 24 hours in an
+  exact-match result cache (never translation memory, never fuzzy-matched), so a retry or repeat never pays twice; an
+  empty DeepL answer fails only its text; background work gets at most half the budget, and one user or API key at
+  most `MT_PRINCIPAL_CHARS_PERCENT` (default 25) of the site's daily characters. Invalid `machineTranslation`
+  settings are refused on write and read as `0`. `/api/v1/tm` refuses
   publishable API keys and frontend sessions (`403`) and now requires the `lumibase_translation_memory` and
   `lumibase_machine_translation` permissions; it caps a text at 20,000 characters and an item translation at 500
-  texts / 100,000 characters (`413 MT_REQUEST_TOO_LARGE`); memory lookups are bounded per request (threshold floor
-  50, comparison and cell budget) and a site holds at most `TM_MAX_ENTRIES_PER_SITE` entries (`409 TM_FULL`).
+  texts / 100,000 characters (`413 MT_REQUEST_TOO_LARGE`); fuzzy lookups rank each text's candidates by a cheap bound
+  and compare best-first within a per-request cell budget (recall equal to a full scan on 100–5,000 entries;
+  `meta.limited` when a budget cuts one short, exposed by the SDK's `tm.lookupWithMeta` and shown in Studio; threshold
+  floor 50) and a site holds at most `TM_MAX_ENTRIES_PER_SITE` entries (`409 TM_FULL`).
   Locale generation jobs no longer pay again for values that already have a suggestion, pause (progress kept) when
   a budget refuses, fail a single value that can never fit instead of the whole job, rotate fairly across sites and
-  cancel immediately while paused.
+  cancel immediately while paused; one site's failing job no longer aborts the tick. Studio surfaces Learn-TM failures
+  (`TM_FULL`, `403`) and gates the translation-memory page, menu and suggestions on the permissions.
   Reconciler dispatch has one time budget per tick across all database passes, advances at least one goal per
   visited site and counts work it leaves behind (`lumibase_agent_dispatch_deferred_total`); a repeatedly deferred
-  goal backs off (from the run's finish, jittered, filtered in SQL) and is blocked after 24 consecutive deferrals
-  (`DEFERRAL_LIMIT`); reconciler runs are admitted through the `agent.runs` entitlement. The agent write budget is
+  goal backs off (from the run's finish, jittered, filtered in SQL, capped at one hour) and is never blocked for it:
+  it resumes on its own, its streak is visible as `metadata.deferredStreak` / `deferredUntil` and in
+  `lumibase_agent_goal_deferrals_total`, and a human retry clears the backoff; a site whose dispatch pass fails is
+  counted (`failedSites`, `lumibase_agent_dispatch_site_failures_total`); reconciler runs are admitted through the `agent.runs` entitlement. The agent write budget is
   an atomic shared counter per scope and per site with platform ceilings (`AGENT_MAX_WRITES_PER_MINUTE` 600,
   `AGENT_SITE_MAX_WRITES_PER_MINUTE` 1200) that a run's `maxWritesPerMinute` may only lower; a missing or invalid
-  value no longer means unlimited.
+  value no longer means unlimited. A write the budget denies on a synchronous path (Copilot, MCP) settles its run as
+  `cancelled` / `deferred` at once; every harness (REST, MCP, chat and flow workers) reads the ceilings from the
+  deployment env, so Workers bindings apply. Agent writes require the shared counter (Redis / `PAGEVIEW_COUNTER`) and
+  fail closed without it.
   The SSRF guard refuses IPv4-mapped / -compatible / 6to4 / NAT64 / Teredo IPv6 forms of private addresses, the
   reserved IPv4 ranges (CGNAT, `0/8`, benchmarking, multicast) and trailing-dot hosts; every guarded outbound call
   resolves the hostname, refuses a name that does not resolve and on Docker/Node connects only to the addresses it
-  checked (DNS rebinding); redirects are followed by hand with the check on every hop (at most 5, no credential
-  headers across origins). The Flow `http` step reads at most 1 MiB; extension bundle verification, the sandbox
+  checked (DNS rebinding); redirects are followed by hand with the check on every hop (at most 5; a hop that
+  leaves the site drops Authorization, Cookie and Proxy-Authorization, as fetch does). On Docker/Node the request is
+  undici's `fetch` over a per-request connection pool that may only connect to the vetted addresses, so a malformed
+  status (`HTTP/1.1 999`) no longer crashes the process and default headers, decoding and timeouts match `fetch`;
+  metadata addresses are compared by bytes, and ECS `169.254.170.2` and Azure `168.63.129.16` (with their embedded
+  IPv6 forms) can never be allowlisted; `OUTBOUND_ALLOW_PRIVATE_HOSTS` rejects malformed IPs, TLD wildcards and CIDRs
+  with host bits. The Flow `http` step reads at most 1 MiB; extension bundle verification, the sandbox
   bundle download and extension `ctx.fetch` go through the same guard with timeouts and streaming caps, and an MCP
   tool timeout aborts its requests. On Cloudflare Workers the guard applies its literal URL checks only: Workers has
   no DNS API and no way to choose the connect address. Unattended flow runs are capped per flow and per site
   (`FLOW_RUNS_PER_MINUTE`, `FLOW_SITE_RUNS_PER_HOUR`, and `FLOW_SITE_SCHEDULED_RUNS_PER_HOUR` for schedules), so a
   flow that triggers itself stalls; a refused event or scheduled run is re-enqueued to a later window and, if it
-  still cannot run, recorded as a `skipped` run (one row per flow per hour) and counted in
-  `lumibase_flow_run_refusals_total`; a run has a 5-minute active-execution budget that sleeps do not consume
-  (`FLOW_RUN_MAX_ACTIVE_MS`) and a graph has at most 200 nodes. **Upgrading:** a site that sent more than the
-  defaults to DeepL, or a flow that ran more than 60 times a minute, now gets `429`; non-admin editors and secret
-  API keys need the two translation permissions to keep using `/api/v1/tm`; on Docker an internal service reached by
+  still cannot run, recorded as a `skipped` run (one row per flow, hour and refusal code, written by a
+  deterministic-id upsert) and counted in `lumibase_flow_run_refusals_total`; a run whose accounting is still
+  unavailable on the queue's last delivery is recorded the same way instead of vanishing into the dead-letter queue; a run has a 5-minute active-execution budget that sleeps do not consume
+  (`FLOW_RUN_MAX_ACTIVE_MS`) and a graph has at most 200 nodes. **Upgrading:** `168.63.129.16` (Azure wireserver) is
+  now refused and malformed `OUTBOUND_ALLOW_PRIVATE_HOSTS` entries fail startup; a stored `maxWritesPerMinute` above `AGENT_MAX_WRITES_PER_MINUTE` is clamped to the ceiling; a site that sent more than the
+  defaults to DeepL, or a flow that ran more than 60 times a minute, now gets `429`; migration `0092_translation_permissions_backfill` grants the two
+  translation permissions to every policy with content `update` (and TM `delete` with content `delete`), live within
+  ~60 s; other principals get `403` on `/api/v1/tm` until granted; `MT_PRINCIPAL_CHARS_PERCENT=100` restores the old
+  per-user character behaviour; `translate-item` results drop `memory.notSaved` and add `cached` and `failed`; on Docker an internal service reached by
   name (`http://n8n:5678`) from a flow `http` step or extension, or any destination in `100.64.0.0/10`, must be
   listed in `OUTBOUND_ALLOW_PRIVATE_HOSTS` (CDC webhooks, revalidation, commerce and federation already refused
   hostnames resolving to RFC 1918 addresses).
