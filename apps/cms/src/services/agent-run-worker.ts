@@ -218,7 +218,12 @@ async function settleDeferralIfAny(
   if (!result || result.status !== 'denied') return;
   const message = result.message ?? '';
   if (!DEFERRAL_MARKERS.some((marker) => message.includes(marker))) return;
-  const settled = await runService.cancelRun(runId, DEFERRED_STOP_REASON);
+  // The harness settles a write-budget denial itself (so the synchronous paths
+  // do not leave a `running` run behind); then this is a no-op and the run is
+  // already the deferral to record.
+  const settled = (await runService.cancelRun(runId, DEFERRED_STOP_REASON))
+    ?? (await runService.getRun(runId).then((run) =>
+      run?.status === 'cancelled' && (run.metrics as Record<string, unknown> | null)?.['stopReason'] === DEFERRED_STOP_REASON ? run : null));
   // Stamp the backoff on the goal now, so the dispatch query filters it out in
   // SQL until it may run again (goal-deferral.ts). Best-effort: without the
   // stamp the dispatcher computes the same wait on its next look.

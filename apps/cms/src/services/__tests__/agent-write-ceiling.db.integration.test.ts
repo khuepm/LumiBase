@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { sites, type Database } from '@lumibase/database';
+import { agentRuns, sites, type Database } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { AISecureHarness } from '../ai-harness';
@@ -77,6 +77,21 @@ describe.skipIf(!hasDbIntegrationUrl)('agent write ceilings — DB integration',
     // No goalId: every call creates its own transient goal, so the per-scope
     // counter is new each time. The site ceiling (5) still holds.
     expect(await denials(8, { budget: { maxWritesPerMinute: 1_000 } })).toBe(3);
+  });
+
+  it('a denial on the synchronous path settles the run as deferred instead of leaving it running', async () => {
+    // Before: the run stayed `running` until the 15-minute stale sweep, and an
+    // unfinished run counts toward `agent.runs`. The queue path already settled
+    // it `cancelled` / `deferred` (agent-run-worker.ts); the sync path now does too.
+    const scope = { intentId: intentId(), budget: { maxWritesPerMinute: 1 } };
+    const first = await harness().execute('createCollection', { name: 'c_ok' }, ['admin'], 'write', scope);
+    expect(String(first.message ?? '')).not.toContain('write_budget_exceeded');
+    const denied = await harness().execute('createCollection', { name: 'c_denied' }, ['admin'], 'write', scope);
+    expect(denied).toMatchObject({ status: 'denied', message: expect.stringContaining('write_budget_exceeded') });
+
+    const [run] = await db.select().from(agentRuns).where(eq(agentRuns.id, String((denied as { runId?: string }).runId)));
+    expect(run).toMatchObject({ status: 'cancelled', metrics: expect.objectContaining({ stopReason: 'deferred' }) });
+    expect(run!.finishedAt).toBeInstanceOf(Date);
   });
 
   it('positive control: under the ceilings nothing is denied', async () => {

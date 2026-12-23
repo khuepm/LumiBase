@@ -19,19 +19,18 @@ import { isPlatformSeamRegistered } from '../platform/registry';
 import { backgroundSeamContext } from '../platform/request';
 import { isQuotaExceededError, NO_QUOTA, quotaGate, type QuotaGate } from '../platform/quota';
 import { siteOrganizationId } from './domains/site-organization-cache';
-import { agentDispatchDeferredTotal } from './agent-metrics';
+import { agentDispatchDeferredTotal, agentDispatchSiteFailuresTotal } from './agent-metrics';
 import {
   DEFERRAL_STREAK_WINDOW,
-  MAX_CONSECUTIVE_DEFERRALS,
   deferralBackoffMs,
   deferralJitter,
   deferredStreakOf,
   notDeferred,
   stampDeferredUntil,
+  visibleDeferredStreak,
 } from './goal-deferral';
 
 export {
-  MAX_CONSECUTIVE_DEFERRALS,
   MAX_DEFERRAL_BACKOFF_MS,
   deferralBackoffMs,
   deferralJitter,
@@ -304,13 +303,12 @@ export function decideGoalAction(state: GoalDispatchState): GoalDispatchAction {
   // Bounded: re-dispatching on every tick made a goal under sustained
   // backpressure (or a tight write budget) create a run row and a queue job every
   // minute, forever. The wait grows 1, 2, 4 … minutes (at most an hour) from when
-  // the deferred run finished, and after MAX_CONSECUTIVE_DEFERRALS in a row the
-  // goal is blocked with a reason a human can see and resume by retrying the run.
+  // the deferred run finished — at most 24 runs per goal per day — and that is the
+  // whole bound. There is deliberately no streak limit: blocking after one made a
+  // counter outage a lock-out only a per-goal manual retry ended (round 2, C-B1).
+  // The streak is visible on the goal (`metadata.deferredStreak`) instead.
   if (state.latestRunStopReason === 'deferred') {
     const streak = state.deferredStreak ?? 1;
-    if (streak >= MAX_CONSECUTIVE_DEFERRALS) {
-      return { action: 'block', reason: 'DEFERRAL_LIMIT' };
-    }
     const wait = deferralBackoffMs(streak, state.deferralJitter ?? 0);
     const since = state.latestRunFinishedAgeMs ?? state.latestRunAgeMs;
     if (since !== undefined && since < wait) {
@@ -834,6 +832,17 @@ export class GoalDispatchService {
       .limit(DEFERRAL_STREAK_WINDOW);
     const latestRun = recentRuns[0];
     const deferredStreak = deferredStreakOf(recentRuns);
+    // The streak ends with the first run that FINISHED without being deferred:
+    // the goal is no longer "in deferral", so the visible state says so. A run
+    // still in flight ends nothing yet — it may be deferred again.
+    if (
+      deferredStreak === 0 &&
+      metadata['deferredStreak'] !== undefined &&
+      latestRun &&
+      !ACTIVE_RUN_STATES.has(latestRun.status)
+    ) {
+      await this.setGoalMetadata(goal.id, { deferredStreak: null, deferredUntil: null });
+    }
 
     const repair = drift
       ? repairArgumentsForDrift({
@@ -883,7 +892,10 @@ export class GoalDispatchService {
           // fetching it again.
           const finishedAt = new Date(latestRun.finishedAt ?? latestRun.createdAt ?? now);
           const wait = deferralBackoffMs(deferredStreak, deferralJitter(goal.id, deferredStreak));
-          await stampDeferredUntil(this.deps.db, this.deps.siteId, goal.id, new Date(finishedAt.getTime() + wait)).catch(() => undefined);
+          await stampDeferredUntil(
+            this.deps.db, this.deps.siteId, goal.id, new Date(finishedAt.getTime() + wait),
+            visibleDeferredStreak(deferredStreak, metadata['deferredStreak'], false),
+          ).catch(() => undefined);
         }
         return { goalId: goal.id, action: 'skip', reason: decision.reason };
 
@@ -1290,7 +1302,8 @@ export class GoalDispatchService {
   }
 
   private async completeGoal(goalId: string): Promise<void> {
-    await this.setGoalMetadata(goalId, { blockedReason: null, completedAt: new Date().toISOString() });
+    // A closed goal is not in deferral: the streak and its wait go with it.
+    await this.setGoalMetadata(goalId, { blockedReason: null, completedAt: new Date().toISOString(), deferredStreak: null, deferredUntil: null });
     await this.deps.db
       .update(agentGoals)
       .set({ status: 'done', updatedAt: new Date() })
@@ -1298,7 +1311,7 @@ export class GoalDispatchService {
   }
 
   private async blockGoal(goalId: string, reason: string): Promise<void> {
-    await this.setGoalMetadata(goalId, { blockedReason: reason });
+    await this.setGoalMetadata(goalId, { blockedReason: reason, deferredStreak: null, deferredUntil: null });
     await this.deps.db
       .update(agentGoals)
       .set({ status: 'blocked', updatedAt: new Date() })
@@ -1341,11 +1354,16 @@ export interface GoalDispatchTickResult {
   blocked: number;
   /**
    * Sites left for the next tick because the tick used its time budget: not
-   * visited, or visited without advancing a goal. Never counted in `sites`.
+   * visited. Never counted in `sites`.
    */
   deferredSites?: number;
   /** Goals fetched by a visited site that its share left for the next tick. */
   deferredGoals?: number;
+  /**
+   * Sites whose pass threw (logged, `lumibase_agent_dispatch_site_failures_total`).
+   * Never counted in `sites` or `deferredSites`.
+   */
+  failedSites?: number;
 }
 
 /**
@@ -1487,14 +1505,19 @@ export async function runGoalDispatchTick(deps: {
         deadline: Date.now() + Math.max(1, Math.floor(left / (rows.length - index))),
       });
       if (result.deferred) summary.deferredGoals = (summary.deferredGoals ?? 0) + result.deferred;
-      // A visit that advanced nothing while goals were left is not "served".
-      if (result.outcomes.length === 0 && (result.deferred ?? 0) > 0) deferSites(1);
-      else summary.sites += 1;
+      // A visited site always advances its first goal (`dispatchReconcilerGoals`),
+      // so a visit that returns is a served site.
+      summary.sites += 1;
       summary.dispatched += result.dispatched;
       summary.completed += result.completed;
       summary.skipped += result.skipped;
       summary.blocked += result.blocked;
     } catch (error) {
+      // Counted, not lost: the site is neither served nor deferred by the
+      // budget. Goals it did not reach keep their rotation key, so it goes
+      // early next tick.
+      summary.failedSites = (summary.failedSites ?? 0) + 1;
+      agentDispatchSiteFailuresTotal.inc();
       console.error(
         '[goal-dispatch] site pass failed',
         JSON.stringify({ siteId: row.siteId, error: error instanceof Error ? error.message : String(error) }),

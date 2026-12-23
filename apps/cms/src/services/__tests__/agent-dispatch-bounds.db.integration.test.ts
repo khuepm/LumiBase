@@ -25,8 +25,9 @@ import { unlimitedSnapshot } from '../../platform/defaults';
  *      behind is counted, logged and metered — never reported as "served";
  *  C2  one time budget for the whole tick, across every database pass;
  *  C3  the deadline and the rotation, measured on the real loop;
- *  C4  deferral backoff: bounded attempts, measured from the finish, jittered,
- *      filtered in SQL;
+ *  C4  deferral backoff: capped at an hour, measured from the finish, jittered,
+ *      filtered in SQL, never a block (round 2, C-B1);
+ *  F6  a site whose pass throws is counted, logged and metered;
  *  C6  dispatched runs are admitted by the `agent.runs` entitlement.
  *
  * Real PostgreSQL; no model or outbound call is made (the queue records jobs).
@@ -60,12 +61,17 @@ async function counter(name: string, labels: Record<string, string>): Promise<nu
 describe('deferral backoff — bounded, from the finish, jittered (pure)', () => {
   const base = { repairPhase: null, draftExists: false, driftStatus: 'open', latestRunStatus: 'cancelled', latestRunStopReason: 'deferred' } as const;
 
-  it('blocks visibly after the deferral limit instead of retrying forever', () => {
-    expect(decideGoalAction({ ...base, deferredStreak: dispatch.MAX_CONSECUTIVE_DEFERRALS, latestRunAgeMs: 10 * 3_600_000 }))
-      .toEqual({ action: 'block', reason: 'DEFERRAL_LIMIT' });
-    // One below the limit still re-dispatches once the wait is over.
-    expect(decideGoalAction({ ...base, deferredStreak: dispatch.MAX_CONSECUTIVE_DEFERRALS - 1, latestRunAgeMs: 10 * 3_600_000 }))
-      .toEqual({ action: 'dispatch_draft' });
+  it('never blocks on a deferral streak: past 24 in a row the goal is still re-dispatched at the hour cap', () => {
+    // A deferral is the counter or the load guard saying "not now". Blocking
+    // after a streak (round 1: DEFERRAL_LIMIT at 24) turned a counter outage of
+    // ~19 h into a lock-out of every reconciler goal that only a per-goal manual
+    // retry ended. The hourly cap already bounds the cost (<= 24 runs/goal/day).
+    for (const streak of [23, 24, 25, 48, 500]) {
+      expect(decideGoalAction({ ...base, deferredStreak: streak, latestRunFinishedAgeMs: dispatch.MAX_DEFERRAL_BACKOFF_MS }))
+        .toEqual({ action: 'dispatch_draft' });
+      expect(decideGoalAction({ ...base, deferredStreak: streak, latestRunFinishedAgeMs: 30 * 60_000 }))
+        .toEqual({ action: 'skip', reason: 'DEFERRED_BACKOFF' });
+    }
   });
 
   it('measures the wait from when the deferred run finished, not from when it was created', () => {
@@ -245,6 +251,8 @@ describe.skipIf(!hasDbIntegrationUrl)('reconciler dispatch bounds — DB integra
     const until = Date.parse(String((deferred!.metadata as Record<string, unknown>)['deferredUntil']));
     expect(until - run!.finishedAt!.getTime()).toBeGreaterThan(40_000);
     expect(until - run!.finishedAt!.getTime()).toBeLessThanOrEqual(60_000);
+    // The streak is visible on the goal (GET /agent/goals returns metadata).
+    expect((deferred!.metadata as Record<string, unknown>)['deferredStreak']).toBe(1);
 
     // limit 1: the waiting goal does not take the slot; the other goal is served.
     const other = goalIds.find((id) => id !== job['goalId'])!;
@@ -258,12 +266,12 @@ describe.skipIf(!hasDbIntegrationUrl)('reconciler dispatch bounds — DB integra
     expect(after.outcomes.find((o) => o.goalId === job['goalId'])).toMatchObject({ action: 'dispatch_draft' });
   });
 
-  it('C4: after the deferral limit the goal is blocked with a reason, not re-dispatched', async () => {
+  it('C4: after 30 consecutive deferrals the goal is re-dispatched, never blocked', async () => {
     const site = SITES[0]!;
     const { goalIds } = await seedGoals(site, 1);
     const goalId = goalIds[0]!;
     const start = Date.now() - 20 * 3_600_000;
-    for (let n = 0; n < dispatch.MAX_CONSECUTIVE_DEFERRALS; n++) {
+    for (let n = 0; n < 30; n++) {
       await db.insert(agentRuns).values({
         siteId: site, goalId, agentName: 'translator', status: 'cancelled',
         metrics: { stopReason: 'deferred' },
@@ -272,10 +280,31 @@ describe.skipIf(!hasDbIntegrationUrl)('reconciler dispatch bounds — DB integra
     }
     const queue = recordingQueue();
     const result = await new GoalDispatchService({ db, siteId: site, queue: queue.provider }).dispatchReconcilerGoals();
-    expect(result.outcomes).toEqual([{ goalId, action: 'block', reason: 'DEFERRAL_LIMIT' }]);
-    expect(queue.jobs).toEqual([]);
+    expect(result.outcomes).toEqual([expect.objectContaining({ goalId, action: 'dispatch_draft' })]);
+    expect(queue.jobs).toHaveLength(1);
     const [goal] = await db.select().from(agentGoals).where(eq(agentGoals.id, goalId));
-    expect(goal).toMatchObject({ status: 'blocked', metadata: expect.objectContaining({ blockedReason: 'DEFERRAL_LIMIT' }) });
+    expect(goal!.status).not.toBe('blocked');
+    expect((goal!.metadata as Record<string, unknown>)['blockedReason']).toBeUndefined();
+  });
+
+  it('F6: a site whose pass throws is counted as failed, logged and metered — not lost', async () => {
+    await seedGoals(SITES[0]!, 1);
+    await seedGoals(SITES[1]!, 1);
+    const real = GoalDispatchService.prototype.dispatchReconcilerGoals;
+    vi.spyOn(GoalDispatchService.prototype, 'dispatchReconcilerGoals').mockImplementation(async function (
+      this: GoalDispatchService,
+      ...args: Parameters<GoalDispatchService['dispatchReconcilerGoals']>
+    ) {
+      if ((this as unknown as { deps: { siteId: string } }).deps.siteId === SITES[0]) throw new Error('site pass exploded');
+      return real.apply(this, args);
+    });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const before = await counter('lumibase_agent_dispatch_site_failures_total', {});
+
+    const summary = await runGoalDispatchTick({ db, queue: recordingQueue().provider, scope: { include: SITES.slice(0, 2) } });
+    expect(summary).toMatchObject({ sites: 1, dispatched: 1, failedSites: 1 });
+    expect(await counter('lumibase_agent_dispatch_site_failures_total', {})).toBe(before + 1);
+    expect(errors.mock.calls.some((call) => String(call[0]).includes('site pass failed') && String(call[1]).includes(SITES[0]!))).toBe(true);
   });
 
   describe('C6: the agent.runs entitlement', () => {

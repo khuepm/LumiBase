@@ -47,6 +47,7 @@ import {
 import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtime';
 import type { AgentNotifier } from '../modules/notifications/agent-notifications';
 import { agentAutonomousOpsTotal, agentQuestionsTotal, observeApprovalDecision } from './agent-metrics';
+import { DEFERRED_STOP_REASON_VALUE } from './goal-deferral';
 import { AgentRunService, maskSecrets, runErrorMessage, type AgentRunContext, type AgentRunEnvelope } from './agent-run-service';
 import {
   effectiveApprovalCapabilities,
@@ -3592,8 +3593,9 @@ export class AISecureHarness {
     }
 
     // Write rate budget (Req 9.3): write-capable tool calls are deferred at the
-    // boundary past the limit. The run is NOT failed — it resumes when quota
-    // returns to the window.
+    // boundary past the limit. The run is NOT failed — it is settled as a
+    // deferral (`cancelled`, `stopReason: 'deferred'`): the dispatcher re-issues
+    // reconciler work after its backoff, an interactive caller retries.
     //
     // Two counters, both on the shared atomic cache (consumeWriteBudgets):
     //  - per scope (the intent, or the run's goal without one), at the
@@ -3621,6 +3623,12 @@ export class AISecureHarness {
           error: message,
           latencyMs: Date.now() - startedAt,
         });
+        // Settled here, on every path: left `running`, a synchronous run sat
+        // until the 15-minute stale sweep and counted toward `agent.runs` the
+        // whole time. Same terminal state the queue worker gives a deferral
+        // (`cancelled`, `stopReason: 'deferred'`), so the worker's own settle is
+        // a no-op and the dispatcher reads it as a deferral either way.
+        await this.runService.cancelRun(run.runId, DEFERRED_STOP_REASON_VALUE);
         return { status: 'denied', message, ...run, toolCallId };
       }
     }

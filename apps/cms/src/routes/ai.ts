@@ -229,6 +229,8 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     // the approval would resolve into a configuration error.
     keys: runtime.keys,
     cache: runtime.cache,
+    // Write ceilings (AGENT_*_WRITES_PER_MINUTE): on Workers they are bindings, not process.env.
+    env: c.env as unknown as Record<string, unknown>,
     // An approved `instantiateBackendTemplate` (#906) executes here.
     backendTemplates: backendTemplateToolsFor(c),
   });
@@ -496,6 +498,8 @@ aiRouter.post('/chat', async (c) => {
       // Enables the deployment skills, which decrypt target tokens.
       keys: runtime.keys,
       cache: runtime.cache,
+      // Write ceilings (AGENT_*_WRITES_PER_MINUTE): on Workers they are bindings, not process.env.
+      env: c.env as unknown as Record<string, unknown>,
       extensionsService: new ExtensionsService({
         db, siteId, userId: auth.userId ?? null, cache: runtime.cache, env: c.env,
         permissionCtx: buildRequestPermissionContext({ auth, siteId, headers: c.req.header(), ip: c.get('ip') ?? null }),
@@ -743,7 +747,7 @@ aiRouter.get('/approvals', async (c) => {
   const db = c.get('db');
   const siteId = c.get('siteId');
   const userCapabilities = await getUserCapabilities(c);
-  const harness = new AISecureHarness({ db, siteId });
+  const harness = new AISecureHarness({ db, siteId, env: c.env as unknown as Record<string, unknown> });
 
   const pendingApprovals = await db
     .select()
@@ -798,7 +802,7 @@ aiRouter.post('/approvals/:id/decide', async (c) => {
   const runtime = c.get('runtime');
   const userId = auth.userId ?? auth.externalId ?? 'unknown';
   const userCapabilities = await getUserCapabilities(c);
-  const harness = new AISecureHarness({ db, siteId });
+  const harness = new AISecureHarness({ db, siteId, env: c.env as unknown as Record<string, unknown> });
 
   const [approval] = await db
     .select({

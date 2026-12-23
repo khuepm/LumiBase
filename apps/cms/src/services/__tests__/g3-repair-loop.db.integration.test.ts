@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { and, eq, sql } from 'drizzle-orm';
 import {
   agentApprovals,
+  agentAutonomyGrants,
   agentGoals,
   agentRuns,
   aiApprovals,
@@ -675,6 +676,68 @@ describe.skipIf(!hasDbIntegrationUrl)('G3 reconciler repair loop — DB integrat
       await db.select().from(agentGoals).where(eq(agentGoals.id, deferred.goalId))
     )[0]!;
     expect(deferredGoal.status).not.toBe('blocked');
+  });
+
+  it('a counter outage past 24 deferrals never blocks: once the counter returns the goal completes with no human action', async () => {
+    // Round 2, C-B1. Round 1 blocked a goal after 24 deferrals in a row
+    // (DEFERRAL_LIMIT), so a ~19 h counter outage locked every reconciler goal
+    // out until a human retried each one. Now the goal stays dispatchable at the
+    // capped backoff, its streak is visible, and it resumes on its own.
+    const queue = memoryQueue();
+    const { intentId, itemId } = await seedMissingTranslation(SITE, collectionId, 4);
+    // A declared budget: the write fails closed while the counter is down.
+    await db.update(contentIntents).set({ budget: { maxGoalsPerCycle: 10, maxWritesPerMinute: 5 } }).where(eq(contentIntents.id, intentId));
+    // L4 on the translator, so the publish executes unattended: the only human
+    // step left is none at all.
+    await db.insert(agentAutonomyGrants).values({ siteId: SITE, agentRole: 'translator', capability: 'items:write', level: 4 });
+    await scanAndReconcile(SITE, intentId);
+
+    class DownCounter extends MemoryCacheProvider {
+      override async increment(): Promise<number> {
+        throw new Error('counter unreachable');
+      }
+    }
+    const down = new DownCounter();
+    const { register } = await import('../../routes/metrics');
+    const capped = async () => {
+      const metric = (await register.getMetricsAsJSON()).find((m) => m.name === 'lumibase_agent_goal_deferrals_total');
+      const values = (metric?.values ?? []) as Array<{ value: number; labels: Record<string, string> }>;
+      return values.find((v) => v.labels['backoff'] === 'capped')?.value ?? 0;
+    };
+    const cappedBefore = await capped();
+
+    let clock = Date.now();
+    const dispatcher = await dispatcherFor(SITE, queue.provider, () => new Date(clock));
+    const OUTAGE = 26;
+    for (let n = 0; n < OUTAGE; n++) {
+      clock += 2 * 3_600_000;
+      const pass = await dispatcher.dispatchReconcilerGoals();
+      expect(pass, `pass ${n + 1}`).toMatchObject({ dispatched: 1, blocked: 0 });
+      const { processAgentRunJob } = await import('../agent-run-worker');
+      await processAgentRunJob({ db, env: {}, cache: down }, queue.jobs.at(-1)!.payload as never);
+    }
+    const waiting = await goalRow(SITE);
+    expect(waiting.status).not.toBe('blocked');
+    const meta = waiting.metadata as Record<string, unknown>;
+    expect(meta['deferredStreak']).toBe(OUTAGE);
+    expect(typeof meta['deferredUntil']).toBe('string');
+    expect(meta['blockedReason']).toBeUndefined();
+    expect(await capped()).toBeGreaterThan(cappedBefore);
+    expect(llmStub.calls).toHaveLength(0);
+
+    // The counter is back. Nothing else changes: no retry, no unblock.
+    for (let pass = 0; pass < 4 && (await goalRow(SITE)).status !== 'done'; pass++) {
+      clock += 2 * 3_600_000;
+      const jobs = queue.jobs.length;
+      await dispatcher.dispatchReconcilerGoals();
+      if (queue.jobs.length > jobs) await runJob(queue.jobs.at(-1)!);
+    }
+    const done = await goalRow(SITE);
+    expect(done.status).toBe('done');
+    expect(await liveTranslations(itemId)).toEqual({ en: 'Hello world', vi: TRANSLATED });
+    const doneMeta = done.metadata as Record<string, unknown>;
+    expect(doneMeta['deferredStreak']).toBeUndefined();
+    expect(doneMeta['deferredUntil']).toBeUndefined();
   });
 
   it('a runtime without a queue adapter reports it instead of pretending to dispatch', async () => {

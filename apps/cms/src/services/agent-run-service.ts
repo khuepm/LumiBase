@@ -1086,6 +1086,15 @@ export class AgentRunService {
             .where(and(eq(agentGoals.siteId, this.siteId), eq(agentGoals.id, goal.id)));
         }
 
+        // A human retry overrides a deferral backoff: left in place,
+        // `deferredUntil` would keep the goal out of dispatch for up to an hour
+        // after this run, and `deferredStreak` would keep reading as "in
+        // deferral" (goal-deferral.ts). The row is already locked above.
+        await tx
+          .update(agentGoals)
+          .set({ metadata: sql`coalesce(${agentGoals.metadata}, '{}'::jsonb) - 'deferredUntil' - 'deferredStreak'` })
+          .where(and(eq(agentGoals.siteId, this.siteId), eq(agentGoals.id, goal.id)));
+
         // The retry is a human decision to possibly repeat a side effect; who
         // made it is recorded with the row it created, atomically.
         await tx.insert(activity).values({

@@ -137,6 +137,30 @@ export const agentDispatchDeferredTotal = new Counter({
   registers: [register],
 });
 
+/**
+ * Reconciler goal deferrals (a run the write budget or the load guard said
+ * "not now" to), by where the backoff stands: `growing` (1, 2, 4 … minutes) or
+ * `capped` (the hourly ceiling). A deferral never blocks a goal, so a sustained
+ * `capped` rate is the signal that goals are waiting out an outage — typically
+ * the shared counter (Redis / the Durable Object) being unavailable.
+ */
+export const agentGoalDeferralsTotal = new Counter({
+  name: 'lumibase_agent_goal_deferrals_total',
+  help: 'Reconciler goal deferrals by backoff state (growing or capped at one hour)',
+  labelNames: ['backoff'] as const,
+  registers: [register],
+});
+
+/**
+ * Sites whose reconciler dispatch pass threw. The tick logs and skips them; the
+ * site keeps its rotation key and goes first next tick.
+ */
+export const agentDispatchSiteFailuresTotal = new Counter({
+  name: 'lumibase_agent_dispatch_site_failures_total',
+  help: 'Reconciler dispatch site passes that failed with an error',
+  registers: [register],
+});
+
 // ── Content OS rollout metrics (content-os task 20.2; Req 9.5) ──────────────
 
 /**
