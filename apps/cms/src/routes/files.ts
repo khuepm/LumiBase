@@ -4,7 +4,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, Bindings } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
-import { validateUploadFilename } from '@lumibase/contracts/schemas';
+import { validateUploadFilename, validateUploadStorageKey } from '@lumibase/contracts/schemas';
 import { ENTITLEMENT_DIMENSIONS, USAGE_KINDS } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { purgeEdgeByTag } from '@lumibase/runtime';
@@ -292,6 +292,15 @@ filesRouter.post('/presigned-url', async (c) => {
   // The random part makes a key unguessable; the claim below is what makes it
   // single-owner and single-use.
   const key = `${filesKeyPrefix(siteId)}${Date.now()}_${nanoid(12)}_${filename}`;
+  // The upload guard checks this key (and its basename, which the timestamp
+  // and random id lengthen) on the PUT; never hand out a URL it would refuse.
+  const keyIssue = validateUploadStorageKey(key);
+  if (keyIssue) {
+    return c.json(
+      { errors: [{ code: 'UPLOAD_UNSAFE_FILENAME', message: `File name is not allowed (${keyIssue}).` }] },
+      400,
+    );
+  }
   await uploadClaimsFor(c.get('db')).issue(siteId, key, principal);
   const token = await signUploadToken({ key, siteId }, jwtSecret);
 

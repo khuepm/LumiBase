@@ -150,6 +150,8 @@ export {
   CATALOGUED_UPLOAD_MIME_TYPES,
   DANGEROUS_FILENAME_EXTENSIONS,
   validateUploadFilename,
+  validateUploadStorageKey,
+  storageKeyBasename,
   hasBidiControl,
   type UploadFilenameIssue,
   UPLOAD_TYPE_CATALOGUE,

@@ -5,7 +5,10 @@ import {
   normalizeMimeType,
   resolveMaxBytes,
   resolveMimeAllowlist,
+  storageKeyBasename,
   validateUploadFilename,
+  validateUploadStorageKey,
+  type UploadFilenameIssue,
 } from '@lumibase/contracts/schemas';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { resolveUploadPolicy } from '../services/upload-policy-service';
@@ -137,16 +140,31 @@ export const withFileUploadPolicy = (): MiddlewareHandler<AppEnv> => async (c, n
   // The replace surface's last path segment is the literal `content`, so its
   // name comes from the optional `?filename=` (the new download name). Without
   // one there is no name to check; the content sniffing below still runs.
+  // A storage key (the signed upload's `:key`, `filenameDisk`) is a path
+  // (`sites/<id>/files/…`, #993): its `/` separators are expected, so it is
+  // checked as a key — no `..`, `\`, control or bidi character anywhere — and
+  // its basename as the filename.
   const replaceName = isReplaceUpload ? c.req.query('filename') : undefined;
-  const candidateNames = isMetadataCreate
-    ? [metadata?.filenameDownload, metadata?.filenameDisk].filter((v): v is string => typeof v === 'string')
-    : isReplaceUpload
-      ? (replaceName ? [replaceName] : [])
-      : isRawUpload
-        ? [decodePathSegment(path.split('/').pop() ?? '')]
-        : [];
-  for (const candidate of candidateNames) {
-    const issue = validateUploadFilename(candidate);
+  const signedKey = isSignedUpload ? decodePathSegment(path.split('/').pop() ?? '') : undefined;
+  const candidates: Array<{ value: string; check: (value: string) => UploadFilenameIssue | null }> = [];
+  const asName = (value: string | undefined) => {
+    if (typeof value === 'string') candidates.push({ value, check: validateUploadFilename });
+  };
+  const asKey = (value: string | undefined) => {
+    if (typeof value === 'string') candidates.push({ value, check: validateUploadStorageKey });
+  };
+  if (isMetadataCreate) {
+    asName(metadata?.filenameDownload);
+    asKey(metadata?.filenameDisk);
+  } else if (isReplaceUpload) {
+    asName(replaceName);
+  } else if (isSignedUpload) {
+    asKey(signedKey);
+  } else if (isMediaUpload) {
+    asName(decodePathSegment(path.split('/').pop() ?? ''));
+  }
+  for (const { value, check } of candidates) {
+    const issue = check(value);
     if (issue) {
       await auditSecurityGuardDenied(c, 'file_upload_policy_denied', {
         path,
@@ -161,7 +179,9 @@ export const withFileUploadPolicy = (): MiddlewareHandler<AppEnv> => async (c, n
     }
   }
 
-  const fileName = metadata?.filenameDownload ?? metadata?.filenameDisk ?? (isRawUpload ? candidateNames[0] : undefined);
+  const diskName = metadata?.filenameDisk !== undefined ? storageKeyBasename(metadata.filenameDisk) : undefined;
+  const rawName = signedKey !== undefined ? storageKeyBasename(signedKey) : isRawUpload ? candidates[0]?.value : undefined;
+  const fileName = metadata?.filenameDownload ?? diskName ?? rawName;
   if (fileName && !isFileExtensionCompatibleWithMime(fileName, normalizedMime)) {
     await auditSecurityGuardDenied(c, 'file_upload_policy_denied', {
       path,

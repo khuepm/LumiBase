@@ -240,3 +240,26 @@ export function validateUploadFilename(fileName: string): UploadFilenameIssue | 
   if (segments.some((segment) => DANGEROUS_FILENAME_EXTENSIONS.has(segment.trim()))) return 'dangerous_extension';
   return null;
 }
+
+/** The last `/`-separated segment of a storage key: the part that names the file. */
+export function storageKeyBasename(key: string): string {
+  return key.slice(key.lastIndexOf('/') + 1);
+}
+
+/**
+ * Validate an object storage key a client sends back to the CMS: the key of a
+ * signed upload URL (`PUT /files/upload/:key`) or `filenameDisk` when the file
+ * is registered (`POST /files`). A key is a path (`sites/<id>/files/<ts>_<id>_<name>`,
+ * #993), so its `/` separators are expected; `validateUploadFilename` applies to
+ * the basename only. The whole key may still hold no control or bidi
+ * characters, no `..`, no `\`, no leading `/` and no empty segment.
+ */
+export function validateUploadStorageKey(key: string): UploadFilenameIssue | null {
+  if (key.trim().length === 0) return 'empty';
+  if (hasControlChar(key)) return 'control_char';
+  if (hasBidiControl(key)) return 'bidi_control';
+  if (key.includes('..') || key.includes('\\') || key.split('/').some((segment) => segment.length === 0)) {
+    return 'path_traversal';
+  }
+  return validateUploadFilename(storageKeyBasename(key));
+}
