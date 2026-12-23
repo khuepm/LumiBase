@@ -239,4 +239,28 @@ describe.skipIf(!hasDbIntegrationUrl)('locale generator — DB integration', () 
     await expect(decideSuggestion(db, OTHER, ui.id, { decision: 'reject' }, { userId: null }, access(OTHER))).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect((await getLocaleJob(db, SITE, job.id)).review).toEqual({ approved: 2, stale: 1, rejected: 1 });
   });
+  it('a bulk approval (no text shown) stays unreviewed machine output: `mt`, exact-match only (final review)', async () => {
+    const job = await createLocaleJob(db, SITE, { locale: 'ja', sourceLocale: 'en', collections: ['posts'], includeUi: true }, null);
+    await driveLocaleJob(deps(), job.id, 30_000);
+    const { rows } = await listSuggestions(db, SITE, { locale: 'ja', limit: 50, offset: 0 });
+    const ui = rows.find((r) => r.targetKey === 'ui:ui:save')!;
+    expect(await decideSuggestion(db, SITE, ui.id, { decision: 'approve' }, { userId: null }, access(), { bulk: true })).toMatchObject({ status: 'approved' });
+    const [tm] = await db.select().from(translationMemory).where(and(eq(translationMemory.siteId, SITE), eq(translationMemory.sourceText, 'Save')));
+    expect(tm).toMatchObject({ targetText: 'ja:SAVE', source: 'mt', quality: 90, provider: 'fake' });
+    expect((await matchTranslationMemory(db, { siteId: SITE, from: 'en', to: 'ja', texts: ['Saves'], threshold: 75 })).match('Saves') ?? null).toBeNull();
+    expect((await matchTranslationMemory(db, { siteId: SITE, from: 'en', to: 'ja', texts: ['Save'], threshold: 75 })).match('Save')?.entry.targetText).toBe('ja:SAVE');
+
+    // The same for an item value approved in bulk.
+    const third = rows.find((r) => r.targetKey === `item:posts:${SITE}_p3:title`)!;
+    await decideSuggestion(db, SITE, third.id, { decision: 'approve' }, { userId: null }, access(), { bulk: true });
+    const [thirdTm] = await db.select().from(translationMemory).where(and(eq(translationMemory.siteId, SITE), eq(translationMemory.sourceText, 'Third')));
+    expect(thirdTm).toMatchObject({ targetText: 'ja:THIRD', source: 'mt', quality: 90 });
+
+    // An edited bulk decision does not exist (bulk sends no text), but an
+    // edited approval is always a person's text: `human`.
+    const body = rows.find((r) => r.targetKey === `item:posts:${SITE}_p1:body`)!;
+    await decideSuggestion(db, SITE, body.id, { decision: 'approve', text: '世界' }, { userId: null }, access(), { bulk: true });
+    const [edited] = await db.select().from(translationMemory).where(and(eq(translationMemory.siteId, SITE), eq(translationMemory.sourceText, 'World')));
+    expect(edited).toMatchObject({ source: 'human', quality: 100 });
+  });
 });

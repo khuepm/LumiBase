@@ -132,7 +132,9 @@ export function parseOutboundAllowlist(raw: string | undefined): OutboundAllowli
     const bytes = addressBytes(addressPart);
     if (bytes) {
       // `010.0.0.1` is 8.0.0.1 to the URL parser but 10.0.0.1 here; refuse.
-      if (addressPart.slice(addressPart.lastIndexOf(':') + 1).split('.').some((o) => /^0\d/.test(o))) throw invalid();
+      // Only an IPv4 tail (dotted) has octets; `fd00::0001` is a valid IPv6 group.
+      const tail = addressPart.slice(addressPart.lastIndexOf(':') + 1);
+      if (tail.includes('.') && tail.split('.').some((o) => /^0\d/.test(o))) throw invalid();
       const max = bytes.length * 8;
       const prefix = slash >= 0 ? entry.slice(slash + 1) : String(max);
       const bits = Number(prefix);

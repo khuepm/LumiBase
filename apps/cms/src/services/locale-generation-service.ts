@@ -837,6 +837,7 @@ export async function decideSuggestion(
   decision: SuggestionDecision,
   reviewer: { userId: string | null },
   itemAccess: ReviewItemAccess,
+  options?: { bulk?: boolean },
 ): Promise<DecisionResult> {
   const [row] = await db
     .select()
@@ -869,7 +870,7 @@ export async function decideSuggestion(
       .insert(translations)
       .values({ siteId, language: row.locale, namespace: row.uiNamespace ?? UI_NAMESPACE, key: row.uiKey!, value: text })
       .onConflictDoNothing();
-    await learn(db, row, text, Boolean(decision.text?.trim()));
+    await learn(db, row, text, Boolean(decision.text?.trim()), options?.bulk === true);
     return { id, status: 'approved' };
   }
 
@@ -888,18 +889,20 @@ export async function decideSuggestion(
   // suggestion pending and surfaces the error to the reviewer.
   await itemAccess.patch(row.collection!, row.itemId!, { data: { [row.field!]: { ...map, [row.locale]: text } } });
   await settle('approved', text);
-  await learn(db, row, text, Boolean(decision.text?.trim()));
+  await learn(db, row, text, Boolean(decision.text?.trim()), options?.bulk === true);
   return { id, status: 'approved' };
 }
 
 /**
- * A reviewed translation is worth remembering: it feeds the next TM lookup.
- * Approved as suggested or edited, a person reviewed it, so it is stored as
- * `human` (round 3): `mt` rows are exact-match only, and an approved
- * suggestion must serve fuzzy matches too. Quality 90 (100 when edited) and
- * the kept `provider` say it started as a machine suggestion.
+ * An approved translation is worth remembering: it feeds the next TM lookup.
+ * Approved one by one, as suggested or edited, a person reviewed it, so it is
+ * stored as `human` and serves fuzzy matches. A bulk approval
+ * (`decide-bulk`, by filter, up to 200 at once, no text shown) is not a review
+ * of each text: it stays `mt`, exact-match only, so raw machine output never
+ * becomes a fuzzy candidate. Quality 90 (100 when edited) and the kept
+ * `provider` say it started as a machine suggestion.
  */
-async function learn(db: Database, row: SuggestionRow, text: string, edited: boolean): Promise<void> {
+async function learn(db: Database, row: SuggestionRow, text: string, edited: boolean, bulk: boolean): Promise<void> {
   if (row.origin === 'tm' && !edited) return; // already in memory
   await db.insert(translationMemory).values({
     siteId: row.siteId,
@@ -909,7 +912,7 @@ async function learn(db: Database, row: SuggestionRow, text: string, edited: boo
     targetText: text,
     context: row.kind === 'item' ? `${row.collection}.${row.field}` : `${row.uiNamespace}.${row.uiKey}`,
     quality: edited ? 100 : 90,
-    source: 'human',
+    source: edited || !bulk ? 'human' : 'mt',
     provider: row.provider,
   });
 }

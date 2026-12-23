@@ -167,7 +167,7 @@ describe('whole-job reservation (A3)', () => {
     expect(mtQuotaFromEnv({}).principalCharsPercent).toBe(50);
   });
 
-  it('a job over the principal share only is a 429 with Retry-After, not too_large, and takes nothing (round 3)', async () => {
+  it('a job larger than the whole principal share is a 429 WITHOUT Retry-After (waiting never helps), and takes nothing (final review)', async () => {
     const cache = new MemoryCacheProvider();
     // A single-editor site: 1,000 characters a day, the editor's share 500.
     const quota: MtQuota = { ...DEFAULT_MT_QUOTA, charsPerDay: 1_000, principalCharsPercent: 50 };
@@ -177,13 +177,25 @@ describe('whole-job reservation (A3)', () => {
     expect(error).toBeInstanceOf(MtQuotaError);
     expect(error.code).toBe('MT_PRINCIPAL_QUOTA_EXCEEDED');
     expect(error.status).toBe(429);
-    expect(error.reason).toBe('window');
-    // Until the next UTC day (the clock is 10:30 UTC).
-    expect(error.retryAfterSeconds).toBe(13.5 * 3_600);
-    expect(error.message).toMatch(/MT_PRINCIPAL_CHARS_PERCENT|principalCharsPercent/);
+    expect(error.reason).toBe('too_large');
+    expect(error.retryAfterSeconds).toBeUndefined();
+    expect(error.message).toMatch(/split|in parts/i);
+    expect(error.message).toMatch(/MT_PRINCIPAL_CHARS_PERCENT/);
     expect(calls).toHaveLength(0);
     // Nothing was taken: the whole share is still there.
     await expect(provider.reserve!({ requests: 1, chars: 500 })).resolves.toBeUndefined();
+  });
+
+  it('a job that fits the share but not today\'s remainder gets Retry-After until the next UTC day (final review)', async () => {
+    const cache = new MemoryCacheProvider();
+    const quota: MtQuota = { ...DEFAULT_MT_QUOTA, charsPerDay: 1_000, principalCharsPercent: 50 };
+    const provider = withMtQuota(counting().inner, budget(cache, quota));
+    await provider.translate({ text: 'x'.repeat(300), from: 'en', to: 'vi' });
+    const error = (await provider.reserve!({ requests: 1, chars: 300 }).catch((e: unknown) => e)) as MtQuotaError;
+    expect(error.code).toBe('MT_PRINCIPAL_QUOTA_EXCEEDED');
+    expect(error.reason).toBe('window');
+    // Until the next UTC day (the clock is 10:30 UTC).
+    expect(error.retryAfterSeconds).toBe(13.5 * 3_600);
   });
 
   it('too_large only when the job exceeds the whole site budget (round 3)', async () => {

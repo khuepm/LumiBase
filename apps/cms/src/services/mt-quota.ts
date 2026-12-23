@@ -303,15 +303,17 @@ export class MtQuotaLedger {
     const at = this.now();
     const day = Math.floor(at / DAY_MS);
     const nextDay = secondsUntil(at, (day + 1) * DAY_MS);
-    // Within the site budget but over one principal's share (round 3): a 429
-    // with Retry-After, not `too_large`. The share is a policy an operator can
-    // change (`MT_PRINCIPAL_CHARS_PERCENT`, `principalCharsPercent`); nothing is taken.
+    // Within the site budget but larger than one principal's whole daily share:
+    // waiting never helps, so no Retry-After. A 429 with its own message (split
+    // the job, or an operator raises `MT_PRINCIPAL_CHARS_PERCENT` /
+    // `principalCharsPercent`); nothing is taken. A job that fits the share but
+    // not today's remainder is refused below, with Retry-After.
     if (this.principal && chars > principalChars) {
       throw new MtQuotaError(
         'MT_PRINCIPAL_QUOTA_EXCEEDED',
-        `This translation of ${chars} characters is more than your daily share of ${principalChars} machine translation characters on this site. Translate it in parts, or ask an administrator to raise the share (MT_PRINCIPAL_CHARS_PERCENT, or principalCharsPercent in the site's machineTranslation setting).`,
-        nextDay,
-        'window',
+        `This translation of ${chars} characters is larger than your whole daily share of ${principalChars} machine translation characters on this site, so it can never fit: split it into smaller parts, or ask an administrator to raise the share (MT_PRINCIPAL_CHARS_PERCENT, or principalCharsPercent in the site's machineTranslation setting).`,
+        undefined,
+        'too_large',
       );
     }
     const requestLimit = Math.min(q.requestsPerHour, this.principal ? q.principalRequestsPerHour : bgRequests);

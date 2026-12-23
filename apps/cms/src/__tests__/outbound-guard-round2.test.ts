@@ -205,3 +205,20 @@ describe('round 3: allowlist entries that can never take effect, or are ambiguou
     expect(allow.suffixes).toEqual(['.google.internal']);
   });
 });
+
+describe('final review: the leading-zero octet rule applies to IPv4 only', () => {
+  it.each([
+    'fd00::0001',
+    'fd00::01',
+    '2001:db8::0000/128',
+    'fd00:0000:0000:0000:0000:0000:0000:0001',
+    'fd00:0db8::/32',
+    '::ffff:10.0.0.1',
+  ])('valid IPv6 %s parses', (entry) => {
+    expect(parseOutboundAllowlist(entry).cidrs).toHaveLength(1);
+  });
+
+  it.each(['010.0.0.1', '::ffff:010.0.0.1', 'fd00::10.00.0.1'])('a leading-zero IPv4 octet %s still fails the start', (entry) => {
+    expect(() => parseOutboundAllowlist(entry)).toThrow(/OUTBOUND_ALLOW_PRIVATE_HOSTS/);
+  });
+});

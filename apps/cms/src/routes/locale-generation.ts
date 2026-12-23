@@ -239,7 +239,7 @@ localeGenerationRouter.post('/suggestions/decide-bulk', async (c) => {
   const failures: Array<{ id: string; code: string; message: string }> = [];
   for (const id of ids) {
     try {
-      const result = await decideSuggestion(db, siteId, id, { decision: input.decision }, reviewer, access);
+      const result = await decideSuggestion(db, siteId, id, { decision: input.decision }, reviewer, access, { bulk: true });
       summary[result.status] += 1;
     } catch (err) {
       summary.failed += 1;

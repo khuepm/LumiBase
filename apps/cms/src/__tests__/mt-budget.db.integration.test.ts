@@ -189,12 +189,12 @@ describe.skipIf(!hasDbIntegrationUrl)('MT budget on /api/v1/tm (real PostgreSQL,
       expect(calls).toHaveLength(2);
     });
 
-    it('one job over the principal share but within the site budget is 429 with Retry-After; over the site budget, without (round 3)', async () => {
+    it('one job larger than the principal share is 429 without Retry-After (it never fits); over the site budget, MT_BUDGET_EXCEEDED (final review)', async () => {
       const env = { DEEPL_API_KEY: KEY, MT_SITE_CHARS_PER_DAY: '100' };
       const share = await post('/translate', { text: 'x'.repeat(60), from: 'en', to: 'vi' }, { env });
       expect(share.status).toBe(429);
       expect(share.body.errors?.[0]?.code).toBe('MT_PRINCIPAL_QUOTA_EXCEEDED');
-      expect(Number(share.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(share.headers.get('retry-after')).toBeNull();
       const site = await post('/translate', { text: 'x'.repeat(101), from: 'en', to: 'vi' }, { env });
       expect(site.status).toBe(429);
       expect(site.body.errors?.[0]?.code).toBe('MT_BUDGET_EXCEEDED');

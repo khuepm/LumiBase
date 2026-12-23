@@ -333,8 +333,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   reserved against that budget before its first paid call, batched per DeepL request and kept for 24 hours in an
   exact-match result cache (never translation memory, never fuzzy-matched), so a retry or repeat never pays twice; an
   empty DeepL answer fails only its text; background work gets at most half the budget, and one user or API key at
-  most `MT_PRINCIPAL_CHARS_PERCENT` (default 50) of the site's daily characters (a job over that share but within
-  the site budget is a `429` with `Retry-After`; only one over the site budget is refused as never fitting); the
+  most `MT_PRINCIPAL_CHARS_PERCENT` (default 50) of the site's daily characters (a job that fits the share but not
+  today's remainder is a `429` with `Retry-After`; one larger than the whole share is a `429` without it, asking to
+  split the job or raise the share); the
   cache key includes the LLM model, and its reads and writes run concurrently. Invalid `machineTranslation`
   settings are refused on write and read as `0`. `/api/v1/tm` refuses
   publishable API keys and frontend sessions (`403`) and now requires the `lumibase_translation_memory` and
@@ -343,7 +344,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   and compare best-first within a per-request cell budget (lengths in code points; recall equal to a full scan up to the per-text candidate limit, measured exact
   on 100–5,000 entries with 100 texts per request; above it, e.g. 20,000 or 50,000 entries, a near match closer in
   length than the limit can be missed and the lookup reports `limited`, never a silent miss; an indexed similarity
-  search is the follow-up; an approved locale suggestion is stored as `human` and matches fuzzily;
+  search is the follow-up; a locale suggestion approved on its own is stored as `human` and matches fuzzily, one approved
+  through `decide-bulk` stays `mt`;
   `meta.limited` when a budget cuts one short, exposed by the SDK's `tm.lookupWithMeta` and shown in Studio; threshold
   floor 50) and a site holds at most `TM_MAX_ENTRIES_PER_SITE` entries (`409 TM_FULL`).
   Locale generation jobs no longer pay again for values that already have a suggestion, pause (progress kept) when
@@ -376,7 +378,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   the metadata set, which is refused with its embedded IPv6 forms (mapped, compatible, NAT64 including
   `64:ff9b:1::/48`, 6to4, Teredo) even inside an allowlisted range; `OUTBOUND_ALLOW_PRIVATE_HOSTS` fails startup on an
   entry naming a metadata address or host, malformed IPs, leading-zero octets (`010.0.0.1`) or prefix lengths
-  (`/08`), IPv6 zone ids, TLD wildcards (a two-label rule, not a public-suffix list) and CIDRs with host bits. The Flow `http` step reads at most 1 MiB; extension bundle verification, the sandbox
+  (`/08`; IPv6 groups such as `fd00::0001` are
+  unaffected), IPv6 zone ids, TLD wildcards (a two-label rule, not a public-suffix list) and CIDRs with host bits. The Flow `http` step reads at most 1 MiB; extension bundle verification, the sandbox
   bundle download and extension `ctx.fetch` go through the same guard with timeouts and streaming caps, and an MCP
   tool timeout aborts its requests. On Cloudflare Workers the guard applies its literal URL checks only: Workers has
   no DNS API and no way to choose the connect address. Unattended flow runs are capped per flow and per site
