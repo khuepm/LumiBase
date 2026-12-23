@@ -1,11 +1,11 @@
 ---
-version: 9
-lastUpdated: 2026-12-19T02:49:22.357Z
+version: 10
+lastUpdated: 2026-12-23T11:02:18.126Z
 sourceLang: en
-contentHash: a7e4708bbfc696c8
-codeVerified: 2026-12-19T02:49:22.357Z
-codeVerifiedHash: a7e4708bbfc696c8
-codeVerifiedClaims: 82
+contentHash: 8fed4125d064c385
+codeVerified: 2026-12-23T11:02:18.126Z
+codeVerifiedHash: 8fed4125d064c385
+codeVerifiedClaims: 84
 ---
 
 # Anti-Abuse Mechanisms & Best Practices
@@ -259,10 +259,14 @@ credentials.
 - **DNS-rebinding defence:** `guardedFetch()` / `resolveAndValidateOutboundUrl()`
   additionally **resolve the hostname and re-check every resolved IP** against
   the private/loopback/metadata ranges, so a public name that points at
-  `169.254.169.254` or `10.0.0.5` is rejected. Resolution uses a lazily-loaded
-  `node:dns` resolver on Node and is skipped on Workers (best-effort by default;
-  set `requireDnsResolution` to fail closed when resolution can't run). The
-  resolver is injectable (`options.resolve`) for testing.
+  `169.254.169.254` or `10.0.0.5` is rejected. On Node the runtime's pinned
+  transport (`createNodePinnedTransport`, wired in `serve.ts`) resolves the name
+  and `guardedFetch()` connects only to the checked addresses; a name that does
+  not resolve is refused. Redirects are followed by hand with the check on every
+  hop (at most 5). Trailing-dot hosts, 6to4, Teredo and local-use NAT64 are
+  refused. Operators open internal hosts with `OUTBOUND_ALLOW_PRIVATE_HOSTS`. On
+  Workers only the literal checks apply. The resolver is injectable
+  (`options.resolve`) for testing.
 - **Rule:** any feature that fetches a user-provided URL (imports, webhooks,
   avatar fetch, …) must route through `guardedFetch()` / `validateOutboundUrl()`.
 

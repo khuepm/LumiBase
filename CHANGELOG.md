@@ -329,20 +329,41 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   budget: every DeepL call (`/api/v1/tm/translate`, `/tm/translate-item`, locale generation, the `translate` Flow
   operation) is now charged to a per-site budget before it is sent (`MT_SITE_REQUESTS_PER_HOUR`,
   `MT_SITE_CHARS_PER_DAY`, `MT_PRINCIPAL_REQUESTS_PER_HOUR`; a site may only tighten them in its
-  `machineTranslation` setting; fails closed). `/api/v1/tm` refuses publishable API keys and frontend sessions
-  (`403`), caps a text at 20,000 characters and an item translation at 500 texts / 100,000 characters
-  (`413 MT_REQUEST_TOO_LARGE`), and fuzzy translation-memory matching no longer does quadratic work on long texts.
+  `machineTranslation` setting, each field read on its own; fails closed). An item translation is sized and
+  reserved against that budget before its first paid call, batched per DeepL request and remembered in translation
+  memory, so a retry never pays twice; background work gets at most half the budget. `/api/v1/tm` refuses
+  publishable API keys and frontend sessions (`403`) and now requires the `lumibase_translation_memory` and
+  `lumibase_machine_translation` permissions; it caps a text at 20,000 characters and an item translation at 500
+  texts / 100,000 characters (`413 MT_REQUEST_TOO_LARGE`); memory lookups are bounded per request (threshold floor
+  50, comparison and cell budget) and a site holds at most `TM_MAX_ENTRIES_PER_SITE` entries (`409 TM_FULL`).
   Locale generation jobs no longer pay again for values that already have a suggestion, pause (progress kept) when
-  a budget refuses instead of burning through the cursor, and the minute tick shares its time between sites.
-  Reconciler dispatch re-issues a repeatedly deferred goal with exponential backoff (at most hourly), verifies all
-  goals of an intent from one drift scan per pass, and stops a pass at a 40 s budget shared between sites;
-  `maxWritesPerMinute` is counted on the runtime counter instead of per process. The SSRF guard refuses
-  IPv4-mapped / -compatible / NAT64 IPv6 forms of private addresses and the reserved IPv4 ranges (CGNAT, `0/8`,
-  benchmarking, multicast); the Flow `http` step checks resolved addresses, does not follow redirects and reads at
-  most 1 MiB; extension bundle verification has a timeout, no redirects and a 5 MiB cap. Unattended flow runs are
-  capped per flow and per site (`FLOW_RUNS_PER_MINUTE`, `FLOW_SITE_RUNS_PER_HOUR`), so a flow that triggers itself
-  stalls; every run stops after 5 minutes and a graph has at most 200 nodes. **Upgrading:** a site that sent more
-  than the defaults to DeepL, or a flow that ran more than 60 times a minute, now gets `429`.
+  a budget refuses, fail a single value that can never fit instead of the whole job, rotate fairly across sites and
+  cancel immediately while paused.
+  Reconciler dispatch has one time budget per tick across all database passes, advances at least one goal per
+  visited site and counts work it leaves behind (`lumibase_agent_dispatch_deferred_total`); a repeatedly deferred
+  goal backs off (from the run's finish, jittered, filtered in SQL) and is blocked after 24 consecutive deferrals
+  (`DEFERRAL_LIMIT`); reconciler runs are admitted through the `agent.runs` entitlement. The agent write budget is
+  an atomic shared counter per scope and per site with platform ceilings (`AGENT_MAX_WRITES_PER_MINUTE` 600,
+  `AGENT_SITE_MAX_WRITES_PER_MINUTE` 1200) that a run's `maxWritesPerMinute` may only lower; a missing or invalid
+  value no longer means unlimited.
+  The SSRF guard refuses IPv4-mapped / -compatible / 6to4 / NAT64 / Teredo IPv6 forms of private addresses, the
+  reserved IPv4 ranges (CGNAT, `0/8`, benchmarking, multicast) and trailing-dot hosts; every guarded outbound call
+  resolves the hostname, refuses a name that does not resolve and on Docker/Node connects only to the addresses it
+  checked (DNS rebinding); redirects are followed by hand with the check on every hop (at most 5, no credential
+  headers across origins). The Flow `http` step reads at most 1 MiB; extension bundle verification, the sandbox
+  bundle download and extension `ctx.fetch` go through the same guard with timeouts and streaming caps, and an MCP
+  tool timeout aborts its requests. On Cloudflare Workers the guard applies its literal URL checks only: Workers has
+  no DNS API and no way to choose the connect address. Unattended flow runs are capped per flow and per site
+  (`FLOW_RUNS_PER_MINUTE`, `FLOW_SITE_RUNS_PER_HOUR`, and `FLOW_SITE_SCHEDULED_RUNS_PER_HOUR` for schedules), so a
+  flow that triggers itself stalls; a refused event or scheduled run is re-enqueued to a later window and, if it
+  still cannot run, recorded as a `skipped` run (one row per flow per hour) and counted in
+  `lumibase_flow_run_refusals_total`; a run has a 5-minute active-execution budget that sleeps do not consume
+  (`FLOW_RUN_MAX_ACTIVE_MS`) and a graph has at most 200 nodes. **Upgrading:** a site that sent more than the
+  defaults to DeepL, or a flow that ran more than 60 times a minute, now gets `429`; non-admin editors and secret
+  API keys need the two translation permissions to keep using `/api/v1/tm`; on Docker an internal service reached by
+  name (`http://n8n:5678`) from a flow `http` step or extension, or any destination in `100.64.0.0/10`, must be
+  listed in `OUTBOUND_ALLOW_PRIVATE_HOSTS` (CDC webhooks, revalidation, commerce and federation already refused
+  hostnames resolving to RFC 1918 addresses).
 - **Co-editing: field permissions inside a session** (#916, epic #854). A rich-text field with a sensitivity
   class (`classification` other than `none`) was still co-edited when it was not encrypted (`internal`): the check
   read a property that does not exist. It is now refused like encrypted fields. When a field is encrypted or

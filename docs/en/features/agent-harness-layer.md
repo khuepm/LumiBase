@@ -1,10 +1,10 @@
 ---
-version: 8
-lastUpdated: 2026-11-19T04:21:11.242Z
+version: 9
+lastUpdated: 2026-12-23T11:02:17.893Z
 sourceLang: en
-contentHash: 300e2705015abef6
-codeVerified: 2026-11-19T04:21:11.242Z
-codeVerifiedHash: 300e2705015abef6
+contentHash: 87652784c7b2dbf6
+codeVerified: 2026-12-23T11:02:17.893Z
+codeVerifiedHash: 87652784c7b2dbf6
 codeVerifiedClaims: 30
 ---
 
@@ -357,7 +357,7 @@ Rollout metrics (Prometheus): `lumibase_agent_autonomous_operations_total{level}
 A system that generates load must also sense load. Three guards bound agent-originated work:
 
 - **Write coalescing** — every skill handler runs inside a coalescing window: item writes defer their materialized-view refresh and flush exactly once per collection at the tool-call boundary (N writes to one collection cost one invalidation), on success and failure alike.
-- **Write rate budget** — when a run envelope carries `budget.maxWritesPerMinute` (reconciler goals attach it from their intent), write-capable tool calls consume a sliding-window quota scoped to `${siteId}:${intentId}`. An exhausted budget defers the tool call with `write_budget_exceeded` and a retry hint — the run is not failed.
+- **Write rate budget** — every write-capable tool call is counted on the runtime's shared counter, per scope (the intent, or the run's goal when there is none) and per site. The per-scope limit is the run's `budget.maxWritesPerMinute`, capped by `AGENT_MAX_WRITES_PER_MINUTE` (default 600); a missing or invalid value means the ceiling, never unlimited. The per-site limit is `AGENT_SITE_MAX_WRITES_PER_MINUTE` (default 1200). An exhausted budget defers the call with `write_budget_exceeded` and a retry hint — the run is not failed. A reconciler goal whose runs keep being deferred is re-dispatched after 1, 2, 4 … minutes (at most an hour, from when the run finished, with per-goal jitter), and after 24 consecutive deferrals it is blocked with `DEFERRAL_LIMIT`; retrying the run resumes it. Fail-closed budget checks are counted in `lumibase_agent_write_budget_unavailable_total{reason}`, and reconciler work a dispatch tick leaves behind in `lumibase_agent_dispatch_deferred_total{kind}`.
 - **Backpressure** — the Node entrypoint feeds event-loop pressure samples into the guard every 5s. Overload pauses **reconciler-origin runs only** (human-triggered work is never auto-paused) with a `load_guard` incident recorded once per activation per site; a hold-down of continuous calm auto-resumes. Activations are counted in `lumibase_agent_backpressure_activations_total`, budget deferrals in `lumibase_agent_write_budget_denials_total`.
 - **Maintenance windows** — intents may declare `{ tz, windows: [{ dow, start, end }] }`; outside the window the reconciliation cycle is a no-op and open drifts queue until the window opens. Overnight windows span midnight; an invalid timezone fails open.
 

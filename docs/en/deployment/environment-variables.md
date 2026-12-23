@@ -1,11 +1,11 @@
 ---
-version: 52
-lastUpdated: 2026-12-23T08:32:27.544Z
+version: 53
+lastUpdated: 2026-12-23T11:02:13.403Z
 sourceLang: en
-contentHash: d246e064ea53ca60
-codeVerified: 2026-12-23T08:32:27.544Z
-codeVerifiedHash: d246e064ea53ca60
-codeVerifiedClaims: 174
+contentHash: f7e91e231188edf7
+codeVerified: 2026-12-23T11:02:13.403Z
+codeVerifiedHash: f7e91e231188edf7
+codeVerifiedClaims: 178
 ---
 
 # Environment Variables Reference
@@ -236,19 +236,47 @@ DeepL (`DEEPL_API_KEY`) is an instance credential shared by every site. Every De
 | `MT_SITE_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on DeepL calls per site per clock hour (default `1000`, range 0–1000000; `0` admits none). Over it → `429 MT_QUOTA_EXCEEDED` with `Retry-After`. |
 | `MT_SITE_CHARS_PER_DAY` | ✗ | Platform ceiling on source characters sent to DeepL per site per UTC day (default `1000000`, range 0–1000000000; `0` admits none). Over it → `429 MT_BUDGET_EXCEEDED`. |
 | `MT_PRINCIPAL_REQUESTS_PER_HOUR` | ✗ | Platform ceiling on DeepL calls per user or API key per site per clock hour (default `300`, range 0–1000000; `0` admits none). Background work (locale jobs, the `translate` Flow operation) counts against the site limits only. Over it → `429 MT_PRINCIPAL_QUOTA_EXCEEDED`. |
+| `TM_MAX_ENTRIES_PER_SITE` | ✗ | The most translation-memory entries one site may hold (default `50000`, range 0–10000000). At the limit `POST /api/v1/tm` answers `409 TM_FULL`, and provider translations are no longer remembered. |
 
-A site can tighten these ceilings, never raise them, through its `machineTranslation` setting (`requestsPerHour`, `charsPerDay`, `principalRequestsPerHour`). The budget **fails closed**: without a working runtime counter the call is refused with `503 MT_QUOTA_UNAVAILABLE` and DeepL is not called. A locale generation job that meets a refusal pauses with its progress kept and resumes when the window resets. Translation memory and machine translation (`/api/v1/tm`) refuse publishable API keys and frontend (subscriber) sessions with `403`; one text is at most 20,000 characters, and one item translation at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`).
+A site can tighten these ceilings, never raise them, through its `machineTranslation` setting (`requestsPerHour`, `charsPerDay`, `principalRequestsPerHour`). The budget **fails closed**: without a working runtime counter the call is refused with `503 MT_QUOTA_UNAVAILABLE` and DeepL is not called. A locale generation job that meets a refusal pauses with its progress kept and resumes when the window resets. Translation memory and machine translation (`/api/v1/tm`) refuse publishable API keys and frontend (subscriber) sessions with `403`, and every other caller needs permissions: `lumibase_translation_memory` (read: list and lookup; create, update, delete: entries) and `lumibase_machine_translation` `create` (run a paid translation; also needs memory read). Site admins bypass. One text is at most 20,000 characters, and one item translation at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`). An item translation is sized and reserved against the budget **before** its first DeepL call: one that does not fit what is left of the window is refused with `Retry-After` and nothing is charged; one larger than a whole window is refused without `Retry-After`. Texts are batched per DeepL request, and every provider translation is written to translation memory, so a retry never pays twice. Background work (locale jobs, Flows) may use at most half of a site's hourly calls and daily characters, which keeps the rest for editors. Lookup thresholds below 50 are raised to 50, and fuzzy matching is bounded per request.
+
+> **When upgrading:** `/api/v1/tm` now checks permissions. Non-admin editors and secret API keys that used it lose access until an admin grants the two permissions above (the Translation group of the permission editor in Studio).
 
 ### Unattended flow runs
 
-Event, schedule and webhook flow runs start without a person, and a flow can trigger itself (an `http` step that writes an item through the public API, or calls its own trigger URL). These hard caps bound how often that can turn; refused event runs are dropped with a warning, a refused webhook call answers `429 FLOW_RUN_RATE_LIMITED` with `Retry-After`.
+Event, schedule and webhook flow runs start without a person, and a flow can trigger itself (an `http` step that writes an item through the public API, or calls its own trigger URL). These hard caps bound how often that can turn. They are taken when a run starts, so they bound execution, not the length of the queue. A refused event or scheduled run is not dropped: it is re-enqueued with a delay to a later window (at most `FLOW_RUN_MAX_DEFERRALS` times, each delay at most `FLOW_RUN_MAX_DEFER_SECONDS`). A run that still cannot run is recorded in the flow's run history as one `skipped` row per flow per hour (`output.skipped` counts the runs) and in the metric `lumibase_flow_run_refusals_total`. A refused webhook call answers `429 FLOW_RUN_RATE_LIMITED` with `Retry-After`. When the counter is unavailable, a queued run is retried by the queue and a webhook call answers `503 FLOW_RUN_QUOTA_UNAVAILABLE`.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `FLOW_RUNS_PER_MINUTE` | ✗ | Runs of one flow per clock minute (default `60`, range 0–100000; `0` admits none). |
-| `FLOW_SITE_RUNS_PER_HOUR` | ✗ | Unattended flow runs per site per clock hour (default `3000`, range 0–10000000; `0` admits none). |
+| `FLOW_SITE_RUNS_PER_HOUR` | ✗ | Event and webhook flow runs per site per clock hour (default `3000`, range 0–10000000; `0` admits none). |
+| `FLOW_SITE_SCHEDULED_RUNS_PER_HOUR` | ✗ | Scheduled flow runs per site per clock hour, counted separately so event runs cannot starve schedules (default `1000`, range 0–10000000; `0` admits none). |
+| `FLOW_RUN_MAX_DEFERRALS` | ✗ | How many times one refused run is re-enqueued before it is recorded as skipped (default `10`, range 0–100). |
+| `FLOW_RUN_MAX_DEFER_SECONDS` | ✗ | Longest delay of one re-enqueue, in seconds (default `3600`, range 60–43200). |
+| `FLOW_RUN_MAX_ACTIVE_MS` | ✗ | Active-execution budget of one run, in ms; time in `sleep` nodes does not count (default `300000`, range 1000–3600000). |
 
-Counters live in the runtime cache and fail closed. Every run also stops after 5 minutes, a graph has at most 200 nodes, and the `http` step reads at most 1 MiB of a response and does not follow redirects.
+Counters live in the runtime cache and fail closed. A graph has at most 200 nodes and a `sleep` node waits at most 60 s. The `http` step reads at most 1 MiB of a response. It follows up to 5 redirects and checks every hop; a hop to another origin keeps only `Accept`, `Accept-Language`, `Content-Language`, `Content-Type` and `User-Agent`.
+
+### Outbound requests (SSRF guard)
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `OUTBOUND_ALLOW_PRIVATE_HOSTS` | ✗ | Internal destinations that outbound calls may reach although they are private or reserved: comma- or space-separated hostnames (`n8n`), `*.domain` (`*.svc.cluster.local`), IPs and CIDRs (`100.64.0.0/10`, `fd00::/8`). Default empty. Docker/Node only, read at startup; an invalid entry fails startup. Cloud metadata addresses (`169.254.169.254`, `100.100.100.200`, `fd00:ec2::254`, `metadata.google.internal`) are refused even when listed. |
+
+On Docker/Node every outbound URL (flows, webhooks, CDC, revalidation, commerce, federation, extensions) is resolved. Every address is checked, the request connects only to the addresses that were checked (DNS-rebinding defence), and a name that does not resolve is refused. Cloudflare Workers has no DNS API and no way to choose the connect address, so there only the literal URL checks apply. A public hostname that resolves to a private address is not detected on Workers.
+
+> **When upgrading (Docker):** outbound calls now refuse CGNAT/Tailscale `100.64.0.0/10` and other reserved ranges, and flow `http` steps, extension bundle verification and extension `ctx.fetch` now resolve hostnames, so an internal service reached by name (`http://n8n:5678`) or over Tailscale is refused. List it in `OUTBOUND_ALLOW_PRIVATE_HOSTS`. CDC webhooks, revalidation, commerce and federation already refused hostnames that resolve to RFC 1918 addresses.
+
+### Agent write budget
+
+Agent runs (reconciler goals, `POST /api/v1/agent/goals`, the Copilot) count every write-capable tool call on the runtime's shared counter, per scope (the intent, or the run's goal) and per site. A run's `budget.maxWritesPerMinute` may only lower these ceilings; a missing, zero, negative or non-numeric value means the ceiling, never unlimited. An exhausted budget defers the call with `write_budget_exceeded`.
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `AGENT_MAX_WRITES_PER_MINUTE` | ✗ | Writes per minute per scope (default `600`, range 1–10000). |
+| `AGENT_SITE_MAX_WRITES_PER_MINUTE` | ✗ | Writes per minute per site across all agent runs (default `1200`, range 1–100000). |
+
+Invalid values fall back to the default with a warning. The counter fails closed: when it errors, agent writes are deferred and counted in `lumibase_agent_write_budget_unavailable_total`.
 
 ### Decision model (TypeSafe Jev)
 

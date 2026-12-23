@@ -1,13 +1,13 @@
 ---
-version: 8
-lastUpdated: 2026-11-19T04:21:11.242Z
+version: 9
+lastUpdated: 2026-12-23T11:02:17.893Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 300e2705015abef6
+sourceHash: 87652784c7b2dbf6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T04:21:11.242Z
-codeVerifiedHash: 300e2705015abef6
+codeVerified: 2026-12-23T11:02:17.893Z
+codeVerifiedHash: 87652784c7b2dbf6
 codeVerifiedClaims: 30
 ---
 
@@ -365,6 +365,7 @@ MVP hiện tại trả 4 artifact từ `/api/v1/agent/generate-app`: `page_spec`
 - **Cloudflare Workers**: route CMS và service Drizzle-backed chạy trong Worker runtime; evaluation runner MVP giữ ngắn và synchronous để tránh vượt request runtime.
 - **Docker / Node.js**: cùng API và service chạy qua Docker runtime, dùng BullMQ/Redis khi cần queue.
 - **Queues**: run fail lặp lại dùng runtime `QueueProvider` để enqueue `agent-dead-letter`; nếu không có queue adapter, audit trail vẫn nằm trong `agent_runs` và `agent_tool_calls`.
+- **Write rate budget**: mọi tool call có quyền ghi được đếm trên bộ đếm dùng chung của runtime, theo scope (intent, hoặc goal của run khi không có intent) và theo site. Giới hạn theo scope là `budget.maxWritesPerMinute` của run, bị chặn trên bởi `AGENT_MAX_WRITES_PER_MINUTE` (mặc định 600); giá trị thiếu hoặc không hợp lệ nghĩa là dùng mức trần, không bao giờ là không giới hạn. Giới hạn theo site là `AGENT_SITE_MAX_WRITES_PER_MINUTE` (mặc định 1200). Hết budget thì tool call bị hoãn với `write_budget_exceeded` kèm gợi ý thời gian thử lại — run không bị đánh lỗi. Goal của reconciler có run liên tục bị hoãn được dispatch lại sau 1, 2, 4 … phút (tối đa một giờ, tính từ lúc run kết thúc, có jitter theo goal); sau 24 lần hoãn liên tiếp goal chuyển sang `blocked` với lý do `DEFERRAL_LIMIT`; retry run để tiếp tục. Kiểm tra budget fail closed được đếm ở `lumibase_agent_write_budget_unavailable_total{reason}`, và việc reconciler mà một tick dispatch bỏ lại được đếm ở `lumibase_agent_dispatch_deferred_total{kind}`.
 - **Observability**: Prometheus metrics bao phủ run status, stop reason, tool latency, approval latency, evaluation status, token/cost estimate và dead-letter enqueue rate. Docker mode auto-load dashboard Grafana `LumiBase Agent Harness`.
 
 ## 7. Roadmap ứng dụng vào LumiBase

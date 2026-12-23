@@ -1,11 +1,11 @@
 ---
-version: 102
-lastUpdated: 2026-12-23T08:34:22.587Z
+version: 103
+lastUpdated: 2026-12-23T11:02:13.871Z
 sourceLang: en
-contentHash: 694f4c20423b0818
-codeVerified: 2026-12-23T08:34:22.587Z
-codeVerifiedHash: 694f4c20423b0818
-codeVerifiedClaims: 956
+contentHash: 7571c487a2ca44f7
+codeVerified: 2026-12-23T11:02:13.871Z
+codeVerifiedHash: 7571c487a2ca44f7
+codeVerifiedClaims: 958
 ---
 
 # Hono API Specification — LumiBase
@@ -1442,7 +1442,7 @@ See `.kiro/specs/presets-inheritance`.
 | `POST` | `/api/v1/tm/translate` | MT pipeline `{ text, from, to, provider? }` (TM → glossary → provider). `503 MT_NOT_CONFIGURED` when the site has no translation provider |
 | `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → translated field values for one language; nothing is saved |
 
-Every `/api/v1/tm` route refuses publishable API keys and frontend (subscriber) sessions with `403 FORBIDDEN`. A text is at most 20,000 characters; one `translate-item` call takes at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`). DeepL calls are charged to the site's MT budget (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` with `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); see `MT_SITE_*` in `deployment/environment-variables.md`.
+Every `/api/v1/tm` route refuses publishable API keys and frontend (subscriber) sessions with `403 FORBIDDEN`; other callers need `lumibase_translation_memory` read (list, lookup), create, update or delete, and `lumibase_machine_translation` `create` plus memory read for `translate` and `translate-item` (site admins bypass). `POST /tm` answers `409 TM_FULL` at `TM_MAX_ENTRIES_PER_SITE`. A text is at most 20,000 characters; one `translate-item` call takes at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`). DeepL calls are charged to the site's MT budget (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` with `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); see `MT_SITE_*` in `deployment/environment-variables.md`.
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Learn-TM (Studio) upserts
 human translations on save when `translations.learnTm` is enabled.

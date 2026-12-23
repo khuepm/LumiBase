@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 9
-lastUpdated: 2026-12-19T02:49:22.357Z
+version: 10
+lastUpdated: 2026-12-23T11:02:18.126Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a7e4708bbfc696c8
+sourceHash: 8fed4125d064c385
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:49:22.357Z
-codeVerifiedHash: a7e4708bbfc696c8
-codeVerifiedClaims: 82
+codeVerified: 2026-12-23T11:02:18.126Z
+codeVerifiedHash: 8fed4125d064c385
+codeVerifiedClaims: 84
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -254,6 +254,13 @@ private/loopback/metadata; whitelist protocol; từ chối credential nhúng.
   loopback, endpoint metadata cloud (`169.254.169.254`, `100.100.100.200`,
   `metadata.google.internal`), URL `user:pass@`, và mọi protocol ngoài
   `http`/`https`.
+- **Phòng thủ DNS-rebinding:** trên Node, transport ghim địa chỉ của runtime
+  (`createNodePinnedTransport`, nối trong `serve.ts`) resolve tên và
+  `guardedFetch()` chỉ kết nối tới các địa chỉ đã kiểm tra; tên không resolve
+  được bị từ chối. Redirect được đi theo thủ công, kiểm tra ở mọi bước (tối đa
+  5). Host có dấu chấm cuối, 6to4, Teredo và NAT64 dùng cục bộ bị từ chối.
+  Operator mở host nội bộ bằng `OUTBOUND_ALLOW_PRIVATE_HOSTS`. Trên Workers chỉ
+  áp các kiểm tra theo chuỗi.
 - **Quy tắc:** mọi tính năng fetch URL do người dùng cung cấp (import, webhook,
   fetch avatar, …) phải đi qua `guardedFetch()` / `validateOutboundUrl()`.
 

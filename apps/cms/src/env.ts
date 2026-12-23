@@ -269,10 +269,26 @@ export interface Bindings {
   MT_SITE_CHARS_PER_DAY?: string;
   /** Machine-translation budget: provider calls per user / API key per site per clock hour. Default 300; `0` admits none (`machineTranslation.principalRequestsPerHour`). */
   MT_PRINCIPAL_REQUESTS_PER_HOUR?: string;
+  /** Most translation-memory rows per site (default 50000, 0–10000000). POST /tm answers 409 TM_FULL at the cap; provider translations past it are not remembered (reported as memory.notSaved). */
+  TM_MAX_ENTRIES_PER_SITE?: string;
+  /** Agent write ceiling per scope (intent, or the run's goal), writes/min. Default 600, 1–10000. A run's `maxWritesPerMinute` may only lower it; missing/invalid = this value. */
+  AGENT_MAX_WRITES_PER_MINUTE?: string;
+  /** Agent write ceiling per site across all agent runs, writes/min. Default 1200, 1–100000. */
+  AGENT_SITE_MAX_WRITES_PER_MINUTE?: string;
   /** Unattended flow runs (event, schedule, webhook) of one flow per clock minute (`services/flow-run-quota.ts`). Default 60; `0` admits none. */
   FLOW_RUNS_PER_MINUTE?: string;
   /** Unattended flow runs per site per clock hour. Default 3000; `0` admits none. */
   FLOW_SITE_RUNS_PER_HOUR?: string;
+  /** Scheduled flow runs per site per clock hour, counted apart from event/webhook runs so they cannot starve schedules. Default 1000; `0` admits none. */
+  FLOW_SITE_SCHEDULED_RUNS_PER_HOUR?: string;
+  /** How many times a refused event/scheduled flow run is re-enqueued before it is recorded as `skipped`. Default 10, 0–100. */
+  FLOW_RUN_MAX_DEFERRALS?: string;
+  /** Longest delay of one flow-run re-enqueue, seconds. Default 3600, 60–43200. */
+  FLOW_RUN_MAX_DEFER_SECONDS?: string;
+  /** Active-execution budget of one flow run, ms; time in `sleep` nodes does not count. Default 300000, 1000–3600000. */
+  FLOW_RUN_MAX_ACTIVE_MS?: string;
+  /** Internal destinations outbound calls may reach although private/reserved: comma- or space-separated hostnames, `*.domain`, IPs and CIDRs. Default empty. Docker/Node only, read at startup; an invalid entry fails startup; cloud metadata addresses stay refused. */
+  OUTBOUND_ALLOW_PRIVATE_HOSTS?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */
   LUMIBASE_AI_IP_RATE_LIMIT?: string;
   /** ActivityPub inbox (`POST /api/ap/inbox`) rate limit per client IP, req/min (default 300; `0` = off). */
