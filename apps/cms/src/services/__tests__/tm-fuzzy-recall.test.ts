@@ -25,7 +25,7 @@ function measure(size: number, kind: Mutation) {
   let maxComparisons = 0;
   for (let q = 0; q < queries; q++) {
     const query = mutate(entries[Math.floor(next() * entries.length)]!.sourceText, kind, next);
-    const reference = fullScanBest(query, entries);
+    const reference = fullScanBest(query, entries, THRESHOLD);
     if (reference < THRESHOLD) continue;
     eligible += 1;
     const budget = newTmWorkBudget();
@@ -49,7 +49,8 @@ describe('fuzzy recall against a full scan (A-B1)', () => {
         expect(result.limited).toBe(0);
         // Work is counted, not timed: never past the hard budget.
         expect(result.maxCells).toBeLessThanOrEqual(TM_FUZZY_CELL_BUDGET);
-      });
+        // The reference full scan dominates (up to 300 queries × 5,000 edit distances); allow slow CI runners.
+      }, 60_000);
     }
   }
 });

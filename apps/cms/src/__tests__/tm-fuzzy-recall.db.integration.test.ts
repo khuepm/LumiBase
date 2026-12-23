@@ -52,7 +52,7 @@ describe.skipIf(!hasDbIntegrationUrl)('translation memory fuzzy recall (real Pos
       let eligible = 0;
       let found = 0;
       for (const query of queries) {
-        const reference = fullScanBest(query, entries);
+        const reference = fullScanBest(query, entries, THRESHOLD);
         if (reference < THRESHOLD) continue;
         eligible += 1;
         if (memory.match(query)?.score === reference) found += 1;

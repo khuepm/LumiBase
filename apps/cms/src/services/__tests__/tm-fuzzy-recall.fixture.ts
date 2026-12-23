@@ -54,8 +54,23 @@ export function mutate(text: string, kind: Mutation, next: () => number): string
 }
 
 /** The best score an unbounded scan of every entry finds (the reference). */
-export function fullScanBest(query: string, entries: readonly TmEntry[]): number {
+/**
+ * Best similarity over EVERY entry, exact whenever it reaches `floor`.
+ *
+ * Edit distance is at least the length difference, so an entry's similarity is
+ * at most round(min/max · 100). Entries whose length bound is below `floor`, or
+ * cannot beat the best found so far, are skipped. This is a plain length
+ * argument, independent of the multiset bound the matcher under test uses, so
+ * the reference stays a full scan for every answer that can reach the threshold.
+ */
+export function fullScanBest(query: string, entries: readonly TmEntry[], floor = 0): number {
   let best = 0;
-  for (const entry of entries) best = Math.max(best, similarity(query, entry.sourceText));
+  for (const entry of entries) {
+    const la = query.length;
+    const lb = entry.sourceText.length;
+    const lengthBound = la === lb ? 100 : Math.round((Math.min(la, lb) / Math.max(la, lb)) * 100);
+    if (lengthBound < floor || lengthBound <= best) continue;
+    best = Math.max(best, similarity(query, entry.sourceText));
+  }
   return best;
 }
