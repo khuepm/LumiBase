@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { agentRuns, sites, type Database } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
@@ -39,6 +39,14 @@ describe.skipIf(!hasDbIntegrationUrl)('agent write ceilings — DB integration',
     await db.delete(sites).where(eq(sites.id, SITE));
     await db.insert(sites).values({ organizationId: sql`(SELECT id FROM lumibase_organizations WHERE slug = 'default')`, id: SITE, name: 'write ceiling' });
     cache = new MemoryCacheProvider();
+    // The write budget is a fixed one-minute window (`wb:…:{minute}`). On a slow
+    // runner a test's calls could straddle a minute boundary and land in two
+    // windows; pin the clock (Date only, real timers) to the start of a minute.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Math.floor(Date.now() / 60_000) * 60_000 + 1_000);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   const harness = () =>
