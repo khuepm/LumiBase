@@ -164,6 +164,19 @@ describe.skipIf(!hasDbIntegrationUrl)('settings.* Change Feed events', () => {
     expect((await reader.read(null, { collections: ['settings'] }, 10)).events).toEqual([]);
   });
 
+  it('records writes made in a row in the order they were made (#1317)', async () => {
+    await enableFeed();
+    // No settle() between the writes: the response itself must wait for the event.
+    for (let i = 0; i < 15; i += 1) expect((await post({ key: 'theme', value: { i } })).status).toBe(200);
+    expect((await app().request('/settings/theme', { method: 'DELETE' })).status).toBe(200);
+
+    const rows = await events();
+    expect(rows.map((r) => (r.payload as { value: { i: number } } | null)?.value.i ?? r.operation)).toEqual([
+      ...Array.from({ length: 15 }, (_, i) => i),
+      'delete',
+    ]);
+  });
+
   it('stays inside the site: another site sees no event', async () => {
     await enableFeed();
     await enableFeed(OTHER);
@@ -175,22 +188,16 @@ describe.skipIf(!hasDbIntegrationUrl)('settings.* Change Feed events', () => {
 
   it('ConfigService (agent skills) reports create, update and delete through onSettingChange', async () => {
     await enableFeed();
-    const changes: Promise<void>[] = [];
     const config = new ConfigService({
       db,
       siteId: SITE,
-      onSettingChange: (change) =>
-        void changes.push(publishSettingEvent({ db, siteId: SITE, actor: { type: 'agent', id: 'run_1' } }, change)),
+      onSettingChange: (change) => publishSettingEvent({ db, siteId: SITE, actor: { type: 'agent', id: 'run_1' } }, change),
     });
-    // The hook is fire-and-forget, so each publish is awaited before the next write:
-    // otherwise two outbox inserts race and the feed order is not the write order.
+    // The service awaits the hook, so consecutive writes keep their order (#1317).
     await config.upsertSetting({ key: 'banner', value: { text: 'hi', token: SECRET } });
-    await Promise.all(changes);
     await config.upsertSetting({ key: 'banner', value: { text: 'bye' } });
-    await Promise.all(changes);
     await config.deleteSetting('banner');
     await config.deleteSetting('banner'); // already gone: no event
-    await Promise.all(changes);
 
     const rows = await events();
     expect(rows.map((r) => r.operation)).toEqual(['create', 'update', 'delete']);

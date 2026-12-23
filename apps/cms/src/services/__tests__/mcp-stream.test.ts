@@ -280,7 +280,7 @@ describe('createMcpEventStream', () => {
     }
   }
 
-  it('frames events as SSE, heartbeats with the cursor when quiet, and closes at its lifetime', async () => {
+  it('frames events as SSE, hands out the cursor first, keeps a quiet stream alive, and closes at its lifetime', async () => {
     const state = { fingerprint: FP_A, runs: [] as RunChange[] };
     let clock = T0;
     let polls = 0;
@@ -299,12 +299,12 @@ describe('createMcpEventStream', () => {
     expect(text).toBe(
       [
         'retry: 5000\n\n',
-        // Poll 1 — baseline, nothing to report: heartbeat carrying the cursor.
-        `: keep-alive\nid: 2-${FP_A}-${FP_P}-${T0}\n\n`,
+        // Poll 1 — baseline, nothing to report: an event with empty data carries the cursor.
+        `event: cursor\nid: 2-${FP_A}-${FP_P}-${T0}\ndata:\n\n`,
         // Poll 2 — the registry changed.
         `event: message\nid: 2-${FP_B}-${FP_P}-${T0}\ndata: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n`,
         // Poll 3 — quiet again; 10 s have passed, so the stream closes after it.
-        `: keep-alive\nid: 2-${FP_B}-${FP_P}-${T0}\n\n`,
+        ': keep-alive\n\n',
       ].join(''),
     );
   });

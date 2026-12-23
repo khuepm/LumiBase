@@ -38,7 +38,10 @@ const stub = vi.hoisted(() => ({
   sendLoginLinkEmail: vi.fn(),
   sendVerificationEmail: vi.fn(),
   sendPasswordResetEmail: vi.fn(),
+  recordAnomalyBlock: vi.fn(),
 }));
+/** What the stubbed policy and detectors answer; reset before each test. */
+const anomaly = vi.hoisted(() => ({ action: 'notify_only', score: 0 }));
 
 vi.mock('../../modules/login-guard/middleware', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../modules/login-guard/middleware')>();
@@ -46,16 +49,16 @@ vi.mock('../../modules/login-guard/middleware', async (importOriginal) => {
   return {
     ...actual,
     loginGuardMiddleware: () => async (_c: unknown, next: () => Promise<void>) => next(),
-    loadLockoutPolicyFromSettings: async () => ({ ...standard, loginStallMs: 0, anomalyAction: 'notify_only' }),
+    loadLockoutPolicyFromSettings: async () => ({ ...standard, loginStallMs: 0, anomalyAction: anomaly.action }),
   };
 });
 vi.mock('../../modules/login-guard/counter', () => ({ createCounterStore: () => ({}) }));
 vi.mock('../../modules/login-guard/hooks', () => ({
   recordLoginFailure: stub.recordLoginFailure,
   recordLoginSuccess: stub.recordLoginSuccess,
-  recordAnomalyBlock: vi.fn(),
+  recordAnomalyBlock: stub.recordAnomalyBlock,
 }));
-vi.mock('../../modules/anomaly/detector', () => ({ runDetectors: async () => ({ score: 0, baselineWarmup: false }) }));
+vi.mock('../../modules/anomaly/detector', () => ({ runDetectors: async () => ({ score: anomaly.score, baselineWarmup: false }) }));
 vi.mock('../../modules/anomaly/geo', () => ({ createGeoSubscore: () => async () => ({}) }));
 vi.mock('../../modules/anomaly/time', () => ({ createTimeSubscore: () => async () => ({}) }));
 vi.mock('../../modules/anomaly/device', () => ({ createDeviceSubscore: () => async () => ({}) }));
@@ -182,6 +185,8 @@ const account = (id: string) => mini.rows(users).find((u) => u.id === id)!;
 
 beforeEach(async () => {
   for (const fn of Object.values(stub)) fn.mockReset();
+  anomaly.action = 'notify_only';
+  anomaly.score = 0;
   mini = createMiniDb();
   cache = new MemoryCacheProvider();
   mini.seed(identityPools, [
@@ -316,6 +321,23 @@ describe('end-user sign-in behind a gateway (#1250)', () => {
     );
     // A wrong password while locked reads the same.
     expect(await wrongBody()).toBe(expected);
+  });
+
+  it('#1252: an anomaly lock on a pooled account reads like a wrong password, and still locks', async () => {
+    const expected = await wrongBody();
+    anomaly.action = 'lock';
+    anomaly.score = 100;
+
+    const blocked = await post('site-p1', 'login', { email: EMAIL, password: P1_PW });
+    expect(blocked.status).toBe(401);
+    expect(await blocked.text()).toBe(expected);
+    expect(stub.issueRefreshToken).not.toHaveBeenCalled();
+    expect(stub.recordAnomalyBlock).toHaveBeenCalledTimes(1);
+
+    // Staff on the same site keep the answer that points at the recovery email.
+    const staff = await post('site-p1', 'login', { email: EMAIL, password: STAFF_PW, realm: 'studio' });
+    expect(staff.status).toBe(423);
+    expect((await json(staff)).errors![0]!.code).toBe('ANOMALY_LOCK');
   });
 
   it('item 9: once the lock has expired the right password signs in again', async () => {

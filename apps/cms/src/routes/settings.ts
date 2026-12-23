@@ -127,7 +127,7 @@ settingsRouter.post('/', async (c) => {
   if (RELEASE_FLAG_SETTINGS_KEYS.has(input.key)) {
     await invalidateSiteReleaseValues(c.get('runtime')?.cache, siteId);
   }
-  emitSettingEvent(c, {
+  await emitSettingEvent(c, {
     key: input.key,
     operation: existing ? 'update' : 'create',
     value: input.value,
@@ -154,6 +154,6 @@ settingsRouter.delete('/:key', async (c) => {
   if (RELEASE_FLAG_SETTINGS_KEYS.has(key)) {
     await invalidateSiteReleaseValues(c.get('runtime')?.cache, siteId);
   }
-  emitSettingEvent(c, { key, operation: 'delete' });
+  await emitSettingEvent(c, { key, operation: 'delete' });
   return c.json({ data: null });
 });
