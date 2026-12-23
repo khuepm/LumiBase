@@ -46,6 +46,8 @@ import { buildSearchDocument, type SearchLocalization } from './search-document'
 import { searchLocalizationFor } from './search-localization';
 import {
   RETRIEVAL_RECONCILE_JOB,
+  ensureConfigured,
+  makeConfiguredSet,
   retrievalReconcileJobs,
   searchSnapshotHash,
   type SearchIndexJob,
@@ -160,8 +162,12 @@ import {
   type TreeQuery,
 } from './tree-service';
 import { isEnvironmentSite } from './environments/isolation';
+import { mergeTranslatablePatch } from './translatable-patch';
 
 const BULK_INSERT_CHUNK = 100;
+
+/** Search indexes this process configured on the direct (no queue) indexing path. */
+const DIRECT_CONFIGURED_INDEXES = makeConfiguredSet();
 
 export function bulkMaxItems(env?: Record<string, string | undefined>): number {
   const raw = env?.LUMIBASE_BULK_MAX ?? process.env.LUMIBASE_BULK_MAX ?? '500';
@@ -1781,6 +1787,8 @@ export class ItemService {
       unpublishAt: string | Date | null;
     }>,
     opts: ItemWriteOptions = {},
+    /** `false` for PUT and revision restore: a language map is written as given. */
+    mergeLanguages = true,
   ) {
     const expectedVersions = opts.expectedVersions;
     const coll = await this.resolveCollection(collectionName);
@@ -1834,6 +1842,12 @@ export class ItemService {
 
     const currentData = await this.processCrypto(collectionName, rawRow.data as Record<string, unknown>, 'decrypt', id, true, false, undefined, { dekWrapped: (rawRow as Record<string, unknown>).dekWrapped as string | null });
 
+    // A partial language map updates only the languages it names (QA
+    // 2026-12-19 finding 8); the rest of the write sees the merged maps.
+    if (patch.data && mergeLanguages) {
+      const fields = (await this.schemaService.getCompiled(collectionName))?.fields ?? [];
+      patch = { ...patch, data: mergeTranslatablePatch(fields, currentData, patch.data) };
+    }
     const merged: Record<string, unknown> = patch.data
       ? { ...currentData, ...patch.data }
       : currentData;
@@ -2344,7 +2358,7 @@ export class ItemService {
     body: { data: Record<string, unknown>; status?: string; sort?: number },
     opts: ItemWriteOptions = {},
   ) {
-    return this.patch(collectionName, id, { data: body.data, status: body.status, sort: body.sort }, opts);
+    return this.patch(collectionName, id, { data: body.data, status: body.status, sort: body.sort }, opts, false);
   }
 
   async softDelete(collectionName: string, id: string) {
@@ -3201,7 +3215,7 @@ export class ItemService {
     }
     const data: Record<string, unknown> = {};
     for (const key of keys) data[key] = key in snapshot ? snapshot[key] : null;
-    return (await this.patch(collectionName, itemId, { data })) as ItemRow;
+    return (await this.patch(collectionName, itemId, { data }, {}, false)) as ItemRow;
   }
 
   /**
@@ -3562,7 +3576,13 @@ export class ItemService {
         }
         await this.deps.queue.enqueue('content-indexing', 'search:index', job);
       } else if (this.deps.search) {
-        await this.deps.search.index(searchIndexName(this.deps.siteId, collectionName), [
+        const indexName = searchIndexName(this.deps.siteId, collectionName);
+        // The same settings the queue worker applies, so `_l10nv` is filterable.
+        // A settings failure must not keep the document out of the index.
+        await ensureConfigured(this.deps.search, indexName, DIRECT_CONFIGURED_INDEXES).catch((err: unknown) => {
+          console.warn('[item-service] search index settings not applied', { collectionName, err: formatSafeError(err) });
+        });
+        await this.deps.search.index(indexName, [
           buildSearchDocument(collectionName, id, data, await this.searchLocalization(collectionName)),
         ]);
       }

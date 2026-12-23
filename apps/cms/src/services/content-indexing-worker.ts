@@ -190,7 +190,7 @@ export function makeConfiguredSet(): Set<string> {
   return new Set<string>();
 }
 
-async function ensureConfigured(
+export async function ensureConfigured(
   search: SearchProvider,
   indexName: string,
   configured: Set<string>,

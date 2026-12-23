@@ -51,6 +51,21 @@ export function readableCollections(bundle: PermissionBundle): Set<string> {
   return out;
 }
 
+/**
+ * The read field mask of each collection the bundle may read (QA 2026-12-19
+ * AZ-09). The public schema names only these fields, so a field the `public`
+ * role cannot read is refused exactly like one that does not exist: asking for
+ * it no longer answers `null`, which told an anonymous caller it exists.
+ */
+export function readFieldMasks(bundle: PermissionBundle): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [key, permission] of Object.entries(bundle.byKey)) {
+    const sep = key.lastIndexOf('::');
+    if (sep > 0 && key.slice(sep + 2) === 'read') out.set(key.slice(0, sep), [...permission.fields]);
+  }
+  return out;
+}
+
 const SUGGESTION = /\s*Did you mean .*\?$/s;
 
 /**

@@ -140,6 +140,7 @@ let setupBackupCodes: readonly string[] = [];
 // ---------------------------------------------------------------------------
 const BackupCodePage = lazy(() => import('./modules/recovery/backup-code-page').then((m) => ({ default: m.BackupCodePage })));
 const ResetPasswordPage = lazy(() => import('./modules/auth/reset-password-page').then((m) => ({ default: m.ResetPasswordPage })));
+const NoAccessPage = lazy(() => import('./modules/auth/no-access-page').then((m) => ({ default: m.NoAccessPage })));
 const AcceptInvitePage = lazy(() => import('./modules/auth/accept-invite-page').then((m) => ({ default: m.AcceptInvitePage })));
 const ForgotPathPage = lazy(() => import('./modules/recovery/forgot-path-page').then((m) => ({ default: m.ForgotPathPage })));
 
@@ -513,6 +514,20 @@ const resetPasswordRoute = createRoute({
   getParentRoute: () => publicLayoutRoute,
   path: '/reset-password',
   component: withSuspense(ResetPasswordPage),
+});
+
+// Signed in without Studio access (QA 2026-12-19 AZ-03): outside the AppShell,
+// whose every panel would answer `403 APP_ACCESS_DENIED`.
+const noAccessRoute = createRoute({
+  getParentRoute: () => publicLayoutRoute,
+  path: '/no-access',
+  component: withSuspense(NoAccessPage),
+});
+
+const adminPathNoAccessRoute = createRoute({
+  getParentRoute: () => publicLayoutRoute,
+  path: '/$adminPath/no-access',
+  component: withSuspense(NoAccessPage),
 });
 
 const adminLoginRoute = createRoute({
@@ -1767,6 +1782,8 @@ const routeTree = rootRoute.addChildren([
     adminPathRecoveryForgotPathRoute,
     acceptInviteRoute,
     resetPasswordRoute,
+    noAccessRoute,
+    adminPathNoAccessRoute,
     adminLoginRoute,
   ]),
 ]);
