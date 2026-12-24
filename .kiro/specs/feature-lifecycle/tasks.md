@@ -128,13 +128,13 @@ CHANGELOG có dòng "agent skill `upsertSetting`/`deleteSetting` refuse feature-
 
 ## Slice 4 — Catalog: registry, descriptor dựng sẵn, đọc (Req 1.3–1.7, 2.3, 2.6; §2.3, §2.4, §5.1)
 
-- [ ] `cms/modules/feature-catalog/catalog.ts`: `defineFeatureCatalog` (kiểm liên-descriptor,
+- [x] `cms/modules/feature-catalog/catalog.ts`: `defineFeatureCatalog` (kiểm liên-descriptor,
       ném khi import), `managedSettingsKeys`, `featureOwningFlag`.
-- [ ] `cms/modules/feature-catalog/builtin/*.descriptor.ts`: 8 descriptor của §2.4.
-- [ ] `cms/modules/feature-catalog/registry.ts`: import builtin + mọi
+- [x] `cms/modules/feature-catalog/builtin/*.descriptor.ts`: 8 descriptor của §2.4.
+- [x] `cms/modules/feature-catalog/registry.ts`: import builtin + mọi
       `feature.descriptor.ts` đang có trên nhánh (của E02/E03/E06/E07 nếu đã merge).
-- [ ] `cms/modules/feature-catalog/service.ts`: `FeatureCatalogService.list/get`.
-- [ ] Nối `managedSettingsKeys(FEATURE_CATALOG)` vào `routes/ai.ts`, `routes/mcp.ts` (slice 2).
+- [x] `cms/modules/feature-catalog/service.ts`: `FeatureCatalogService.list/get`.
+- [x] Nối `managedSettingsKeys(FEATURE_CATALOG)` vào `routes/ai.ts`, `routes/mcp.ts` (slice 2).
 
 **Test**
 - `catalog.test.ts`: từng lỗi liên-descriptor ở Req 1.4 ném đúng thông điệp.
@@ -155,6 +155,10 @@ CHANGELOG có dòng "agent skill `upsertSetting`/`deleteSetting` refuse feature-
 
 **Xong khi:** `FEATURE_CATALOG` import được ở mọi entry (Workers + Node) không vòng import
 (`pnpm -F @lumibase/cms build` hoặc lệnh bundle của repo — ghi lệnh đã chạy).
+
+**Đã chạy:** `pnpm --filter @lumibase/cms build` (Workers, dry-run) và `build:node`, đều xanh.
+`registry-sync` và `registry-complete` gộp thành `registry.test.ts`. `list()` đọc `settings` đúng
+một lần (review-log C11), không phải hai. Descriptor của E02/E03/E06/E07 thêm lúc tích hợp.
 
 ## Slice 5 — Engine check + fingerprint (Req 3; §5.2, §5.4)
 
@@ -474,3 +478,7 @@ Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → ch�
 | 3 | bỏ bảng khỏi danh sách RLS | đỏ: 2 ca (đọc và ghi chéo site) |
 | 3 | index `reverts` không còn unique | đỏ: 1 ca |
 | 3 | thêm một câu `update(featureChanges)` trong src | đỏ: `feature-changes.append-only.architecture` |
+| 4 | bỏ lọc `site_id` trong `snapshot()` | đỏ: ca hai site |
+| 4 | một file descriptor không được import | đỏ: 2 ca |
+| 4 | import nhưng không đưa vào catalog | đỏ: 3 ca |
+| 4 | `routes/mcp.ts` không truyền `managedKeys` | đỏ: 1 ca |

@@ -8,6 +8,8 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { buildAgentNotifier } from '../modules/notifications/notify-context';
+import { managedSettingsKeys } from '../modules/feature-catalog/catalog';
+import { FEATURE_CATALOG } from '../modules/feature-catalog/registry';
 import { backendTemplateToolsFor } from './backend-templates';
 import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { AISecureHarness } from '../services/ai-harness';
@@ -215,6 +217,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
       siteId,
       environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
       env: c.env as unknown as Record<string, unknown>,
+      managedKeys: managedSettingsKeys(FEATURE_CATALOG),
       onSettingChange: (change) => emitSettingEvent(c, change, siteId, 'agent'),
     }),
     extensionsService: new ExtensionsService({

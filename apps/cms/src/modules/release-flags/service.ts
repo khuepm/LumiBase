@@ -485,6 +485,8 @@ export async function evaluateReleaseFlags(args: {
   siteId: string | null;
   env: ReleaseEnv;
   registry?: ReadonlyMap<string, ReleaseFlagDefinition>;
+  /** The site's choices when the caller has just read them (`composeSiteValues`); skips the cached read. */
+  siteValues?: Readonly<Record<string, unknown>>;
 }): Promise<Map<string, ReleaseFlagState>> {
   const registry = args.registry ?? RELEASE_FLAGS;
   const { overrides, ignored } = parseReleaseFlagOverrides(args.env.LUMIBASE_RELEASE_FLAGS, registry);
@@ -495,7 +497,7 @@ export async function evaluateReleaseFlags(args: {
   }
   const [manifest, siteValues, organizationValues] = await Promise.all([
     loadAcceptedManifest(args.systemDb).then((stored) => trustedAcceptedManifest(stored, args.env)),
-    args.siteId ? loadSiteReleaseValues(args.db, args.cache, args.siteId, registry) : Promise.resolve({}),
+    args.siteValues ?? (args.siteId ? loadSiteReleaseValues(args.db, args.cache, args.siteId, registry) : {}),
     args.siteId
       ? loadSiteOrganizationReleaseValues(args.systemDb, args.cache, args.siteId, registry)
       : Promise.resolve({}),

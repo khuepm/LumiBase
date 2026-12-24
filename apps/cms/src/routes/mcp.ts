@@ -13,6 +13,8 @@ import type { AppEnv } from '../env';
 import { isAdminPrincipal } from '../middleware/control-plane-access-guard';
 import { auditSecurityGuardDenied } from '../middleware/security-audit';
 import { buildAgentNotifier } from '../modules/notifications/notify-context';
+import { managedSettingsKeys } from '../modules/feature-catalog/catalog';
+import { FEATURE_CATALOG } from '../modules/feature-catalog/registry';
 import { AccessService } from '../services/access-service';
 import { lazyAttachmentReader } from '../services/ai-attachments';
 import { AISecureHarness, CORE_SKILLS, isControlPlaneSkill, skillCatalog } from '../services/ai-harness';
@@ -189,6 +191,7 @@ async function handleMcp(c: Context<AppEnv>) {
       siteId,
       environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
       env: c.env as unknown as Record<string, unknown>,
+      managedKeys: managedSettingsKeys(FEATURE_CATALOG),
       onSettingChange: (change) => emitSettingEvent(c, change, siteId, 'agent'),
     }),
     extensionsService: new ExtensionsService({
