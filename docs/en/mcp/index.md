@@ -1,11 +1,11 @@
 ---
-version: 31
-lastUpdated: 2026-12-23T18:59:34.755Z
+version: 33
+lastUpdated: 2026-12-24T01:28:20.126Z
 sourceLang: en
-codeVerified: 2026-12-23T18:59:34.755Z
-codeVerifiedHash: 36f598951a837e0b
+codeVerified: 2026-12-24T01:28:20.126Z
+codeVerifiedHash: 827f135b07ff77be
 codeVerifiedClaims: 58
-contentHash: 36f598951a837e0b
+contentHash: 827f135b07ff77be
 ---
 
 # Model Context Protocol (MCP) — LumiBase
@@ -89,7 +89,7 @@ Source: [`packages/mcp-server/`](https://github.com/khuepm/lumibase/tree/main/pa
 - **Entry:** `packages/mcp-server/src/index.ts` — `new McpServer({ name: 'lumibase', ... })`, registers the collection/field/item tools, then `connect(StdioServerTransport)`.
 - **Client:** `LumiBaseClient` — HTTP to `/api/v1` with a Bearer token + site header.
 - **Config:** [`docs/en/agent-setup/mcp-config.json`](https://docs.lumibase.dev/en/agent-setup/mcp-config.json) — env `LUMIBASE_URL`, `LUMIBASE_SITE_ID`, `LUMIBASE_TOKEN`.
-- **Which credential reaches which tool:** an API key (`lbk_`) reaches content, files, search and the other delivery routes its policies allow, but not the Studio management routes (`STUDIO_ACCESS_PATH_PREFIXES` in `apps/cms/src/middleware/studio-access.ts`). The tools built on them (collections and fields, relations, roles and policies, settings, presets, webhooks, extensions) answer `403 APP_ACCESS_DENIED` to a site key, whatever its role. For those, set `LUMIBASE_TOKEN` to the session token of a user whose role has Studio access, or use the HTTP endpoint in section 1, whose governed schema tools (`listCollections`, `getCollection`, `listRelations`, …) accept a site key.
+- **Which credential reaches which tool:** an API key (`lbk_`) reaches content, files, search and the other delivery routes its policies allow, but not the Studio management routes (`STUDIO_ACCESS_PATH_PREFIXES` in `apps/cms/src/middleware/studio-access.ts`). The tools built on them (collections and fields, relations, roles and policies, settings, presets, webhooks, extensions) answer `403 APP_ACCESS_DENIED` to a site key, whatever its role. For those, set `LUMIBASE_TOKEN` to the session token of a user whose role has Studio access, or use the HTTP endpoint in section 1, whose governed schema tools (`listCollections`, `getCollection`, `listRelations`, …) accept a site key. Reads of administration data (members, roles and policies, API keys, settings, webhooks, translations, extensions, flows, teams, CDC) need a site admin's session or an organization key on that endpoint too.
 - **Studio:** the *Data model → Set up MCP for your IDE* page (`/data-model/mcp-setup`) creates a dedicated role-scoped API key, generates the Cursor/Claude Desktop/VS Code config, and has a **Try these prompts** section — copy-ready starter prompts grouped as Explore/Content/Schema/Operations and labelled `Read-only`/`Writes data`/`Admin role`, in English and Vietnamese (a language toggle that defaults to the Studio UI language). The list lives in [`apps/studio/src/modules/data-model/mcp-prompts.ts`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/data-model/mcp-prompts.ts); each prompt declares the tools it uses and a test checks them against the tools the server actually registers.
 
 
