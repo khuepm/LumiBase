@@ -39,3 +39,6 @@ Thứ tự tích hợp: E02 slice 1 (`humanOnly`) → E06 → E02 → E03 → E0
 | D14 | E02 | Không có release flag cho epic này: human-only không được tắt; công tắc của hạn duyệt là TTL `null` |
 | D15 | E01 | API key admin không còn **nới** được các công tắc chỉ-người (`agentReview`, `vetoWindow`) qua REST; siết thì vẫn được |
 | D16 | E01 | Mỗi epic giao một `feature.descriptor.ts`; E01 tích hợp cuối và đăng ký tất cả |
+| D17 | E07 | Trần mặc định: 5 000 submission/site/ngày, body 64 KiB, 60 email thông báo/form/giờ; endpoint công khai trả 503 khi rate limiter hỏng |
+| D18 | E07 | Cờ tắt thì tạm dừng routing; lưu giữ, xoá và SAR vẫn chạy. Bản sao trong outbox và `flow_runs` chưa được xoá theo, ghi trong docs và backlog |
+| D19 | E02 | JWT external issuer chỉ bị từ chối khi duyệt skill human-only; duyệt deploy và GitOps không đổi. Phiên impersonation bị từ chối ở mọi nơi |
