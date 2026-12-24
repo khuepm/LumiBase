@@ -10,6 +10,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Upgrade notes
+- Item writes answer with only the fields the caller may read (see Changed). A client that writes with a restricted role and
+  relied on other fields in the response must be granted `read` on them. What is stored does not change.
 - The skills listed under Changed below, and external-action tools, can be approved only by a signed-in user. An
   automation that approves them with an API key, an OAuth token or the generic chat webhook gets
   `403 HUMAN_APPROVAL_REQUIRED`; have a person approve them in Mission Control, or with the Slack button. This also
@@ -27,6 +29,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   SDK's `AgentToolDefinition` carry `humanOnly`.
 
 ### Changed
+- **Security:** the item returned by create, update, replace, bulk writes, revision revert and restore, and by the skills
+  and GraphQL mutations built on them, follows the caller's `read` permission, like `GET`: masked fields are left out, and
+  `data` is empty when the caller has no `read` grant or its row rule does not match the item.
 - **Security:** the skills that cannot be undone or that extend the system's own privileges are human-only:
   `deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `revokeApiKey`, `removeUser`,
   `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`,

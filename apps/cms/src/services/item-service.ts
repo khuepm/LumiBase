@@ -1780,7 +1780,7 @@ export class ItemService {
     // tombstone to a credentialed request — so the read side cannot be wired as
     // design §14.5/§14.7 originally sketched. Dropping the key on every create
     // was a Redis round-trip that deleted something no code path ever wrote.
-    return row;
+    return this.readableWriteResult(collectionName, row);
   }
 
   async patch(
@@ -2058,7 +2058,7 @@ export class ItemService {
     // After hook — fire-and-forget.
     hooks?.dispatch('items.update.after', { collection: collectionName, item: row.data as Record<string, unknown>, itemId: row.id, userId: this.deps.userId ?? null, siteId: this.deps.siteId }).catch(() => {});
     await this.afterWriteInvalidation(collectionName);
-    return row;
+    return this.readableWriteResult(collectionName, row);
   }
 
   /**
@@ -3081,7 +3081,7 @@ export class ItemService {
     // auth and Req 19.8 forbids serving a tombstone to a credentialed request.
     // In `bulk()` the dead call was also one Redis DEL *per row*, so a 500-row
     // insert spent 500 round-trips deleting keys that never existed.
-    return rows;
+    return this.readableWriteResults(collectionName, rows);
   }
 
   /**
@@ -3255,6 +3255,52 @@ export class ItemService {
       )
       .limit(1);
     if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
+  }
+
+  /**
+   * What a write may answer with: the written row, holding only the values the
+   * caller could read back with {@link detail}. No `read` grant, or a row the
+   * caller's `read` rule does not match after the write, leaves `data` empty.
+   * The structural columns (id, status, version…) stay, because the caller
+   * needs them for the next conditional write.
+   *
+   * Returns copies: the after-hooks still hold the original rows.
+   */
+  private async readableWriteResults<T extends { id: string; data: unknown }>(
+    collectionName: string,
+    rows: T[],
+  ): Promise<T[]> {
+    if (!this.permissions || rows.length === 0) return rows;
+    const perm = await this.permissions.canAccess(collectionName, 'read');
+    if (!perm) return rows.map((row) => ({ ...row, data: {} }));
+    let readable: Set<string> | null = null;
+    if (perm.rule) {
+      readable = new Set();
+      const ids = rows.map((row) => row.id);
+      for (let i = 0; i < ids.length; i += BULK_INSERT_CHUNK) {
+        const found = await this.deps.db
+          .select({ id: items.id })
+          .from(items)
+          .where(
+            and(
+              scopeSite(items.siteId, this.deps.siteId),
+              inArray(items.id, ids.slice(i, i + BULK_INSERT_CHUNK)),
+              this.permissions.whereFor(perm),
+            ),
+          );
+        for (const { id } of found) readable.add(id);
+      }
+    }
+    const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
+    return rows.map((row) => {
+      if (readable && !readable.has(row.id)) return { ...row, data: {} };
+      const copy = { ...row, data: (row.data ?? {}) as Record<string, unknown> };
+      return this.permissions!.maskItem(perm, copy, knownFields) as T;
+    });
+  }
+
+  private async readableWriteResult<T extends { id: string; data: unknown }>(collectionName: string, row: T): Promise<T> {
+    return (await this.readableWriteResults(collectionName, [row]))[0]!;
   }
 
   /** Throw FORBIDDEN when `data` names a field the caller may not update. */

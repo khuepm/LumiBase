@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 109
-lastUpdated: 2026-12-24T21:19:12.152Z
+version: 110
+lastUpdated: 2026-12-24T21:57:13.358Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a9ff94642c9ffe89
+sourceHash: 790954e780a0877c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T21:19:12.152Z
-codeVerifiedHash: a9ff94642c9ffe89
+codeVerified: 2026-12-24T21:57:13.358Z
+codeVerifiedHash: 790954e780a0877c
 codeVerifiedClaims: 958
 ---
 
@@ -903,6 +903,12 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 | `DELETE` | `/api/v1/items/:collection/:id/versions/:key` | Xóa một bản nháp |
 | `GET` | `/api/v1/items/:collection/:id/versions/:key/compare` | Diff các trường với main → `{ main, version, changes }` |
 | `POST` | `/api/v1/items/:collection/:id/versions/:key/promote` | Áp dụng bản nháp vào main (ghi một revision); `meta.mainDiverged` |
+
+**Kết quả trả về của thao tác ghi.** Mọi thao tác ghi trả về một mục (tạo, hàng
+loạt, `PATCH`, `PUT`, revert, restore, promote) đều áp quyền `read` của người gọi
+lên mục đó, giống `GET`: các trường bị che được bỏ ra, và `data` là `{}` khi người
+gọi không có quyền `read` hoặc quy tắc dòng không khớp với mục vừa ghi. Các cột
+cấu trúc (`id`, `status`, `version`, …) luôn có mặt.
 
 **Sửa đồng thời (`ETag` / `If-Match`).** Mỗi item có bộ đếm `version`, tăng lên
 sau mỗi lần ghi làm đổi nội dung item. `GET /items/:collection/:id` trả nó dưới
