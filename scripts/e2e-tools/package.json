@@ -3,6 +3,6 @@
   "private": true,
   "description": "Tools CI installs outside the pnpm workspace, pinned by this lockfile (npm ci). Used by .github/workflows/studio-rtl-e2e.yml and studio-backend-templates-e2e.yml.",
   "dependencies": {
-    "playwright": "1.66.0"
+    "playwright": "1.66.1"
   }
 }
