@@ -7,7 +7,7 @@ import {
   type Database,
 } from '@lumibase/database';
 import type { QueueProvider } from '@lumibase/runtime';
-import { and, asc, count, desc, eq, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { AgentNotifier } from '../modules/notifications/agent-notifications';
 import type { ApprovalRequester } from './approval-requester';
 import type { AgentRunJobPayload } from './agent-run-worker';
@@ -25,6 +25,7 @@ import { recordUsage } from '../platform/usage';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 import { NO_QUOTA, type QuotaGate } from '../platform/quota';
 import { tenantSites } from '../platform/quota-usage';
+import type { RunAccess } from './agent-run-read-service';
 
 /**
  * How long a `running` run may go without finishing before it is treated as
@@ -234,6 +235,22 @@ export const WAITING_USER_RUN_STATUS = 'waiting_user';
 
 /** Run states in which work may still happen — the dispatcher's "in flight". */
 export const IN_FLIGHT_RUN_STATES: readonly string[] = ['queued', 'running', 'awaiting_approval', WAITING_USER_RUN_STATUS];
+
+/**
+ * Restricts runs to what `access` may touch: for an agent-scoped key, those of
+ * the goals it owns. On `owner_agent` and never on `assignee_agent`, which
+ * callers of `POST /agent/goals` choose freely.
+ */
+export function runsVisibleTo(db: Database, siteId: string, access: RunAccess): SQL | undefined {
+  if (access.kind !== 'agent') return undefined;
+  return inArray(
+    agentRuns.goalId,
+    db
+      .select({ id: agentGoals.id })
+      .from(agentGoals)
+      .where(and(eq(agentGoals.siteId, siteId), eq(agentGoals.ownerAgent, access.scope))),
+  );
+}
 
 /** `agent.runs` (#1113): runs of the tenant's sites that have not finished. */
 export async function countActiveAgentRuns(db: Database, tenant: TenantRef): Promise<number> {
@@ -818,7 +835,12 @@ export class AgentRunService {
    * so its open question is closed here as well; otherwise the inbox would
    * keep offering an answer box for a run that can no longer resume.
    */
-  async cancelRun(runId: string, reason = 'cancelled_by_user') {
+  /**
+   * Cancels an unfinished run. With `access` of an agent-scoped key, only a run
+   * of a goal that key owns; the condition is part of the write, so nothing that
+   * changes in between can widen it.
+   */
+  async cancelRun(runId: string, reason = 'cancelled_by_user', access: RunAccess = { kind: 'admin' }) {
     const run = await this.getRun(runId);
     if (!run || !IN_FLIGHT_RUN_STATES.includes(run.status)) {
       return null;
@@ -839,6 +861,7 @@ export class AgentRunService {
           eq(agentRuns.id, runId),
           eq(agentRuns.siteId, this.siteId),
           inArray(agentRuns.status, IN_FLIGHT_RUN_STATES),
+          runsVisibleTo(this.db, this.siteId, access),
         ),
       )
       .returning();

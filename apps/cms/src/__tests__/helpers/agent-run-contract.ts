@@ -76,7 +76,7 @@ export interface ContractFixture {
   work(): Promise<void>;
   /**
    * A `posts` collection with one item, and a policy that lets a key read,
-   * create, update and delete its `title` but not see its `secret`.
+   * create, update and delete its `title` but not see its `internal` note.
    */
   posts(siteId?: string): Promise<{ policyId: string; itemId: string }>;
   attachPolicy(keyId: string, policyId: string, siteId?: string): Promise<void>;
@@ -183,11 +183,11 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
     async posts(siteId = siteA) {
       const [collection] = await db.insert(collections).values({ siteId, name: 'posts', label: 'Posts' }).returning();
       await db.insert(fields).values(
-        ['title', 'secret'].map((name) => ({ siteId, collectionId: collection!.id, name, type: 'string', interface: 'input' })),
+        ['title', 'internal'].map((name) => ({ siteId, collectionId: collection!.id, name, type: 'string', interface: 'input' })),
       );
       const [item] = await db
         .insert(items)
-        .values({ siteId, collectionId: collection!.id, data: { title: 'First', secret: `hidden-${siteId}` } })
+        .values({ siteId, collectionId: collection!.id, data: { title: 'First', internal: `hidden-${siteId}` } })
         .returning();
       const policyId = `pol_${siteId}`;
       await db.insert(policies).values({ id: policyId, siteId, name: policyId, key: policyId, adminAccess: false, appAccess: false });

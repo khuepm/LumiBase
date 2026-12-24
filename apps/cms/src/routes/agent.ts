@@ -123,6 +123,16 @@ async function runForCaller(access: RunAccess, reads: AgentRunReadService, run: 
   return access.kind === 'admin' ? { ...summary!, metrics: run.metrics, budget: run.budget } : summary!;
 }
 
+/**
+ * Whose goals and runs a request to a route that predates agent-scoped keys may
+ * touch. Those routes leave administrators to the guards in front of the router,
+ * as before; only a key with an agent scope is decided here. Newer routes ask
+ * {@link runAccessFor}, which re-resolves administrators too.
+ */
+async function guardedRunAccess(c: Context<AppEnv>): Promise<RunAccess | null> {
+  return c.get('auth')?.apiKey?.agentScope == null ? { kind: 'admin' } : runAccessFor(c);
+}
+
 const runAccessDenied = (c: Context<AppEnv>) =>
   c.json({ errors: [{ code: 'FORBIDDEN', message: 'Agent goals and runs require an admin or an agent-scoped API key.' }] }, 403);
 
@@ -133,9 +143,10 @@ const invalidCursor = (c: Context<AppEnv>, error: InvalidCursorError) =>
   c.json({ errors: [{ code: 'INVALID_CURSOR', message: error.message }] }, 400);
 
 agentRouter.get('/goals', async (c) => {
+  const access = await guardedRunAccess(c);
+  if (!access) return runAccessDenied(c);
   const parsed = goalListQuerySchema.safeParse(c.req.query());
   if (!parsed.success) return validationError(c, parsed.error);
-  const access: RunAccess = { kind: 'admin' };
   try {
     const { rows, nextCursor } = await new AgentRunReadService(c.get('db'), c.get('siteId')).listGoals(access, parsed.data);
     return c.json({ data: rows.map((goal) => goalForCaller(access, goal)), meta: { nextCursor, limit: parsed.data.limit } });
@@ -146,7 +157,8 @@ agentRouter.get('/goals', async (c) => {
 });
 
 agentRouter.get('/goals/:id', async (c) => {
-  const access: RunAccess = { kind: 'admin' };
+  const access = await runAccessFor(c);
+  if (!access) return runAccessDenied(c);
   const reads = new AgentRunReadService(c.get('db'), c.get('siteId'));
   const goal = await reads.getGoal(access, c.req.param('id'));
   if (!goal) return notFound(c, 'Goal');
@@ -172,7 +184,7 @@ async function replayGoal(c: Context<AppEnv>, access: RunAccess, goal: AgentGoal
 }
 
 agentRouter.post('/goals', async (c) => {
-  const access = await runAccessFor(c);
+  const access = await guardedRunAccess(c);
   if (!access) return runAccessDenied(c);
   const parsed = createGoalSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
@@ -779,24 +791,30 @@ agentRouter.post('/staged/:id/veto', async (c) => {
 });
 
 agentRouter.post('/runs/:id/cancel', async (c) => {
+  const access = await guardedRunAccess(c);
+  if (!access) return runAccessDenied(c);
   const service = new AgentRunService(c.get('db'), c.get('siteId'), c.get('runtime').queue);
-  const cancelled = await service.cancelRun(c.req.param('id'));
+  const reason = access.kind === 'agent' ? 'cancelled_by_agent' : 'cancelled_by_user';
+  const cancelled = await service.cancelRun(c.req.param('id'), reason, access);
   if (!cancelled) {
     return c.json(
       { errors: [{ code: 'NOT_CANCELLABLE', message: 'Run not found or already in a terminal state' }] },
       409,
     );
   }
-  return c.json({ data: cancelled });
+  if (access.kind === 'admin') return c.json({ data: cancelled });
+  return c.json({ data: await runForCaller(access, new AgentRunReadService(c.get('db'), c.get('siteId')), cancelled) });
 });
 
 agentRouter.get('/runs', async (c) => {
+  const access = await guardedRunAccess(c);
+  if (!access) return runAccessDenied(c);
   const parsed = runListQuerySchema.safeParse({ ...c.req.query(), status: c.req.queries('status') });
   if (!parsed.success) return validationError(c, parsed.error);
-  const access: RunAccess = { kind: 'admin' };
   try {
-    const { rows, nextCursor } = await new AgentRunReadService(c.get('db'), c.get('siteId')).listRuns(access, parsed.data);
-    return c.json({ data: rows, meta: { nextCursor, limit: parsed.data.limit } });
+    const reads = new AgentRunReadService(c.get('db'), c.get('siteId'));
+    const { rows, nextCursor } = await reads.listRuns(access, parsed.data);
+    return c.json({ data: access.kind === 'admin' ? rows : await reads.summarize(rows), meta: { nextCursor, limit: parsed.data.limit } });
   } catch (error) {
     if (error instanceof InvalidCursorError) return invalidCursor(c, error);
     throw error;
@@ -804,13 +822,16 @@ agentRouter.get('/runs', async (c) => {
 });
 
 agentRouter.get('/runs/:id', async (c) => {
-  const access: RunAccess = { kind: 'admin' };
+  const access = await runAccessFor(c);
+  if (!access) return runAccessDenied(c);
   const reads = new AgentRunReadService(c.get('db'), c.get('siteId'));
   const run = await reads.getRun(access, c.req.param('id'));
   return run ? c.json({ data: await runForCaller(access, reads, run) }) : notFound(c, 'Run');
 });
 
 agentRouter.get('/runs/:id/result', async (c) => {
+  const access = await runAccessFor(c);
+  if (!access) return runAccessDenied(c);
   const requested = c.req.query('schemaVersion');
   if (requested !== undefined && !RUN_RESULT_SCHEMA_VERSIONS.some((version) => String(version) === requested)) {
     return c.json(
@@ -824,7 +845,6 @@ agentRouter.get('/runs/:id/result', async (c) => {
       400,
     );
   }
-  const access: RunAccess = { kind: 'admin' };
   const result = await new AgentRunReadService(c.get('db'), c.get('siteId')).runResult(access, c.req.param('id'));
   return result ? c.json({ data: result }) : notFound(c, 'Run');
 });

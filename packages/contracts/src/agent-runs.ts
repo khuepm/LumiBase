@@ -119,7 +119,7 @@ export type MeteredUsage = z.infer<typeof meteredUsageSchema>;
 export const truncatedValueSchema = z.object({ truncated: z.literal(true), bytes: z.number().int() });
 
 /** Why a value is null although the tool call or artifact has one. */
-export const withheldReasonSchema = z.enum(['executed_by_other_principal']);
+export const withheldReasonSchema = z.enum(['executed_by_other_principal', 'approved_non_core_tool']);
 export type WithheldReason = z.infer<typeof withheldReasonSchema>;
 
 const runDecisionSchema = z.object({

@@ -36,6 +36,12 @@ export interface AgentScopedRoute {
 /** Everything an agent-scoped key may call under `/api/v1/agent`. Anything absent is refused. */
 export const AGENT_SCOPED_ROUTES: readonly AgentScopedRoute[] = [
   { method: 'POST', pattern: /^\/api\/v1\/agent\/goals$/, op: 'goal.submit' },
+  { method: 'GET', pattern: /^\/api\/v1\/agent\/goals$/, op: 'goal.list' },
+  { method: 'GET', pattern: /^\/api\/v1\/agent\/goals\/[A-Za-z0-9_-]{1,64}$/, op: 'goal.read' },
+  { method: 'GET', pattern: /^\/api\/v1\/agent\/runs$/, op: 'run.list' },
+  { method: 'GET', pattern: /^\/api\/v1\/agent\/runs\/[A-Za-z0-9_-]{1,64}$/, op: 'run.read' },
+  { method: 'GET', pattern: /^\/api\/v1\/agent\/runs\/[A-Za-z0-9_-]{1,64}\/result$/, op: 'run.result' },
+  { method: 'POST', pattern: /^\/api\/v1\/agent\/runs\/[A-Za-z0-9_-]{1,64}\/cancel$/, op: 'run.cancel' },
 ];
 
 export function matchAgentScopedRoute(

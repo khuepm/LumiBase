@@ -45,6 +45,12 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 
 ## Lệch so với design khi xây
 
+- **S7, điều kiện owner của cancel chỉ nằm trong `UPDATE`.** Design §7.2 đòi thêm ở lần đọc; bỏ nó ở lần đọc không đổi hành vi
+  nào quan sát được (mutation tương đương), nên không viết.
+- **S7, bốn route có trước không giải lại quyền admin.** `GET /goals`, `POST /goals`, `GET /runs`, `POST /runs/:id/cancel` vẫn
+  để hai guard ngoài quyết định cho principal không có scope, như trước: `agent-run-recovery.db.integration.test.ts` có sẵn ghim
+  điều đó. Ba route đọc mới dùng `runAccessFor` đầy đủ.
+- **S7, phát biểu ở design §8.** Có một góp ý về cách phát biểu, đã gửi điều phối và reviewer bằng tin nhắn.
 - **S6, giới hạn 20 là chính xác, không phải "mềm".** Vì C1 đã mở transaction, phép đếm chạy dưới advisory lock theo
   `(site, scope)`: 8 request đua nhau khi còn 3 chỗ ⇒ đúng 3 được nhận.
 - **S6, thua đua thì tra lại, không phân loại lỗi.** Design §4.4 muốn nhận diện unique violation bằng tên constraint. Request
@@ -103,6 +109,14 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 | S6 | So dấu vân tay; băm sau khi mask; trả dấu vân tay ra ngoài | đỏ cả ba |
 | S6 | Bundle admin (C6) | đỏ: "a key that became an administrator runs nothing" và "nor does it on any other path…" |
 | S6 | Ghi `principal_agent_scope` | đỏ: "records the scope as owner…" |
+| S6 | Worker ràng `ItemService` vào quyền của key | đỏ: "runs to the end under the key's own rights". Lần viết đầu test này **rỗng**: field mẫu tên `secret` nên bị mask theo tên; đã đổi tên field |
+| S7 | Lọc owner của goal, của run; đổi sang lọc theo `assignee_agent` | đỏ cả bốn (có dòng nguỵ trang `ext:orchestra` không owner) |
+| S7 | `getRun`: owner, `site_id` | đỏ: "answer exactly like ids that do not exist"; "stay out of reach of the same scope on another site" |
+| S7 | Lọc owner trong truy vấn cursor của run, của goal | đỏ cả hai: "are absent from lists, filters and cursors" |
+| S7 | Điều kiện owner trong `UPDATE` của cancel | đỏ: "checks the owner in the write itself" (đổi owner giữa lần đọc và lần ghi) |
+| S7 | Hai quy tắc che: `principal_agent_scope`; tool ngoài Core đã duyệt (kể cả tên `toString`) | đỏ cả ba |
+| S7 | Trả dòng thô cho key: run, danh sách, cancel, goal, approval | đỏ cả năm: "keeps bookkeeping about people and rights to administrators" |
+| S7 | Coi scoped key là admin trong route cũ | đỏ: tám test |
 
 ## Đo và số liệu
 

@@ -15,7 +15,8 @@ import {
 import { and, asc, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { QUESTION_KIND } from './agent-question-service';
 import { jsonNumber, tokensOf } from './agent-receipts-service';
-import { IN_FLIGHT_RUN_STATES, maskSecrets } from './agent-run-service';
+import { IN_FLIGHT_RUN_STATES, maskSecrets, runsVisibleTo } from './agent-run-service';
+import { CORE_SKILLS } from './ai-harness';
 
 /**
  * Who is reading. An agent-scoped key sees the goals with its own
@@ -65,16 +66,8 @@ export class AgentRunReadService {
     return access.kind === 'agent' ? eq(agentGoals.ownerAgent, access.scope) : undefined;
   }
 
-  /** Restricts runs to those of the caller's own goals. */
   private ownRun(access: RunAccess): SQL | undefined {
-    if (access.kind !== 'agent') return undefined;
-    return inArray(
-      agentRuns.goalId,
-      this.db
-        .select({ id: agentGoals.id })
-        .from(agentGoals)
-        .where(and(eq(agentGoals.siteId, this.siteId), this.ownGoal(access))),
-    );
+    return runsVisibleTo(this.db, this.siteId, access);
   }
 
   async getRun(access: RunAccess, runId: string): Promise<AgentRunRow | null> {
@@ -283,20 +276,23 @@ export class AgentRunReadService {
         dispatchKey: goal.dispatchKey,
         successCriteria: goal.successCriteria,
       },
-      toolCalls: calls.slice(0, RUN_RESULT_MAX_TOOL_CALLS).map((call) => ({
-        id: call.id,
-        toolName: call.toolName,
-        status: call.status,
-        risk: call.risk,
-        input: withheld ? null : readable(call.input),
-        output: withheld ? null : readable(call.output),
-        outputWithheld: withheld,
-        error: call.error,
-        approvalId: call.approvalId,
-        latencyMs: call.latencyMs,
-        createdAt: iso(call.createdAt),
-        finishedAt: call.finishedAt ? iso(call.finishedAt) : null,
-      })),
+      toolCalls: calls.slice(0, RUN_RESULT_MAX_TOOL_CALLS).map((call) => {
+        const callWithheld = withheld ?? callWithheldFrom(access, call);
+        return {
+          id: call.id,
+          toolName: call.toolName,
+          status: call.status,
+          risk: call.risk,
+          input: callWithheld ? null : readable(call.input),
+          output: callWithheld ? null : readable(call.output),
+          outputWithheld: callWithheld,
+          error: call.error,
+          approvalId: call.approvalId,
+          latencyMs: call.latencyMs,
+          createdAt: iso(call.createdAt),
+          finishedAt: call.finishedAt ? iso(call.finishedAt) : null,
+        };
+      }),
       approvals: decisions.filter((row) => row.kind !== QUESTION_KIND).map(decision),
       questions: decisions.filter((row) => row.kind === QUESTION_KIND).map(decision),
       artifacts: artifacts.slice(0, RUN_RESULT_MAX_ARTIFACTS).map((artifact) => ({
@@ -334,6 +330,19 @@ export function withheldFrom(
 ): WithheldReason | null {
   if (access.kind === 'admin') return null;
   return run.principalAgentScope === access.scope ? null : 'executed_by_other_principal';
+}
+
+/**
+ * A call that needed approval is shown to an agent-scoped key only when it ran a
+ * skill defined by Core. For any other tool the payload makes no statement about
+ * whose rights shaped the output, so it withholds it.
+ */
+export function callWithheldFrom(
+  access: RunAccess,
+  call: Pick<typeof agentToolCalls.$inferSelect, 'approvalId' | 'toolName'>,
+): WithheldReason | null {
+  if (access.kind === 'admin' || call.approvalId === null) return null;
+  return Object.hasOwn(CORE_SKILLS, call.toolName) ? null : 'approved_non_core_tool';
 }
 
 /** A stored value as the payload returns it: masked again (rows can predate a masking rule) and bounded. */
