@@ -296,6 +296,6 @@ describe('security guard wiring — forms release flag (#870, E07)', () => {
   it('the sweep reads the flag from the control plane on both runtimes', () => {
     expect(read('serve.ts')).toMatch(/sweepFormRouting\(\{ tenantGate, db: pass\.db, systemDb: rotatorDb,/);
     expect(read('cloudflare-cron-parity.ts')).toMatch(/systemDb: deps\.systemDb \?\? deps\.db, db: pass\.db/);
-    expect(read('cloudflare-cron-parity.ts')).toMatch(/const deps = \{ tenantGate, db, systemDb, emailService/);
+    expect(read('cloudflare-cron-parity.ts')).toMatch(/sweepFormRouting\(\{\s*tenantGate, db, systemDb, emailService/);
   });
 });
