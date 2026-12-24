@@ -225,7 +225,33 @@ hạn đó trong docs.
 
 Route: `GET /api/v1/forms/status`, `requireSiteAdmin()`, thuộc prefix Studio plane đã khai
 (`/api/v1/forms` có trong `STUDIO_ACCESS_PATH_PREFIXES` và `ADMIN_CHANGE_AUDIT_PREFIXES`).
-E01 dùng `formsStatus` làm `checks` của descriptor `forms`.
+### 6.1 Feature descriptor (hợp đồng E01, `feature-lifecycle/design.md` §2.1–2.3)
+
+`forms/feature.descriptor.ts`, file mới, `export const featureDescriptor = defineFeature({...})`:
+`key: 'forms'`, `flag: 'forms'`, `schemaVersion: 1`, `config: []` (cấu hình của Forms nằm trong
+từng form, không phải `lumibase_settings`; agent sửa nó bằng `updateForm`), `dependsOn: []`,
+`requires: { migrations: ['0094_forms'], env: [], providers: [] }`,
+`disable: { effect: 'Public and staff form routes answer 404; routing of stored submissions pauses.',
+retainsData: true, stillRuns: 'Retention sweep, erasure, subject access export and key rewrap.' }`,
+`cacheKeys`: bỏ trống (cache công khai purge theo tag, không theo key).
+
+Ràng buộc của engine quyết định cách chia check:
+
+| Check ở §6 | Trong descriptor? | Lý do |
+|---|---|---|
+| `release`, `site` | không | Engine tự tính từ `flag` |
+| `migration` | không (dùng `requires.migrations`) | Engine sinh Finding thống nhất |
+| `encryption` | có, `preflight` + `verify` | `ctx.hasProvider('keys')`; `warn` |
+| `challenge`, `email` | có | `ctx.hasEnv(...)` + một truy vấn đếm form cần nó |
+| `routing` | có, chỉ `verify` | Truy vấn chỉ đọc |
+| `rate_limiter` | **không** | `FeatureRuntimeProvider` không có rate limiter và check không được ghi; chỉ có ở `formsStatus` |
+| `client_ip` | **không** | Cần request; chỉ có ở `formsStatus` |
+
+Vì vậy `formsStatus` là tập cha của descriptor. Phần chung nằm trong `forms/status-checks.ts`
+(hàm thuần nhận `{ db, siteId, hasEnv, hasProvider, now }`), cả hai nơi gọi vào; mã Finding
+trùng nhau (R10.4). Runbook ghi rõ: verify đầy đủ là `GET /api/v1/forms/status`.
+Test: `defineFeature(featureDescriptor)` không ném. E07 không sửa registry của catalog; E01
+import file này khi merge cuối.
 
 ## 7. Agent skill
 
@@ -262,8 +288,11 @@ backend templates. **[Giả định]** `schema:create` / `schema:update` đượ
 `EffectiveCapabilityService`; implementer xác nhận bằng test, nếu không thì dùng `schema:read` +
 `dangerous: true`.
 
-"Không được reviewer agent duyệt, không bao giờ tự chạy" (R7.5) cần hai tên này trong
-`NEVER_AUTONOMOUS_SKILLS`, tập do E02 sở hữu. Xem quyết định mở O2.
+"Không được reviewer agent duyệt, không bao giờ tự chạy" (R7.5): `createForm` và `updateForm`
+khai `humanOnly: true`. Trường này do E02 slice 1 thêm vào `SkillDefinition` và được gate áp
+trên mọi đường quyết định (`isHumanOnlySkill`, `approval-integrity/design.md` §4); human-only
+kéo theo dangerous và trần L2 ngay trong gate. E07 không sửa tập tên nào. Kiểu trả về của
+`formSkills` phải mang được `humanOnly` (kiểu structural của backend templates không có).
 
 Skill không có tham số xoá form, không có `reveal`, không đổi trạng thái submission. Ba việc đó
 vẫn là việc của người qua Studio.
@@ -376,12 +405,14 @@ Test hai site bắt buộc: form cùng `key` ở A và B; submission vào A khô
 export, SAR, Change Feed, `listFormSubmissions` của B; tắt cờ ở A không đổi gì ở B; chạm trần
 theo ngày ở A không chặn B.
 
-## 11. Quyết định mở
+## 11. Quyết định
 
-| # | Câu hỏi | Đề xuất của tôi |
+Điều phối đã chốt O1, O3, O4, O5 theo đề xuất và O2 theo `humanOnly` (2026-12-24).
+
+| # | Câu hỏi | Kết quả |
 |---|---|---|
 | O1 | Trần mặc định: 5 000 submission/site/ngày, body 64 KiB, 60 email/form/giờ | Chấp nhận; mọi số đều chỉnh bằng env |
-| O2 | Ai thêm `createForm`, `updateForm` vào `NEVER_AUTONOMOUS_SKILLS` (file của E02)? | E02 thêm hai tên khi tích hợp; nếu E02 đã merge thì E07 thêm đúng hai dòng. Không có nó thì R7.5 chỉ đạt "luôn park", chưa đạt "reviewer agent không duyệt được" |
+| O2 | Ai thêm `createForm`, `updateForm` vào `NEVER_AUTONOMOUS_SKILLS`? | **Đã chốt (điều phối):** không ai. Hai skill khai `humanOnly: true` theo hợp đồng E02 slice 1 |
 | O3 | Khi cờ tắt: routing tạm dừng (thiết kế này) hay chạy cho hết hàng đợi? | Tạm dừng. Cờ phải dùng được như công tắc khẩn cấp |
 | O4 | SEC-06: có cần xoá bản sao trong outbox / `flow_runs` khi erasure không? | Không trong v2.7.0; docs nói rõ. Mở issue riêng |
 | O5 | Hợp nhất `forms/challenge.ts` vào `runtime.captcha` | Sau v2.7.0 (B300) |

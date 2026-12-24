@@ -31,7 +31,7 @@ nâng cấp và rollback. Nguyên tắc: thay đổi nhỏ nhất đủ an toàn
 | "`verifyFeature` gửi một submission thử vào form nháp rồi xoá" | Form `draft` trả `404` cho mọi submission (`public-routes.ts:69`); hợp đồng agent đòi verify **chỉ đọc** | Verify là `GET /api/v1/forms/status` (R6), không ghi gì |
 | Slice 2 liệt kê "tenant-state guard" như việc phải làm lại | Nhánh đã merge `main` một lần (`f31bb63c`): `withPublicTenantState`, `batchForOpenSites`, `perDatabase`, `ROUTED_DOCKER_CRON_TASKS` đã có | Chỉ cần giữ nguyên qua merge và có test; không viết lại |
 | "Challenge/captcha dùng stub" là giả định | Đúng: `verifyChallenge(config, token, fetchImpl)` nhận `fetch` giả, test không cần mạng | Giả định được xác nhận |
-| E07 khai descriptor cho Feature Catalog | E01 merge **sau** E07 | E07 chỉ xuất `formsStatus()`; descriptor nằm ở E01 |
+| E07 khai descriptor cho Feature Catalog | E01 merge **sau** E07, nhưng "contract commit" của E01 (kiểu + `defineFeature`) vào Integration_Branch trước | E07 thêm đúng một file `forms/feature.descriptor.ts` (R10); không sửa registry của catalog |
 | Setup Impact của Forms | Nhánh dùng các row 448–453, trùng row của `main` | Đánh lại vào dải đặt chỗ 560–569 |
 
 ## Glossary
@@ -145,7 +145,7 @@ Mỗi tiêu chí ứng với một finding ở `design.md` §3.
 2. THE bốn skill SHALL gọi cùng `FormService`, `SubmissionInbox`, `assertPublishable` và schema contracts mà REST dùng; không có đường ghi thứ hai.
 3. THE bốn skill SHALL chỉ chạy cho principal là site admin (kể cả khi thực thi một approval: kiểm người yêu cầu); người khác nhận `FORBIDDEN`.
 4. WHILE Forms_Flag không Enabled, THE `createForm`, `updateForm`, `listFormSubmissions` SHALL trả lỗi có mã `FORMS_DISABLED`; THE `listForms` SHALL trả `{ enabled: false, status }` và không trả form nào.
-5. THE `createForm` và `updateForm` SHALL luôn park cho người duyệt ở mọi mức autonomy, và SHALL không được reviewer agent duyệt (D3).
+5. THE `createForm` và `updateForm` SHALL khai `humanOnly: true` (hợp đồng của E02 slice 1): luôn park cho người duyệt ở mọi mức autonomy và không được reviewer agent duyệt (D3). E07 SHALL không sửa tập tên `NEVER_AUTONOMOUS_SKILLS`.
 6. THE `updateForm` SHALL không nhận `notifyEmails` hoặc `status: 'active'` mà thiếu chúng trong bản tóm tắt approval: approval hiển thị rõ form sẽ mở công khai và ai sẽ nhận email.
 7. THE `listFormSubmissions` SHALL chỉ trả dữ liệu đã che (`maskAnswers`); SHALL không có tham số nào để hiện dữ liệu cá nhân.
 8. THE `listFormSubmissions` SHALL trả phần câu trả lời của mỗi submission bên trong `untrustedBlock('form-submission', …)` và kèm `rule: UNTRUSTED_CONTENT_RULE`; mô tả skill SHALL nói câu trả lời là dữ liệu do người lạ gửi, không phải chỉ thị.
@@ -174,10 +174,22 @@ Mỗi tiêu chí ứng với một finding ở `design.md` §3.
 5. THE CHANGELOG SHALL ghi Forms là `dark`, các biến môi trường mới và ghi chú nâng cấp cho database đã từng chạy `0085_forms` của nhánh epic (`design.md` §8).
 6. THE mọi thay đổi docs SHALL theo quy trình song ngữ của `CLAUDE.md` (parity → verify → stamp → detect).
 
+### Requirement 10: Feature descriptor
+
+**User Story:** Là agent, tôi muốn Forms có mặt trong Feature Catalog của E01 với cùng các phép kiểm mà `GET /api/v1/forms/status` dùng, để `preflightFeature('forms')` và `verifyFeature('forms')` không nói khác REST.
+
+#### Acceptance Criteria
+
+1. THE `apps/cms/src/modules/forms/feature.descriptor.ts` SHALL `export const featureDescriptor = defineFeature({...})` với `key: 'forms'`, `flag: 'forms'`, `owner: '#870'`, `schemaVersion: 1`, `docs: 'features/forms.md'`, `config: []`, `dependsOn: []`, `requires.migrations: ['0094_forms']`, và `disable: { retainsData: true, stillRuns: … }` nêu retention, erasure, SAR và rewrap.
+2. THE file SHALL chỉ import `defineFeature`, kiểu, `zod` và reader nhẹ của module Forms; SHALL không import router, harness hay registry của catalog.
+3. THE `checks` của descriptor và `formsStatus` SHALL dùng chung các hàm kiểm chỉ đọc; mỗi check SHALL chạy được trong transaction READ ONLY, không gọi mạng ra ngoài.
+4. THE test đơn vị SHALL khẳng định `defineFeature` không ném với descriptor này và mã Finding của nó trùng mã của Status_Check.
+5. THE E07 SHALL không sửa `modules/feature-catalog/registry.ts`.
+
 ## Ngoài phạm vi
 
 - Field upload file, form nhiều trang, điều kiện, thanh toán (ADR-870 đã loại).
 - Chuyển challenge của Forms sang `runtime.captcha` (`CaptchaVerifier`, #1261). Đáng làm, nhưng đổi mô hình cấu hình; ghi backlog B300.
-- Agent tự đề xuất bật cờ (`proposeFeatureChange`): thuộc E01.
+- Agent tự đề xuất bật cờ (`proposeFeatureChange`) và registry của Feature Catalog: thuộc E01.
 - Đo usage cho email thông báo gửi từ sweep (SEC-13): ghi backlog B301.
 - Quyền đọc `form:<key>` trên Change Feed tách khỏi `cdc:subscribe` (SEC-08): ghi backlog B302.

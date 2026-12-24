@@ -74,20 +74,21 @@ bất cứ thứ gì trong S1–S9. Trong S3, thứ tự ưu tiên nếu phải 
   - [ ] 5.1 `forms/status.ts`: `formsStatus(deps)` với chín check của `design.md` §6.
   - [ ] 5.2 `GET /api/v1/forms/status` (admin; chỉ cần Released), đăng ký ngoài gate theo site.
   - [ ] 5.3 OpenAPI (`apps/cms/openapi.yaml`) và `docs/{en,vi}/api/hono-api-spec.md`.
-  - Files: `forms/{status,routes}.ts`, `forms/__tests__/forms-status.db.integration.test.ts` (mới), `apps/cms/openapi.yaml`.
-  - Tests: chưa Released → `404`; Released + site tắt → `200`, `enabled: false`, check `site` = `warn`; không phải admin → `403`; 🔒 không có limiter → `rate_limiter` = `fail` và `status` tổng = `fail`; không key → `encryption` = `warn`; IP `unknown` → `client_ip` = `warn`; row đến hạn 11 phút → `routing` = `warn`; gọi status không đổi số row nào; `counts` của site A không tính site B.
-  - Done: R6.1–R6.9.
+  - [ ] 5.4 `forms/status-checks.ts` (phần kiểm dùng chung) và `forms/feature.descriptor.ts` theo `design.md` §6.1 (R10). Cần contract commit của E01 trên Integration_Branch; chưa có thì dừng và báo điều phối.
+  - Files: `forms/{status,status-checks,feature.descriptor,routes}.ts`, `forms/__tests__/feature-descriptor.test.ts` (mới), `forms/__tests__/forms-status.db.integration.test.ts` (mới), `apps/cms/openapi.yaml`.
+  - Tests: chưa Released → `404`; Released + site tắt → `200`, `enabled: false`, check `site` = `warn`; không phải admin → `403`; 🔒 không có limiter → `rate_limiter` = `fail` và `status` tổng = `fail`; không key → `encryption` = `warn`; IP `unknown` → `client_ip` = `warn`; row đến hạn 11 phút → `routing` = `warn`; gọi status không đổi số row nào; `counts` của site A không tính site B; `defineFeature(featureDescriptor)` không ném, descriptor không import router/harness, mã Finding trùng Status_Check.
+  - Done: R6.1–R6.9, R10.1–R10.5.
 
 - [ ] **S6. Agent skill** (R7)
   - [ ] 6.1 Schema input trong `packages/contracts/src/agent-tools/schemas.ts` (tái dùng `FormCreateSchema`, `FormPatchSchema` hoặc tương đương xuất từ contracts).
   - [ ] 6.2 `forms/agent-tools.ts`: `formSkills(context, requester, touched)`, bốn skill; `formToolsFor(c)`.
   - [ ] 6.3 `ai-harness.ts`: trường `forms?: FormToolContext` trong services/config và **một** dòng `Object.assign(skills, formSkills(...))`. `routes/ai.ts`: truyền `forms: formToolsFor(c)`.
   - [ ] 6.4 Metadata ở cuối `packages/ai-skills/src/skills.ts`.
-  - [ ] 6.5 O2: phối hợp với E02 về `NEVER_AUTONOMOUS_SKILLS`; ghi kết quả vào `review-log.md`.
+  - [ ] 6.5 `createForm`, `updateForm` khai `humanOnly: true` (E02 slice 1 phải có trên Integration_Branch; nếu chưa có thì dừng và báo điều phối, không tự thêm tên vào `NEVER_AUTONOMOUS_SKILLS`).
   - Files: như trên + `forms/__tests__/forms-agent-tools.db.integration.test.ts` (mới), `docs/{en,vi}/ai-skills.md`.
-  - Tests: 🔒 principal không phải admin → `FORBIDDEN` cho cả bốn. 🔒 cờ OFF → `FORMS_DISABLED` cho ba skill, `listForms` trả `enabled: false` và mảng rỗng. 🔒 `createForm` / `updateForm` qua `harness.execute` ở mức autonomy cao nhất vẫn park (`ai_approvals` có row, bảng form chưa đổi); sau khi người duyệt thì form có trong database và giống hệt kết quả của `POST /api/v1/forms` với cùng input. 🔒 `listFormSubmissions`: field `pii` ra `[masked]`; không có `reveal`; `answers` nằm trong `<untrusted source="form-submission">`; câu trả lời chứa `</untrusted>` và "ignore previous instructions" không thoát khỏi khối; giá trị 2 000 ký tự bị cắt còn 500 và có trong `truncatedFields`; `limit: 100` bị kẹp 20; output không có `ipHash`, `userAgentHash`, `idempotencyKey`, `notify`; audit `form_submissions_agent_read` được ghi. Hai site: skill ở site B không thấy form của A. `createForm` với field `pii` khi không có key → `ENCRYPTION_UNAVAILABLE` (cùng mã REST). Test đồng bộ registry skill xanh.
-  - Đột biến: bỏ kiểm admin; bỏ kiểm cờ; thay `maskAnswers` bằng dữ liệu thô; bỏ `untrustedBlock`.
-  - Done: R7.1–R7.12 (R7.5 phần "reviewer agent" phụ thuộc O2).
+  - Tests: 🔒 principal không phải admin → `FORBIDDEN` cho cả bốn. 🔒 cờ OFF → `FORMS_DISABLED` cho ba skill, `listForms` trả `enabled: false` và mảng rỗng. 🔒 `createForm` / `updateForm` qua `harness.execute` ở mức autonomy cao nhất vẫn park (`ai_approvals` có row, bảng form chưa đổi); 🔒 reviewer agent không quyết định được approval của hai skill này; sau khi người duyệt thì form có trong database và giống hệt kết quả của `POST /api/v1/forms` với cùng input. 🔒 `listFormSubmissions`: field `pii` ra `[masked]`; không có `reveal`; `answers` nằm trong `<untrusted source="form-submission">`; câu trả lời chứa `</untrusted>` và "ignore previous instructions" không thoát khỏi khối; giá trị 2 000 ký tự bị cắt còn 500 và có trong `truncatedFields`; `limit: 100` bị kẹp 20; output không có `ipHash`, `userAgentHash`, `idempotencyKey`, `notify`; audit `form_submissions_agent_read` được ghi. Hai site: skill ở site B không thấy form của A. `createForm` với field `pii` khi không có key → `ENCRYPTION_UNAVAILABLE` (cùng mã REST). Test đồng bộ registry skill xanh.
+  - Đột biến: bỏ kiểm admin; bỏ kiểm cờ; bỏ `humanOnly`; thay `maskAnswers` bằng dữ liệu thô; bỏ `untrustedBlock`.
+  - Done: R7.1–R7.12.
 
 - [ ] **S7. Studio theo cờ** (R8.1)
   - [ ] 7.1 `ReleaseFlagGate flag="forms"` cho mục Settings → Forms, cho route Forms ở **cả hai** cây settings, và cho `form-trigger-select`.
@@ -107,7 +108,7 @@ bất cứ thứ gì trong S1–S9. Trong S3, thứ tự ưu tiên nếu phải 
 
 - [ ] **S9. Bàn giao cho security review (Phase 3)**
   - [ ] 9.1 Chạy lại toàn bộ: `pnpm typecheck`, `pnpm test`, `pnpm build`; ghi kết quả thật.
-  - [ ] 9.2 Viết vào `review-log.md`: commit đầu nhánh, bảng đột biến của S2–S6, phần chưa làm, quyết định O1–O5 đã chốt thế nào.
+  - [ ] 9.2 Viết vào `review-log.md`: commit đầu nhánh, bảng đột biến của S2–S6, phần chưa làm.
   - [ ] 9.3 Báo cho phiên research. Implementer không tự nghiệm thu.
   - Done: phiên research nhận được commit hash và báo cáo.
 
@@ -136,7 +137,7 @@ bất cứ thứ gì trong S1–S9. Trong S3, thứ tự ưu tiên nếu phải 
 | R3, R4 | S4 |
 | R5.1–R5.6, R5.10 | S3 |
 | R5.7–R5.9 | S11 |
-| R6 | S5 |
+| R6, R10 | S5 |
 | R7 | S6 |
 | R8.1 | S7 |
 | R8.2–R8.3 | S10 (R8.3 có test ở S1) |
