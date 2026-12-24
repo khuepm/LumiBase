@@ -9,7 +9,19 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Upgrade notes
+- Agents can no longer change `contentOs`, `aiDecisions` or `release.flags` through the `upsertSetting` and
+  `deleteSetting` skills, even with an approval (`SETTING_MANAGED`). Studio, `POST /settings`, config import and restore
+  are unaffected.
+
+### Added
+- **Switches only a person can loosen** (epic feature-lifecycle). A release flag can be declared `humanOnly`:
+  `content-os.agent-review`, `content-os.veto-window` and the new `feature-lifecycle.agent-writes` are. An organization
+  cannot set a default for them. `GET /api/v1/release-flags` returns `humanOnly` to site admins.
+
+### Changed
+- The agent skills `upsertSetting` and `deleteSetting` refuse settings keys managed by the feature catalog
+  (epic feature-lifecycle).
 
 ## [2.6.0] - 2026-12-24
 

@@ -7,7 +7,11 @@ import {
 } from '@lumibase/database';
 import { and, eq } from 'drizzle-orm';
 import type { EnvironmentLimits } from './environments/limits';
-import { assertSettingWritable } from './settings-write-guard';
+import { RELEASE_FLAGS, siteSettingsKeysOf } from '../modules/release-flags/registry';
+import { assertSettingWritable, SettingWriteError } from './settings-write-guard';
+
+/** Keys that hold release-flag choices: refused even when a caller passes no `managedKeys`. */
+const FLAG_SETTINGS_KEYS: ReadonlySet<string> = new Set(siteSettingsKeysOf(RELEASE_FLAGS));
 
 /**
  * Thin, tenant-scoped service over delivery-configuration tables (settings,
@@ -21,6 +25,14 @@ export interface ConfigServiceDeps {
   environmentLimits?: EnvironmentLimits;
   /** Instance env (Worker bindings / process env): checks a captcha secret's site binding on write. */
   env?: Record<string, unknown>;
+  /**
+   * Settings keys the feature catalog manages. Agents may read them but not
+   * write them here: this service replaces the whole object, so one approved
+   * `upsertSetting` could switch on agent review along with whatever the
+   * approver thought they were approving. Keys holding release-flag choices
+   * are always refused; this adds the config keys of catalog features.
+   */
+  managedKeys?: ReadonlySet<string>;
   /**
    * Called after a setting is written or deleted, with the value as written.
    * The caller publishes the Change Feed event; this service stays free of the
@@ -38,6 +50,16 @@ export interface ConfigServiceDeps {
 export class ConfigService {
   constructor(private readonly deps: ConfigServiceDeps) {}
 
+  private assertNotManaged(key: string): void {
+    if (FLAG_SETTINGS_KEYS.has(key) || this.deps.managedKeys?.has(key)) {
+      throw new SettingWriteError(
+        'SETTING_MANAGED',
+        `The setting "${key}" is managed by the feature catalog. Use preflightFeature, then proposeFeatureChange.`,
+        403,
+      );
+    }
+  }
+
   // ── Settings (keyed KV, POST = upsert) ────────────────────────────────────
   listSettings(scope?: string) {
     return this.deps.db
@@ -47,6 +69,7 @@ export class ConfigService {
   }
 
   async upsertSetting(input: { key: string; value: Record<string, unknown>; scope?: string }) {
+    this.assertNotManaged(input.key);
     // Same rule as `POST /settings`: no platform-owned key, no raised limit.
     assertSettingWritable(input.key, input.value, {
       limits: this.deps.environmentLimits,
@@ -77,6 +100,7 @@ export class ConfigService {
   }
 
   async deleteSetting(key: string) {
+    this.assertNotManaged(key);
     assertSettingWritable(key, undefined, { deleting: true });
     const removed = await this.deps.db
       .delete(settings)

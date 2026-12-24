@@ -467,3 +467,7 @@ Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → ch�
 | 1 | bỏ `!def.humanOnly` trong `organizationDefaultable` | đỏ: 4 ca (`human-only.test.ts`, `organization-defaults.db`) |
 | 1 | `humanOnlyLoosenings` luôn rỗng | đỏ: 2 ca, gồm property test |
 | 1 | `isHumanPrincipal` luôn đúng | đỏ: 5 ca |
+| 2 | bỏ phép từ chối trong `upsertSetting` | đỏ: 5 ca, gồm ca qua harness có người duyệt |
+| 2 | bỏ phép từ chối trong `deleteSetting` | đỏ: 4 ca, gồm ca qua harness |
+| 2 | bỏ danh sách key dựng sẵn (fail open) | đỏ: 5 ca |
+| 2 | thêm một writer settings mới | đỏ: `settings-writers.architecture` |
