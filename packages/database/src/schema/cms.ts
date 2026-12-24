@@ -471,6 +471,69 @@ export const flowRuns = pgTable(
   }),
 );
 
+/**
+ * Before-images of flows (E06): what the flow held BEFORE each save, so the
+ * first edit after an upgrade can already be undone. Written in the same
+ * transaction as the save (`updateFlowRecord`), pruned to the newest 50.
+ */
+export const flowRevisions = pgTable(
+  'lumibase_flow_revisions',
+  {
+    id: id(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    flowId: text('flow_id')
+      .notNull()
+      .references(() => flows.id, { onDelete: 'cascade' }),
+    /** `{ name, description, status, triggerType, triggerOptions, graph }`, without the webhook token. */
+    snapshot: jsonb('snapshot').notNull(),
+    /** `update` | `upgrade` | `revert` */
+    reason: text('reason').notNull(),
+    /** `human` | `agent` */
+    authorType: text('author_type').default('human').notNull(),
+    userId: text('user_id'),
+    approvalId: text('approval_id'),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    flowIdx: index('flow_revisions_flow_idx').on(t.siteId, t.flowId, t.createdAt),
+  }),
+);
+
+/**
+ * One row per `mail` node per run (E06). The unique index is what stops a
+ * redelivered run from sending the same mail twice. Never holds an address:
+ * only a count and a hash of the recipient list.
+ */
+export const flowMailSends = pgTable(
+  'lumibase_flow_mail_sends',
+  {
+    id: id(),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    /** No FK: the trace outlives a deleted flow. */
+    flowId: text('flow_id'),
+    runId: text('run_id').notNull(),
+    nodeId: text('node_id').notNull(),
+    /** `sending` | `sent` | `failed` | `refused` */
+    status: text('status').default('sending').notNull(),
+    recipientCount: integer('recipient_count').notNull(),
+    /** SHA-256 of the normalized, sorted recipient list. */
+    recipientsHash: text('recipients_hash').notNull(),
+    templateKey: text('template_key'),
+    /** Error code only, never provider text (it can contain addresses). */
+    error: text('error'),
+    createdAt: createdAt(),
+    finishedAt: timestamp('finished_at'),
+  },
+  (t) => ({
+    once: uniqueIndex('flow_mail_sends_once').on(t.siteId, t.runId, t.nodeId),
+    siteCreatedIdx: index('flow_mail_sends_site_created_idx').on(t.siteId, t.createdAt),
+  }),
+);
+
 export const operations = pgTable(
   'lumibase_operations',
   {

@@ -151,7 +151,9 @@ export function registerAgentTools(server: McpServer, client: LumiBaseClient) {
     resource: 'flow',
     namePrefix: 'flow',
     createSchema: flowSchema.shape,
-    updateSchema: flowSchema.partial().shape,
+    updateSchema: flowSchema.partial().extend({
+      baseUpdatedAt: z.iso.datetime({ offset: true }).optional().describe('`updatedAt` of the flow you read; the update is refused (409) if it changed since.'),
+    }).shape,
   });
 
   server.registerTool(
