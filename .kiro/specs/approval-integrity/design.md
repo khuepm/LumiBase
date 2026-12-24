@@ -455,7 +455,9 @@ Sửa ba câu UPDATE có sẵn và thêm một:
 | claim | `ai-harness.ts:4667-4688` | `or(isNull(expiresAt), gt(expiresAt, now))` |
 | reject | `ai-harness.ts:5087-5101`; `routes/agent.ts:1291-1304` | cùng điều kiện |
 | expire | mới, `sweepExpiredApprovals` | `kind='approval' AND status='pending' AND expires_at <= now` |
-| reopen | `routes/agent.ts:1393-1407` | `SET expires_at = <now + TTL \| null>` |
+| reopen | `routes/agent.ts:1393-1407` | `SET expires_at = <now + TTL \| null>` **chỉ khi `kind = 'approval'`** (review-log C12: dòng `veto` dùng `auto_commit_at`, không sweeper nào dọn hạn của nó) |
+
+Nhánh reject của `POST /ai/approvals/:id/decide` (`routes/ai.ts:805`, `:868`) phải dùng `buildAuthorizedHarness`: harness dựng không có service ở đó bỏ qua `agent_approvals`, nên không thấy hạn và để lại dòng `pending` mà sweeper sau đó ghi `expired` cho một đề xuất đã bị từ chối (review-log C11, C13).
 
 Phép **đọc** hạn ở `:4350` và `:4649` giữ lại để trả lý do đúng (`code: 'EXPIRED'`, thêm vào kết
 quả harness hiện chỉ có `message`). Khi câu claim trả 0 dòng, harness đọc lại dòng để phân biệt
@@ -507,7 +509,7 @@ Lịch: thêm một lời gọi cạnh `agent-question-sweep` ở `serve.ts:686-
 `leaderLockedCallback`, tên `approval-expiry-sweep`) và `cloudflare.ts:283-296`. Hai file này
 thuộc E07 theo `portfolio.md` §3.4 — mỗi file thêm đúng một khối, báo điều phối.
 
-**[Giả định cần implementer kiểm]** Run `failed` với `stopReason: 'approval_expired'` không bị
+**Đã kiểm bởi implementer (review-log vòng 2):** dispatcher chặn goal có run cuối `failed` (`goal-dispatch-service.ts:322`). Thêm `approval_expired` vào danh sách nhãn `stop_reason` của metric (`agent-metrics.ts:229`, C14). Approval hết hạn làm đứt chuỗi thành công của agent như câu hỏi hết hạn (C17) — nêu trong docs. Nguyên văn giả định: Run `failed` với `stopReason: 'approval_expired'` không bị
 dispatcher tự phát lại vô hạn. Tôi chọn `failed` để giống hệt `question_timeout`
 (`agent-question-service.ts:606-622`) nhưng chưa đọc hết `goal-dispatch-service.ts`. Test S2-T4
 ca 9 đo điều này; nếu dispatcher phát lại, đổi sang `cancelled` + `stopReason` và báo trong
@@ -581,7 +583,7 @@ Khi E01 có `proposeFeatureChange`, descriptor `approvals` của catalog gọi l
 
 **Báo trước.** Trong cùng lượt sweep, trước bước expire: chọn approval `kind='approval'`,
 `status='pending'`, `expires_at > now`, `expires_at - now <= min(24h, (expires_at - created_at)/2)`,
-và chưa có dòng `activity` `approval.expiring` cho `approvalId` đó. Với mỗi dòng: ghi `activity`
+và chưa có dòng `activity` `approval.expiring` cho cặp (`approvalId`, `expiresAt`) đó (review-log C15: reopen giữ id nhưng đặt hạn mới). Với mỗi dòng: ghi `activity`
 rồi gọi `deps.notify?.(siteId, { kind: 'approval', severity: 'warning', title: 'Approval expires soon', body, deepLink: '/mission-control/inbox?entry=approval:<id>', entityId })`.
 `notify` do nơi lên lịch dựng từ `emitAgentNotification({ db, siteId, env })`
 (`modules/notifications/agent-notifications.ts:86-100`) — hàm này không cần request context, khác
@@ -648,7 +650,7 @@ class UnconfiguredLLMProvider implements LLMProvider { constructor(readonly reas
 | tên lạ (`opnai`) | echo, **không** cảnh báo | `UnconfiguredLLMProvider("LLM_PROVIDER=opnai is not a known provider (openai, anthropic, claude, gemini, nvidia, vertex, workers-ai, echo)")` |
 
 Thông điệp chỉ chứa **tên** biến và giá trị của `LLM_PROVIDER` (không phải bí mật), không bao giờ
-giá trị key. `console.warn` lúc dựng giữ lại (một dòng, cùng thông điệp).
+giá trị key. `console.warn` lúc dựng giữ lại (một dòng, cùng thông điệp). Provider chưa cấu hình được trả ra **trước** bước cửa sổ ngữ cảnh (`createWindowedLLMProvider`, `:1117-1132`), nếu không một `LLM_MODEL` lạ sẽ che nguyên nhân bằng lỗi giới hạn ngữ cảnh (review-log C16).
 
 Local dev: `docker/docker-compose.yml:138` mặc định `echo`, `docker/.env.example:55` đặt `echo`,
 `.env.example:87` để comment ⇒ `pnpm dev` và compose local không đổi.

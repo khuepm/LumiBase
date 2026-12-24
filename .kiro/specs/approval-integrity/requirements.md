@@ -155,7 +155,7 @@ Epic khác **không** được: thêm tên vào hai tập trong harness (khai tr
    `POST /ai/approvals/:id/decide` ⇒ `403` với `code: 'EXPIRED'`; reviewer ⇒ `409 EXPIRED`.
 8. Approval `expired` là trạng thái cuối: không duyệt, không từ chối, không reopen được
    (`409`). Muốn làm lại thì agent đề xuất lại.
-9. WHEN một Approval `failed` được reopen THEN `expires_at` SHALL được đặt lại `now + TTL` hiện
+9. WHEN một Approval `failed` (`kind = 'approval'`; dòng `kind` khác giữ nguyên `expires_at`) được reopen THEN `expires_at` SHALL được đặt lại `now + TTL` hiện
    tại của site (hoặc `null` nếu site không hạn).
 10. `GET /api/v1/agent/approvals/policy` (control-plane admin, chỉ đọc) SHALL trả: `ttlHours`,
     `source` (`default`|`site`), `bounds`, số Approval `pending`, `pendingWithoutExpiry`,
@@ -181,7 +181,7 @@ Epic khác **không** được: thêm tên vào hai tập trong harness (khai tr
 2. Trang approvals trong Studio SHALL lọc và hiện được trạng thái `expired` kèm lý do.
 3. Sweeper SHALL phát một notification `kind: 'approval'`, `severity: 'warning'` và ghi
    `activity` `approval.expiring` khi một Approval `pending` còn dưới
-   `min(24 giờ, một nửa thời hạn của chính nó)`, tối đa một lần cho mỗi Approval trên runtime
+   `min(24 giờ, một nửa thời hạn của chính nó)`, tối đa một lần cho mỗi cặp (Approval, hạn) — approval được reopen với hạn mới thì báo lại — trên runtime
    có leader lock (Docker). Trên Workers, hai sweep chồng nhau MAY phát trùng.
 4. Admin SHALL đổi được TTL trong Mission Control (ô số giờ + lựa chọn "không hạn"), gọi
    Req 2.11.
