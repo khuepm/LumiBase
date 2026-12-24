@@ -89,7 +89,7 @@ export const formSubmissions = pgTable(
     idempotencyKey: text('idempotency_key'),
     /** When the feed event and flows were dispatched; `null` = still to do (or spam). */
     dispatchedAt: timestamp('dispatched_at', { withTimezone: true }),
-    /** `none` | `pending` | `sent` | `failed`. */
+    /** `none` | `pending` | `sent` | `failed` | `suppressed` (over the hourly limit; never retried). */
     notifyStatus: text('notify_status').default('none').notNull(),
     notifyAttempts: integer('notify_attempts').default(0).notNull(),
     notifyError: text('notify_error'),

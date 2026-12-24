@@ -156,3 +156,31 @@ database chạy trước, thì không được routing ngay mà chờ lượt qu
 | bỏ cờ ở `getPublicForm` | đỏ (5) |
 | bỏ cờ ở `postSubmission` | đỏ (2) |
 | bỏ `formsRouter.use` | đỏ (3) |
+
+## Bổ sung sau khi làm S3
+
+- **Gửi lại cùng `idempotencyKey`** (không có trong spec): design đặt trần ngày ngay trước mã hoá, nhưng
+  một lần gửi lại không lưu gì, trái câu "request không dẫn tới lưu SHALL không trừ" của R5.1. Nay tìm
+  row đã lưu trước khi trừ trần. Hai request trùng khoá chạy **đồng thời** vẫn có thể trừ hai lần.
+- `verifyChallenge` nhận `allowedOrigins` ở tham số thứ tư thay vì object như design §5: test có sẵn gọi
+  `fetchImpl` ở vị trí thứ ba, và tôi không muốn sửa test đó.
+- `RoutingDeps.rateLimiter` là tuỳ chọn. Test "is wired on both runtimes" khẳng định cả ba nơi gọi truyền nó.
+- **Khẳng định có sẵn phải đổi**: `forms-submit.db.integration.test.ts` › "limits per address, then per
+  form" đòi `201` khi limiter hỏng; R5.3 đòi `503`. Harness của test nay mặc định có limiter
+  (`rateLimiter: null` = không có).
+- IP `unknown` (proxy chưa khai) dồn mọi visitor vào một khoá, nên cả site dừng ở 1/10 trần ngày.
+  Cố ý giữ (chặt hơn, không lỏng hơn); check `client_ip` cảnh báo, docs nói rõ.
+
+| Đột biến S3 | Kết quả |
+|---|---|
+| fail closed chỉ khi env bật | đỏ (2) |
+| bỏ trần ngày của site | đỏ (3) |
+| bỏ phần chia theo IP | đỏ (3) |
+| trần body luôn 256 KiB | đỏ (1) |
+| không truyền `allowedOrigins` cho challenge | đỏ (1) |
+| bỏ so hostname / chấp nhận thiếu hostname | đỏ (1) / đỏ (1) |
+| bỏ so action | đỏ (1) |
+| bỏ trần email | đỏ (1) |
+| trừ trần email ở mọi lần thử | đỏ (1) |
+| bỏ trần `GET` | đỏ (1) |
+| bỏ tìm `idempotencyKey` trước khi trừ | đỏ (1) |

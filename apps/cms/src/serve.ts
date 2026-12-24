@@ -1015,7 +1015,9 @@ async function main() {
   // email retries. Each row is also claimed with a lease.
   const { sweepFormRouting } = await import('./modules/forms/routing');
   const { EmailService: FormEmailService } = await import('./services/email/email-service');
+  const { notifyHourlyLimit } = await import('./modules/forms/limits');
   const formEmail = FormEmailService.fromEnv(process.env as unknown as Bindings);
+  const formNotifyLimit = notifyHourlyLimit(process.env as unknown as Bindings);
   formRoutingTask = cron.schedule(
     '* * * * *',
     leaderLockedCallback(
@@ -1023,7 +1025,7 @@ async function main() {
       55_000,
       async () => {
         await perDatabase('form-routing', (pass) =>
-          sweepFormRouting({ tenantGate, db: pass.db, emailService: formEmail, queue: runtime.queue, cache: runtime.cache, scope: pass.scope }, { budgetMs: 50_000 }),
+          sweepFormRouting({ tenantGate, db: pass.db, emailService: formEmail, queue: runtime.queue, cache: runtime.cache, rateLimiter: runtime.rateLimiter, notifyHourlyLimit: formNotifyLimit, scope: pass.scope }, { budgetMs: 50_000 }),
         ).catch((err) => {
           console.error('[forms] routing tick failed', formatSafeError(err));
         });

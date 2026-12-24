@@ -1,8 +1,9 @@
 import { and, asc, eq, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm';
 import { formSubmissions, type Database } from '@lumibase/database';
-import type { CacheProvider, QueueProvider } from '@lumibase/runtime';
+import type { CacheProvider, QueueProvider, RateLimiterProvider } from '@lumibase/runtime';
 import { FORM_SUBMISSION_EVENT, formEventCollection } from '@lumibase/contracts/schemas';
 import { formatSafeError } from '@lumibase/contracts/utils';
+import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 import { batchForOpenSites, type SiteWorkGate } from '../../platform/tenant-state';
 import type { EmailService } from '../../services/email/email-service';
@@ -13,6 +14,7 @@ import { CDC_DISPATCH_QUEUE } from '../cdc/change-feed/dispatcher';
 import { OutboxWriter } from '../cdc/change-feed/outbox-writer';
 import { SuppressionService } from '../email/suppression';
 import { maskAnswers } from './crypto';
+import { HOUR_S, notifyHourlyLimit } from './limits';
 import { FormService, type FormDefinition } from './service';
 
 /**
@@ -34,6 +36,9 @@ export interface RoutingDeps {
   emailService: EmailService | null;
   queue?: QueueProvider;
   cache?: CacheProvider;
+  /** Holds back notification emails above `notifyHourlyLimit` per form (`limits.ts`; `0` = no limit, absent = the default). */
+  rateLimiter?: RateLimiterProvider;
+  notifyHourlyLimit?: number;
   scope?: SiteScope;
   /** The sweep leaves the submissions of a site that is not accepting writes (#1106). */
   tenantGate?: SiteWorkGate;
@@ -120,6 +125,14 @@ async function notify(deps: RoutingDeps, form: FormDefinition, row: Row, now: Da
     return save(deps, row, none ? { notifyStatus: 'none' } : { notifyStatus: 'failed', notifyError: 'Every recipient is on the suppression list.' });
   }
   if (!deps.emailService) return save(deps, row, { notifyStatus: 'failed', notifyError: 'Email is not configured on this deployment.' });
+
+  // The visitor decides how many submissions there are, not how many emails staff
+  // get. Only a first attempt counts, so retries of one message use one unit. An
+  // unavailable limiter lets the email out: the write limits already failed closed.
+  if (row.notifyAttempts === 0) {
+    const verdict = await consumeRateLimit(deps.rateLimiter, `rl:forms:notify:${row.siteId}:${form.id}`, deps.notifyHourlyLimit ?? notifyHourlyLimit(undefined), HOUR_S);
+    if (verdict.status === 'block') return save(deps, row, { notifyStatus: 'suppressed', notifyError: null });
+  }
 
   const attempts = row.notifyAttempts + 1;
   let error: string | null = null;

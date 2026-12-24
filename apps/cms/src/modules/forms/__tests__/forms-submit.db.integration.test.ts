@@ -157,7 +157,8 @@ describe.skipIf(!hasDbIntegrationUrl)('form submissions — DB integration', () 
     expect((await send('contact', { data: DATA }, { rateLimiter: limiter('rl:forms:form:') })).status).toBe(429);
     expect(seen.at(-1)).toContain(A);
     const broken = { consume: async () => { throw new Error('down'); } };
-    expect((await send('contact', { data: DATA }, { rateLimiter: broken })).status).toBe(201);
+    // Refused with and without the deployment-wide setting (E07 R5.3).
+    expect((await send('contact', { data: DATA }, { rateLimiter: broken })).status).toBe(503);
     expect((await send('contact', { data: DATA }, { rateLimiter: broken, env: { LUMIBASE_RATE_LIMIT_FAIL_CLOSED: 'true' } })).status).toBe(503);
   });
 

@@ -251,6 +251,14 @@ export interface Bindings {
   LUMIBASE_FORMS_RATE_LIMIT?: string;
   /** Submissions per minute and form, from everyone together. Default 300; `0` = off. */
   LUMIBASE_FORMS_FORM_RATE_LIMIT?: string;
+  /** Submissions stored per site and day; one IP may use a tenth. Default 5000; `0` = off. */
+  LUMIBASE_FORMS_SITE_DAILY_LIMIT?: string;
+  /** Largest submission body in bytes. Default 65536; kept between 1024 and 262144. */
+  LUMIBASE_FORMS_MAX_BODY_BYTES?: string;
+  /** Notification emails per form and hour; later submissions stay in the inbox without one. Default 60; `0` = off. */
+  LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT?: string;
+  /** Reads of a public form definition per minute and client IP. Default 120; `0` = off. */
+  LUMIBASE_FORMS_READ_RATE_LIMIT?: string;
   /** Human check for forms that require it: `turnstile` or `hcaptcha`, with its site key and secret. */
   LUMIBASE_FORMS_CHALLENGE_PROVIDER?: string;
   LUMIBASE_FORMS_CHALLENGE_SITE_KEY?: string;

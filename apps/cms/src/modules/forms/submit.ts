@@ -50,12 +50,25 @@ export interface SubmitDeps {
   keys?: KeyProvider;
   ipHash: string | null;
   userAgentHash: string | null;
+  /** Throws when the site may not store another submission now. Called once, for a submission about to be stored. */
+  admit(): Promise<void>;
 }
 
 export interface SubmitResult {
   id: string;
   /** False for spam, for a dropped submission and for a repeated one. */
   route: boolean;
+}
+
+/** The submission already stored under this idempotency key. */
+async function storedAs({ db, siteId }: SubmitDeps, form: FormDefinition, key: string | undefined): Promise<string | null> {
+  if (!key) return null;
+  const [first] = await db
+    .select({ id: formSubmissions.id })
+    .from(formSubmissions)
+    .where(and(eq(formSubmissions.siteId, siteId), eq(formSubmissions.formId, form.id), eq(formSubmissions.idempotencyKey, key)))
+    .limit(1);
+  return first?.id ?? null;
 }
 
 export async function acceptSubmission(deps: SubmitDeps, form: FormDefinition, input: FormSubmissionInput): Promise<SubmitResult> {
@@ -80,6 +93,11 @@ export async function acceptSubmission(deps: SubmitDeps, form: FormDefinition, i
   }
   if (spam && form.settings.spamAction === 'drop') return { id, route: false };
 
+  // A repeat of a stored submission stores nothing, so it takes nothing from the daily limits.
+  const repeated = await storedAs(deps, form, input.idempotencyKey);
+  if (repeated) return { id: repeated, route: false };
+  await deps.admit();
+
   const sealed = await sealAnswers({ db, keys: deps.keys, siteId }, { formId: form.id, submissionId: id, fields: form.fields, data: parsed.data });
   try {
     await db.insert(formSubmissions).values({
@@ -101,13 +119,9 @@ export async function acceptSubmission(deps: SubmitDeps, form: FormDefinition, i
     });
   } catch (err) {
     if (!input.idempotencyKey || !isUniqueViolation(err)) throw err;
-    const [first] = await db
-      .select({ id: formSubmissions.id })
-      .from(formSubmissions)
-      .where(and(eq(formSubmissions.siteId, siteId), eq(formSubmissions.formId, form.id), eq(formSubmissions.idempotencyKey, input.idempotencyKey)))
-      .limit(1);
+    const first = await storedAs(deps, form, input.idempotencyKey);
     if (!first) throw err;
-    return { id: first.id, route: false };
+    return { id: first, route: false };
   }
   return { id, route: !spam };
 }

@@ -106,7 +106,7 @@
     "consentNo": "Không đồng ý",
     "why": "Bị đánh dấu spam",
     "flags": { "honeypot": "điền vào ô ẩn", "too_fast": "gửi quá nhanh" },
-    "notify": { "pending": "Email đang chờ gửi", "sent": "Đã gửi email", "failed": "Gửi email lỗi: {{error}}" },
+    "notify": { "pending": "Email đang chờ gửi", "sent": "Đã gửi email", "failed": "Gửi email lỗi: {{error}}", "suppressed": "Không gửi email: form này đã hết hạn mức email trong giờ" },
     "markDone": "Đánh dấu đã xử lý",
     "markNew": "Đánh dấu mới",
     "markSpam": "Đánh dấu spam",

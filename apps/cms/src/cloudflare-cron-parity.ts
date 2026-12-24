@@ -183,7 +183,9 @@ const formRouting: Sweep = async ({ db, runtime, env, scope, tenantGate }) => {
   const { sweepFormRouting } = await import('./modules/forms/routing');
   const { EmailService } = await import('./services/email/email-service');
   const emailService = EmailService.fromEnv((env ?? {}) as unknown as Bindings);
-  return sweepFormRouting({ tenantGate, db, emailService, queue: runtime.queue, cache: runtime.cache, scope });
+  const { notifyHourlyLimit } = await import('./modules/forms/limits');
+  const deps = { tenantGate, db, emailService, queue: runtime.queue, cache: runtime.cache, scope };
+  return sweepFormRouting({ ...deps, rateLimiter: runtime.rateLimiter, notifyHourlyLimit: notifyHourlyLimit((env ?? {}) as unknown as Bindings) });
 };
 
 /** Sweeps Docker runs every minute or faster. */

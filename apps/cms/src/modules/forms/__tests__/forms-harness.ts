@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { Hono, type MiddlewareHandler } from 'hono';
-import { EnvKeyProvider, MemoryCacheProvider, type EdgeCacheProvider, type KeyProvider } from '@lumibase/runtime';
+import { EnvKeyProvider, MemoryCacheProvider, MemoryRateLimiter, type EdgeCacheProvider, type KeyProvider } from '@lumibase/runtime';
 import { permissions, policies, roles, settings, sites, userPolicies, userSites, users, type Database } from '@lumibase/database';
 import type { AppEnv, AuthPrincipal } from '../../../env';
 import { __resetPermissionProcessCacheForTests } from '../../../services/permission-service';
@@ -70,6 +70,7 @@ export interface AppOptions {
   env?: Record<string, string>;
   cache?: MemoryCacheProvider;
   edgeCache?: EdgeCacheProvider;
+  /** Default: a working one, new for each app. `null` = the deployment has none. */
   rateLimiter?: unknown;
   /** Read the site's stored `forms` choice instead of assuming ON. */
   storedFlag?: boolean;
@@ -77,11 +78,12 @@ export interface AppOptions {
 
 export function context(db: Database, o: AppOptions): MiddlewareHandler<AppEnv> {
   const cache = o.cache ?? new MemoryCacheProvider();
+  const rateLimiter = o.rateLimiter === null ? undefined : (o.rateLimiter ?? new MemoryRateLimiter());
   return async (c, next) => {
     if (!o.storedFlag) await cache.set(siteReleaseCacheKey(o.siteId ?? A), JSON.stringify({ forms: true }));
     c.set('siteId', o.siteId ?? A);
     c.set('db', db);
-    c.set('runtime', { cache, edgeCache: o.edgeCache, keys: o.keys, rateLimiter: o.rateLimiter } as unknown as AppEnv['Variables']['runtime']);
+    c.set('runtime', { cache, edgeCache: o.edgeCache, keys: o.keys, rateLimiter } as unknown as AppEnv['Variables']['runtime']);
     const userId = o.userId === undefined ? ADMIN : o.userId;
     c.set('auth', (userId ? { type: 'user', userId, email: `${userId}@forms.test`, roles: [], raw: {} } : { type: 'anonymous' }) as AuthPrincipal);
     await next();

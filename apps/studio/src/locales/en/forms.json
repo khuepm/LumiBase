@@ -106,7 +106,7 @@
     "consentNo": "Not given",
     "why": "Marked as spam",
     "flags": { "honeypot": "filled a hidden field", "too_fast": "sent too quickly" },
-    "notify": { "pending": "Email waiting to be sent", "sent": "Email sent", "failed": "Email failed: {{error}}" },
+    "notify": { "pending": "Email waiting to be sent", "sent": "Email sent", "failed": "Email failed: {{error}}", "suppressed": "No email: this form reached its hourly email limit" },
     "markDone": "Mark as done",
     "markNew": "Mark as new",
     "markSpam": "Mark as spam",

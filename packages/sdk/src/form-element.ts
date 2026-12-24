@@ -316,6 +316,8 @@ export function mountForm(target: HTMLElement, client: LumiClient<any>, formId: 
           if (gone) return;
           const widget = api.render(box, {
             sitekey: form.challenge!.siteKey,
+            // Echoed by Turnstile; the server refuses a token solved for something else.
+            ...(form.challenge!.provider === "turnstile" ? { action: "lumibase-form" } : {}),
             callback: (value: string) => {
               token = value;
             },

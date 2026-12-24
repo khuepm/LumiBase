@@ -31,6 +31,7 @@ import { formRight, requireSettingsRights, requireSubmissionRight } from './acce
 import { formCapabilities } from './capabilities';
 import { FormError, formErrorResponse } from './errors';
 import { SubmissionInbox, toCsv } from './inbox';
+import { notifyHourlyLimit } from './limits';
 import { installFormBlock } from './form-block';
 import { purgeCachedForms } from './public-cache';
 import { routeSubmission } from './routing';
@@ -71,7 +72,7 @@ export async function auditForm(c: C, event: string, metadata: Record<string, un
 /** Route a stored submission after the response (#922). The minute sweep is the backstop. */
 export function startRouting(c: C, submissionId: string): void {
   const runtime = c.get('runtime');
-  const deps = { db: c.get('db'), emailService: EmailService.fromEnv(c.env ?? ({} as AppEnv['Bindings'])), queue: runtime?.queue, cache: runtime?.cache };
+  const deps = { db: c.get('db'), emailService: EmailService.fromEnv(c.env ?? ({} as AppEnv['Bindings'])), queue: runtime?.queue, cache: runtime?.cache, rateLimiter: runtime?.rateLimiter, notifyHourlyLimit: notifyHourlyLimit(c.env) };
   runDetached(
     c,
     routeSubmission(deps, c.get('siteId'), submissionId).catch((err) => {

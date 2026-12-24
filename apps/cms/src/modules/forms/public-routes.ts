@@ -8,7 +8,8 @@
  *
  * `:formId` is the form id or its key. Order of the checks on a write: content
  * type, per-IP limit, size, shape, form state, origin, per-form limit,
- * challenge, answers. The session cookie and `Authorization` are never read.
+ * challenge, answers, daily limits. The session cookie and `Authorization` are
+ * never read.
  *
  * Both handlers carry the `forms` release flag themselves, so they cannot be
  * mounted without it. The flag is checked first: before the shared cache and
@@ -27,6 +28,7 @@ import { ipBucket } from '../activitypub/federation';
 import { extractClientIp } from '../login-guard/ip-extract';
 import { challengeConfig, verifyChallenge } from './challenge';
 import { FormError, zodFormIssues } from './errors';
+import { bodyLimit, DAY_S, readIpLimit, siteDailyIpLimit, siteDailyLimit, submitFormLimit, submitIpLimit } from './limits';
 import { PUBLIC_FORM_CACHE_CONTROL, formsCacheTag, publicFormCacheUrl, readCachedForm, storeCachedForm } from './public-cache';
 import { formService, handle, startRouting } from './routes';
 import type { FormDefinition } from './service';
@@ -48,25 +50,23 @@ function released(fn: (c: C) => Promise<Response>): Handler<AppEnv> {
   };
 }
 
-export const FORM_BODY_LIMIT = 256 * 1024;
-const DEFAULT_IP_LIMIT = 20;
-const DEFAULT_FORM_LIMIT = 300;
 const WINDOW_S = 60;
 
-function limitFrom(value: string | undefined, fallback: number): number {
-  const n = value === undefined || value === '' ? NaN : Number.parseInt(value, 10);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
-}
-
-async function enforceLimit(c: C, key: string, max: number): Promise<void> {
+/**
+ * Take one unit from a limit. A write is refused when the limiter cannot
+ * answer: on an anonymous write the limits are the control, so losing them must
+ * not open it. A read (`failOpen`) is served.
+ */
+async function enforceLimit(c: C, key: string, max: number, o: { windowS?: number; failOpen?: boolean; message?: string } = {}): Promise<void> {
   if (max === 0) return;
-  const verdict = await consumeRateLimit(c.get('runtime')?.rateLimiter, key, max, WINDOW_S);
-  if (verdict.status === 'unavailable' && c.env?.LUMIBASE_RATE_LIMIT_FAIL_CLOSED === 'true') {
+  const verdict = await consumeRateLimit(c.get('runtime')?.rateLimiter, key, max, o.windowS ?? WINDOW_S);
+  if (verdict.status === 'unavailable' && !o.failOpen) {
     throw new FormError('RATE_LIMIT_UNAVAILABLE', 503, 'Rate limiter is temporarily unavailable.');
   }
   if (verdict.status === 'block') {
+    c.header('Cache-Control', 'no-store');
     c.header('Retry-After', String(verdict.retryAfterSeconds));
-    throw new FormError('RATE_LIMITED', 429, 'Too many submissions. Please try again in a moment.');
+    throw new FormError('RATE_LIMITED', 429, o.message ?? 'Too many submissions. Please try again in a moment.');
   }
 }
 
@@ -93,6 +93,7 @@ async function openForm(c: C): Promise<FormDefinition> {
 export const getPublicForm: Handler<AppEnv> = released(async (c) => {
   const siteId = c.get('siteId');
   const runtime = c.get('runtime');
+  await enforceLimit(c, `rl:forms:read:${ipBucket(extractClientIp(c))}`, readIpLimit(c.env), { failOpen: true, message: 'Too many requests. Please try again in a moment.' });
   const cacheUrl = publicFormCacheUrl(c.req.url, siteId);
   const hit = cacheUrl ? await readCachedForm(runtime, cacheUrl) : null;
   if (hit) return hit;
@@ -116,17 +117,19 @@ export const postSubmission: Handler<AppEnv> = released(async (c) => {
   }
   const siteId = c.get('siteId');
   const ip = extractClientIp(c);
-  await enforceLimit(c, `rl:forms:ip:${ipBucket(ip)}`, limitFrom(c.env?.LUMIBASE_FORMS_RATE_LIMIT, DEFAULT_IP_LIMIT));
+  await enforceLimit(c, `rl:forms:ip:${ipBucket(ip)}`, submitIpLimit(c.env));
 
-  const body = await readCappedJson(c.req.raw, FORM_BODY_LIMIT);
+  const body = await readCappedJson(c.req.raw, bodyLimit(c.env));
   if (body.tooLarge) throw new FormError('PAYLOAD_TOO_LARGE', 413, 'The submission is too large.');
   const input = FormSubmissionInputSchema.safeParse(body.value);
   if (!input.success) throw new FormError('VALIDATION', 400, 'Invalid submission.', zodFormIssues(input.error));
 
   const form = await openForm(c);
   if (!originAllowed(c, form)) throw new FormError('ORIGIN_NOT_ALLOWED', 403, 'This form does not accept answers from this website.');
-  await enforceLimit(c, `rl:forms:form:${siteId}:${form.id}`, limitFrom(c.env?.LUMIBASE_FORMS_FORM_RATE_LIMIT, DEFAULT_FORM_LIMIT));
-  if (form.settings.requireChallenge) await verifyChallenge(challengeConfig(c.env), input.data.challengeToken);
+  await enforceLimit(c, `rl:forms:form:${siteId}:${form.id}`, submitFormLimit(c.env));
+  if (form.settings.requireChallenge) {
+    await verifyChallenge(challengeConfig(c.env), input.data.challengeToken, undefined, form.settings.allowedOrigins);
+  }
 
   const secret = clientHashSecret(c.env);
   const userAgent = c.req.header('user-agent');
@@ -134,6 +137,12 @@ export const postSubmission: Handler<AppEnv> = released(async (c) => {
     {
       db: c.get('db'),
       siteId,
+      // One address cannot use up the site's day alone: its share comes first.
+      admit: async () => {
+        const message = 'This website has received too many submissions today. Please try again later.';
+        await enforceLimit(c, `rl:forms:site-day-ip:${siteId}:${ipBucket(ip)}`, siteDailyIpLimit(c.env), { windowS: DAY_S, message });
+        await enforceLimit(c, `rl:forms:site-day:${siteId}`, siteDailyLimit(c.env), { windowS: DAY_S, message });
+      },
       keys: c.get('runtime')?.keys,
       ipHash: ip === 'unknown' ? null : await hashClientIdentifier(siteId, `form-ip|${ip}`, secret),
       userAgentHash: userAgent ? await hashClientIdentifier(siteId, `form-ua|${userAgent}`, secret) : null,
