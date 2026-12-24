@@ -46,7 +46,8 @@ export type TemplateVars = Record<string, string | number | boolean | null | und
 
 // ── Engine ────────────────────────────────────────────────────────────
 
-const TRIPLE_RE = /\{\{\{\s*([\w.]+)\s*\}\}\}/g;
+/** Raw insertion. Exported so a caller can refuse it for untrusted variables. */
+export const TRIPLE_RE = /\{\{\{\s*([\w.]+)\s*\}\}\}/g;
 const DOUBLE_RE = /\{\{\s*([\w.]+)\s*\}\}/g;
 
 /**

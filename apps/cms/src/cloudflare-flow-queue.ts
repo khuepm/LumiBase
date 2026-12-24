@@ -2,6 +2,7 @@ import type { QueueProvider } from '@lumibase/runtime';
 import { z } from 'zod';
 import { ackHealthProbes, openWorkerQueueResources, principalRefSchema } from './cloudflare-queue-common';
 import type { Bindings } from './env';
+import { EmailService } from './services/email/email-service';
 import { FLOW_EVENTS_QUEUE, registerFlowEventWorker, type FlowEventJob } from './services/flow-dispatch';
 import { FLOW_RUNS_QUEUE, registerFlowRunsWorker, type FlowRunJob } from './services/flow-run-service';
 
@@ -115,6 +116,8 @@ export async function processCloudflareFlowRunsQueue(batch: MessageBatch<unknown
     queue,
     keys: runtime.keys,
     env: workerEnv,
+    // From the full env: `workerEnv` has no `EMAIL` binding.
+    email: EmailService.fromEnv(env),
     tenantGate,
   });
   await drain(batch, messages, queue, FLOW_RUNS_QUEUE, flowRunsMessage, 'flow-runs-queue');
@@ -133,6 +136,8 @@ export async function processCloudflareFlowEventsQueue(batch: MessageBatch<unkno
     queue,
     keys: runtime.keys,
     env: workerEnv,
+    // From the full env: `workerEnv` has no `EMAIL` binding.
+    email: EmailService.fromEnv(env),
     tenantGate,
   });
   await drain(batch, messages, queue, FLOW_EVENTS_QUEUE, flowEventsMessage, 'flow-events-queue', FLOW_EVENTS_MAX_DELIVERIES);

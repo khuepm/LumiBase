@@ -4,6 +4,7 @@ import type { AuthEvent, AuthEventType } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
+import type { EmailService } from './email/email-service';
 import { persistRunOutcome } from './flow-run-service';
 import { runFlow, type FlowGraph } from './flow-service';
 import { queueAccepts } from './queue-routing';
@@ -322,6 +323,8 @@ export async function processFlowEventJob(
   extras: {
     cache?: CacheProvider;
     processEnv?: Record<string, string | undefined>;
+    /** Transport of the `mail` node; see `FlowRunExtras.email`. */
+    email?: EmailService | null;
     queue?: QueueProvider;
     jobName?: string;
     /**
@@ -390,6 +393,7 @@ export async function processFlowEventJob(
     runId: run.id,
     ...(extras.cache ? { cache: extras.cache } : {}),
     ...(extras.processEnv ? { processEnv: extras.processEnv } : {}),
+    ...(extras.email ? { email: extras.email } : {}),
   });
 
   await persistRunOutcome(db, run.id, job.siteId, result);
@@ -404,11 +408,12 @@ export interface FlowEventWorkerDeps {
   /** Same providers as the manual-run worker (`registerFlowRunsWorker`), B121. */
   cache?: CacheProvider;
   env?: Record<string, string | undefined>;
+  email?: EmailService | null;
 }
 
 /** Registers the flow-events consumer on a long-lived runtime (Docker/Node). */
 export function registerFlowEventWorker(deps: FlowEventWorkerDeps): void {
-  const { queue, keys, cache, env } = deps;
+  const { queue, keys, cache, env, email } = deps;
   if (!queue) return;
 
   queue.process<FlowEventJob>(FLOW_EVENTS_QUEUE, async (job) => {
@@ -418,6 +423,7 @@ export function registerFlowEventWorker(deps: FlowEventWorkerDeps): void {
         await processFlowEventJob(await jobDbFor(deps.db, job.data.siteId), job.data, keys, {
           cache,
           processEnv: env,
+          ...(email ? { email } : {}),
           queue,
           jobName: job.name,
           finalAttempt: job.attempt !== undefined && job.maxAttempts !== undefined && job.attempt >= job.maxAttempts,

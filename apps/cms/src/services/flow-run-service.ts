@@ -3,6 +3,7 @@ import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtim
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq, sql } from 'drizzle-orm';
 import type { AuthenticatedPrincipalRef } from './effective-capability-service';
+import type { EmailService } from './email/email-service';
 import { FLOW_MAX_NODES, flowRunActiveBudgetMs, runFlow, type FlowGraph, type FlowRunResult } from './flow-service';
 import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { jobDbFor } from '../platform/database';
@@ -41,6 +42,12 @@ export interface FlowRunExtras {
   cache?: CacheProvider;
   /** Provider/quota configuration (`DECISION_*`, `ENCRYPTION_KEY`, `LUMIBASE_ENV`). */
   processEnv?: Record<string, string | undefined>;
+  /**
+   * Transport of the `mail` node, built where the FULL environment is known:
+   * `processEnv` carries strings only, so the Workers `EMAIL` binding is not in
+   * it. `null` = email is not configured.
+   */
+  email?: EmailService | null;
 }
 
 export interface AiChatRunJob {
@@ -214,6 +221,7 @@ export async function executeFlowGraph(
     principal: extras.principal ?? null,
     cache: extras.cache,
     processEnv: extras.processEnv,
+    email: extras.email,
   });
 }
 
@@ -258,6 +266,7 @@ export async function processFlowRunJob(
   keys?: KeyProvider,
   env?: Record<string, string | undefined>,
   cache?: CacheProvider,
+  email?: EmailService | null,
 ): Promise<void> {
   if (job.kind === 'ai_chat') {
     const { executeAiChatRun } = await import('./ai-chat-run-worker');
@@ -278,7 +287,7 @@ export async function processFlowRunJob(
       job.runId,
       signal,
       // The principal is a reference; ai:decision re-resolves it now.
-      { principal: job.principal ?? null, cache, processEnv: env },
+      { principal: job.principal ?? null, cache, processEnv: env, email },
     );
     await persistRunOutcome(db, job.runId, job.siteId, result);
   } catch (err) {
@@ -304,17 +313,18 @@ export interface FlowRunsWorkerDeps {
   cache?: CacheProvider;
   keys?: KeyProvider;
   env?: Record<string, string | undefined>;
+  email?: EmailService | null;
 }
 
 export function registerFlowRunsWorker(deps: FlowRunsWorkerDeps): void {
-  const { queue, keys, env, cache } = deps;
+  const { queue, keys, env, cache, email } = deps;
   if (!queue) return;
 
   queue.process<FlowRunJob>(FLOW_RUNS_QUEUE, async (job) => {
     if (!(await queuedJobAllowed(deps.tenantGate, FLOW_RUNS_QUEUE, job.data.siteId, 'write'))) return;
     try {
       if (job.name === 'flow:run' || job.name === 'ai:chat') {
-        await processFlowRunJob(await jobDbFor(deps.db, job.data.siteId), job.data, keys, env, cache);
+        await processFlowRunJob(await jobDbFor(deps.db, job.data.siteId), job.data, keys, env, cache, email);
       }
     } catch (err) {
       console.error('[flow-runs] job failed', { job: job.name, err: formatSafeError(err) });

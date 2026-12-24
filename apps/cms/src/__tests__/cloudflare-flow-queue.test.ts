@@ -250,6 +250,8 @@ describe('flow-runs on Workers (B118)', () => {
   });
 });
 
+const mailEnv = () => ({ ...env, LUMIBASE_RUNTIME: 'cloudflare', EMAIL: { send: vi.fn() } }) as unknown as Bindings;
+
 describe('flow-events on Workers (B118)', () => {
   it('runs a scheduled flow for the payload site with cache, keys and provider env, and no principal', async () => {
     const m = message({
@@ -304,6 +306,15 @@ describe('flow-events on Workers (B118)', () => {
     await processCloudflareFlowEventsQueue(batch(EVENTS, [m]), env);
     expect(fake.inserted).toEqual([expect.objectContaining({ id: await dispatchedRunId(SITE, 'flw_1', 'd1') })]);
     expect(m.ack).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['flow-events', () => processCloudflareFlowEventsQueue(batch(EVENTS, [message({ id: 'e1', jobName: 'flow:event', data: { siteId: SITE, flowId: 'flw_1' } })]), mailEnv())],
+    ['flow-runs', () => processCloudflareFlowRunsQueue(batch(RUNS, [message(flowRun(SITE, 'run_mail'))]), mailEnv())],
+  ])('%s hands the run a transport built from the full env, EMAIL binding included (E06)', async (_queue, consume) => {
+    await consume();
+    expect((seen[0]!['email'] as { transportKind: string }).transportKind).toBe('cloudflare');
+    expect(seen[0]!['processEnv']).not.toHaveProperty('EMAIL');
   });
 
   it('retries an envelope meant for another queue', async () => {

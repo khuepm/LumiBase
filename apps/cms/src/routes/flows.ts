@@ -19,6 +19,7 @@ import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
+import { EmailService } from '../services/email/email-service';
 import { listOperations } from '../services/flow-service';
 import { principalRefFromAuth } from '../services/effective-capability-service';
 import { queueAccepts } from '../services/queue-routing';
@@ -129,6 +130,8 @@ flowsRouter.post('/:id/trigger', async (c) => {
   // ai:decision / automation nodes read their configuration from it.
   const result = await executeFlowGraph(db, siteId, id, input, c.get('runtime').keys, run!.id, undefined, {
     processEnv: c.env as unknown as Record<string, string | undefined>,
+    cache: c.get('runtime').cache,
+    email: EmailService.fromEnv(c.env),
   });
 
   await persistRunOutcome(db, run!.id, siteId, result);
@@ -276,7 +279,7 @@ flowsRouter.post('/:id/run', async (c) => {
     input,
     runtime.keys,
     c.env as unknown as Record<string, string | undefined>,
-    { principal, cache: runtime.cache },
+    { principal, cache: runtime.cache, email: EmailService.fromEnv(c.env) },
   );
   return c.json({ data: { runId: run.id, ...result } });
 });

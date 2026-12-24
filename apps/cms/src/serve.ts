@@ -512,6 +512,8 @@ async function main() {
   // Consumes the `flow-events` queue: ItemService enqueues one job per
   // matching active event-flow on create/update/delete; this worker executes
   // the flow and records the run. Without it, event flows never fire.
+  const { EmailService: FlowEmailService } = await import('./services/email/email-service');
+  const flowEmail = FlowEmailService.fromEnv(process.env as never);
   const { registerFlowEventWorker } = await import('./services/flow-dispatch');
   registerFlowEventWorker({
     cache: runtime.cache,
@@ -519,6 +521,7 @@ async function main() {
     queue: runtime.queue,
     keys: runtime.keys,
     env: process.env as Record<string, string | undefined>,
+    email: flowEmail,
     tenantGate,
   });
 
@@ -530,6 +533,7 @@ async function main() {
     queue: runtime.queue,
     keys: runtime.keys,
     env: process.env as Record<string, string | undefined>,
+    email: flowEmail,
     tenantGate,
   });
 

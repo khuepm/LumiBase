@@ -18,6 +18,7 @@ import { CAPTCHA_SETTING_KEY, validateCaptchaSetting, type CaptchaSecretBinding 
 import { MT_SETTINGS_KEY, validateMtSettings } from './mt-quota';
 import { EMBEDDING_SETTINGS_KEY, validateEmbeddingSettings } from './embedding-quota';
 import { GENERATION_SETTINGS_KEY, validateGenerationSettings } from './generation-quota';
+import { flowMailSettingAboveCeiling, FLOWS_MAIL_SETTING_KEY, validateFlowMailSetting } from './flow-mail-policy';
 import { RERANK_SETTINGS_KEY, validateRerankSettings } from './rerank-quota';
 
 /**
@@ -108,6 +109,15 @@ export function assertSettingWritable(
   if (key === ANONYMOUS_SETTING_KEY) {
     const checked = validateAnonymousSetting(value);
     if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
+  }
+  // Flow mail policy (E06): the reader takes an invalid field as its tightest
+  // value, so refuse it; and a limit above the platform's would never apply.
+  if (key === FLOWS_MAIL_SETTING_KEY) {
+    const problem = validateFlowMailSetting(value);
+    if (problem) throw new SettingWriteError('SETTING_INVALID', problem, 400);
+    // The writers' instance env arrives with the captcha binding.
+    const above = flowMailSettingAboveCeiling(value, opts.captchaBinding?.env);
+    if (above) throw new SettingWriteError('SETTING_LIMIT_EXCEEDS_PLATFORM', above, 400);
   }
   // AI quota settings: refuse a value the reader would silently treat as `0` (off).
   const quota = Object.hasOwn(AI_QUOTA_SETTING_VALIDATORS, key) ? AI_QUOTA_SETTING_VALIDATORS[key]!(value) : null;
