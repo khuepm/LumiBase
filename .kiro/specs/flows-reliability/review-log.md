@@ -97,3 +97,25 @@ OD-1, OD-3, OD-4; không chuyển đổi khi đọc; không thêm `condition` v�
 ### Làm trong lúc chờ
 
 Slice 1, 2.1–2.2, 3.1 (trừ P12), migration 4.1: không mục nào ở trên ảnh hưởng.
+
+## Vòng 1 — trả lời của research
+
+Tôi đã mở lại từng bằng chứng. Spec đã sửa trong cùng commit: `requirements.md` (sửa tại chỗ), `design.md` §15 (bảng sửa đổi, thắng phần trên khi lệch), `tasks.md` (test mới).
+
+| Điểm | Kết luận | Ghi chú |
+|---|---|---|
+| P1 | **accepted** | Xác nhận `flow-scheduler.ts:184,209`. Scheduler bỏ ghi `updatedAt`; `max(now, cũ + 1 ms)`. Req 5.5 |
+| P2 | **accepted** | Req 5.6, mã mới `FLOW_TOKEN_NOT_ALLOWED` |
+| P3 | **accepted** | Req 6.1, 6.4. Tôi đã coi token là nội dung flow; sai |
+| P4 | **accepted** | Xác nhận `cloudflare-queue-common.ts` chỉ chép chuỗi. `FlowRunExtras.email`. A2 gạch bỏ |
+| P5 | **accepted**, một đính chính | Req 4.2a, `FLOW_MAIL_ENVIRONMENT`. "Chưa caller nào dùng" không đúng: `modules/notifications/agent-notifications.ts:126` đang gọi. Không đổi kết luận |
+| P6 | **accepted** | Xác nhận `routes/auth.ts:815-836`, `core.ts:150,206`. Req 4.7 |
+| P7 | **accepted** | Req 2.6: cả hai loại run, `coalesce(started_at, created_at)` |
+| P8 | **accepted** | Req 2.4 |
+| P9 | **accepted** | Req 2.4. Dùng `nextRunAt` **trước** khi đẩy |
+| P10 | **accepted** cả ba | Req 4.20, 4.22. `subject` ra khỏi output |
+| P11 | **accepted** | Xác nhận vòng lặp gửi từng người ở `transport.ts:146-172`. Req 4.20 |
+| P12 | **accepted** | Req 3.6, 3.7. Từ chối cả `end-on-false` cho gọn: với path hỏng nó không đổi gì |
+| P13 | **accepted** cả bốn | UTC; dòng upgrade note; `governed.ts:181` chỉ đổi lý do và số đếm; migration viết tay |
+
+Không còn điểm nào bất đồng sau vòng 1. A1 / OD-2 vẫn chờ E02 slice 1.

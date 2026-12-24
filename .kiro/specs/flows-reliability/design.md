@@ -171,12 +171,12 @@ Output node:
 
 ```jsonc
 // gửi được
-{ "sent": true, "queued": true, "recipients": 2, "suppressed": 0, "subject": "New post: Hello" }
+{ "sent": true, "queued": true, "recipients": 2, "suppressed": 0 }
 // flag tắt
 { "sent": false, "queued": false, "skipped": true, "code": "FLOW_MAIL_DISABLED" }
 ```
 
-`queued: true` giữ lại khi gửi được để graph cũ đọc `steps.<id>.queued` không đổi nghĩa. Trường `to` của stub **bị bỏ** (không lưu địa chỉ vào `flow_runs.steps`); ghi trong upgrade note.
+`queued: true` giữ lại khi gửi được để graph cũ đọc `steps.<id>.queued` không đổi nghĩa. Trường `to` và `subject` của stub **bị bỏ** (không lưu địa chỉ vào `flow_runs.steps`); ghi trong upgrade note.
 
 ### 3.3 Mail_Policy (setting `flowsMail`)
 
@@ -489,7 +489,7 @@ export const flowRevisions = pgTable('lumibase_flow_revisions', {
   id: id(),                                   // nanoid (bảng nghiệp vụ)
   siteId: text('site_id').notNull().references(() => sites.id, { onDelete: 'cascade' }),
   flowId: text('flow_id').notNull().references(() => flows.id, { onDelete: 'cascade' }),
-  /** Ảnh TRƯỚC khi ghi: { name, description, status, triggerType, triggerOptions, graph }. */
+  /** Ảnh TRƯỚC khi ghi: { name, description, status, triggerType, triggerOptions (không có token), graph }. */
   snapshot: jsonb('snapshot').notNull(),
   /** `update` | `upgrade` | `revert` */
   reason: text('reason').notNull(),
@@ -526,7 +526,7 @@ export const flowMailSends = pgTable('lumibase_flow_mail_sends', {
 - Không có cột `revision` trên `lumibase_flows`. Token đồng thời là `updatedAt`: code N-1 vẫn cập nhật nó ở mỗi PATCH (`routes/flows.ts:228`), nên trong lúc chạy lẫn hai phiên bản việc phát hiện ghi đè vẫn đúng. Cột đếm riêng thì N-1 không tăng.
 - So `baseUpdatedAt`: đọc dòng flow `FOR UPDATE` trong transaction rồi so `getTime()` ở JS (dòng tạo bằng `defaultNow()` có micro giây, JS cắt còn mili giây; so trong SQL sẽ lệch).
 - Cắt còn 50 revision mỗi flow trong cùng transaction.
-- Snapshot chứa `triggerOptions.token`. Cùng mức lộ với `GET /flows/:id` hiện nay (admin). API liệt kê revision trả metadata, không trả snapshot; skill che token.
+- Snapshot **không** chứa `triggerOptions.token`; revert giữ token hiện tại (review P3). API liệt kê revision trả metadata, không trả snapshot.
 - Xoá flow xoá luôn revision (cascade): xoá flow vẫn không đảo ngược được, như hôm nay. Ngoài phạm vi.
 
 `updateFlowRecord` (file `flow-management.ts`, cạnh `createFlowRecord` ở `:77-85`):
@@ -645,7 +645,7 @@ Phát hiện ngoài phạm vi, ghi vào `out-of-scope-backlog.md` (số đặt c
 | # | Giả định | Ai kiểm, khi nào |
 |---|---|---|
 | A1 | E02 slice 1 (`humanOnly` trên `SkillDefinition`) đã có trên nhánh implementer; nếu chưa, dùng `NEVER_AUTONOMOUS_SKILLS` | implementer, trước task 6.2 |
-| A2 | `workerEnv` của consumer Cloudflare mang đủ binding để `EmailService.fromEnv` dựng transport (`cloudflare-flow-queue.ts:106-117`) | implementer, task 5.2; nếu không, doctor báo `mail.transport: fail` trên Workers và ghi backlog |
+| A2 | ~~`workerEnv` mang đủ binding~~ **Sai** (review P4): `workerEnv` chỉ chép chuỗi. `EmailService` được truyền qua `FlowRunExtras.email`, xem §15 | đã kiểm |
 | A3 | Tick scheduler ở Docker và cron Workers đều gọi được thêm một sweep theo `scope` | implementer, task 2.4 |
 | A4 | Harness lưu args lúc park và truyền lại nguyên vẹn khi approval chạy; `services.requester` cho biết người yêu cầu gốc (đọc ở `backend-templates/agent-tools.ts:22-36`, chưa đọc đường thực thi approval) | implementer, task 6.2 |
 | A5 | `EmailService.send` không có timeout riêng | implementer; nếu đúng, ghi backlog, không sửa trong epic |
@@ -660,3 +660,25 @@ Phát hiện ngoài phạm vi, ghi vào `out-of-scope-backlog.md` (số đặt c
 - **OD-3 · `registry.ts` do E01 sở hữu** nhưng E06 merge trước và cần thêm định nghĩa `flows.mail`. Đề nghị cho E06 thêm một định nghĩa như E07.
 - **OD-4 · Agent bật flag.** Trước E01 không có skill nào; E06 không tự làm (tránh trùng `proposeFeatureChange`). Chấp nhận khoảng trống này tới khi E01 merge?
 - **OD-5 · Mặc định người nhận.** Spec chọn "chỉ user của site" + danh sách cho phép. Nếu owner muốn mặc định rộng hơn (ví dụ mọi địa chỉ) thì T1 không còn biện pháp nào ngoài ngân sách.
+
+## 15. Sửa đổi sau review vòng 1
+
+Các mục dưới đây **thay** phần tương ứng ở trên; chỗ nào lệch thì mục này và `requirements.md` thắng. Lý do và bằng chứng: `review-log.md`.
+
+| Điểm | Thay đổi | Thay chỗ nào |
+|---|---|---|
+| P1 | `runDueScheduledFlows` không ghi `updatedAt` ở cả hai câu UPDATE (`flow-scheduler.ts:184,209`). `updateFlowRecord` ghi `updatedAt = max(now, cũ + 1 ms)`. Chạy lẫn N-1: scheduler cũ còn đổi `updatedAt` → chỉ gây 409 giả, không ghi đè | §8 |
+| P2 | Đường skill: `patch.triggerOptions.token` vắng hoặc `'***'` → giữ token đang lưu; giá trị khác → `FLOW_TOKEN_NOT_ALLOWED`. REST từ chối `'***'` (`400 VALIDATION`). Việc ghép token nằm trong `flow-agent-tools.ts`, trước khi gọi `updateFlowRecord` | §4.2 |
+| P3 | Snapshot bỏ `triggerOptions.token`. Revert: `triggerOptions = { ...snapshot.triggerOptions, token: <token hiện tại nếu có> }`. Đổi webhook → loại khác → revert: webhook trả `WEBHOOK_NOT_CONFIGURED` cho tới khi đặt lại token | §8 |
+| P4 | `FlowRunExtras.email?: EmailService \| null` (`flow-run-service.ts:38-43`), đưa vào env của run như `cache`. Dựng bằng `EmailService.fromEnv(<bindings đầy đủ>)` ở `cloudflare-flow-queue.ts`, `routes/flows.ts`, `serve.ts`. Node đọc `ctx.env.email`; không tự gọi `fromEnv(processEnv)`. `undefined` hoặc `null` → `FLOW_MAIL_NOT_CONFIGURED`. Test cắm transport giả qua chỗ này | §7.1 bước 4, §7.5, A2 |
+| P5 | Sau bước flag, trước mọi thứ khác: `environmentNotificationsAllowed(db, siteId)` (`environments/isolation.ts:87-97`) `false` → trơ, `code: 'FLOW_MAIL_ENVIRONMENT'`. Doctor thêm check `mail.environment`. Đính chính nhỏ so với review: cổng này đã có một caller (`modules/notifications/agent-notifications.ts:126`) | §7.1 bước 1 |
+| P6 | Tập (a) của §7.3: membership của site **và** `users.status = 'active'` **và** `users.is_anonymous = false` (`core.ts:150,206`; đăng ký công khai chèn `invited` kèm membership trước khi xác minh, `routes/auth.ts:815-836`) | §7.3 |
+| P7 | Sweeper đóng cả `flow` và `ai_chat`, cùng hạn thuê, điều kiện `coalesce(started_at, created_at) < now − lease` | §5.3 |
+| P8 | Có `dispatchId`: `SELECT` id run trước `admitFlowRun` (`flow-dispatch.ts:326`); có rồi → ack. `ON CONFLICT` giữ nguyên | §5.2 |
+| P9 | Schedule: `dispatchId = 'slot:' + flow.nextRunAt.toISOString()` (giá trị **trước** khi đẩy). Event: `nanoid()` | §5.2 |
+| P10 | Output không có `subject`. Lỗi transport: node ném đúng `FLOW_MAIL_DELIVERY_FAILED`; ledger `error` và audit chỉ lưu `{ transport, retryable }`. Message từ chối người nhận chỉ nêu số lượng | §3.2, §7.1 bước 12, §7.6 |
+| P11 | Không hoàn ngân sách khi `transport.send` thất bại. Ledger `failed` nghĩa là "có thể đã gửi một phần". Từ chối trước bước 10 không trừ gì | §7.1 bước 12, §10 |
+| P12 | `pathValid = false` → `actions` chỉ có `error-edge`; `applyConditionUpgrade` từ chối hai action kia với `FLOW_UPGRADE_CHOICE_INVALID` | §3.1 |
+| P13 | Cửa sổ ngày tính theo UTC. Upgrade note thêm dòng: graph đọc `steps.<mail>.queued` / `.to` / `.subject` thấy giá trị khác ngay sau nâng cấp. `packages/mcp-server/src/governed.ts:181`: đổi lý do của `update_flow` và hai con số đếm trong test đi kèm; không định tuyến lại tool. Migration `0098` viết tay theo cách repo đang làm, không dùng `pnpm db:generate` | §11, tasks 4.1 |
+
+Trình tự §7.1 sau sửa đổi: `1 flag → 1a environment → 2 options → 3 db/siteId/runId → 4 ctx.env.email → 5 policy → 6 người nhận → 7 suppression → 8 nội dung → 9 claim ledger → 10 ngân sách → 11 gửi → 12 ledger + audit`.
