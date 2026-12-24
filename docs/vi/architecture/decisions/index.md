@@ -35,6 +35,7 @@ LumiBase tuân theo [mẫu ADR](https://adr.github.io/) để ghi lại các quy
 | [ADR-017](./adr-017-crypto-agility-post-quantum.md) | Crypto-agility và sẵn sàng cho hậu lượng tử (định danh thuật toán ở mọi nơi; chữ ký lai ở những chỗ LumiBase nắm cả hai đầu) | Accepted |
 | [ADR-1164](./adr-1164-language-management.md) | Quản lý ngôn ngữ (lưu map theo ngôn ngữ, cờ `translatable` của field, danh mục ngôn ngữ trong setting `locales`, fallback ở server) | Accepted |
 | [ADR-357](./adr-357-role-inheritance.md) | Kế thừa role qua `roles.parentId` (permission row cộng thêm; cờ nâng cấp không bao giờ kế thừa; fail-closed khi có chu trình) | Accepted |
+| [ADR-870](./adr-870-forms.md) | Lưu trữ form, nhận submission công khai và chống spam (bảng riêng; định tuyến bất đồng bộ) | Accepted |
 
 ## Template
 

@@ -32,6 +32,7 @@ LumiBase follows the [ADR pattern](https://adr.github.io/) to document significa
 | [ADR-017](./adr-017-crypto-agility-post-quantum.md) | Crypto-agility and post-quantum readiness (algorithm identifiers everywhere; hybrid signatures where LumiBase owns both ends) | Accepted |
 | [ADR-1164](./adr-1164-language-management.md) | Language management (per-language map storage, `translatable` field flag, language registry in the `locales` setting, server-side fallback) | Accepted |
 | [ADR-357](./adr-357-role-inheritance.md) | Role inheritance through `roles.parentId` (additive permission rows; elevation flags never inherit; fail-closed on cycles) | Accepted |
+| [ADR-870](./adr-870-forms.md) | Forms storage, public submissions and spam protection (dedicated tables; asynchronous routing) | Accepted |
 
 ## Template
 

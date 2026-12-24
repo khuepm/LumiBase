@@ -1,0 +1,127 @@
+# Review log — Forms landing (E07, epic #870)
+
+Tham chiếu `file:line` là trên cây sau merge của nhánh `claude/v270-forms-landing`. `forms/` =
+`apps/cms/src/modules/forms/`. Trạng thái do phiên research điền: `accepted` / `rejected`.
+
+## S1 — ghi nhận khi merge
+
+- Tôi merge `origin/epic/870-forms` vào nhánh spec (cùng cây với thứ tự trong spec). Đúng 23 file
+  conflict như `design.md` §2.1, không có file ngoài bảng.
+- `pnpm db:migrate`: 95 migration trên database sạch; database dừng ở `0093` nhận đúng 1 migration
+  và có đủ ba bảng.
+
+## Vòng 1 — phản biện của implementer
+
+Mức: **A** = làm theo spec thì sai hoặc mở lỗ mới · **B** = đơn giản hơn hoặc thiếu ca · **C** = câu chữ.
+
+### P1 (A) — §2.2 #1: đặt `forms` bắt buộc không sửa được lỗi typecheck
+
+`gitops-schema.test.ts:28` dựng một `ConfigDiff` **không có** `forms`, nên chính việc bắt buộc gây
+`TS2322` (đã chạy: `pnpm typecheck` báo đúng lỗi đó khi `ConfigDiff.forms` bắt buộc). Cách duy nhất
+không sửa test của `main`: `forms?: ResourceDiff` trong `ConfigDiff`; `buildConfigDiff` vẫn luôn trả
+nó. **Đã làm vậy trong S1.**
+
+### P2 (A) — conflict #6 thiếu một nửa: `restrictToScope` vẫn giữ `forms`
+
+Chặn `applyForms` bằng `scope === 'all'` là chưa đủ. `restrictToScope`
+(`services/config-import-service.ts`) chỉ bỏ `webhooks` và `settings`, nên dry-run `scope: 'schema'`
+của một manifest có `forms` vẫn báo "tạo form", vẫn chạy `unpublishableForms` (một form lỗi trong
+repo chặn cả lần áp schema), và người duyệt GitOps thấy thay đổi sẽ không bao giờ xảy ra.
+**Đã sửa trong S1**; test `forms-merge.db.integration.test.ts` (diff rỗng, không tạo, không xoá).
+
+### P3 (A) — R5.1 / §5: trần theo ngày đặt trước challenge là một công tắc tắt form của người khác
+
+Thứ tự trong §5 trừ trần `site-day` **trước** challenge và trước validate. Hệ quả:
+
+- Request không có token challenge, hoặc có câu trả lời sai, vẫn ăn trần ngày dù không lưu gì.
+- Trần IP mặc định 20/phút: **một** IP chạm 5 000 sau 250 phút, rồi mọi form của site trả `429` cho
+  tới hết cửa sổ 24 giờ. Bật challenge không cứu được, vì trần bị trừ trước nó.
+
+Trần này sinh ra để chặn dung lượng lưu, nên chỉ nên đếm thứ sắp được lưu. Đề xuất:
+
+1. Trừ trần ngày ngay trước khi mã hoá và `INSERT`: sau challenge, sau validate, sau nhánh spam
+   `drop`. Vẫn thoả câu "trước khi mã hoá" của R5.1.
+2. Thêm phần chia theo IP trong cùng ngày: một IP bucket dùng tối đa 1/10 trần site
+   (`rl:forms:site-day-ip:<siteId>:<ipBucket>`, suy từ cùng biến môi trường, không thêm biến), trừ
+   trước trần site. Một IP không còn khoá được site; cần ít nhất mười.
+3. Docs nói rõ phần còn lại: kẻ tấn công phân tán vẫn dùng hết được trần của một form không có challenge.
+
+### P4 (A) — R5.3 / R6.5: trên Workers, limiter không bao giờ "không khả dụng"
+
+`CacheBackedRateLimiter.consume` (`packages/runtime/src/adapters/cache-rate-limiter.ts`) bắt mọi lỗi
+và chuyển sang bộ đếm trong bộ nhớ của từng isolate; đó là limiter của adapter Cloudflare
+(`adapters/cloudflare/index.ts:130`). Vậy fail closed (SEC-02) chỉ có tác dụng trên Docker, và
+Status_Check sẽ báo `rate_limiter: ok` đúng lúc mọi trần chỉ là "gần như không có trần" (chữ trong
+chú thích của file đó). Đề xuất: sau lần `consume` thử, so `rateLimiterFallbackStatus()` trước và
+sau; tăng thì `fail`, code `RATE_LIMIT_NOT_SHARED`. Docs nêu yêu cầu counter dùng chung. Không đổi
+limiter (dùng chung toàn CMS, ngoài phạm vi). Đường ghi giữ nguyên R5.3.
+
+### P5 (B) — §4.3: tạm dừng routing không cần ghi `route_after`
+
+Cách của spec chạy một `UPDATE` trên **mọi** row đến hạn của site bị tắt, mỗi 15 phút, mãi mãi: site
+có 100 000 row tồn thì ghi 100 000 row mỗi lần. Đề xuất: đầu tick, `SELECT DISTINCT site_id` của các
+row đến hạn (index một phần `form_submissions_route_idx`), hỏi cờ cho từng site, rồi thêm các site
+tắt vào `notInArray` sẵn có của truy vấn batch. Không ghi gì, không chiếm batch, và bật lại thì
+routing trong một phút (thoả R4.3). Tôi đã xét bọc `batchForOpenSites` bằng một gate thứ hai: không
+đủ, vì nó chỉ đọc 4 vòng (`platform/tenant-state.ts:302`), bốn site tắt có từ 100 row là site khác đói.
+Đột biến (b) đổi thành "bỏ danh sách loại trừ → test batch của B đỏ".
+
+### P6 (B) — thiếu một đường lộ: đổi phân loại field không che submission cũ
+
+`maskAnswers` chỉ che các field ghi trong `sensitive_fields` **lúc lưu** (`forms/crypto.ts`). Docs của
+spec khuyên phân loại ô văn bản tự do là `pii`; admin làm theo sau khi đã có submission thì các row
+cũ vẫn hiện rõ trong inbox, export không `reveal`, email và `listFormSubmissions`. Đề xuất: khi đọc,
+che hợp của `row.sensitiveFields` và các field nhạy cảm của định nghĩa hiện tại, ở inbox, routing và
+skill. `reveal` vẫn mở được cả hai. Không mã hoá hồi tố (docs nói rõ). Test 🔒 trong S6.
+
+### P7 (B) — SEC-04: ba ca của câu trả lời provider
+
+- `action` rỗng (`""`) là widget không đặt action: coi như không có, nếu không thì mọi tích hợp
+  Turnstile tự viết bị từ chối.
+- `allowedOrigins` không rỗng mà provider **không** trả `hostname`: từ chối (R5.5 chưa nói). Cùng
+  quy tắc với `packages/runtime/src/adapters/captcha/turnstile.ts:121`.
+- So `hostname` không kèm cổng, chữ thường: `new URL(origin).hostname`, không phải `.host`.
+
+### P8 (B) — R5.4: lần thử lại không được trừ trần
+
+`notify()` chạy lại tới 5 lần cho một submission. Nếu mỗi lần đều trừ thì mail server chập chờn ăn hết
+trần của form và một email thật chuyển thành `suppressed` vĩnh viễn. Đề xuất: chỉ trừ khi
+`notify_attempts = 0`.
+
+### P9 (B) — R7.6: harness không có "bản tóm tắt approval"
+
+`parkForApproval` lưu `arguments` nguyên văn và `context` do agent viết; không có chỗ cho skill sinh
+tóm tắt, và file đó thuộc E02. Người duyệt đã thấy đủ `status` và `settings.notifyEmails` trong
+`arguments`. Cái họ **không** thấy là form đang ở trạng thái nào, và trạng thái đó có thể đổi giữa
+lúc park và lúc duyệt. Đề xuất: `updateForm` bắt buộc `expectedUpdatedAt` (giá trị `listForms` trả
+về); lệch lúc thực thi thì `FORM_CHANGED`, không ghi gì. Cùng mẫu với `draftRevision` và plan binding
+của backend templates. R7.6 đọc lại thành: tham số là toàn bộ thay đổi, không khoá nào bị bỏ khỏi
+approval. Kiểm phải nằm trong transaction của `FormService.update`, sau khoá row.
+
+### P10 (B) — §7.1: tên field nằm ngoài khối, và nội dung ra khỏi hệ thống
+
+- Quy tắc 2 nói tên field nằm trong khối, nhưng ví dụ để `sensitiveFields` và `truncatedFields` ở
+  ngoài. Tên bị giới hạn `^[a-z][a-z0-9_]{0,62}$` nên không chở được chỉ thị: giữ ví dụ, sửa quy tắc.
+- Câu trả lời không phân loại được gửi tới nhà cung cấp model của site. Đây là một bên nhận mới của
+  dữ liệu khách; R9.3 và `docs/*/compliance/data-map.md` phải nói.
+
+### P11 (B) — R6: hai ca làm status báo sai
+
+- Site tắt: row đến hạn nằm yên là chủ ý, nên check `routing` phải là `ok` khi `enabled = false`,
+  nếu không preflight luôn cảnh báo `FORMS_ROUTING_BACKLOG`.
+- Thiếu bảng: `counts` và các check đọc bảng sẽ ném lỗi `500` trước khi trả `FORMS_MIGRATION_MISSING`.
+  Khi `migration` là `fail`: bỏ các check đó và `counts = null`.
+
+### P12 (C) — câu chữ
+
+- R5.6 "trước khi chạm database" không đạt được theo nghĩa đen: `withTenantExists`, tenant state và
+  phép kiểm cờ đều đọc trước handler. Đề xuất: "trước khi đọc bảng `lumibase_form_*` và cache công khai".
+- SEC-01 được **giảm**, không đóng: 5 000 × 64 KiB ≈ 312 MiB một site một ngày. Docs ghi con số này
+  để operator tự chọn trần.
+- §9: `release.flags` của site được chép khi fork môi trường (`services/environments/fork.ts:319-322`),
+  nên tắt cờ ở site gốc không tắt ở môi trường đã fork. Định nghĩa form không được chép. Chỉ cần một dòng docs.
+
+### Tôi đã thử và không phản đối
+
+SSE không lọc không phát `form:*` (test đi qua store thật); map ngôn ngữ bị từ chối cho `string` và
+`text`; O1–O5 giữ nguyên theo quyết định điều phối.

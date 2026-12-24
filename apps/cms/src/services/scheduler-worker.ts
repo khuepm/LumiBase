@@ -10,6 +10,8 @@ import { sweepDueReleases } from './release-service';
 import { runDueScheduledFlows } from './flow-scheduler';
 import { publishStampsSql } from './publication-state';
 import { forEachSiteDatabase } from '../platform/database';
+import { formatSafeError } from '@lumibase/contracts/utils';
+import { sweepFormRetention } from '../modules/forms/privacy';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
@@ -237,7 +239,12 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
     .from(settings)
     .where(and(eq(settings.key, 'retention.policies'), siteScopeWhere(settings.siteId, deps.scope)));
 
-  let applied = 0;
+  // Form submissions (#923) follow the retention set on their form. Before the policies,
+  // so a policy that throws cannot keep personal data past its date.
+  let applied = await sweepFormRetention({ db: deps.db, scope: deps.scope }, now).catch((err: unknown) => {
+    console.error('[forms] retention sweep failed', formatSafeError(err));
+    return 0;
+  });
   for (const row of rows) {
     const policies = parsePolicies(row.value);
     if (policies.length === 0) continue;

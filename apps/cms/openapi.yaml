@@ -8825,6 +8825,96 @@ paths:
     parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
     get: { tags: [Comments], summary: Comment settings (site admin), responses: { '200': { description: OK } } }
     put: { tags: [Comments], summary: 'Update enabled, access, moderation, collections, blockedTerms, maxLinks, editWindowMinutes, anonymousPerItemHourly, anonymousPerSiteHourly, anonymousPendingCap', responses: { '200': { description: OK } } }
+  /forms:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+    get: { tags: [Forms], summary: 'Forms the caller may read (right `read` on lumibase_forms, #920)', responses: { '200': { description: 'Forms; meta.counts = submissions per form and status' }, '403': { description: FORBIDDEN } } }
+    post:
+      tags: [Forms]
+      summary: Create a form
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, name]
+              properties:
+                key: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', description: Stable key; the Config-as-Code identity }
+                name: { type: string, maxLength: 200 }
+                status: { type: string, enum: [draft, active, closed], default: draft }
+                fields: { type: array, maxItems: 100, items: { type: object } }
+                consent: { type: object, nullable: true, description: 'text, url, required; a changed text becomes a new version' }
+                settings: { type: object, description: 'successMessage, redirectUrl, notifyEmails, spamAction, minFillSeconds, retentionDays, requireChallenge, allowedOrigins' }
+      responses: { '201': { description: Created }, '400': { description: Invalid definition }, '409': { description: KEY_TAKEN }, '422': { description: 'FORM_EMPTY, ENCRYPTION_UNAVAILABLE or CHALLENGE_NOT_CONFIGURED when opening the form' } }
+  /forms/{id}:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }]
+    get: { tags: [Forms], summary: One form, responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+    patch: { tags: [Forms], summary: Update a form; settings are merged key by key, responses: { '200': { description: OK }, '404': { description: NOT_FOUND }, '409': { description: KEY_TAKEN }, '422': { description: The form cannot be opened on this deployment } } }
+    delete: { tags: [Forms], summary: Delete a form and its submissions, responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+  /forms/block/install:
+    post:
+      tags: [Forms]
+      summary: Add the form_embed block collection (site admin, idempotent, #925)
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      responses: { '200': { description: Already installed }, '201': { description: Created }, '403': { description: FORBIDDEN } }
+  /forms/{id}/submissions:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [Forms]
+      summary: Submissions of a form, newest first (right `read` on lumibase_form_submissions, #923)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [received, processed, spam] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: reveal, in: query, description: Show personal data; needs `read_decrypted` and is audited, schema: { type: string, enum: ['true', 'false'], default: 'false' } }
+      responses: { '200': { description: 'Submissions; meta.nextCursor and meta.counts per status' }, '403': { description: FORBIDDEN }, '404': { description: NOT_FOUND } }
+  /forms/{id}/submissions/export:
+    get:
+      tags: [Forms]
+      summary: Export submissions as CSV or JSON (audited). A large export stops early and names its continuation in X-LumiBase-Next-Cursor
+      parameters:
+        - { $ref: '#/components/parameters/SiteHeader' }
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [csv, json], default: csv } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [received, processed, spam] } }
+        - { name: reveal, in: query, schema: { type: string, enum: ['true', 'false'], default: 'false' } }
+      responses: { '200': { description: CSV file or JSON }, '403': { description: FORBIDDEN } }
+  /forms/{id}/submissions/{submissionId}:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }, { name: submissionId, in: path, required: true, schema: { type: string } }]
+    patch: { tags: [Forms], summary: 'Set the status: received, processed or spam', responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+    delete: { tags: [Forms], summary: Delete one submission (audited), responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+  /forms/{formId}/public:
+    get:
+      tags: [Forms]
+      summary: An open form as a visitor may see it (public)
+      security: []
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: formId, in: path, required: true, description: Form id or key, schema: { type: string } }]
+      responses: { '200': { description: 'Fields, consent text with its version, success message and challenge site key' }, '404': { description: Unknown or draft form }, '410': { description: FORM_CLOSED } }
+  /forms/{formId}/submissions:
+    post:
+      tags: [Forms]
+      summary: Send one submission (public, JSON only)
+      description: Spam is answered exactly like a valid submission. A repeated `idempotencyKey` returns the first submission.
+      security: []
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: formId, in: path, required: true, description: Form id or key, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data: { type: object, additionalProperties: true, description: Answers by field name }
+                consent: { type: object, required: [version, accepted], properties: { version: { type: integer }, accepted: { type: boolean } } }
+                website: { type: string, description: Honeypot; leave empty }
+                elapsedMs: { type: number, description: Time between showing the form and sending it }
+                challengeToken: { type: string }
+                idempotencyKey: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' }
+      responses: { '201': { description: '{ id }' }, '400': { description: Malformed body }, '403': { description: ORIGIN_NOT_ALLOWED }, '404': { description: Unknown or draft form }, '410': { description: FORM_CLOSED }, '413': { description: PAYLOAD_TOO_LARGE }, '415': { description: UNSUPPORTED_MEDIA_TYPE }, '422': { description: 'VALIDATION per field, CONSENT_REQUIRED, CONSENT_OUTDATED or CHALLENGE_FAILED' }, '429': { description: RATE_LIMITED with Retry-After }, '503': { description: 'ENCRYPTION_UNAVAILABLE, CHALLENGE_UNAVAILABLE or RATE_LIMIT_UNAVAILABLE' } }
   /activitypub/settings:
     parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
     get: { tags: [ActivityPub], summary: 'Fediverse publishing settings (site admin, #724)', responses: { '200': { description: OK } } }

@@ -122,6 +122,17 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   cho mọi `triggerSource`; trả `429 RATE_LIMITED` + `Retry-After` và không tạo
   dòng `deployments` nào. Dùng `RateLimiterProvider` của runtime (Redis `INCR` ở
   Docker) và **fail open** khi limiter không truy cập được.
+- **Biểu mẫu công khai** (#870) — `apps/cms/src/modules/forms/public-routes.ts` là
+  đường ghi ẩn danh duy nhất lưu một dòng mà nhân viên sẽ đọc. Thứ tự kiểm tra:
+  content type (chỉ JSON, nên trang lạ phải qua CORS preflight), giới hạn theo IP
+  (theo dải /64 với IPv6, `LUMIBASE_FORMS_RATE_LIMIT`), giới hạn body 256 KB khi
+  đọc stream, trạng thái biểu mẫu, origin, giới hạn theo biểu mẫu
+  (`LUMIBASE_FORMS_FORM_RATE_LIMIT`), bước xác minh là người tuỳ chọn
+  (`apps/cms/src/modules/forms/challenge.ts`, Turnstile hoặc hCaptcha, fail
+  closed), rồi tới câu trả lời. Honeypot và thời gian điền tối thiểu đánh dấu
+  spam trong khi bên gọi vẫn nhận `201`. Mẫu kiểm tra do nhân viên đặt có ngân
+  sách chi phí (`formPatternCost`), nên một biểu thức chính quy chậm không thể
+  làm nghẽn máy chủ. Xem [Biểu mẫu](../features/forms.md).
 - **Policy** — ngưỡng login nằm trong bảng `settings` (`login_security_policy`)
   với fallback `STANDARD_LOCKOUT_POLICY`, nên operator chỉnh giới hạn mà không cần
   redeploy.
@@ -326,7 +337,7 @@ không phải tất cả đều là bug; một số cố ý ủy thác cho upstr
 |---|---|---|
 | Trung bình | **Recovery limiter** (`recovery/rate-limit.ts`) in-memory theo process — không chia sẻ giữa Workers isolate / nhiều Node process | Hậu thuẫn bằng store dùng chung (Redis qua `LUMIBASE_REDIS_URL`, hoặc counter dựa DB như login limiter Postgres-backed). Interface `CounterStore` đã có; `RedisCounterStore` nằm trong kế hoạch (Phase C+) |
 | Trung bình | Throttle API chung **thô và không nguyên tử** (read-modify-write có thể đếm hụt khi concurrency cao) và fail open | Chấp nhận được như lưới an toàn; muốn quota per-endpoint chính xác thì dùng counter nguyên tử (Durable Object / Redis `INCR`) |
-| Trung bình | Không có IP allowlist/blocklist, không CAPTCHA / chống bot | Ủy thác cho WAF upstream (Cloudflare) ở production; cân nhắc CAPTCHA trên các endpoint nhạy cảm nhất |
+| Trung bình | Không có IP allowlist/blocklist, không CAPTCHA / chống bot ngoài biểu mẫu công khai | Ủy thác cho WAF upstream (Cloudflare) ở production; cân nhắc CAPTCHA trên các endpoint nhạy cảm nhất |
 | Thấp | API key hỗ trợ hết hạn + thu hồi (`api_keys.expiresAt` / `revokedAt`) nhưng **không** có policy xoay khóa bắt buộc | Thêm policy rotation / nhắc hết hạn nếu compliance yêu cầu |
 | Thấp | Kênh realtime có read-gate khi subscribe và field masking nhưng **không** rate-limit per-connection | Thêm limiter per-connection cho tầng realtime |
 

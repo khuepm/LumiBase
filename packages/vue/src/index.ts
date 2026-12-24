@@ -19,6 +19,7 @@ import { useLumiClient } from "./context";
 
 export * from "./context";
 export * from "./composables";
+export * from "./form";
 
 /**
  * Bind the composables to your schema once, so call sites need no generics:
