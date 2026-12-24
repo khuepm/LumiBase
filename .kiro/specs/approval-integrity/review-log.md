@@ -139,3 +139,49 @@ Ghi nhận cho verdict cuối (mức thấp, không chặn E01):
    giá trị với external tool. Hệ quả của thiết kế tôi đề xuất; chấp nhận, cần một dòng trong docs.
 2. Dòng `createIntent`/`createCdcSubscription` park trước nâng cấp: reviewer không bị chặn ở lớp đầu,
    `executeApproved` chặn. Đã có trong ghi chú của implementer; đủ.
+
+## Verdict — Slice 1 (`humanOnly`) tại `2ec046ec`: **accepted**
+
+Phạm vi: chỉ slice 1 (S1-T1…T10). S1-T11 (C10a, điều phối chốt sau khi slice 1 đã đẩy) **chưa có trong diff
+này** và sẽ được xét cùng phần còn lại.
+
+Đã làm:
+
+- Đọc toàn bộ diff mã sản phẩm (`ai-harness.ts`, `approval-human-only.ts`, `governed-capabilities.ts`,
+  `external-action-audit.ts`, `external-action-tools.ts`, `reviewer-service.ts`, `tool-registry-service.ts`,
+  `routes/agent.ts`, `routes/ai.ts`, `middleware/auth.ts`, `env.ts`, `chat-agent/dispatch.ts`, contracts, SDK).
+- `pnpm typecheck`: 26/26.
+- Toàn bộ suite CMS trên Postgres 16 local, database mới, 94 migration: 11 935 đạt, 32 bỏ qua, **3 đỏ**:
+  `golden-path.e2e.test.ts`, `sdk-auth-client.db.integration.test.ts` (TOTP), `config/production.test.ts`
+  (path traversal). Cả ba **cũng đỏ trên commit gốc `4ec81651`** trong môi trường của tôi và không file nào
+  trong số đó bị diff đụng tới ⇒ do môi trường, không do slice 1.
+- Ba đột biến tự áp và hoàn nguyên: đỏ 8 / 2 / 6 (xem trên).
+
+Đã thử để một thứ không phải người đã đăng nhập duyệt hoặc chạy được skill human-only, đều không được:
+
+| Hướng | Kết quả |
+|---|---|
+| Skill khai `humanOnly` không `dangerous`, grant L3/L4, override `safe` của site, chế độ legacy | luôn park, handler không chạy (test của implementer + đột biến của tôi) |
+| External tool `read_only` + `humanOnly` | park; L0 từ chối |
+| Reviewer agent (policy đã lưu, tên, cả `rejected`) | `HUMAN_ONLY`, không ghi gì |
+| `executeApproved` với decider bỏ trống / `agent` / `api_key` / external issuer | `HUMAN_APPROVAL_REQUIRED` trước claim |
+| Sửa `approval_policy` về `before_execute`; đăng ký lại skill bỏ cờ | vẫn bị chặn (khai báo hiện tại / policy đã lưu) |
+| Webhook chat, phiên impersonation | không phải người |
+| Tìm skill core tự quyết định approval, đổi grant hay bật `agentReview` ngoài `upsertSetting` | không có (đã liệt kê cả 80+ skill) |
+| Ba nơi gọi `executeApproved` (`routes/ai.ts`, `routes/agent.ts` ×2) | đều lấy decider từ `approvalDeciderFromAuth` hoặc cố định `agent` |
+| Các nhánh dựng principal trong `middleware/auth.ts` | chỉ JWT external issuer cần dấu riêng và đã có; token dev chỉ ở runtime development |
+
+Findings (đều mức thấp, không chặn):
+
+1. `apps/cms/src/services/ai-harness.ts` (`executeApproved`, khối `humanOnly`/`allowedDecider`): external tool
+   park với `humanOnly: true` rồi đăng ký lại không có cờ ⇒ yêu cầu hạ từ "đăng nhập LumiBase" xuống "người"
+   (nhận phiên external issuer). Vẫn cần một người; do policy đã lưu dùng chung giá trị. Ghi một câu trong docs.
+2. `apps/cms/src/services/reviewer-service.ts:148-161`: dòng `createIntent`/`createCdcSubscription` park trước
+   nâng cấp không bị chặn ở lớp reviewer (không có tên trong hai tập); `executeApproved` chặn ⇒ reviewer nhận
+   `escalated`. Không có gì chạy. Chấp nhận.
+3. Ngoài phạm vi, để điều phối biết: `runFlow`, `triggerDeployment`, `promoteExperimentWinner`,
+   `applyThemeOverrides`, `deleteWebhook`/`deleteFlow` là dangerous nhưng không human-only. Không ai yêu cầu
+   đổi; nêu để lần sau xét.
+
+Chưa làm: chạy lại 24 đột biến còn lại; thử qua HTTP thật với JWT external issuer ký thật (test của
+implementer dùng principal dựng sẵn + test middleware riêng cho `externalIssuer`).
