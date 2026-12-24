@@ -2191,7 +2191,13 @@ export class ItemService {
   private async translationStatusOfRow(collectionName: string, data: Record<string, unknown>, stored: unknown): Promise<ItemTranslationStatus> {
     const compiled = await this.schemaService.getCompiled(collectionName);
     const languages = await siteLanguageCodes(this.deps.db, this.deps.siteId);
-    const fields = translationStatusView(compiled?.fields ?? [], data, stored as TranslationStatusMap, languages);
+    const readable = await this.readableNames(collectionName);
+    const fields = translationStatusView(
+      (compiled?.fields ?? []).filter((field) => !readable || readable.has(field.name)),
+      data,
+      stored as TranslationStatusMap,
+      languages,
+    );
     // Without a permission service (internal callers) or with admin access there is no limit.
     const updatePerm = this.permissions ? await this.permissions.canAccess(collectionName, 'update').catch(() => null) : null;
     return {
@@ -3299,6 +3305,16 @@ export class ItemService {
     });
   }
 
+  /** Field names the caller's `read` grant covers; `null` = every field. */
+  private async readableNames(collectionName: string): Promise<Set<string> | null> {
+    if (!this.permissions) return null;
+    const perm = await this.permissions.canAccess(collectionName, 'read');
+    if (!perm) return new Set();
+    const known = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
+    const probe = this.permissions.maskItem(perm, { data: Object.fromEntries(known.map((name) => [name, true])) }, known);
+    return new Set(Object.keys(probe.data ?? {}));
+  }
+
   private async readableWriteResult<T extends { id: string; data: unknown }>(collectionName: string, row: T): Promise<T> {
     return (await this.readableWriteResults(collectionName, [row]))[0]!;
   }
@@ -4283,22 +4299,29 @@ export class ItemService {
   }
 
   async listPins(collectionName: string, id: string): Promise<{ pinnedFields: string[] }> {
+    const { pinnedFields } = await this.pinsOf(collectionName, id, 'read');
+    return { pinnedFields: await this.readablePins(collectionName, pinnedFields) };
+  }
+
+  /** All pins of an item the caller may `action`, row rule included; 404 otherwise. */
+  private async pinsOf(collectionName: string, id: string, action: 'read' | 'update') {
     const coll = await this.resolveCollection(collectionName);
-    await this.perm(collectionName, 'read');
-    const [row] = await this.deps.db
-      .select({ pinnedFields: items.pinnedFields })
-      .from(items)
-      .where(
-        and(
-          scopeSite(items.siteId, this.deps.siteId),
-          eq(items.collectionId, coll.id),
-          eq(items.id, id),
-          isNull(items.deletedAt),
-        ),
-      )
-      .limit(1);
+    const perm = await this.perm(collectionName, action);
+    const where = and(
+      scopeSite(items.siteId, this.deps.siteId),
+      eq(items.collectionId, coll.id),
+      eq(items.id, id),
+      isNull(items.deletedAt),
+      this.permissions?.whereFor(perm) ?? undefined,
+    );
+    const [row] = await this.deps.db.select({ pinnedFields: items.pinnedFields }).from(items).where(where).limit(1);
     if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
-    return { pinnedFields: Array.isArray(row.pinnedFields) ? (row.pinnedFields as string[]) : [] };
+    return { coll, where, pinnedFields: Array.isArray(row.pinnedFields) ? (row.pinnedFields as string[]) : [] };
+  }
+
+  private async readablePins(collectionName: string, pinned: string[]): Promise<string[]> {
+    const readable = await this.readableNames(collectionName);
+    return readable ? pinned.filter((field) => readable.has(field)) : pinned;
   }
 
   /**
@@ -4306,9 +4329,9 @@ export class ItemService {
    * the releasing actor (Req 8.4).
    */
   async releasePin(collectionName: string, id: string, field: string): Promise<{ pinnedFields: string[] }> {
-    const coll = await this.resolveCollection(collectionName);
-    await this.perm(collectionName, 'update');
-    const { pinnedFields } = await this.listPins(collectionName, id);
+    // Both rights, on this very row: the answer lists what is still pinned.
+    await this.pinsOf(collectionName, id, 'read');
+    const { coll, where, pinnedFields } = await this.pinsOf(collectionName, id, 'update');
     if (!pinnedFields.includes(field)) {
       throw new ItemServiceError('NOT_PINNED', `Field "${field}" is not pinned.`, 404);
     }
@@ -4316,16 +4339,9 @@ export class ItemService {
     await this.deps.db
       .update(items)
       .set({ pinnedFields: next, updatedAt: new Date(), version: nextItemVersion() })
-      .where(
-        and(
-          scopeSite(items.siteId, this.deps.siteId),
-          eq(items.collectionId, coll.id),
-          eq(items.id, id),
-          isNull(items.deletedAt),
-        ),
-      );
+      .where(where);
     await this.writeActivity('pin.release', coll.name, id, { field });
-    return { pinnedFields: next };
+    return { pinnedFields: await this.readablePins(collectionName, next) };
   }
 
   /**

@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 110
-lastUpdated: 2026-12-24T21:57:13.358Z
+version: 111
+lastUpdated: 2026-12-24T22:15:57.956Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 790954e780a0877c
+sourceHash: dbffb67276d8b8a9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T21:57:13.358Z
-codeVerifiedHash: 790954e780a0877c
+codeVerified: 2026-12-24T22:15:57.956Z
+codeVerifiedHash: dbffb67276d8b8a9
 codeVerifiedClaims: 958
 ---
 
@@ -908,7 +908,9 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 loạt, `PATCH`, `PUT`, revert, restore, promote) đều áp quyền `read` của người gọi
 lên mục đó, giống `GET`: các trường bị che được bỏ ra, và `data` là `{}` khi người
 gọi không có quyền `read` hoặc quy tắc dòng không khớp với mục vừa ghi. Các cột
-cấu trúc (`id`, `status`, `version`, …) luôn có mặt.
+cấu trúc (`id`, `status`, `version`, …) luôn có mặt. `data` của một bản nháp vừa
+cập nhật cũng theo quy tắc này. Pin và trạng thái bản dịch chỉ nêu tên các trường
+người gọi được đọc, và pin tuân theo quy tắc dòng của `read` và `update`.
 
 **Sửa đồng thời (`ETag` / `If-Match`).** Mỗi item có bộ đếm `version`, tăng lên
 sau mỗi lần ghi làm đổi nội dung item. `GET /items/:collection/:id` trả nó dưới
