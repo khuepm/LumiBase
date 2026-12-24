@@ -13,6 +13,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - Agents can no longer change `contentOs`, `aiDecisions` or `release.flags` through the `upsertSetting` and
   `deleteSetting` skills, even with an approval (`SETTING_MANAGED`). Studio, `POST /settings`, config import and restore
   are unaffected.
+- An API key, an OAuth connector token or a Cloudflare Access session without a LumiBase user can no longer switch on
+  `content-os.agent-review` or `content-os.veto-window` through `PUT /api/v1/release-flags/site`. A signed-in admin can.
 - Migration `0095` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
 
 ### Added
@@ -20,7 +22,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `content-os.agent-review`, `content-os.veto-window` and the new `feature-lifecycle.agent-writes` are. An organization
   cannot set a default for them. `GET /api/v1/release-flags` returns `humanOnly` to site admins.
 
+- **Feature catalog API** (epic feature-lifecycle), for site admins at `/api/v1/system/feature-catalog`: list features
+  with their state, preflight a change, make it, verify, read the history and roll back.
+
 ### Changed
+- `PUT /api/v1/release-flags/site` records each change in the feature history and publishes a `settings.update` event.
+  An API key or a connector token can no longer switch on a flag that is `humanOnly` (`403 HUMAN_REQUIRED`); switching
+  one off still works.
 - The agent skills `upsertSetting` and `deleteSetting` refuse settings keys managed by the feature catalog
   (epic feature-lifecycle).
 

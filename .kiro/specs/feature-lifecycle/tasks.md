@@ -235,14 +235,14 @@ chạy qua wrapper RLS. Không được → dùng `SET TRANSACTION READ ONLY` v�
 
 ## Slice 7 — REST catalog + chuyển `PUT /release-flags/site` (Req 2.1, 2.2, 2.4, 4.5, 4.7, 5.4, 7.3, 9; §9)
 
-- [ ] `cms/modules/feature-catalog/routes.ts` (router §9), `index.ts` của module.
-- [ ] `cms/index.ts`: một dòng mount cạnh `:606`.
-- [ ] `cms/middleware/control-plane-access-guard.ts`: thêm prefix.
-- [ ] `cms/__tests__/security-guards.wiring.test.ts`: assertion cho prefix mới (file do E03 sở
+- [x] `cms/modules/feature-catalog/routes.ts` (router §9), `index.ts` của module.
+- [x] `cms/index.ts`: một dòng mount cạnh `:606`.
+- [x] `cms/middleware/control-plane-access-guard.ts`: thêm prefix.
+- [x] `cms/__tests__/security-guards.wiring.test.ts`: assertion cho prefix mới (file do E03 sở
       hữu — chỉ thêm).
-- [ ] `cms/modules/release-flags/routes.ts` `PUT /site`: gọi `applyMany`
+- [x] `cms/modules/release-flags/routes.ts` `PUT /site`: gọi `applyMany`
       (`source: 'rest_flags'`, `skipCustomChecks`), giữ nguyên validation, response, audit.
-- [ ] `packages/contracts/src/feature-catalog/api.ts`: Zod cho body/response REST (Studio và
+- [x] `packages/contracts/src/feature-catalog/api.ts`: Zod cho body/response REST (Studio và
       SDK dùng chung).
 - [ ] OpenAPI/`hono-api-spec.md` (cả hai locale; stamp ở slice 11).
 
@@ -512,3 +512,7 @@ Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → ch�
 | 6 | bỏ fingerprint | đỏ: 1 ca |
 | 6 | không tìm rollback đã có | đỏ: 1 ca |
 | 6 | làm mới cache trước commit | đỏ: 1 ca |
+| 7 | bỏ `requireSiteAdmin()` khỏi router | đỏ: 7 ca route (router dựng không có control-plane guard) |
+| 7 | bỏ prefix khỏi `CONTROL_PLANE_PATHS` | đỏ: ca mount + wiring |
+| 7 | `actor.human` luôn đúng | đỏ: 3 ca, cả hai đường REST |
+| 7 | `PUT /release-flags/site` ghi thẳng như cũ | đỏ: 3 ca |

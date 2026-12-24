@@ -1,16 +1,20 @@
 import type {
   FeatureCheckPhase,
+  FeatureDetail,
   FeatureFinding,
+  FeaturePreflightResult,
   FeatureRuntimeProvider,
-  JsonValue,
+  FeatureSwitchView,
+  FeatureVerifyResult,
+  FeatureView,
 } from '@lumibase/contracts/feature-catalog';
 import { settings, type Database } from '@lumibase/database';
 import type { CacheProvider } from '@lumibase/runtime';
 import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { RELEASE_FLAGS, type ReleaseFlagDefinition } from '../release-flags/registry';
-import type { ReleaseFlagState } from '../release-flags/resolver';
-import { loadInstanceReleaseInputs, releaseEnvFromRecord, type InstanceReleaseInputs } from '../release-flags/service';
+import { pickReleaseEnv } from '../release-flags/gate';
+import { loadInstanceReleaseInputs, type InstanceReleaseInputs } from '../release-flags/service';
 import { readMigrationStatus } from '../upgrade/service';
 import { managedSettingsKeys, type FeatureCatalog } from './catalog';
 import {
@@ -36,48 +40,6 @@ import type { ProviderProbe } from './provider-probe';
 import { FEATURE_CATALOG } from './registry';
 import type { CmsFeatureDescriptor } from './types';
 
-export interface FeatureSwitchView extends ReleaseFlagState {
-  readonly description: string;
-  /** Site admins may change it. */
-  readonly siteToggle: boolean;
-  /** Loosens the approval gate: only a signed-in person may switch it on. */
-  readonly humanOnly: boolean;
-  readonly agentProposable: boolean;
-}
-
-export interface FeatureConfigView {
-  readonly id: string;
-  readonly description: string;
-  /** The stored value as it is, valid or not, or the declared default when the field is absent. */
-  readonly value: JsonValue;
-  /** Nothing is stored for the field. */
-  readonly isDefault: boolean;
-  readonly agentProposable: boolean;
-}
-
-export interface FeatureView {
-  readonly key: string;
-  readonly title: string;
-  readonly description: string;
-  readonly owner: string;
-  readonly schemaVersion: number;
-  readonly docs: string;
-  readonly enabled: boolean;
-  /** `null`: the feature has no main switch and is always on. */
-  readonly flag: FeatureSwitchView | null;
-  readonly subFlags: readonly FeatureSwitchView[];
-  readonly config: readonly FeatureConfigView[];
-  readonly dependsOn: CmsFeatureDescriptor['dependsOn'];
-  readonly disable: CmsFeatureDescriptor['disable'];
-}
-
-export interface FeatureDetail extends Omit<FeatureView, 'config'> {
-  /** With the JSON Schema a new value has to match. */
-  readonly config: readonly (FeatureConfigView & { readonly schema: unknown })[];
-  readonly requires: CmsFeatureDescriptor['requires'];
-  readonly checks: readonly { readonly id: string; readonly title: string; readonly phases: readonly FeatureCheckPhase[] }[];
-}
-
 export interface FeatureCatalogDeps {
   /** The site's connection. */
   readonly db: Database;
@@ -91,29 +53,6 @@ export interface FeatureCatalogDeps {
   readonly now?: () => Date;
   readonly catalog?: FeatureCatalog;
   readonly registry?: ReadonlyMap<string, ReleaseFlagDefinition>;
-}
-
-export interface FeatureEffective {
-  readonly enabled: boolean;
-  /** Switches as they take effect. */
-  readonly flags: Readonly<Record<string, boolean>>;
-  readonly config: Readonly<Record<string, JsonValue>>;
-}
-
-export interface PreflightResult {
-  /** No finding is a blocker. */
-  readonly ok: boolean;
-  readonly findings: readonly FeatureFinding[];
-  /** Send it back with the change: it is refused if a value it is about has changed since. */
-  readonly fingerprint: string;
-  /** The feature after the change. */
-  readonly effective: FeatureEffective;
-}
-
-export interface VerifyResult {
-  readonly ok: boolean;
-  readonly findings: readonly FeatureFinding[];
-  readonly checkedAt: string;
 }
 
 /** What a decision depends on besides the site's settings. */
@@ -154,7 +93,7 @@ export class FeatureCatalogService {
   }
 
   /** Check a change without making it; without a change, check what the feature needs. Read-only. */
-  async preflight(key: string, change?: FeatureChangeInput, opts: { agent?: boolean } = {}): Promise<PreflightResult> {
+  async preflight(key: string, change?: FeatureChangeInput, opts: { agent?: boolean } = {}): Promise<FeaturePreflightResult> {
     const feature = this.feature(key);
     const parsed = change && changeTargets(feature, change, this.registry);
     const targets = parsed?.targets ?? [];
@@ -178,7 +117,7 @@ export class FeatureCatalogService {
   }
 
   /** Whether the feature works as it is set up now. A feature that is off has nothing to verify. Read-only. */
-  async verify(key: string): Promise<VerifyResult> {
+  async verify(key: string): Promise<FeatureVerifyResult> {
     const feature = this.feature(key);
     const [instance, settingsNow] = await Promise.all([this.instanceInputs(feature), this.readSettings(this.deps.db)]);
     const current = snapshotOf(settingsNow, instance.release, this.registry);
@@ -226,7 +165,7 @@ export class FeatureCatalogService {
 
   protected releaseInputs(): Promise<InstanceReleaseInputs> {
     const { systemDb, cache, siteId, env } = this.deps;
-    return loadInstanceReleaseInputs({ systemDb, cache, siteId, env: releaseEnvFromRecord(env), registry: this.registry });
+    return loadInstanceReleaseInputs({ systemDb, cache, siteId, env: pickReleaseEnv(env), registry: this.registry });
   }
 
   /** Only asks for what the feature declares it needs. */

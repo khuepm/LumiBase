@@ -1,4 +1,4 @@
-import type { FeatureFinding } from '@lumibase/contracts/feature-catalog';
+import type { FeatureFinding, FeatureView } from '@lumibase/contracts/feature-catalog';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { featureChanges, type Database, type FeatureChangeTarget } from '@lumibase/database';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
@@ -22,7 +22,7 @@ import {
 } from './change';
 import { coreFindings } from './checks';
 import { FeatureCatalogError } from './errors';
-import { FeatureCatalogService, type FeatureCatalogDeps, type FeatureInstanceInputs, type FeatureView } from './service';
+import { FeatureCatalogService, type FeatureCatalogDeps, type FeatureInstanceInputs } from './service';
 import type { CmsFeatureDescriptor } from './types';
 
 export type FeatureChangeRow = typeof featureChanges.$inferSelect;
