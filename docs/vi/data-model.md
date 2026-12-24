@@ -1,13 +1,13 @@
 ---
-version: 55
-lastUpdated: 2026-12-20T06:22:36.786Z
+version: 56
+lastUpdated: 2026-12-24T21:45:34.572Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fed7dc3c145a4ce2
+sourceHash: 1c65d530bb8912ff
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T06:22:36.786Z
-codeVerifiedHash: fed7dc3c145a4ce2
+codeVerified: 2026-12-24T21:45:34.572Z
+codeVerifiedHash: 1c65d530bb8912ff
 codeVerifiedClaims: 22
 ---
 
@@ -33,7 +33,7 @@ Các file schema được chia theo domain:
 |------|------|
 | `core.ts` | `lumibase_identity_pools`, `lumibase_organizations`, `lumibase_organization_members`, `lumibase_sites`, `lumibase_users`, `lumibase_user_sites`, `lumibase_teams`, `lumibase_team_members`, `lumibase_notifications` |
 | `access.ts` | `lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`, `lumibase_user_policies`, `lumibase_permissions`, `lumibase_refresh_tokens` |
-| `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
+| `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_flow_revisions`, `lumibase_flow_mail_sends`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
 | `realtime.ts` | `lumibase_realtime_permission_groups`, `lumibase_realtime_relay` |
@@ -232,12 +232,19 @@ Primary key `(siteId, id)`. Index: `(siteId, collectionId, status)`, GIN trên `
 | `name`, `description` | text |
 | `status` | text | `active` / `inactive` / `draft` |
 | `triggerType` | text | `webhook` / `event` / `schedule` / `manual` |
-| `triggerOptions`, `graph` | jsonb | graph: `{ entry?, nodes: [{ id, key, options, next?, onError? }] }` |
+| `triggerOptions`, `graph` | jsonb | graph: `{ entry?, nodes: [{ id, key, options, next?, onError?, branches?, position? }] }` |
 | `nextRunAt` | timestamp | dùng cho schedule trigger |
 | `accountability` | text |
 
 ### `flow_runs`
 - Mỗi run lưu `status`, `input`, `steps` (per-node output), `output`, `error`, `startedAt`, `finishedAt`.
+
+### `flow_revisions`
+- Trạng thái của flow trước mỗi lần sửa; giữ 50 bản mới nhất cho mỗi flow. `snapshot` (tên, mô tả, trạng thái, loại và option của trigger, graph) không bao giờ chứa token webhook.
+- `reason` (`update` / `upgrade` / `revert`), `authorType` (`human` / `agent`), `authorId`, `approvalId`, `createdAt`.
+
+### `flow_mail_sends`
+- Mỗi node `mail` của mỗi run một dòng, unique theo `(site_id, flow_run_id, node_id)`: đây là thứ chặn việc gửi lần hai. Chỉ có trạng thái, số người nhận và hash của danh sách, không có địa chỉ.
 
 ### `operations`
 - Khai báo từng operation node trong flow (key + type + options + position).

@@ -690,6 +690,8 @@ Trình tự §7.1 sau sửa đổi: `1 flag → 1a environment → 2 options →
 | I1 | `updateFlow` nhận `{ id, baseUpdatedAt, change }`, `change` là `{ patch }` **hoặc** `{ conditionUpgrade }` (thay cho hai trường tuỳ chọn cạnh nhau ở §4.2) | Repo yêu cầu JSON Schema quảng bá khớp đúng với phép kiểm của server (`tool-schema-fidelity.test.ts`). "Đúng một trong hai" không biểu diễn được bằng hai trường tuỳ chọn; union thì được |
 | I2 | `dispatchId` của lịch là `slot:<epoch ms>` thay cho ISO (P9) | Cùng nghĩa; `toISOString()` ném lỗi với giá trị ngày hỏng |
 | I3 | Sweep run gián đoạn chạy mỗi giờ (cron Docker, `HOURLY_SWEEPS` ở Workers), không nằm trong tick mỗi phút | Hạn thuê tính bằng giờ; quét mỗi phút chỉ tốn truy vấn |
-| I4 | Skill mới chạm `ai-harness.ts` ở: import, `flowSkills(...)` trong `Object.assign`, `env` của `SkillServices`, hai tên trong `NEVER_AUTONOMOUS_SKILLS` | Doctor cần biết deployment có transport hay không. Hai tên là phương án OD-2/A1 khi E02 slice 1 chưa có; `humanOnly: true` đã khai trên skill |
+| I4 | Skill mới chạm `ai-harness.ts` ở: import, `flowSkills(...)` trong `Object.assign`, `env` của `SkillServices` | Doctor cần biết deployment có transport hay không. `humanOnly: true` khai trên skill; `NEVER_AUTONOMOUS_SKILLS` không đổi vì E02 slice 1 đã merge |
 | I5 | `flow_revisions.approval_id` để trống với ghi từ skill | Harness chưa đưa id của approval cho skill; ghi ở B347 |
 | I6 | Lỗi DB trong node `mail` thành `FLOW_MAIL_UNAVAILABLE`, không mang message | Message của driver chứa tham số, tức có thể chứa địa chỉ |
+| I7 | Condition trong Studio có handle thứ ba **ERROR** (`onError`) | Cạnh `onError` của Condition cũ phải được vẽ đúng nghĩa của nó; trước đây nó nằm ở handle NO |
+| I8 | `features/release-flags.md` không đổi | Trang đó không liệt kê từng flag mới; `flows.mail` được mô tả ở `flows-automation.md` |

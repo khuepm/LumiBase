@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-24T21:19:05.841Z
+version: 12
+lastUpdated: 2026-12-24T21:45:34.226Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8b19e276ff99b46a
+sourceHash: 1b48bff5df1a7f60
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T21:19:05.841Z
-codeVerifiedHash: 8b19e276ff99b46a
+codeVerified: 2026-12-24T21:45:34.226Z
+codeVerifiedHash: 1b48bff5df1a7f60
 codeVerifiedClaims: 12
 ---
 
@@ -82,7 +82,7 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 
 **Không bao giờ tự trị (#991).** Các kỹ năng mở rộng chính quyền hạn hoặc mã của hệ thống dùng chung trần L2 đó và luôn bị coi là nguy hiểm, nên chúng luôn chờ người duyệt ở mọi mức (hoặc bị từ chối ở L0): `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`, `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`, `updateUser` (`NEVER_AUTONOMOUS_SKILLS` trong `approval-human-only.ts`). Tự trị "kiếm được" chỉ áp dụng cho thao tác nội dung, không cho những kỹ năng này.
 
-**Kỹ năng chỉ người duyệt.** Các kỹ năng không thể đảo ngược và không bao giờ tự trị ở trên, `createIntent` và `createCdcSubscription`, cùng mọi kỹ năng mà một module khai `humanOnly: true` trên `SkillDefinition`, chỉ một người dùng đã đăng nhập vào LumiBase mới duyệt được. `isHumanOnlySkill` trong `approval-human-only.ts` là nơi duy nhất quyết định điều này; không setting, cờ hay override `agent_tools` nào của site đổi được kết quả. Bản khai có thể thêm một kỹ năng; `humanOnly: false` không gỡ được các tên ở trên. Một kỹ năng như vậy:
+**Kỹ năng chỉ người duyệt.** Các kỹ năng không thể đảo ngược và không bao giờ tự trị ở trên, `createIntent`, `createCdcSubscription`, `updateFlow` và `revertFlow`, cùng mọi kỹ năng mà một module khai `humanOnly: true` trên `SkillDefinition`, chỉ một người dùng đã đăng nhập vào LumiBase mới duyệt được. `isHumanOnlySkill` trong `approval-human-only.ts` là nơi duy nhất quyết định điều này; không setting, cờ hay override `agent_tools` nào của site đổi được kết quả. Bản khai có thể thêm một kỹ năng; `humanOnly: false` không gỡ được các tên ở trên. Một kỹ năng như vậy:
 
 - không bao giờ chạy khi chưa được duyệt, ở mọi mức tự trị (L0 từ chối, L1–L4 giữ lại chờ duyệt, và không bao giờ vào cửa sổ phủ quyết);
 - được giữ lại với `approvalPolicy: "human_required"`;
@@ -111,6 +111,8 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 | `deleteRole` / `deletePolicy` | `access:delete` | dangerous · irreversible |
 | `listIntents` / `createIntent` / `deleteIntent` | `intents:read` / `intents:write` | safe / dangerous |
 | `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous |
+| `checkFlows` / `listFlowRevisions` | `flows:read` | safe (site admin) — xem [Flows](./features/flows-automation.md#agent-runbook) |
+| `updateFlow` / `revertFlow` | `flows:write` | dangerous · chỉ người duyệt (site admin) |
 | `listApiKeys` / `createApiKey` / `rotateApiKey` / `revokeApiKey` | `api-keys:read`/`create`/`write`/`delete` | safe / dangerous (`revoke` irreversible) |
 | `listUsers` / `inviteUser` / `updateUser` / `removeUser` | `users:read`/`write`/`delete` | safe / dangerous (`remove` irreversible) |
 | `listTeams` / `createTeam` / `deleteTeam` / `addTeamMember` / `removeTeamMember` | `teams:read`/`write`/`delete` | safe / dangerous |

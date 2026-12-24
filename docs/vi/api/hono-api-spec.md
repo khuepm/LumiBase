@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 109
-lastUpdated: 2026-12-24T21:19:12.152Z
+version: 110
+lastUpdated: 2026-12-24T21:45:27.330Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a9ff94642c9ffe89
+sourceHash: c9ae9a7d985abcb4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T21:19:12.152Z
-codeVerifiedHash: a9ff94642c9ffe89
-codeVerifiedClaims: 958
+codeVerified: 2026-12-24T21:45:27.330Z
+codeVerifiedHash: c9ae9a7d985abcb4
+codeVerifiedClaims: 966
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1282,6 +1282,12 @@ Mọi route `/api/v1/tm` từ chối publishable API key và session frontend (s
 | `POST` | `/api/v1/flows/:id/trigger` | **Webhook trigger** — không có phiên CMS; xác thực bằng token theo flow (`x-flow-token` header hoặc `Bearer`), so sánh thời gian hằng số. Input = `{ body, headers, query }` (header chứng thư bị loại bỏ). 404 cho non-webhook/inactive flows; 401 `WEBHOOK_NOT_CONFIGURED`/`UNAUTHENTICATED` |
 | `GET` | `/api/v1/flows/:id/runs` | Lịch sử thực thi |
 | `GET` | `/api/v1/flows/:id/runs/:runId` | Chi tiết một lần chạy (kết quả các bước) |
+| `GET` | `/api/v1/flows/doctor` | Admin. Các phép kiểm chỉ đọc (`checks[]` với `pass`/`warn`/`fail`/`off`) và các Condition cần được chọn (`upgrade.flows[]`) |
+| `POST` | `/api/v1/flows/:id/upgrade` | Admin. Body `{ baseUpdatedAt, choices: [{ nodeId, action }] }`, `action` = `no-branch` \| `error-edge` \| `end-on-false`; `400 FLOW_UPGRADE_CHOICE_INVALID` |
+| `GET` | `/api/v1/flows/:id/revisions` | Admin. Các phiên bản trước, mới nhất trước (tối đa 50) |
+| `POST` | `/api/v1/flows/:id/revisions/:revisionId/revert` | Admin. Body `{ baseUpdatedAt }`; khôi phục phiên bản đó và giữ token webhook hiện tại |
+
+**Phiên bản và cảnh báo:** `PATCH /api/v1/flows/:id` nhận `baseUpdatedAt` (giá trị `updatedAt` bạn đã đọc); upgrade và revert bắt buộc phải có. Nếu flow đã đổi từ lúc đó, server trả `409 FLOW_VERSION_CONFLICT` và không ghi gì. Tạo và cập nhật trả `meta.warnings` (`UNREACHABLE_NODE`, `BRANCH_MISSING`, `CONDITION_UNBRANCHED`, `CONDITION_LEGACY_NO_EDGE`, `MAIL_BODY_MISSING`), không bao giờ chặn việc lưu. Xem [Flows](../features/flows-automation.md).
 
 **Cổng kiểm tra khi lưu:** một flow `active` phải vượt qua xác thực đồ thị dùng chung — nếu không sẽ trả về `400` với `GRAPH_DANGLING_EDGE` / `GRAPH_CYCLE` / `GRAPH_NO_ENTRY` / `GRAPH_UNKNOWN_OPERATION` (+ `nodeId`); bản nháp có thể giữ công việc dở dang không hợp lệ. Các flow lịch trình xác thực `triggerOptions.cron` (5 trường, UTC): `400 CRON_INVALID` khi biểu thức sai định dạng, `400 CRON_REQUIRED` khi kích hoạt mà thiếu cron; `next_run_at` được tính khi lưu và tiến tới bởi scheduler sweep trước mỗi lần xếp hàng chạy (idempotent).
 

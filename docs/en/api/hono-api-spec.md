@@ -1,11 +1,11 @@
 ---
-version: 110
-lastUpdated: 2026-12-24T21:19:12.152Z
+version: 111
+lastUpdated: 2026-12-24T21:45:27.330Z
 sourceLang: en
-contentHash: a9ff94642c9ffe89
-codeVerified: 2026-12-24T21:19:12.152Z
-codeVerifiedHash: a9ff94642c9ffe89
-codeVerifiedClaims: 958
+contentHash: c9ae9a7d985abcb4
+codeVerified: 2026-12-24T21:45:27.330Z
+codeVerifiedHash: c9ae9a7d985abcb4
+codeVerifiedClaims: 966
 ---
 
 # Hono API Specification — LumiBase
@@ -1464,6 +1464,12 @@ See `.kiro/specs/translation-memory-ui`.
 | `POST` | `/api/v1/flows/:id/trigger` | **Webhook trigger** — no CMS session; authenticate with the per-flow token (`x-flow-token` header or `Bearer`), compared constant-time. Input = `{ body, headers, query }` (credential headers stripped). 404 for non-webhook/inactive flows; 401 `WEBHOOK_NOT_CONFIGURED`/`UNAUTHENTICATED` |
 | `GET` | `/api/v1/flows/:id/runs` | Execution history |
 | `GET` | `/api/v1/flows/:id/runs/:runId` | Single run detail (steps output) |
+| `GET` | `/api/v1/flows/doctor` | Admin. Read-only checks (`checks[]` with `pass`/`warn`/`fail`/`off`) and the Conditions that need a choice (`upgrade.flows[]`) |
+| `POST` | `/api/v1/flows/:id/upgrade` | Admin. Body `{ baseUpdatedAt, choices: [{ nodeId, action }] }`, `action` = `no-branch` \| `error-edge` \| `end-on-false`; `400 FLOW_UPGRADE_CHOICE_INVALID` |
+| `GET` | `/api/v1/flows/:id/revisions` | Admin. Earlier versions, newest first (up to 50) |
+| `POST` | `/api/v1/flows/:id/revisions/:revisionId/revert` | Admin. Body `{ baseUpdatedAt }`; restores that version and keeps the current webhook token |
+
+**Versions and warnings:** `PATCH /api/v1/flows/:id` accepts `baseUpdatedAt` (the `updatedAt` you read); upgrade and revert require it. When the flow has changed since, the answer is `409 FLOW_VERSION_CONFLICT` and nothing is written. Create and update return `meta.warnings` (`UNREACHABLE_NODE`, `BRANCH_MISSING`, `CONDITION_UNBRANCHED`, `CONDITION_LEGACY_NO_EDGE`, `MAIL_BODY_MISSING`), which never block a save. See [Flows](../features/flows-automation.md).
 
 **Save-time gates:** an `active` flow must pass the shared graph validation — `400` with `GRAPH_DANGLING_EDGE` / `GRAPH_CYCLE` / `GRAPH_NO_ENTRY` / `GRAPH_UNKNOWN_OPERATION` (+ `nodeId`) otherwise; drafts may hold invalid work-in-progress. Schedule flows validate `triggerOptions.cron` (5-field, UTC): `400 CRON_INVALID` on a malformed expression, `400 CRON_REQUIRED` when activating without one; `next_run_at` is computed on save and advanced by the scheduler sweep before each enqueued run (idempotent).
 
