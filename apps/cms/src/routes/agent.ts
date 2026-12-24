@@ -998,13 +998,9 @@ agentRouter.put('/approvals/policy', async (c) => {
  * - `'requester'` — the run's requester, when that requester is a **user** who
  *   still resolves on this site and is the caller.
  *
- * Today the `'requester'` branch is not reachable in production: every
- * `/api/v1/agent/*` route sits behind the control-plane guard, which admits only
- * site administrators (plus organization-scoped keys, refused above), and an
- * administrator already matches `'approver'`. So today only administrators —
- * who hold `approvals:decide` through the admin bypass — answer. The requester
- * branch takes effect once backlog B207 reclassifies the answer route out of
- * the control plane; it is kept so that change needs no new rule.
+ * The control-plane guard admits a signed-in non-administrator to the two routes
+ * that use this (`isRequesterQuestionRoute`), so for them this check is the only
+ * one: it has to hold on its own.
  *
  * Evaluated after existence so a 403 cannot be used to probe ids.
  */
@@ -1056,8 +1052,19 @@ agentRouter.get('/questions', async (c) => {
   return c.json({ data: await questionService(c).list(status) });
 });
 
+/**
+ * One question, for whoever may answer it. The guard lets a non-administrator
+ * reach this route, so it checks the caller itself, and a caller who may not
+ * see the question gets the answer for one that does not exist.
+ */
 agentRouter.get('/questions/:id', async (c) => {
-  const question = await questionService(c).get(c.req.param('id'));
+  const service = questionService(c);
+  const row = await service.loadRow(c.req.param('id'));
+  const visible =
+    row !== null &&
+    // Administrator API keys read questions, though they cannot answer one.
+    ((await resolveRequestCapabilities(c)).controlPlaneAdmin || (await questionAnswerer(c, row.requestedByPrincipal)) !== null);
+  const question = visible ? await service.get(row.id) : null;
   if (!question) {
     return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Question not found' }] }, 404);
   }
