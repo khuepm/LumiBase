@@ -545,6 +545,20 @@ export interface AuthPrincipal {
     /** OAuth client that obtained the token (`azp` / `client_id`), for audit. */
     clientId?: string;
   };
+  /**
+   * Set when another system asserted this identity and the user did not
+   * authenticate to LumiBase for this request (chat webhook). The principal
+   * keeps the user's capabilities but is not a human decider: see
+   * `approvalDeciderFromAuth`.
+   */
+  delegatedBy?: string;
+  /**
+   * The issuer, when the session is a trusted external issuer's JWT rather than
+   * a LumiBase login. Nothing tells an interactive SSO session from a machine
+   * token of the same issuer, so such a principal may not release human-only
+   * approvals or autonomy promotions: see `isLocalHumanDecider`.
+   */
+  externalIssuer?: string;
   raw: Record<string, unknown>;
 }
 

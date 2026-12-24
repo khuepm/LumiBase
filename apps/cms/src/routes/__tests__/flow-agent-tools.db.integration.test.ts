@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { SignJWT } from 'jose';
 import { and, eq, inArray } from 'drizzle-orm';
-import { flowRevisions, flows, organizations, settings, sites, userSites, users, type Database } from '@lumibase/database';
+import { agentApprovals, flowRevisions, flows, organizations, settings, sites, userSites, users, type Database } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { insertFlow } from '../../__tests__/helpers/flows-db';
@@ -241,6 +241,18 @@ describe.skipIf(!hasDbIntegrationUrl)('flow agent tools — real chain, DB integ
       await new AutonomyService({ db, siteId: SITE }).setGrant('lumibase-copilot', 'flows:write', 4);
       const args = name === 'updateFlow' ? { ...base(), change: { patch: { name: 'Auto' } } } : { ...base(), revisionId: 'r' };
       expect(await harness(true).execute(name, args, ['flows:write'], 'test')).toMatchObject({ status: 'pending_approval' });
+      expect((await stored()).name).toBe('Before');
+    });
+
+    it.each(['updateFlow', 'revertFlow'])('only a person releases %s: an API key or an agent cannot', async (name) => {
+      const args = name === 'updateFlow' ? { ...base(), change: { patch: { name: 'Auto' } } } : { ...base(), revisionId: 'r' };
+      const parked = await call(ADMIN, name, args);
+      expect(parked.status, JSON.stringify(parked)).toBe('pending_approval');
+      const [row] = await db.select().from(agentApprovals).where(eq(agentApprovals.id, parked.agentApprovalId));
+      for (const decider of [undefined, { kind: 'agent' }, { kind: 'api_key' }] as const) {
+        const refused = await harness(true).executeApproved(row!.legacyApprovalId!, ADMIN, ['admin'], decider as never);
+        expect(refused, decider?.kind).toMatchObject({ status: 'denied', code: 'HUMAN_APPROVAL_REQUIRED' });
+      }
       expect((await stored()).name).toBe('Before');
     });
 

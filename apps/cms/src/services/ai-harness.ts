@@ -81,10 +81,12 @@ import {
 } from './external-action-tools';
 import {
   externalActionInputHash,
+  isLocalHumanDecider,
   recordExternalActionAudit,
   type ApprovalDecider,
   type ExternalActionAuditEntry,
 } from './external-action-audit';
+import { isHumanOnlySkill } from './approval-human-only';
 import { evaluateExternalActionPolicy, type ExternalActionPolicyVerdict } from './external-action-policy';
 import { ToolSecretError, ToolSecretService } from './tool-secret-service';
 import { VetoService } from './veto-service';
@@ -124,6 +126,13 @@ export interface SkillDefinition {
    * its existing autonomy behaviour is unchanged.
    */
   dangerous?: boolean;
+  /**
+   * Only a signed-in person may approve this skill, and it never runs without
+   * an approval: it is always dangerous, capped at L2 and never staged into the
+   * veto window. The skills named in `approval-human-only.ts` are human-only
+   * whatever this says.
+   */
+  humanOnly?: boolean;
   /**
    * Declared metadata of an external-action tool (`external-action-tools.ts`).
    * Present only on tools whose effect lands outside the CMS; the harness
@@ -398,54 +407,8 @@ export function isControlPlaneSkill(
   return skillName.startsWith('delete');
 }
 
-/**
- * Skills whose effects cannot be reverted from revisions (dropped schema
- * loses data). The autonomy resolver hard-caps them at L2 — they never
- * stage into the veto window or run on autopilot (Req 12.7).
- */
-const IRREVERSIBLE_SKILLS = new Set([
-  'deleteCollection',
-  'deleteField',
-  'deleteRole',
-  'deletePolicy',
-  'deleteRelation',
-  'revokeApiKey',
-  'removeUser',
-]);
-
-/**
- * Skills an agent may never run without a human, at any autonomy level (#991).
- * They extend the system's own privileges or code — new code (extensions), new
- * credentials (API keys), new outbound channels (webhooks, flows), access
- * rules (roles, policies), accounts, and site settings — so a poisoned input
- * that reached an L4 agent could otherwise turn it into the persistence
- * channel. They are always treated as dangerous and share the irreversible
- * skills' L2 ceiling, so they always park for approval (or are refused at L0).
- * Earned autonomy covers content operations, not these.
- */
-export const NEVER_AUTONOMOUS_SKILLS: ReadonlySet<string> = new Set([
-  'installExtension',
-  'updateExtension',
-  'uninstallExtension',
-  'createApiKey',
-  'rotateApiKey',
-  'createWebhook',
-  'updateWebhook',
-  'createFlow',
-  'updateFlow',
-  'revertFlow',
-  'upsertSetting',
-  'deleteSetting',
-  'createRole',
-  'createPolicy',
-  'inviteUser',
-  'updateUser',
-]);
-
-/** Skills held at the L2 ceiling: irreversible, or never autonomous. */
-function cappedAtApproval(skillName: string): boolean {
-  return IRREVERSIBLE_SKILLS.has(skillName) || NEVER_AUTONOMOUS_SKILLS.has(skillName);
-}
+// Moved to a leaf module so the reviewer and the tool registry share it.
+export { NEVER_AUTONOMOUS_SKILLS } from './approval-human-only';
 
 /**
  * Default hourly ceiling on publications an L4 agent role makes on its own
@@ -2015,6 +1978,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       requiredCapabilities: ['intents:write'],
       service: 'intents',
       dangerous: true,
+      humanOnly: true,
       handler: async (args) => {
         const intentServiceRef = requireService(intentService, 'INTENT_SERVICE');
         const intent = await intentServiceRef.create(args as never);
@@ -2705,6 +2669,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       requiredCapabilities: ['cdc:manage'],
       service: 'cdc-feed',
       dangerous: true,
+      humanOnly: true,
       handler: async (args) => {
         const service = await cdcFeedService();
         const { CdcSubscriptionCreateSchema } = await import('@lumibase/contracts/schemas');
@@ -2853,6 +2818,7 @@ function externalSkillDefinitions(
       inputSchema: tool.inputSchema,
       owner: tool.owner ?? 'external',
       dangerous: governanceFor(metadata).effectful,
+      ...(tool.humanOnly === true ? { humanOnly: true } : {}),
       external: metadata,
       handler: run
         ? (args) => run(tool, args)
@@ -3651,9 +3617,12 @@ export class AISecureHarness {
     // content state of item writes (#578): publishing, unpublishing or editing
     // live content goes through the same gradient as a dangerous skill.
     const itemImpact = await this.evaluateItemWriteImpact(skillName, args);
+    // Read from the registered skill, never from `tool`: that one carries the
+    // site's `agent_tools` override, which must not have a say here.
+    const humanOnly = isHumanOnlySkill(this.skills[skillName], skillName);
     const isDangerous =
       this.evaluateRisk(tool, skillName) ||
-      NEVER_AUTONOMOUS_SKILLS.has(skillName) ||
+      humanOnly ||
       policy.risk === 'dangerous' ||
       policy.risk === 'review_required' ||
       itemImpact !== null;
@@ -3670,7 +3639,7 @@ export class AISecureHarness {
       const level = await autonomy.resolve(agentRole, capability, {
         dangerous: true,
         intentCap: envelope.autonomyCap ?? null,
-        irreversible: cappedAtApproval(skillName),
+        irreversible: humanOnly,
       });
 
       // L0 shadow: no side effects, not even approvable ones (#578). This branch
@@ -3699,7 +3668,9 @@ export class AISecureHarness {
           .then(({ getContentOsFlags }) => getContentOsFlags(this.db, this.siteId))
           .then((flags) => flags.vetoWindow)
           .catch(() => false));
-      if (vetoWindowEnabled && isStageableItemPatch(skillName, args)) {
+      // `!humanOnly` repeats the L2 ceiling on purpose: a staged row commits by
+      // itself, and this is the only place that creates one.
+      if (!humanOnly && vetoWindowEnabled && isStageableItemPatch(skillName, args)) {
         const vetoWindowMs = Number((envelope.budget ?? {})['vetoWindowMs']) || undefined;
         const veto = new VetoService({ db: this.db, siteId: this.siteId, vetoWindowMs, notify: this.notify });
         // Pin the active constitution to the run before staging (Req 15.3,
@@ -3848,7 +3819,7 @@ export class AISecureHarness {
         {
           dangerous: false,
           intentCap: envelope.autonomyCap ?? null,
-          irreversible: cappedAtApproval(skillName),
+          irreversible: humanOnly,
         },
       );
 
@@ -3966,7 +3937,12 @@ export class AISecureHarness {
           subjectType: 'tool_call',
           subjectId: toolCallId,
           status: 'pending',
-          approvalPolicy: input.approvalPolicy,
+          // Stamped here so every caller gets it: what the row says is what
+          // still holds if the skill is later registered with a milder
+          // declaration.
+          approvalPolicy: isHumanOnlySkill(this.skills[skillName], skillName)
+            ? HUMAN_REQUIRED_APPROVAL_POLICY
+            : input.approvalPolicy,
           requestedByAgent: run.agentName,
           // Provenance for the resume path (#472). Without it, the only identity
           // available when a human approves is the decider's, so a requester who
@@ -4159,6 +4135,7 @@ export class AISecureHarness {
 
     const isDangerous =
       this.evaluateRisk(skill, skillName) ||
+      isHumanOnlySkill(skill, skillName) ||
       (await this.evaluateItemWriteImpact(skillName, args)) !== null;
     if (isDangerous) {
       const [record] = await this.db
@@ -4317,7 +4294,7 @@ export class AISecureHarness {
     userCapabilities: string[],
     /**
      * Who is deciding. Required for an approval only a human may decide (every
-     * external-action tool): absent or non-human, such an approval is refused.
+     * external-action tool and every human-only skill): absent or non-human, such an approval is refused.
      */
     decider?: ApprovalDecider,
   ): Promise<HarnessExecutionResult> {
@@ -4366,20 +4343,31 @@ export class AISecureHarness {
       }
     }
 
-    // Human-only approvals. An external-action tool's approval is released by a
-    // signed-in person and by nothing else: not an API key (whoever holds it),
-    // not an agent reviewer, not a caller that did not say who it is. Checked
-    // on BOTH the live declaration and the policy stored when the approval was
-    // parked, so neither re-registering the tool with a milder declaration nor
-    // editing the row turns the requirement off.
+    // Human-only approvals (every external-action tool, and every skill
+    // `isHumanOnlySkill` names) are released by a signed-in person and by
+    // nothing else: not an API key (whoever holds it), not an agent reviewer,
+    // not a caller that did not say who it is. Checked on BOTH the live
+    // declaration and the policy stored when the approval was parked, so
+    // neither re-registering the tool with a milder declaration nor editing the
+    // row turns the requirement off.
+    //
+    // A human-only skill also needs a LumiBase login, not an external issuer's
+    // JWT. An external-action tool that is not declared human-only keeps
+    // accepting those sessions; both store the same policy, so the live
+    // `external` declaration is what tells them apart.
     const humanOnly =
-      Boolean(skill.external) || agentApproval?.approvalPolicy === HUMAN_REQUIRED_APPROVAL_POLICY;
+      isHumanOnlySkill(skill, record.skillName) ||
+      (agentApproval?.approvalPolicy === HUMAN_REQUIRED_APPROVAL_POLICY && !skill.external);
+    const allowedDecider = humanOnly
+      ? isLocalHumanDecider(decider)
+      : !skill.external || decider?.kind === 'human';
     if (skill.external && !this.agentHarnessEnabled) {
       return { status: 'denied', code: 'EXTERNAL_TOOL_UNGOVERNED', message: EXTERNAL_TOOL_UNGOVERNED };
     }
-    if (humanOnly && decider?.kind !== 'human') {
-      const message =
-        'HUMAN_APPROVAL_REQUIRED: this approval can only be decided by a signed-in user; API keys and agents cannot approve it';
+    if (!allowedDecider) {
+      const message = decider?.kind === 'human'
+        ? 'HUMAN_APPROVAL_REQUIRED: this approval needs a user signed in to LumiBase directly; a session from an external identity provider cannot approve it'
+        : 'HUMAN_APPROVAL_REQUIRED: this approval can only be decided by a signed-in user; API keys and agents cannot approve it';
       if (skill.external) {
         await this.auditExternal({
           stage: 'refused',
@@ -5318,6 +5306,8 @@ export class AISecureHarness {
     const { tool, skillName, args, envelope, run, toolCallId, startedAt } = input;
     const metadata = tool.external!;
     const governance = governanceFor(metadata);
+    // Covers `read_only` tools too: they have no gradient of their own.
+    const humanOnly = isHumanOnlySkill(this.skills[skillName], skillName);
 
     // The run carries the constitution it started under, whatever the
     // decision turns out to be.
@@ -5339,7 +5329,7 @@ export class AISecureHarness {
     };
 
     let level: number | null = null;
-    if (governance.effectful) {
+    if (governance.effectful || humanOnly) {
       // `dangerous: true` makes the no-grant default L1: an external effect is
       // never autonomous just because nobody configured a grant.
       level = await new AutonomyService({ db: this.db, siteId: this.siteId, notify: this.notify }).resolve(
@@ -5348,7 +5338,7 @@ export class AISecureHarness {
         {
           dangerous: true,
           intentCap: envelope.autonomyCap ?? null,
-          irreversible: metadata.reversibility === 'irreversible',
+          irreversible: humanOnly || metadata.reversibility === 'irreversible',
         },
       );
 
@@ -5391,8 +5381,9 @@ export class AISecureHarness {
     }
     const policyNeedsHuman = policy?.outcome === 'require_approval';
 
-    if (governance.effectful || policyNeedsHuman) {
+    if (governance.effectful || policyNeedsHuman || humanOnly) {
       const autonomous =
+        !humanOnly &&
         governance.effectful &&
         !policyNeedsHuman &&
         level !== null &&

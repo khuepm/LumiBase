@@ -45,7 +45,7 @@ export interface FlowSkill {
   requiredCapabilities: string[];
   service: 'flows';
   dangerous?: true;
-  humanOnly?: true;
+  humanOnly?: boolean;
   handler: (args: Record<string, unknown>) => Promise<unknown>;
 }
 
