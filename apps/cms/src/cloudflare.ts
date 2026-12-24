@@ -295,6 +295,21 @@ export default Sentry.withSentry(
         .catch(() => console.error('[agent-question-sweep] failed')),
     );
 
+    // Approval deadline: close approvals nobody decided in time and fail the
+    // runs that waited only for them. Same sweep as the Docker cron.
+    ctx.waitUntil(
+      import('./services/approval-claim-sweeper')
+        .then(({ sweepExpiredApprovals }) =>
+          perDatabase('approval-expiry-sweep', (pass) => sweepExpiredApprovals({ db: pass.db, scope: pass.scope }), sweepDeps),
+        )
+        .then((passes) => {
+          for (const approval of passes.flat()) {
+            console.warn('[approval-expiry-sweep] approval expired', JSON.stringify(approval));
+          }
+        })
+        .catch(() => console.error('[approval-expiry-sweep] failed')),
+    );
+
     if (controller.cron === '0 * * * *') {
       ctx.waitUntil(
         perDatabase('audit-rotation', (pass) => runScheduledRotation(pass.db, console, { scope: pass.scope }), sweepDeps)

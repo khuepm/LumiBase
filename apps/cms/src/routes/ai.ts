@@ -865,8 +865,14 @@ aiRouter.post('/approvals/:id/decide', async (c) => {
   }
 
   // decision === 'rejected'
-  const rejected = await harness.rejectApproval(approvalId, userId, approvalDeciderFromAuth(auth));
+  // The wired harness, as for an approve: without services it does not see the
+  // `agent_approvals` row, which would then stay pending in the inbox.
+  const rejecting = await buildAuthorizedHarness(c);
+  const rejected = await rejecting.rejectApproval(approvalId, userId, approvalDeciderFromAuth(auth));
   if (!rejected) {
+    if (await rejecting.approvalExpired(approvalId)) {
+      return c.json({ errors: [{ code: 'EXPIRED', message: 'Approval expired' }] }, 403);
+    }
     return c.json(
       {
         errors: [

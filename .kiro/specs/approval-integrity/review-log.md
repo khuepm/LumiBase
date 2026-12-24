@@ -118,3 +118,23 @@ map validator của settings, guard B207. Giả định 2 của §16 **đúng**:
 | C16 | `LLM_PROVIDER` lạ + `LLM_MODEL` lạ báo sai nguyên nhân | `createWindowedLLMProvider` thay provider bằng lỗi giới hạn ngữ cảnh khi model lạ (`services/llm-provider.ts:1117-1132`), che `LLM_NOT_CONFIGURED` | Provider chưa cấu hình được trả ra trước bước cửa sổ ngữ cảnh | Không, làm luôn | |
 | C17 | Approval hết hạn làm đứt chuỗi thành công của agent | Run `failed` phá `runStatuses` ở `services/trust-ledger-service.ts:75-79`, dù lỗi là không ai duyệt. Câu hỏi hết hạn đã cư xử như vậy, có chú thích là chủ ý; tỉ lệ duyệt thì không bị tính | Giữ như câu hỏi, nêu trong docs | Không | |
 | C18 | Con số "23 skill" ở Req 1.13 và docs lệch khi có `setApprovalTtl` | §5.8 khai nó `humanOnly: true` | Sau slice 2 là 24; docs và CHANGELOG không ghi số cứng nữa | Không, làm luôn | |
+| C19 | `POST /api/v1/settings` vẫn đổi được TTL bằng API key có quyền admin, trong khi `PUT /agent/approvals/policy` và `setApprovalTtl` chỉ nhận người | Route settings chung chỉ kiểm quyền admin; Req 1.13/2 mới yêu cầu validator ở đường này. Skill `upsertSetting` thì đã human-only | Giữ đúng spec (chỉ validator) ở E02; E01 khoá key này ở đường chung. Research xác nhận giúp | Không | |
+
+### Slice 2 — kết quả build
+
+- `PUT /agent/approvals/policy` dùng `isLocalHumanDecider`, chặt hơn chữ "Human decider" của §5.7: JWT của nhà phát
+  hành ngoài không duyệt được `setApprovalTtl` (C6), nên cũng không được đổi thẳng qua route.
+- `runs` được khoá trước khi đếm approval còn chờ. Thiếu khoá, hai lượt quét cho hết hạn hai approval cuối của một
+  run cùng lúc đều thấy cái kia còn `pending`, và run kẹt ở `awaiting_approval` mãi. Có test dựng đúng cảnh này.
+- Giả định 2 (§16) **đúng**, nay có test chạy dispatcher thật: goal bị chặn `RUN_FAILED`, không có run mới.
+- Test có sẵn đã sửa: không có. Chỉ sửa test của chính E02 (`human-only-gate`: thêm `setApprovalTtl` vào danh sách).
+
+Kiểm đột biến (bỏ hoặc đổi từng phép kiểm, chạy test, khôi phục): **23/23 đỏ**.
+
+| Chỗ | Đột biến |
+|---|---|
+| Settings | bỏ validator; giá trị sai đọc thành `null`; bỏ khoá dòng trong `setTtl` |
+| Park, claim, reject | bỏ `expires_at` lúc park; bỏ điều kiện hạn ở claim, ở reject của harness, ở reject thẳng của route, ở reviewer |
+| Reopen, `/ai` | bỏ hạn mới; đặt hạn cho mọi `kind`; reject bằng harness không có service |
+| Sweeper | bỏ `kind`; bỏ `status` (ở câu ghi, ở cả hai câu); bỏ hạn; bỏ kiểm approval khác; bỏ khoá run; bỏ kiểm trạng thái run; bỏ `scope` |
+| Policy | bỏ kiểm người ở `PUT`; nhận mọi loại người; bỏ `humanOnly` của `setApprovalTtl`; bỏ lọc site ở số đếm |

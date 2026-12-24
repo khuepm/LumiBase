@@ -1,6 +1,7 @@
-import { activity, agentApprovals, type Database } from '@lumibase/database';
-import { and, asc, eq, lt } from 'drizzle-orm';
+import { activity, agentApprovals, agentRuns, agentToolCalls, aiApprovals, type Database } from '@lumibase/database';
+import { and, asc, eq, inArray, lt, lte, sql } from 'drizzle-orm';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
+import { agentRunsTotal, metricAgent, observeApprovalDecision } from './agent-metrics';
 
 /**
  * Releases approval claims abandoned by a dead process (#453).
@@ -175,4 +176,164 @@ export async function sweepStaleApprovalClaims(
   }
 
   return quarantined;
+}
+
+export const APPROVAL_EXPIRED_STOP_REASON = 'approval_expired';
+
+export interface ExpiredApproval {
+  approvalId: string;
+  siteId: string;
+  runId: string;
+  /** Whether this was the last approval its run was waiting for. */
+  runFailed: boolean;
+}
+
+/**
+ * Closes approvals nobody decided before their deadline.
+ *
+ * Expiring and deciding are conditional updates on the same `pending` row, so
+ * exactly one of them happens. A claimed (`deciding`) row is never touched: a
+ * claim taken in time runs to its end. Nothing here executes an action.
+ *
+ * Cross-site like the other sweeps, one transaction per approval; one failure
+ * does not stop the rest, and the function never throws.
+ */
+export async function sweepExpiredApprovals(deps: {
+  db: Database;
+  now?: () => Date;
+  limit?: number;
+  /** Sites this pass may touch (#1110); `undefined` = every site. */
+  scope?: SiteScope;
+}): Promise<ExpiredApproval[]> {
+  const now = deps.now?.() ?? new Date();
+  const swept: ExpiredApproval[] = [];
+  let due: Array<{ id: string; siteId: string }>;
+  try {
+    due = await deps.db
+      .select({ id: agentApprovals.id, siteId: agentApprovals.siteId })
+      .from(agentApprovals)
+      .where(
+        and(
+          eq(agentApprovals.kind, 'approval'),
+          eq(agentApprovals.status, 'pending'),
+          lte(agentApprovals.expiresAt, now),
+          siteScopeWhere(agentApprovals.siteId, deps.scope),
+        ),
+      )
+      .orderBy(asc(agentApprovals.expiresAt))
+      .limit(Math.max(1, Math.trunc(deps.limit ?? SWEEP_BATCH_SIZE)));
+  } catch (error) {
+    console.error('[approval-expiry-sweep] scan failed', error instanceof Error ? error.message : String(error));
+    return swept;
+  }
+  for (const row of due) {
+    try {
+      const expired = await expireApproval(deps.db, row.siteId, row.id, now);
+      if (expired) swept.push(expired);
+    } catch (error) {
+      console.error(
+        '[approval-expiry-sweep] expire failed',
+        JSON.stringify({ siteId: row.siteId, approvalId: row.id, error: error instanceof Error ? error.message : String(error) }),
+      );
+    }
+  }
+  return swept;
+}
+
+/** Expires one approval, or returns null when a decision or another sweep got there first. */
+async function expireApproval(db: Database, siteId: string, approvalId: string, now: Date): Promise<ExpiredApproval | null> {
+  const result = await db.transaction(async (tx) => {
+    const [approval] = await tx
+      .update(agentApprovals)
+      .set({ status: 'expired', decidedAt: now, decisionReason: 'Not decided before the deadline.' })
+      .where(
+        and(
+          eq(agentApprovals.id, approvalId),
+          eq(agentApprovals.siteId, siteId),
+          eq(agentApprovals.kind, 'approval'),
+          eq(agentApprovals.status, 'pending'),
+          lte(agentApprovals.expiresAt, now),
+        ),
+      )
+      .returning();
+    if (!approval) return null;
+
+    if (approval.legacyApprovalId) {
+      await tx
+        .update(aiApprovals)
+        .set({ status: 'expired', decidedAt: now })
+        .where(
+          and(eq(aiApprovals.id, approval.legacyApprovalId), eq(aiApprovals.siteId, siteId), eq(aiApprovals.status, 'pending')),
+        );
+    }
+    const [call] = await tx
+      .update(agentToolCalls)
+      .set({ status: 'denied', error: 'Approval expired before a decision.', finishedAt: now })
+      .where(
+        and(
+          eq(agentToolCalls.id, approval.subjectId),
+          eq(agentToolCalls.siteId, siteId),
+          eq(agentToolCalls.status, 'pending_approval'),
+        ),
+      )
+      .returning({ toolName: agentToolCalls.toolName });
+
+    // The run is locked before its other approvals are counted. Two sweeps
+    // expiring the last two approvals of one run at the same time would
+    // otherwise each see the other's as still pending, and neither would close
+    // the run.
+    const [run] = await tx
+      .select({ status: agentRuns.status, agentName: agentRuns.agentName })
+      .from(agentRuns)
+      .where(and(eq(agentRuns.id, approval.runId), eq(agentRuns.siteId, siteId)))
+      .for('update');
+    const [open] = await tx
+      .select({ id: agentApprovals.id })
+      .from(agentApprovals)
+      .where(
+        and(
+          eq(agentApprovals.runId, approval.runId),
+          eq(agentApprovals.siteId, siteId),
+          eq(agentApprovals.kind, 'approval'),
+          inArray(agentApprovals.status, ['pending', 'deciding']),
+        ),
+      )
+      .limit(1);
+    const runFailed = !open && run?.status === 'awaiting_approval';
+    if (runFailed) {
+      await tx
+        .update(agentRuns)
+        .set({
+          status: 'failed',
+          error: 'An approval was not decided before its deadline.',
+          finishedAt: now,
+          updatedAt: now,
+          metrics: sql`coalesce(${agentRuns.metrics}, '{}'::jsonb) || ${JSON.stringify({
+            stopReason: APPROVAL_EXPIRED_STOP_REASON,
+            approvalId,
+          })}::jsonb`,
+        })
+        .where(and(eq(agentRuns.id, approval.runId), eq(agentRuns.siteId, siteId)));
+    }
+
+    await tx.insert(activity).values({
+      siteId,
+      action: 'approval.expired',
+      payload: {
+        approvalId,
+        legacyApprovalId: approval.legacyApprovalId,
+        runId: approval.runId,
+        toolName: call?.toolName ?? null,
+        expiresAt: approval.expiresAt?.toISOString() ?? null,
+        runFailed,
+      },
+    });
+    return { approval, runFailed, agentName: run?.agentName ?? '' };
+  });
+  if (!result) return null;
+  observeApprovalDecision(result.approval);
+  if (result.runFailed) {
+    agentRunsTotal.inc({ agent: metricAgent(result.agentName), status: 'failed', stop_reason: APPROVAL_EXPIRED_STOP_REASON });
+  }
+  return { approvalId, siteId, runId: result.approval.runId, runFailed: result.runFailed };
 }

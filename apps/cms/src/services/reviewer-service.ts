@@ -141,6 +141,9 @@ export class ReviewerService {
     if (approval.status !== 'pending') {
       throw new ReviewerError('CONFLICT', 'Approval already processed.', 409);
     }
+    if (approval.expiresAt && approval.expiresAt <= new Date()) {
+      throw new ReviewerError('EXPIRED', 'Approval expired.', 409);
+    }
     if (approval.kind === 'veto') {
       // The veto window exists precisely to give HUMANS the last word.
       throw new ReviewerError('HUMAN_ONLY', 'Veto-window approvals require a human.', 403);

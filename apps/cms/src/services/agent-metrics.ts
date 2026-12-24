@@ -226,13 +226,13 @@ export function metricAgent(value: string): string {
   return value === 'lumibase-copilot' ? value : 'custom';
 }
 export function metricReason(value: string): string {
-  return ['completed', 'error', 'execution_timeout', 'worker_error', 'cancelled_by_user', 'killed_by_user', 'stale_unverified', 'enqueue_failed', 'queue_timeout', 'overload', 'answered', 'question_timeout', 'frozen'].includes(value) ? value : 'other';
+  return ['completed', 'error', 'execution_timeout', 'worker_error', 'cancelled_by_user', 'killed_by_user', 'stale_unverified', 'enqueue_failed', 'queue_timeout', 'overload', 'answered', 'question_timeout', 'approval_expired', 'frozen'].includes(value) ? value : 'other';
 }
 export function metricKind(value: string): string {
   return ['tool_call', 'artifact', 'schema_validation', 'migration_dry_run', 'api_spec_validation', 'prompt_safety', 'json_schema_validation'].includes(value) ? value : 'other';
 }
 export function metricStatus(value: string): string {
-  return ['approved', 'rejected', 'failed', 'executed', 'pending_approval', 'waiting_user', 'denied', 'succeeded', 'cancelled', 'pass', 'fail'].includes(value) ? value : 'other';
+  return ['approved', 'rejected', 'expired', 'failed', 'executed', 'pending_approval', 'waiting_user', 'denied', 'succeeded', 'cancelled', 'pass', 'fail'].includes(value) ? value : 'other';
 }
 export function observeApprovalDecision(row: { subjectType?: string; status: string; createdAt: Date }): void {
   const labels = { subject_type: metricKind(row.subjectType ?? 'tool_call'), status: metricStatus(row.status) };

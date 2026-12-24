@@ -36,6 +36,13 @@ import {
 } from '../services/governed-capabilities';
 import { ToolSecretError, ToolSecretService, TOOL_SECRET_MAX_LENGTH, TOOL_SECRET_MIN_LENGTH } from '../services/tool-secret-service';
 import { ToolRegistryService } from '../services/tool-registry-service';
+import {
+  ApprovalPolicyError,
+  ApprovalPolicyService,
+  approvalDeadline,
+  approvalNotExpired,
+} from '../services/approval-policy-service';
+import { describeApprovalPolicy } from '../modules/approvals/skills';
 import { quotaGateFor } from '../platform/quota';
 
 export const agentRouter = new Hono<AppEnv>();
@@ -934,6 +941,47 @@ agentRouter.get('/approvals', async (c) => {
   return c.json({ data: rows });
 });
 
+/** The policy view, with the same tool catalogue `GET /tools` lists. */
+async function approvalPolicyView(c: Context<AppEnv>) {
+  const db = c.get('db');
+  const siteId = c.get('siteId');
+  return describeApprovalPolicy(db, siteId, skillCatalog(await siteExternalToolRegistry({ db, siteId, env: c.env })));
+}
+
+/** How long approvals wait on this site, and whether expiry is working. */
+agentRouter.get('/approvals/policy', async (c) => c.json({ data: await approvalPolicyView(c) }));
+
+/**
+ * Changes how long approvals parked from now on wait. A person only: with an
+ * API key an agent could remove the deadline of its own proposals.
+ */
+agentRouter.put('/approvals/policy', async (c) => {
+  const decider = approvalDeciderFromAuth(c.get('auth'));
+  // The same people who may approve `setApprovalTtl`, so neither is a way around the other.
+  if (!isLocalHumanDecider(decider) || !decider.userId) {
+    return c.json(
+      { errors: [{ code: 'HUMAN_APPROVAL_REQUIRED', message: 'The approval policy is changed by a signed-in administrator.' }] },
+      403,
+    );
+  }
+  if (!(await resolveRequestCapabilities(c)).controlPlaneAdmin) {
+    return c.json({ errors: [{ code: 'CONTROL_PLANE_FORBIDDEN', message: 'Changing the approval policy requires an admin.' }] }, 403);
+  }
+  const body = (await c.req.json().catch(() => null)) as { ttlHours?: number | null } | null;
+  try {
+    await new ApprovalPolicyService({ db: c.get('db'), siteId: c.get('siteId') }).setTtl({
+      ttlHours: body?.ttlHours as number | null,
+      actorUserId: decider.userId,
+    });
+  } catch (err) {
+    if (err instanceof ApprovalPolicyError) {
+      return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
+    }
+    throw err;
+  }
+  return c.json({ data: await approvalPolicyView(c) });
+});
+
 // ── askUser clarification questions (#710) ─────────────────────────────────
 
 /**
@@ -1135,8 +1183,9 @@ async function canDecideApprovals(c: Context<AppEnv>): Promise<boolean> {
 }
 
 /** Harness refusals this route reports under their own code; the rest stay `EXECUTION_FAILED`. */
-const DECIDE_REFUSAL_STATUS: Readonly<Record<string, 403>> = {
+const DECIDE_REFUSAL_STATUS: Readonly<Record<string, 403 | 409>> = {
   HUMAN_APPROVAL_REQUIRED: 403,
+  EXPIRED: 409,
 };
 
 /**
@@ -1280,12 +1329,16 @@ agentRouter.post('/approvals/:id/decide', async (c) => {
   // `/ai/approvals/:id/decide`.
   if (existing.legacyApprovalId) {
     const { buildAuthorizedHarness } = await import('./ai');
-    const rejected = await (await buildAuthorizedHarness(c)).rejectApproval(
+    const harness = await buildAuthorizedHarness(c);
+    const rejected = await harness.rejectApproval(
       existing.legacyApprovalId,
       auth.userId ?? auth.externalId ?? 'unknown',
       approvalDeciderFromAuth(auth),
     );
     if (!rejected) {
+      if (await harness.approvalExpired(existing.legacyApprovalId)) {
+        return c.json({ errors: [{ code: 'EXPIRED', message: 'Approval expired' }] }, 409);
+      }
       return c.json({ errors: [{ code: 'CONFLICT', message: 'Approval already processed' }] }, 409);
     }
 
@@ -1320,6 +1373,7 @@ agentRouter.post('/approvals/:id/decide', async (c) => {
       eq(agentApprovals.id, approvalId),
       eq(agentApprovals.siteId, siteId),
       eq(agentApprovals.status, 'pending'),
+      approvalNotExpired(new Date()),
     ))
     .returning();
 
@@ -1407,6 +1461,12 @@ agentRouter.post('/approvals/:id/reopen', async (c) => {
     transaction?: <T>(cb: (tx: typeof db) => Promise<T>) => Promise<T>;
   };
 
+  // A reopened approval gets a fresh deadline. Other kinds keep their own.
+  const expiresAt =
+    existing.kind === 'approval'
+      ? approvalDeadline(await new ApprovalPolicyService({ db, siteId }).getTtl(), new Date())
+      : null;
+
   const reopenWithin = async (tx: typeof db) => {
     // Only `failed` reopens. A decided approval must not be revived, and a
     // `deciding` row belongs to a live execution or the claim sweeper.
@@ -1416,6 +1476,7 @@ agentRouter.post('/approvals/:id/reopen', async (c) => {
         status: 'pending',
         decidedAt: null,
         decidedBy: null,
+        ...(existing.kind === 'approval' ? { expiresAt } : {}),
         decisionReason: `reopened by ${auth.userId ?? 'unknown'}: ${parsed.data.reason}`.slice(0, 1000),
       })
       .where(and(

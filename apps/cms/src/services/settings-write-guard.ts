@@ -19,16 +19,18 @@ import { MT_SETTINGS_KEY, validateMtSettings } from './mt-quota';
 import { EMBEDDING_SETTINGS_KEY, validateEmbeddingSettings } from './embedding-quota';
 import { GENERATION_SETTINGS_KEY, validateGenerationSettings } from './generation-quota';
 import { RERANK_SETTINGS_KEY, validateRerankSettings } from './rerank-quota';
+import { APPROVAL_SETTINGS_KEY, validateApprovalSettings } from './approval-policy-service';
 
 /**
- * Per-site AI quota settings: they only tighten the platform ceilings, and the
- * reader turns a present but invalid field into its tightest value (fail
- * closed), so a hand-written `"100"` would switch the feature off.
+ * Settings whose reader replaces an invalid field instead of failing, so a
+ * typo would change behaviour silently. The AI quota settings read it as their
+ * tightest value (off); `agentApprovals` reads it as the default deadline.
  */
-const AI_QUOTA_SETTING_VALIDATORS: Readonly<Record<string, (value: unknown) => string | null>> = {
+const SETTING_VALIDATORS: Readonly<Record<string, (value: unknown) => string | null>> = {
   [GENERATION_SETTINGS_KEY]: validateGenerationSettings,
   [EMBEDDING_SETTINGS_KEY]: validateEmbeddingSettings,
   [RERANK_SETTINGS_KEY]: validateRerankSettings,
+  [APPROVAL_SETTINGS_KEY]: validateApprovalSettings,
 };
 
 /**
@@ -109,7 +111,6 @@ export function assertSettingWritable(
     const checked = validateAnonymousSetting(value);
     if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
   }
-  // AI quota settings: refuse a value the reader would silently treat as `0` (off).
-  const quota = Object.hasOwn(AI_QUOTA_SETTING_VALIDATORS, key) ? AI_QUOTA_SETTING_VALIDATORS[key]!(value) : null;
-  if (quota) throw new SettingWriteError('SETTING_INVALID', quota, 400);
+  const invalid = Object.hasOwn(SETTING_VALIDATORS, key) ? SETTING_VALIDATORS[key]!(value) : null;
+  if (invalid) throw new SettingWriteError('SETTING_INVALID', invalid, 400);
 }
