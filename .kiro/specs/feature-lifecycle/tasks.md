@@ -455,3 +455,15 @@ key của bootstrap admin → `FORBIDDEN`; worker → `NOT_CONFIGURED`; không c
 | 10 | 3, 11, 13 |
 | 11 | 14 |
 | 12 | 3–9, 11 |
+
+---
+
+## Kết quả kiểm bằng đột biến
+
+Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → chạy test → kết quả.
+
+| Slice | Đột biến | Kết quả |
+|---|---|---|
+| 1 | bỏ `!def.humanOnly` trong `organizationDefaultable` | đỏ: 4 ca (`human-only.test.ts`, `organization-defaults.db`) |
+| 1 | `humanOnlyLoosenings` luôn rỗng | đỏ: 2 ca, gồm property test |
+| 1 | `isHumanPrincipal` luôn đúng | đỏ: 5 ca |

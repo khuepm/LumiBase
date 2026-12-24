@@ -50,6 +50,12 @@ export interface ReleaseFlagDefinition {
    * settings key `key`. Absent → the choice lives under `release.flags`.
    */
   readonly siteSetting?: ReleaseFlagSiteSetting;
+  /**
+   * The site choice loosens the approval gate agents work under (v2.7.0 D4):
+   * only a signed-in person may switch it on, an agent cannot propose either
+   * direction, and an organization cannot default it on.
+   */
+  readonly humanOnly?: boolean;
 }
 
 export interface ReleaseFlagSiteSetting {
@@ -90,6 +96,16 @@ const DEFINITIONS = [
     owner: '#854',
     removeBy: '2027-12-31',
   },
+  {
+    key: 'feature-lifecycle.agent-writes',
+    description: 'Agents may propose feature changes and rollbacks. A person still approves each one.',
+    stage: 'dark',
+    siteToggle: true,
+    siteDefault: false,
+    owner: '.kiro/specs/feature-lifecycle',
+    removeBy: '2027-12-31',
+    humanOnly: true,
+  },
   // ── Switches that predate the registry (#896) ──────────────────────────────
   // Each keeps its existing storage and its OFF site default; declaring it
   // `ga` keeps every existing site's behaviour while letting a manifest or
@@ -115,6 +131,7 @@ const DEFINITIONS = [
     owner: '#896',
     removeBy: '2027-12-31',
     siteSetting: { key: 'contentOs', field: 'vetoWindow' },
+    humanOnly: true,
   },
   {
     key: 'content-os.agent-review',
@@ -125,6 +142,7 @@ const DEFINITIONS = [
     owner: '#896',
     removeBy: '2027-12-31',
     siteSetting: { key: 'contentOs', field: 'agentReview' },
+    humanOnly: true,
   },
   {
     key: 'content-os.mcp',
@@ -180,6 +198,10 @@ export function defineReleaseFlags(
     }
     if (!def.description.trim()) throw new Error(`Release flag "${def.key}" needs a description.`);
     if (!def.owner.trim()) throw new Error(`Release flag "${def.key}" needs an owner.`);
+    // Off by default, so clearing the choice can never loosen the gate.
+    if (def.humanOnly && (!def.siteToggle || def.siteDefault)) {
+      throw new Error(`Release flag "${def.key}" is humanOnly, so it must be a siteToggle that defaults to off.`);
+    }
     if (def.siteSetting) {
       const { key, field } = def.siteSetting;
       if (!def.siteToggle) throw new Error(`Release flag "${def.key}" has a siteSetting but is not a siteToggle.`);
@@ -220,10 +242,11 @@ export function expiredReleaseFlags(
  * (`siteSetting`, #896) are excluded on purpose — their feature readers read
  * the stored site value directly and treat "never chose" as OFF, and an
  * organization default must not be able to switch on, say, `/api/v1/mcp` for
- * sites whose admins never opted in.
+ * sites whose admins never opted in. `humanOnly` flags are excluded for the
+ * same reason: a person chooses them on the site itself.
  */
 export function organizationDefaultable(def: ReleaseFlagDefinition): boolean {
-  return def.siteToggle && !def.siteSetting;
+  return def.siteToggle && !def.siteSetting && !def.humanOnly;
 }
 
 /** Settings keys a site's choices are read from: `release.flags` plus every legacy key. */

@@ -402,21 +402,18 @@ export async function invalidateSiteReleaseValues(
 }
 
 /**
- * Merge `changes` into the site's stored choices (`null` clears a choice).
- * Each settings object is updated by a single SQL statement — concurrent
- * writers to different fields never lose each other's choice — and legacy
- * switches (#896) are written to their original object, so the feature's own
- * reader sees the change. The result is written through to the cache, so a
- * reader that raced the write cannot leave a stale copy behind.
+ * Merge fields into settings objects: `set` is written, `cleared` is removed,
+ * every other field of the object stays. One SQL statement per object, so
+ * concurrent writers to different fields never lose each other's value. Takes
+ * a transaction and touches no cache: call {@link refreshSiteReleaseCache}
+ * once the write is committed.
  */
-export async function saveSiteReleaseValues(
+export async function writeSiteSettingsFields(
   db: Database,
-  cache: CacheProvider | null | undefined,
   siteId: string,
-  changes: Readonly<Record<string, boolean | null>>,
-  registry: ReadonlyMap<string, ReleaseFlagDefinition> = RELEASE_FLAGS,
-): Promise<Record<string, boolean>> {
-  for (const [settingsKey, { set, cleared }] of groupSiteChanges(changes, registry)) {
+  changes: ReadonlyMap<string, { readonly set: Readonly<Record<string, unknown>>; readonly cleared: readonly string[] }>,
+): Promise<void> {
+  for (const [settingsKey, { set, cleared }] of changes) {
     const clearedArray = cleared.length
       ? sql`ARRAY[${sql.join(cleared.map((k) => sql`${k}`), sql`, `)}]::text[]`
       : sql`'{}'::text[]`;
@@ -431,11 +428,19 @@ export async function saveSiteReleaseValues(
         },
       });
   }
+}
+
+/**
+ * Re-read the site's choices and write them through to the cache, so a reader
+ * that raced the write cannot leave a stale copy behind. Returns them.
+ */
+export async function refreshSiteReleaseCache(
+  db: Database,
+  cache: CacheProvider | null | undefined,
+  siteId: string,
+  registry: ReadonlyMap<string, ReleaseFlagDefinition> = RELEASE_FLAGS,
+): Promise<Record<string, unknown>> {
   const stored = composeSiteValues(await readSiteSettingRows(db, siteId, registry), registry);
-  const next: Record<string, boolean> = {};
-  for (const [key, value] of Object.entries(stored)) {
-    if (typeof value === 'boolean') next[key] = value;
-  }
   if (cache) {
     try {
       await cache.set(siteReleaseCacheKey(siteId), JSON.stringify(stored), { ttl: SITE_CACHE_TTL_SECONDS });
@@ -443,6 +448,27 @@ export async function saveSiteReleaseValues(
       console.warn('[release-flags] site cache write failed; relying on TTL', formatSafeError(err));
       await invalidateSiteReleaseValues(cache, siteId);
     }
+  }
+  return stored;
+}
+
+/**
+ * Merge `changes` into the site's stored choices (`null` clears a choice).
+ * Legacy switches (#896) are written to their original object, so the
+ * feature's own reader sees the change.
+ */
+export async function saveSiteReleaseValues(
+  db: Database,
+  cache: CacheProvider | null | undefined,
+  siteId: string,
+  changes: Readonly<Record<string, boolean | null>>,
+  registry: ReadonlyMap<string, ReleaseFlagDefinition> = RELEASE_FLAGS,
+): Promise<Record<string, boolean>> {
+  await writeSiteSettingsFields(db, siteId, groupSiteChanges(changes, registry));
+  const stored = await refreshSiteReleaseCache(db, cache, siteId, registry);
+  const next: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(stored)) {
+    if (typeof value === 'boolean') next[key] = value;
   }
   return next;
 }
