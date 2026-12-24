@@ -10,6 +10,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Upgrade notes
+- Forms (#870) ship switched off. The migration `0094_forms` adds three empty tables; no site changes until an operator
+  releases forms and a site admin switches them on. With `LUMIBASE_DB_RLS=enforce`, apply `rls-policies.sql` again after
+  migrating.
+- Only for a database that ran the unreleased branch `epic/870-forms`: its migration was numbered `0085_forms`, so the
+  migrator skips `0085_site_skill_prompt_arguments`. Rebuild that database, or run
+  `0085_site_skill_prompt_arguments.sql` by hand.
 - The skills listed under Changed below, and external-action tools, can be approved only by a signed-in user. An
   automation that approves them with an API key, an OAuth token or the generic chat webhook gets
   `403 HUMAN_APPROVAL_REQUIRED`; have a person approve them in Mission Control, or with the Slack button. This also
@@ -22,6 +28,36 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   the inbox like any other approval.
 
 ### Added
+- **Forms (#870)**, behind the release flag `forms` and off until released. A site can define public forms with the collection field types, validation rules and data
+  classification it already knows. `/api/v1/forms` manages them, every consent text is kept as a version, and a
+  form travels with Config-as-Code (`forms`, matched by key; notification recipients stay on the instance). A
+  manifest without `forms` changes no form (#920).
+  Visitors send answers to `POST /api/v1/forms/:formId/submissions`, the only new anonymous write: answers are
+  validated per field, personal data is encrypted before it is stored, and bots meet a honeypot, a minimum fill
+  time, limits per address and per form, and an optional Turnstile or hCaptcha check (#921).
+  Staff read answers with personal data masked; showing it needs its own right and is recorded. Submissions are
+  deleted after the form's retention period (365 days by default, spam after 30), and the erasure and subject
+  access endpoints find a person by email with the scope `forms:submissions`. Key rewrap covers them too (#923).
+  An answer that is not spam reaches staff without custom code: an email to the people on the form (retried, with
+  the error shown), Flows with a form trigger, and a `form.submission.created` Change Feed event that a consumer gets
+  only by naming the form. Personal data is masked in all three (#922).
+  Studio gets **Settings → Forms**: a builder with live preview, and an inbox with filters and CSV or JSON export.
+  Building forms, reading answers and seeing personal data are separate rights (#924).
+  Put a form on a website with `@lumibase/sdk` (`mountForm`, or `readForm` and `submitForm`), `<LumiForm>` for Vue,
+  `use:lumiForm` for Svelte, `<lumi-form>` for Astro, or the block `form_embed` (#925).
+  The server refuses patterns that could block it, a form change that reaches into the answers needs the right on answers,
+  and a large export or access request continues at a cursor (#921, #923).
+  Retention, erasure, access requests and key rotation also run while the flag is off. See
+  `docs/en/features/forms.md`.
+- `GET /api/v1/forms/status` tells a site admin whether forms can be switched on and whether they work.
+- Agent tools `listForms`, `listFormSubmissions`, `createForm` and `updateForm`, for site admins on `/api/v1/mcp`. The
+  last two run only after a signed-in person approves them. Agents read answers with personal data hidden.
+- Limits for public forms, which refuse submissions with `503` when the rate limiter cannot be reached:
+  `LUMIBASE_FORMS_RATE_LIMIT`, `LUMIBASE_FORMS_FORM_RATE_LIMIT`, `LUMIBASE_FORMS_SITE_DAILY_LIMIT`,
+  `LUMIBASE_FORMS_MAX_BODY_BYTES`, `LUMIBASE_FORMS_READ_RATE_LIMIT` and `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT`. The human
+  check uses `LUMIBASE_FORMS_CHALLENGE_PROVIDER`, `_SITE_KEY` and `_SECRET`.
+- `lumibase.config` manifests carry forms while forms are on. While they are off an import changes no form and warns
+  with `FORMS_DISABLED`.
 - **Human-only skills.** A skill or external-action tool can declare `humanOnly: true`: it never runs without an
   approval, at any autonomy level, and only a signed-in user can give that approval. `GET /api/v1/agent/tools` and the
   SDK's `AgentToolDefinition` carry `humanOnly`.
@@ -349,25 +385,6 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   create API keys or export data; expired guests are removed by an hourly job. SDK: `signInAnonymously`,
   `anonymousStatus`, `startAnonymousUpgrade`, `verifyAnonymousUpgrade`. See
   `docs/en/security/anonymous-accounts.md`. Migration `0084_generic_oidc_anonymous` (additive).
-- **Forms (#870).** A site can define public forms with the collection field types, validation rules and data
-  classification it already knows. `/api/v1/forms` manages them, every consent text is kept as a version, and a
-  form travels with Config-as-Code (`forms`, matched by key; notification recipients stay on the instance). A
-  manifest without `forms` changes no form (#920).
-  Visitors send answers to `POST /api/v1/forms/:formId/submissions`, the only new anonymous write: answers are
-  validated per field, personal data is encrypted before it is stored, and bots meet a honeypot, a minimum fill
-  time, limits per address and per form, and an optional Turnstile or hCaptcha check (#921).
-  Staff read answers with personal data masked; showing it needs its own right and is recorded. Submissions are
-  deleted after the form's retention period (365 days by default, spam after 30), and the erasure and subject
-  access endpoints find a person by email with the scope `forms:submissions`. Key rewrap covers them too (#923).
-  An answer that is not spam reaches staff without custom code: an email to the people on the form (retried, with
-  the error shown), Flows with a form trigger, and a `form.submission.created` Change Feed event that a consumer gets
-  only by naming the form. Personal data is masked in all three (#922).
-  Studio gets **Settings → Forms**: a builder with live preview, and an inbox with filters and CSV or JSON export.
-  Building forms, reading answers and seeing personal data are separate rights (#924).
-  Put a form on a website with `@lumibase/sdk` (`mountForm`, or `readForm` and `submitForm`), `<LumiForm>` for Vue,
-  `use:lumiForm` for Svelte, `<lumi-form>` for Astro, or the block `form_embed` (#925).
-  The server refuses patterns that could block it, a form change that reaches into the answers needs the right on answers,
-  and a large export or access request continues at a cursor (#921, #923).
 - **SDK sign-in for apps (`auth()`)**: `createLumiClient({ url, siteId, token: '' }).with(auth())` adds `lumi.auth.register`, `verifyEmail`, `login` (with the second-factor step: `verifyTotp`, `sendEmailOtp`/`verifyEmailOtp`), `refresh`, `logout`, `forgotPassword`/`resetPassword`, `currentUser` and `passwordPolicy`. Sign-in adopts the session on the client, so later calls run as the user and refresh on a 401; each method is also a plain command. The client gains `setSession()`, sends no `Authorization` header while it has no token, and `with()` now keeps every earlier plugin's members in the type. A `401` from a sign-in route (wrong password, wrong code) no longer makes the client refresh and send the request again or call `onUnauthorized`, and a silent refresh that finishes after `setSession()` no longer overwrites the newer session. `auth.logout()` without an argument revokes the refresh token the client holds, now readable as `client.refreshToken`.
 - **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 

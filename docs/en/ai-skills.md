@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-12-24T21:19:05.841Z
+version: 12
+lastUpdated: 2026-12-24T22:03:42.209Z
 sourceLang: en
-contentHash: 8b19e276ff99b46a
-codeVerified: 2026-12-24T21:19:05.841Z
-codeVerifiedHash: 8b19e276ff99b46a
+contentHash: b1328f0ca83085d6
+codeVerified: 2026-12-24T22:03:42.209Z
+codeVerifiedHash: b1328f0ca83085d6
 codeVerifiedClaims: 12
 ---
 
@@ -79,7 +79,7 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 
 **Never autonomous (#991).** Skills that extend the system's own privileges or code share the same L2 ceiling and are always treated as dangerous, so they park for a human at every level (or are refused at L0): `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`, `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`, `updateUser` (`NEVER_AUTONOMOUS_SKILLS` in `approval-human-only.ts`). Earned autonomy covers content operations, not these.
 
-**Human-only skills.** The irreversible and never-autonomous skills above, `createIntent` and `createCdcSubscription`, and any skill a module declares with `humanOnly: true` on its `SkillDefinition`, can be approved only by a user signed in to LumiBase. `isHumanOnlySkill` in `approval-human-only.ts` is the one place that decides it, and no setting, flag or site override of `agent_tools` changes the answer. A declaration can add a skill; `humanOnly: false` cannot remove one of the names above. Such a skill:
+**Human-only skills.** The irreversible and never-autonomous skills above, `createIntent` and `createCdcSubscription`, and any skill a module declares with `humanOnly: true` on its `SkillDefinition` (today `createForm` and `updateForm`), can be approved only by a user signed in to LumiBase. `isHumanOnlySkill` in `approval-human-only.ts` is the one place that decides it, and no setting, flag or site override of `agent_tools` changes the answer. A declaration can add a skill; `humanOnly: false` cannot remove one of the names above. Such a skill:
 
 - never runs without an approval, at any autonomy level (L0 refuses it, L1–L4 park it, and it never enters the veto window);
 - parks with `approvalPolicy: "human_required"`;
@@ -119,6 +119,7 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 | `describeImage` / `extractFieldsFromPdf` | `items:read` | safe — read-only; the file is read with the caller's `files::read` access. `describeImage` returns alt text, `extractFieldsFromPdf` proposes field values for a new item (creating it is a separate `createItem`). See [Images and PDFs as input](#images-and-pdfs-as-input-709) |
 | `proposeSiteSkill` | `config:write` | dangerous — always parks for a human's approval below autopilot; an approved proposal creates a **draft** Site Skill (never active, never overwrites an existing slug), with the agent and its `rationale` on the version trail. See [Site Skills](features/site-skills.md#agent-proposals) |
 | `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | site admins only; reads and catalog authoring are safe, `instantiate` is control-plane → always parks for approval, bound to the plan. Wired on `POST /api/v1/mcp` and the approval routes only; not offered to the Copilot chat. See [Backend templates](features/backend-templates.md#mcp-and-agent-tools) |
+| `listForms` / `listFormSubmissions` · `createForm` · `updateForm` | `schema:read` / `items:read` · `schema:create` · `schema:update` | site admins only, checked again for the requester when an approval executes. Reads are safe: answers come masked, at most 20 at a time, marked as untrusted data. `createForm` and `updateForm` are human-only. Wired on `POST /api/v1/mcp` and the approval routes only; except `listForms`, refused with `FORMS_DISABLED` while the release flag `forms` is off. See [Forms](features/forms.md) |
 
 **Reserved collection names.** `createCollection` (and any rename via `updateCollection`) rejects names starting with the `lumibase_` prefix, which is owned by the platform (CDC/Firebase sync tables, internal config). The guard lives in `SchemaService.ensureName`, so it applies uniformly to the AI harness, the builder/Studio routes, and any other caller; violations raise `RESERVED_NAME` (HTTP 422).
 

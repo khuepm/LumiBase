@@ -6,7 +6,7 @@ translatedFrom: en
 sourceHash: bf36450f9af0cde0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T21:19:22.537Z
+codeVerified: 2026-12-24T22:03:53.752Z
 codeVerifiedHash: bf36450f9af0cde0
 codeVerifiedClaims: 6
 ---

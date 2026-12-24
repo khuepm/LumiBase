@@ -1,11 +1,11 @@
 ---
-version: 12
-lastUpdated: 2026-12-23T15:13:22.394Z
+version: 13
+lastUpdated: 2026-12-24T22:03:53.479Z
 sourceLang: en
-contentHash: ce56677ee253e638
-codeVerified: 2026-12-23T15:13:22.394Z
-codeVerifiedHash: ce56677ee253e638
-codeVerifiedClaims: 84
+contentHash: fe4fb91938ec17ad
+codeVerified: 2026-12-24T22:03:53.479Z
+codeVerifiedHash: fe4fb91938ec17ad
+codeVerifiedClaims: 96
 ---
 
 # Anti-Abuse Mechanisms & Best Practices
@@ -119,10 +119,17 @@ with `Retry-After`, and never let a denied request extend the window.
 - **Public forms** (#870) — `apps/cms/src/modules/forms/public-routes.ts` is the
   only anonymous write that stores a row staff read. Its order: content type
   (JSON only, so a foreign page needs a CORS preflight), a limit per IP (per /64
-  for IPv6, `LUMIBASE_FORMS_RATE_LIMIT`), a 256 KB streamed body cap, form
+  for IPv6, `LUMIBASE_FORMS_RATE_LIMIT`), a streamed body cap
+  (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, at most 256 KiB), form
   status, origin, a limit per form (`LUMIBASE_FORMS_FORM_RATE_LIMIT`), an
   optional human check (`apps/cms/src/modules/forms/challenge.ts`, Turnstile or
-  hCaptcha, fails closed), then the answers. A honeypot and a minimum fill time
+  hCaptcha, fails closed, bound to the form's websites and to our widget's
+  action), then the answers, and before storing them a daily limit per site
+  (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, one IP may use a tenth). These limits
+  **fail closed**: `503 RATE_LIMIT_UNAVAILABLE` when the limiter is unreachable.
+  Reading a form is limited per IP and fails open; notification emails are
+  capped per form and hour. The routes answer `404` until the release flag
+  `forms` is on. A honeypot and a minimum fill time
   mark spam while the caller still gets `201`. Staff-defined patterns have a cost
   budget (`formPatternCost`), so a slow regular expression cannot block the
   server. See [Forms](../features/forms.md).

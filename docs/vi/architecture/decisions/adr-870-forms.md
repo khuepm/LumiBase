@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-15T21:39:02.240Z
+version: 3
+lastUpdated: 2026-12-24T22:03:48.276Z
 translatedFrom: en
-sourceHash: c6d34f616f2125f1
+sourceHash: f3b035cbd95caff5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T21:39:02.240Z
-codeVerifiedHash: c6d34f616f2125f1
+codeVerified: 2026-12-24T22:03:48.276Z
+codeVerifiedHash: f3b035cbd95caff5
 codeVerifiedClaims: 12
 ---
 
@@ -74,6 +74,26 @@ yêu cầu của chủ thể và lượt quét retention.
    nên một quyền có sẵn trên collection tên `forms` không mở ra điều gì. Thay đổi
    form có tác động tới submission (thêm người nhận, rút ngắn thời hạn lưu giữ,
    xoá form) cần thêm quyền tương ứng trên submission.
+
+## Addendum (v2.7.0)
+
+8. **Forms phát hành ở trạng thái tắt.** Mọi route, tool và trang Studio nằm sau
+   release flag `forms`. Những việc bảo vệ con người không bao giờ hỏi cờ: lưu
+   giữ, yêu cầu xoá, yêu cầu truy cập và xoay khoá vẫn chạy khi cờ tắt. Việc
+   chuyển tiếp dừng rồi chạy tiếp, nên không có gì rời khỏi site đã tắt Forms.
+9. **Các giới hạn fail closed.** Với một lần ghi ẩn danh, giới hạn chính là lớp
+   kiểm soát, nên submission bị từ chối với `503` khi không truy cập được bộ đếm.
+   Giới hạn ngày theo site chặn lượng dữ liệu người lạ lưu được, và một địa chỉ
+   dùng được một phần mười. Lượt đọc và email thông báo thì fail open.
+10. **Token challenge gắn với mục đích của nó.** Token phải ghi đúng action của
+    widget của chúng ta khi nhà cung cấp có báo, và phải được giải trên một website
+    được phép của form khi form có danh sách đó.
+11. **Agent đề xuất, con người quyết định.** `createForm` và `updateForm` là skill
+    chỉ người duyệt, và mỗi lần cập nhật ghi rõ phiên bản mà nó nhắm tới. Agent
+    đọc câu trả lời đã che, không xoá được form và không hiện được dữ liệu cá nhân.
+12. **Bản sao nằm ngoài tầm của yêu cầu xoá.** Change Feed, lần chạy flow, email đã
+    gửi và tool call được ghi lại vẫn giữ câu trả lời không phân loại. Phiên bản này
+    ghi rõ điều đó và không thay đổi nó.
 
 ## Out of scope
 

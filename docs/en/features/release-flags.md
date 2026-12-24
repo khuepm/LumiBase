@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-11-28T18:08:36.118Z
+version: 8
+lastUpdated: 2026-12-24T22:03:52.307Z
 sourceLang: en
-contentHash: 7bd5b241f7da2b58
-codeVerified: 2026-11-28T18:08:36.118Z
-codeVerifiedHash: 7bd5b241f7da2b58
+contentHash: b3d8141532b6ee55
+codeVerified: 2026-12-24T22:03:52.307Z
+codeVerifiedHash: b3d8141532b6ee55
 codeVerifiedClaims: 50
 ---
 
@@ -270,6 +270,8 @@ Rules for a new flag:
    off, so every migration behind a flag must be additive and safe while the
    feature is off.
 3. When the feature is generally available, delete the flag and its checks.
+4. Work that protects people must not ask the flag. [Forms](./forms.md) keeps
+   retention, erasure, access requests and key rotation running while it is off.
 
 ## Existing switches
 

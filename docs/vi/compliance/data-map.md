@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-12-15T21:15:45.108Z
+version: 4
+lastUpdated: 2026-12-24T22:03:49.217Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f48f8d1a9de38138
+sourceHash: 8c5b5f95f4d669b3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T21:15:45.108Z
-codeVerifiedHash: f48f8d1a9de38138
+codeVerified: 2026-12-24T22:03:49.217Z
+codeVerifiedHash: 8c5b5f95f4d669b3
 codeVerifiedClaims: 12
 ---
 
@@ -51,7 +51,7 @@ codeVerifiedClaims: 12
 | `items` | nội dung do tác giả nhập; `user_created`/`user_updated` | Kho nội dung | Soft-delete (`deleted_at`) rồi dọn |
 | `revisions` | `user_id` (tác giả), delta, provenance agent | Lịch sử thay đổi | Theo item |
 | `activity` | `user_id`, IP, user-agent, payload | Log thao tác | `LUMIBASE_ACTIVITY_RETENTION_DAYS` (opt-in) |
-| `lumibase_form_submissions` | câu trả lời của khách truy cập website (câu trả lời cá nhân và sức khoẻ được mã hoá), hash email có khoá, hash IP và user-agent, phiên bản nội dung đồng ý | Câu trả lời biểu mẫu | Theo từng biểu mẫu, mặc định 365 ngày; spam tối đa 30 ngày. Xoá bằng yêu cầu erasure với scope `forms:submissions`, xuất bằng yêu cầu truy cập với cùng scope |
+| `lumibase_form_submissions` | câu trả lời của khách truy cập website (câu trả lời cá nhân và sức khoẻ được mã hoá), hash email có khoá, hash IP và user-agent, phiên bản nội dung đồng ý | Câu trả lời biểu mẫu | Theo từng biểu mẫu, mặc định 365 ngày; spam tối đa 30 ngày. Xoá bằng yêu cầu erasure với scope `forms:submissions`, xuất bằng yêu cầu truy cập với cùng scope. Câu trả lời không đánh dấu cá nhân hay sức khoẻ còn được chép vào `lumibase_cdc_change_events`, `flow_runs.input`, email thông báo và, khi agent đọc chúng, `agent_tool_calls.output` cùng nhà cung cấp model AI của agent đó; yêu cầu xoá không chạm tới các bản sao này |
 | `audit_log` | email actor/target, IP, quốc gia, metadata (đã mask) | Vết audit bảo mật | `LUMIBASE_AUDIT_RETENTION_DAYS` (mặc định 90n) |
 
 ## 4. Data export gồm gì

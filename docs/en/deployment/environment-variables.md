@@ -1,11 +1,11 @@
 ---
-version: 59
-lastUpdated: 2026-12-23T18:59:40.616Z
+version: 60
+lastUpdated: 2026-12-24T22:03:50.121Z
 sourceLang: en
-contentHash: 9296241fad161b6c
-codeVerified: 2026-12-23T18:59:40.616Z
-codeVerifiedHash: 9296241fad161b6c
-codeVerifiedClaims: 180
+contentHash: ee7c58234575681c
+codeVerified: 2026-12-24T22:03:50.121Z
+codeVerifiedHash: ee7c58234575681c
+codeVerifiedClaims: 202
 ---
 
 # Environment Variables Reference
@@ -395,6 +395,10 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP on the ActivityPub inbox (`POST /api/ap/inbox`). Keyed by IP only, so cycling sites shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Memberships — Fediverse](../features/memberships.md). |
 | `LUMIBASE_FORMS_RATE_LIMIT` | ✗ | `20` | Max form submissions per minute per client IP (`POST /api/v1/forms/:formId/submissions`). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. See [Forms](../features/forms.md). |
 | `LUMIBASE_FORMS_FORM_RATE_LIMIT` | ✗ | `300` | Max submissions per minute for one form, from all clients together. `0` disables. |
+| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | ✗ | `5000` | Max submissions stored per site and day; one client IP can use a tenth. `0` disables both. This and the two limits above answer `503 RATE_LIMIT_UNAVAILABLE` when the rate limiter cannot be reached. |
+| `LUMIBASE_FORMS_MAX_BODY_BYTES` | ✗ | `65536` | Largest submission body. Kept between `1024` and `262144`. Over it → `413 PAYLOAD_TOO_LARGE`. |
+| `LUMIBASE_FORMS_READ_RATE_LIMIT` | ✗ | `120` | Max reads of a public form per minute per client IP (`GET /api/v1/forms/:formId/public`). `0` disables. |
+| `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | ✗ | `60` | Max notification emails per form and hour. Answers above it still reach the inbox. `0` disables. |
 | `LUMIBASE_FORMS_CHALLENGE_PROVIDER` | ✗ | (unset) | Human check for forms that ask for it: `turnstile` or `hcaptcha`. Needs the two variables below; without them such a form cannot be opened. |
 | `LUMIBASE_FORMS_CHALLENGE_SITE_KEY` | ✗ | (unset) | Public site key of the provider, sent to the browser. |
 | `LUMIBASE_FORMS_CHALLENGE_SECRET` | ✗ | (unset) | Secret key of the provider. Keep it out of the repository. |

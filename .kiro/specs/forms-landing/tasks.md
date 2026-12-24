@@ -99,13 +99,13 @@ bất cứ thứ gì trong S1–S9. Trong S3, thứ tự ưu tiên nếu phải 
   - Tests: cờ tắt → không có mục Forms, vào thẳng URL ra not-found, trình sửa Flow không có lựa chọn form; cờ bật → như hiện tại. `pnpm -F @lumibase/studio test` và kiểm ngân sách bundle (`boot budget`) xanh. Rà `apps/studio/NATIVE_HOST_CONTRACT.md` (DoD §2d): Forms thêm endpoint SPA gọi; ghi kết quả.
   - Done: R8.1.
 
-- [ ] **S8. Docs, runbook, DoD** (R9, R1.6)
-  - [ ] 8.1 `docs/{en,vi}/features/forms.md`: Agent runbook (7 dòng), Upgrade, Rollback, Multi-tenancy, Limits, giới hạn erasure (R9.3). Kiểm `sourceLang` trước khi sửa.
-  - [ ] 8.2 Bổ sung ADR-870 (en + vi); `docs/{en,vi}/security/anti-abuse.md`, `deployment/environment-variables.md`, `features/release-flags.md`, `data-model.md` (`notify_status = suppressed`), `ai-skills.md`.
-  - [ ] 8.3 Với mỗi cặp docs đã chạm, kể cả 16 file của S1: `pnpm docs:i18n:parity` → `verify` → `stamp-pair --verified` → `detect` → bỏ artefact của detect.
-  - [ ] 8.4 `CHANGELOG.md`: Forms `dark`, biến môi trường, ghi chú §8.4 của design.
-  - [ ] 8.5 Setup Impact row 566+ (cờ, status, skill, trần); `pnpm registry:check`.
-  - [ ] 8.6 Backlog: B300 (hợp nhất captcha), B301 (usage của email từ sweep), B302 (quyền `form:<key>` trên Change Feed), và mọi finding ngoài phạm vi phát sinh.
+- [x] **S8. Docs, runbook, DoD** (R9, R1.6)
+  - [x] 8.1 `docs/{en,vi}/features/forms.md`: Agent runbook (7 dòng), Upgrade, Rollback, Multi-tenancy, Limits, giới hạn erasure (R9.3). Kiểm `sourceLang` trước khi sửa.
+  - [x] 8.2 Bổ sung ADR-870 (en + vi); `docs/{en,vi}/security/anti-abuse.md`, `deployment/environment-variables.md`, `features/release-flags.md`, `data-model.md` (`notify_status = suppressed`), `ai-skills.md`.
+  - [x] 8.3 Với mỗi cặp docs đã chạm, kể cả 16 file của S1: `pnpm docs:i18n:parity` → `verify` → `stamp-pair --verified` → `detect` → bỏ artefact của detect.
+  - [x] 8.4 `CHANGELOG.md`: Forms `dark`, biến môi trường, ghi chú §8.4 của design.
+  - [x] 8.5 Setup Impact row 566+ (cờ, status, skill, trần); `pnpm registry:check`.
+  - [x] 8.6 Backlog: B300 (hợp nhất captcha), B301 (usage của email từ sweep), B302 (quyền `form:<key>` trên Change Feed), và mọi finding ngoài phạm vi phát sinh.
   - [ ] 8.7 DoD §2b, §2c, §2d: điền checklist vào báo cáo, kèm tên test chứng minh từng dòng.
   - Done: R9.1–R9.6; `pnpm docs:i18n:detect` báo các cặp đã chạm là up-to-date.
 

@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 12
-lastUpdated: 2026-12-23T15:13:22.394Z
+version: 13
+lastUpdated: 2026-12-24T22:03:53.479Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ce56677ee253e638
+sourceHash: fe4fb91938ec17ad
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T15:13:22.394Z
-codeVerifiedHash: ce56677ee253e638
-codeVerifiedClaims: 84
+codeVerified: 2026-12-24T22:03:53.479Z
+codeVerifiedHash: fe4fb91938ec17ad
+codeVerifiedClaims: 96
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -125,11 +125,17 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
 - **Biểu mẫu công khai** (#870) — `apps/cms/src/modules/forms/public-routes.ts` là
   đường ghi ẩn danh duy nhất lưu một dòng mà nhân viên sẽ đọc. Thứ tự kiểm tra:
   content type (chỉ JSON, nên trang lạ phải qua CORS preflight), giới hạn theo IP
-  (theo dải /64 với IPv6, `LUMIBASE_FORMS_RATE_LIMIT`), giới hạn body 256 KB khi
-  đọc stream, trạng thái biểu mẫu, origin, giới hạn theo biểu mẫu
+  (theo dải /64 với IPv6, `LUMIBASE_FORMS_RATE_LIMIT`), giới hạn body khi đọc
+  stream (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, tối đa 256 KiB), trạng thái biểu mẫu, origin, giới hạn theo biểu mẫu
   (`LUMIBASE_FORMS_FORM_RATE_LIMIT`), bước xác minh là người tuỳ chọn
   (`apps/cms/src/modules/forms/challenge.ts`, Turnstile hoặc hCaptcha, fail
-  closed), rồi tới câu trả lời. Honeypot và thời gian điền tối thiểu đánh dấu
+  closed, gắn với website của biểu mẫu và action của widget chúng ta), rồi tới câu
+  trả lời, và trước khi lưu là giới hạn ngày theo site
+  (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, một IP dùng được một phần mười). Các giới hạn
+  này **fail closed**: trả `503 RATE_LIMIT_UNAVAILABLE` khi limiter không truy cập
+  được. Lượt đọc biểu mẫu bị giới hạn theo IP và fail open; email thông báo bị giới
+  hạn theo biểu mẫu và giờ. Các route trả `404` cho tới khi release flag `forms`
+  được bật. Honeypot và thời gian điền tối thiểu đánh dấu
   spam trong khi bên gọi vẫn nhận `201`. Mẫu kiểm tra do nhân viên đặt có ngân
   sách chi phí (`formPatternCost`), nên một biểu thức chính quy chậm không thể
   làm nghẽn máy chủ. Xem [Biểu mẫu](../features/forms.md).

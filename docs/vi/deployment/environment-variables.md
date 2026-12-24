@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 59
-lastUpdated: 2026-12-23T18:59:40.616Z
+version: 60
+lastUpdated: 2026-12-24T22:03:50.121Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9296241fad161b6c
+sourceHash: ee7c58234575681c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T18:59:40.616Z
-codeVerifiedHash: 9296241fad161b6c
-codeVerifiedClaims: 180
+codeVerified: 2026-12-24T22:03:50.121Z
+codeVerifiedHash: ee7c58234575681c
+codeVerifiedClaims: 202
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -405,6 +405,10 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client, trên inbox ActivityPub (`POST /api/ap/inbox`). Khoá chỉ theo IP, nên đổi site liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Memberships — Fediverse](../features/memberships.md). |
 | `LUMIBASE_FORMS_RATE_LIMIT` | ✗ | `20` | Số lần gửi biểu mẫu tối đa mỗi phút cho mỗi IP (`POST /api/v1/forms/:formId/submissions`). Vượt quá → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Xem [Biểu mẫu](../features/forms.md). |
 | `LUMIBASE_FORMS_FORM_RATE_LIMIT` | ✗ | `300` | Số lần gửi tối đa mỗi phút cho một biểu mẫu, tính chung mọi client. `0` là tắt. |
+| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | ✗ | `5000` | Số lần gửi được lưu tối đa mỗi ngày cho một site; một IP dùng được một phần mười. `0` là tắt cả hai. Giới hạn này và hai giới hạn ở trên trả `503 RATE_LIMIT_UNAVAILABLE` khi không truy cập được rate limiter. |
+| `LUMIBASE_FORMS_MAX_BODY_BYTES` | ✗ | `65536` | Kích thước body lớn nhất của một lần gửi. Luôn nằm giữa `1024` và `262144`. Vượt quá → `413 PAYLOAD_TOO_LARGE`. |
+| `LUMIBASE_FORMS_READ_RATE_LIMIT` | ✗ | `120` | Số lần đọc biểu mẫu công khai tối đa mỗi phút cho mỗi IP (`GET /api/v1/forms/:formId/public`). `0` là tắt. |
+| `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | ✗ | `60` | Số email thông báo tối đa mỗi giờ cho một biểu mẫu. Câu trả lời vượt mức vẫn vào hộp thư. `0` là tắt. |
 | `LUMIBASE_FORMS_CHALLENGE_PROVIDER` | ✗ | (chưa đặt) | Bước xác minh là người cho biểu mẫu có yêu cầu: `turnstile` hoặc `hcaptcha`. Cần hai biến bên dưới; thiếu chúng thì không mở được biểu mẫu như vậy. |
 | `LUMIBASE_FORMS_CHALLENGE_SITE_KEY` | ✗ | (chưa đặt) | Site key công khai của nhà cung cấp, được gửi cho trình duyệt. |
 | `LUMIBASE_FORMS_CHALLENGE_SECRET` | ✗ | (chưa đặt) | Khoá bí mật của nhà cung cấp. Không đưa vào repository. |

@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-11-28T18:08:36.118Z
+version: 8
+lastUpdated: 2026-12-24T22:03:52.307Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7bd5b241f7da2b58
+sourceHash: b3d8141532b6ee55
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-28T18:08:36.118Z
-codeVerifiedHash: 7bd5b241f7da2b58
+codeVerified: 2026-12-24T22:03:52.307Z
+codeVerifiedHash: b3d8141532b6ee55
 codeVerifiedClaims: 50
 ---
 
@@ -272,6 +272,8 @@ Quy tắc cho một flag mới:
    nên mọi migration nằm sau một flag phải là thay đổi cộng thêm và an toàn khi
    tính năng đang tắt.
 3. Khi tính năng đã phổ biến, xoá flag và các chỗ kiểm tra nó.
+4. Những việc bảo vệ con người không được hỏi flag. [Biểu mẫu](./forms.md) vẫn chạy
+   lưu giữ, yêu cầu xoá, yêu cầu truy cập và xoay khoá khi flag tắt.
 
 ## Các công tắc có sẵn
 

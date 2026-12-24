@@ -1,9 +1,9 @@
 ---
-version: 10
-lastUpdated: 2026-12-19T10:34:27.141Z
+version: 11
+lastUpdated: 2026-12-24T22:03:48.492Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 85afa9773f917ccb
+sourceHash: c35bf97f87d84dc5
 mtEngine: manual
 syncStatus: human-translated
 ---

@@ -1,8 +1,8 @@
 ---
-version: 11
-lastUpdated: 2026-12-19T10:34:27.141Z
+version: 12
+lastUpdated: 2026-12-24T22:03:48.492Z
 sourceLang: en
-contentHash: 85afa9773f917ccb
+contentHash: c35bf97f87d84dc5
 ---
 
 # Architecture Decision Records (ADR)

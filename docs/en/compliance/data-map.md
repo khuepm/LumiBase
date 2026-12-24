@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-15T21:15:45.108Z
+version: 4
+lastUpdated: 2026-12-24T22:03:49.217Z
 sourceLang: en
-contentHash: f48f8d1a9de38138
-codeVerified: 2026-12-15T21:15:45.108Z
-codeVerifiedHash: f48f8d1a9de38138
+contentHash: 8c5b5f95f4d669b3
+codeVerified: 2026-12-24T22:03:49.217Z
+codeVerifiedHash: 8c5b5f95f4d669b3
 codeVerifiedClaims: 12
 ---
 
@@ -48,7 +48,7 @@ codeVerifiedClaims: 12
 | `items` | author-supplied content; `user_created`/`user_updated` | Content store | Soft-delete (`deleted_at`) then purge |
 | `revisions` | `user_id` (author), delta, agent provenance | Change history | With the item |
 | `activity` | `user_id`, IP, user-agent, payload | Operation log | `LUMIBASE_ACTIVITY_RETENTION_DAYS` (opt-in) |
-| `lumibase_form_submissions` | answers of website visitors (personal and health answers encrypted), keyed email hash, IP and user-agent hashes, consent version | Form answers | Per form, default 365d; spam at most 30d. Removed by an erasure with the scope `forms:submissions`, exported by a subject access request with the same scope |
+| `lumibase_form_submissions` | answers of website visitors (personal and health answers encrypted), keyed email hash, IP and user-agent hashes, consent version | Form answers | Per form, default 365d; spam at most 30d. Removed by an erasure with the scope `forms:submissions`, exported by a subject access request with the same scope. Answers not marked personal or health are also copied to `lumibase_cdc_change_events`, `flow_runs.input`, notification emails and, when an agent reads them, `agent_tool_calls.output` and the AI model provider of that agent; erasure does not reach these copies |
 | `audit_log` | actor/target email, IP, country, metadata (masked) | Security audit trail | `LUMIBASE_AUDIT_RETENTION_DAYS` (default 90d) |
 
 ## 4. What a data export includes

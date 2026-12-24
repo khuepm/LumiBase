@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-12-15T21:39:02.240Z
-contentHash: c6d34f616f2125f1
-codeVerified: 2026-12-15T21:39:02.240Z
-codeVerifiedHash: c6d34f616f2125f1
+version: 3
+lastUpdated: 2026-12-24T22:03:48.276Z
+contentHash: f3b035cbd95caff5
+codeVerified: 2026-12-24T22:03:48.276Z
+codeVerifiedHash: f3b035cbd95caff5
 codeVerifiedClaims: 12
 ---
 
@@ -71,6 +71,26 @@ retention sweep.
    so an existing grant on a collection named `forms` opens nothing. A form
    change that reaches into submissions (a new recipient, a shorter retention,
    deleting the form) also needs the matching right on submissions.
+
+## Addendum (v2.7.0)
+
+8. **Forms ship dark.** Every route, tool and Studio page is behind the release
+   flag `forms`. Work that protects people never asks the flag: retention,
+   erasure, access requests and key rotation run while it is off. Routing pauses
+   and resumes, so nothing leaves a site that switched forms off.
+9. **The limits fail closed.** On an anonymous write the limits are the control,
+   so a submission is refused with `503` when the counter cannot be reached. A
+   daily limit per site bounds what strangers can store, and one address can use
+   a tenth of it. Reads and notification emails fail open.
+10. **A challenge token is bound to its use.** It must name the action of our
+    widget when the provider reports one, and must have been solved on one of the
+    form's allowed websites when the form lists any.
+11. **Agents propose, people decide.** `createForm` and `updateForm` are
+    human-only skills, and an update names the version it was written for. Agents
+    read answers masked and cannot delete forms or reveal personal data.
+12. **Copies are out of reach of erasure.** The Change Feed, flow runs, sent
+    emails and recorded tool calls keep unclassified answers. This version
+    documents that and does not change it.
 
 ## Out of scope
 

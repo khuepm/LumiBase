@@ -1,10 +1,10 @@
 ---
-version: 55
-lastUpdated: 2026-12-20T06:22:36.786Z
+version: 56
+lastUpdated: 2026-12-24T22:03:49.456Z
 sourceLang: en
-contentHash: fed7dc3c145a4ce2
-codeVerified: 2026-12-20T06:22:36.786Z
-codeVerifiedHash: fed7dc3c145a4ce2
+contentHash: a3eb00a1c0db4803
+codeVerified: 2026-12-24T22:03:49.456Z
+codeVerifiedHash: a3eb00a1c0db4803
 codeVerifiedClaims: 22
 ---
 
@@ -47,6 +47,8 @@ Schema files are split by domain:
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
 | `instance.ts` | `lumibase_instance_provisionings` |
+
+In `lumibase_form_submissions`, `notify_status` is `none`, `pending`, `sent`, `failed` or `suppressed` (above the hourly email limit of the form). See [Forms](./features/forms.md).
 
 Migrations live in `packages/database/migrations/` and `packages/database/drizzle/`.
 
