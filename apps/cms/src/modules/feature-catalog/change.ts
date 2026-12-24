@@ -60,7 +60,7 @@ export function changeTargets(
   for (const [id, value] of Object.entries(change.config ?? {})) configTarget(id, { value });
   for (const id of new Set(change.unset ?? [])) {
     if (Object.hasOwn(change.config ?? {}, id)) {
-      throw new FeatureCatalogError('VALIDATION', 'A config field cannot be both set and unset in one change.', 400);
+      throw new FeatureCatalogError('VALIDATION', 'A config field cannot be both set and unset in one change.');
     }
     configTarget(id, {});
   }

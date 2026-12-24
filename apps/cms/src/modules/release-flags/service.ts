@@ -406,18 +406,19 @@ export async function invalidateSiteReleaseValues(
  * every other field of the object stays. One SQL statement per object, so
  * concurrent writers to different fields never lose each other's value. Takes
  * a transaction and touches no cache: call {@link refreshSiteReleaseCache}
- * once the write is committed.
+ * once the write is committed. Returns each object as it is now stored.
  */
 export async function writeSiteSettingsFields(
   db: Database,
   siteId: string,
   changes: ReadonlyMap<string, { readonly set: Readonly<Record<string, unknown>>; readonly cleared: readonly string[] }>,
-): Promise<void> {
+): Promise<Map<string, unknown>> {
+  const stored = new Map<string, unknown>();
   for (const [settingsKey, { set, cleared }] of changes) {
     const clearedArray = cleared.length
       ? sql`ARRAY[${sql.join(cleared.map((k) => sql`${k}`), sql`, `)}]::text[]`
       : sql`'{}'::text[]`;
-    await db
+    const [row] = await db
       .insert(settings)
       .values({ siteId, key: settingsKey, value: set, scope: 'site' })
       .onConflictDoUpdate({
@@ -426,8 +427,11 @@ export async function writeSiteSettingsFields(
           value: sql`(CASE WHEN jsonb_typeof(${settings.value}) = 'object' THEN ${settings.value} ELSE '{}'::jsonb END - ${clearedArray}) || ${JSON.stringify(set)}::jsonb`,
           updatedAt: new Date(),
         },
-      });
+      })
+      .returning({ value: settings.value });
+    stored.set(settingsKey, row?.value);
   }
+  return stored;
 }
 
 /**

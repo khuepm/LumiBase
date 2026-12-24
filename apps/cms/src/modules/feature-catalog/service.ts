@@ -202,7 +202,7 @@ export class FeatureCatalogService {
 
   protected feature(key: string): CmsFeatureDescriptor {
     const feature = this.catalog.get(key);
-    if (!feature) throw new FeatureCatalogError('FEATURE_NOT_FOUND', 'No feature has this key.', 404);
+    if (!feature) throw new FeatureCatalogError('FEATURE_NOT_FOUND', 'No feature has this key.');
     return feature;
   }
 
@@ -211,13 +211,16 @@ export class FeatureCatalogService {
    * reader never sees a switch from before a change next to a config value
    * from after it.
    */
-  protected async readSettings(db: Database): Promise<StoredSettings> {
-    const rows = await db
+  protected async readSettings(db: Database, opts: { forUpdate?: boolean } = {}): Promise<StoredSettings> {
+    const query = db
       .select({ key: settings.key, value: settings.value })
       .from(settings)
       .where(
         and(eq(settings.siteId, this.deps.siteId), inArray(settings.key, [...managedSettingsKeys(this.catalog, this.registry)])),
-      );
+      )
+      // One order for everybody who locks several rows.
+      .orderBy(settings.key);
+    const rows = await (opts.forUpdate ? query.for('update') : query);
     return new Map(rows.map((row) => [row.key, row.value]));
   }
 
@@ -276,7 +279,7 @@ export class FeatureCatalogService {
     return [this.deps.env[name], proc?.[name]].some((value) => typeof value === 'string' && value.trim() !== '');
   }
 
-  private view(feature: CmsFeatureDescriptor, snapshot: FeatureSnapshot): FeatureView {
+  protected view(feature: CmsFeatureDescriptor, snapshot: FeatureSnapshot): FeatureView {
     const flag = feature.flag === undefined ? null : this.switchView(feature.flag, snapshot);
     return {
       key: feature.key,

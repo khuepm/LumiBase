@@ -196,9 +196,9 @@ chạy qua wrapper RLS. Không được → dùng `SET TRANSACTION READ ONLY` v�
 
 ## Slice 6 — `FeatureChangeService`: apply, lịch sử, rollback (Req 4.1, 4.3, 5, 9; §5.3, §5.5)
 
-- [ ] `cms/modules/feature-catalog/changes.ts`: `apply`, `applyMany` (nội bộ, một transaction),
+- [x] `cms/modules/feature-catalog/changes.ts`: `apply`, `applyMany` (nội bộ, một transaction),
       `rollback`, `list` (cursor), `recordChange(tx, …)`.
-- [ ] Sau commit: `refreshSiteReleaseCache`, `cacheKeys`, `onSettingChange`, audit.
+- [x] Sau commit: `refreshSiteReleaseCache`, `cacheKeys`, `onSettingChange`, audit.
 
 **Test** `changes.db.integration.test.ts`
 - bật/tắt/xoá một flag legacy (`content-os.mcp`) và một flag `release.flags`: giá trị ở đúng
@@ -497,3 +497,18 @@ Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → ch�
 | 5 | `CHECK_ERROR` mang chi tiết lỗi | đỏ: 1 ca |
 | 5 | fingerprint coi vắng như `null` | đỏ: 1 ca |
 | 5 | `CONFIG_INVALID` mang giá trị của site | đỏ: 1 ca |
+| 6 | bỏ khoá advisory | đỏ: ca chờ khoá (tất định, giữ khoá bằng tay) |
+| 6 | bỏ `FOR UPDATE` | đỏ: ca writer chỉ giữ khoá dòng |
+| 6 | bỏ `ROLLBACK_CONFLICT` | đỏ: 1 ca |
+| 6 | đọc Change gốc không lọc site | đỏ: 1 ca |
+| 6 | đọc lịch sử không lọc site | đỏ: 1 ca |
+| 6 | bỏ phép kiểm người | đỏ: 3 ca |
+| 6 | bỏ phép kiểm agent | đỏ: 2 ca |
+| 6 | mở field `agentProposable: false` cho API key | đỏ: 1 ca |
+| 6 | ghi lịch sử bằng kết nối khác | **xanh** lần đầu → thêm ca "hỏng lúc commit" → đỏ |
+| 6 | nuốt lỗi ghi lịch sử | đỏ: 3 ca |
+| 6 | miễn bảng thiếu cho mọi đường | đỏ: 1 ca |
+| 6 | bỏ so S0 với giá trị trong khoá | đỏ: 3 ca |
+| 6 | bỏ fingerprint | đỏ: 1 ca |
+| 6 | không tìm rollback đã có | đỏ: 1 ca |
+| 6 | làm mới cache trước commit | đỏ: 1 ca |
