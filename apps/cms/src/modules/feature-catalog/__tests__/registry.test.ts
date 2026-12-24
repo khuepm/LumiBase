@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { migrationJournal } from '@lumibase/database';
 import { DEFAULT_REVIEW_MIN_CONFIDENCE } from '../../../services/reviewer-service';
 import { RELEASE_FLAGS } from '../../release-flags/registry';
 import { featureFlagKeys, featureOwningFlag, managedSettingsKeys } from '../catalog';
@@ -55,6 +56,13 @@ describe('the feature registry', () => {
     for (const file of builders) {
       expect(readFileSync(file, 'utf8'), file).toContain('managedKeys: managedSettingsKeys(FEATURE_CATALOG)');
     }
+  });
+
+  it('names only migrations that exist (a typo would never be reported as pending)', () => {
+    const known = migrationJournal.map((entry) => entry.tag);
+    const named = [...FEATURE_CATALOG.values()].flatMap((feature) => feature.requires.migrations ?? []);
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.filter((tag) => !known.includes(tag))).toEqual([]);
   });
 
   it('shows the default the agent reviewer really uses, and lets no agent propose it', () => {

@@ -1,28 +1,40 @@
-import type { FeatureCheckPhase, JsonValue } from '@lumibase/contracts/feature-catalog';
+import type {
+  FeatureCheckPhase,
+  FeatureFinding,
+  FeatureRuntimeProvider,
+  JsonValue,
+} from '@lumibase/contracts/feature-catalog';
 import { settings, type Database } from '@lumibase/database';
 import type { CacheProvider } from '@lumibase/runtime';
 import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { RELEASE_FLAGS, type ReleaseFlagDefinition } from '../release-flags/registry';
 import type { ReleaseFlagState } from '../release-flags/resolver';
-import { evaluateReleaseFlags, releaseEnvFromRecord } from '../release-flags/service';
-import { asRecord, composeSiteValues } from '../release-flags/storage';
+import { loadInstanceReleaseInputs, releaseEnvFromRecord, type InstanceReleaseInputs } from '../release-flags/service';
+import { readMigrationStatus } from '../upgrade/service';
 import { managedSettingsKeys, type FeatureCatalog } from './catalog';
+import {
+  changeFingerprint,
+  changeTargets,
+  snapshotOf,
+  storedValue,
+  withTargets,
+  type FeatureChangeInput,
+  type FeatureSnapshot,
+  type StoredSettings,
+} from './change';
+import {
+  configValues,
+  coreFindings,
+  customFindings,
+  isFeatureEnabled,
+  switchValues,
+  type FeatureRequirementFacts,
+} from './checks';
+import { FeatureCatalogError } from './errors';
+import type { ProviderProbe } from './provider-probe';
 import { FEATURE_CATALOG } from './registry';
 import type { CmsFeatureDescriptor } from './types';
-
-export type FeatureCatalogErrorCode = 'FEATURE_NOT_FOUND';
-
-export class FeatureCatalogError extends Error {
-  constructor(
-    readonly code: FeatureCatalogErrorCode,
-    message: string,
-    readonly status: 404,
-  ) {
-    super(message);
-    this.name = 'FeatureCatalogError';
-  }
-}
 
 export interface FeatureSwitchView extends ReleaseFlagState {
   readonly description: string;
@@ -74,16 +86,43 @@ export interface FeatureCatalogDeps {
   readonly siteId: string;
   readonly cache?: CacheProvider | null;
   readonly env: Readonly<Record<string, unknown>>;
+  /** Whether a runtime provider is configured. Absent → unknown. */
+  readonly probeProvider?: ProviderProbe;
+  readonly now?: () => Date;
   readonly catalog?: FeatureCatalog;
   readonly registry?: ReadonlyMap<string, ReleaseFlagDefinition>;
 }
 
-/** What a site has stored and what the release flags make of it, read at one moment. */
-export interface FeatureSnapshot {
-  /** Stored objects by settings key. */
-  readonly settings: ReadonlyMap<string, unknown>;
-  readonly flags: ReadonlyMap<string, ReleaseFlagState>;
+export interface FeatureEffective {
+  readonly enabled: boolean;
+  /** Switches as they take effect. */
+  readonly flags: Readonly<Record<string, boolean>>;
+  readonly config: Readonly<Record<string, JsonValue>>;
 }
+
+export interface PreflightResult {
+  /** No finding is a blocker. */
+  readonly ok: boolean;
+  readonly findings: readonly FeatureFinding[];
+  /** Send it back with the change: it is refused if a value it is about has changed since. */
+  readonly fingerprint: string;
+  /** The feature after the change. */
+  readonly effective: FeatureEffective;
+}
+
+export interface VerifyResult {
+  readonly ok: boolean;
+  readonly findings: readonly FeatureFinding[];
+  readonly checkedAt: string;
+}
+
+/** What a decision depends on besides the site's settings. */
+export interface FeatureInstanceInputs {
+  readonly release: InstanceReleaseInputs;
+  readonly facts: FeatureRequirementFacts;
+}
+
+const isOk = (findings: readonly FeatureFinding[]) => findings.every((finding) => finding.severity !== 'blocker');
 
 /** Reads the feature catalog together with the state of one site. */
 export class FeatureCatalogService {
@@ -114,6 +153,53 @@ export class FeatureCatalogService {
     };
   }
 
+  /** Check a change without making it; without a change, check what the feature needs. Read-only. */
+  async preflight(key: string, change?: FeatureChangeInput, opts: { agent?: boolean } = {}): Promise<PreflightResult> {
+    const feature = this.feature(key);
+    const parsed = change && changeTargets(feature, change, this.registry);
+    const targets = parsed?.targets ?? [];
+    const [instance, settingsNow] = await Promise.all([this.instanceInputs(feature), this.readSettings(this.deps.db)]);
+    const current = snapshotOf(settingsNow, instance.release, this.registry);
+    const proposed = snapshotOf(withTargets(settingsNow, targets), instance.release, this.registry);
+    const findings = [
+      ...coreFindings({ feature, catalog: this.catalog, phase: 'preflight', current, proposed, change: parsed, facts: instance.facts, agent: opts.agent }),
+      ...(await this.customFindings(feature, 'preflight', current, proposed)),
+    ];
+    return {
+      ok: isOk(findings),
+      findings,
+      fingerprint: await changeFingerprint({ siteId: this.deps.siteId, feature: key, settings: settingsNow, targets }),
+      effective: {
+        enabled: isFeatureEnabled(feature, proposed.flags),
+        flags: switchValues(feature, proposed),
+        config: configValues(feature, proposed),
+      },
+    };
+  }
+
+  /** Whether the feature works as it is set up now. A feature that is off has nothing to verify. Read-only. */
+  async verify(key: string): Promise<VerifyResult> {
+    const feature = this.feature(key);
+    const [instance, settingsNow] = await Promise.all([this.instanceInputs(feature), this.readSettings(this.deps.db)]);
+    const current = snapshotOf(settingsNow, instance.release, this.registry);
+    const findings: FeatureFinding[] = isFeatureEnabled(feature, current.flags)
+      ? [
+          ...coreFindings({ feature, catalog: this.catalog, phase: 'verify', current, proposed: current, facts: instance.facts }),
+          ...(await this.customFindings(feature, 'verify', current, current)),
+        ]
+      : [{ code: 'FEATURE_DISABLED_NOTHING_TO_VERIFY', severity: 'info', check: 'core.enabled', message: 'The feature is off, so there is nothing to verify.' }];
+    return { ok: isOk(findings), findings, checkedAt: this.now().toISOString() };
+  }
+
+  protected async snapshot(): Promise<FeatureSnapshot> {
+    const [release, stored] = await Promise.all([this.releaseInputs(), this.readSettings(this.deps.db)]);
+    return snapshotOf(stored, release, this.registry);
+  }
+
+  protected now(): Date {
+    return this.deps.now?.() ?? new Date();
+  }
+
   protected feature(key: string): CmsFeatureDescriptor {
     const feature = this.catalog.get(key);
     if (!feature) throw new FeatureCatalogError('FEATURE_NOT_FOUND', 'No feature has this key.', 404);
@@ -121,27 +207,73 @@ export class FeatureCatalogService {
   }
 
   /**
-   * One uncached settings query serves both the switches and the config, so a
+   * Every settings object the catalog reads, in one uncached query, so a
    * reader never sees a switch from before a change next to a config value
    * from after it.
    */
-  protected async snapshot(): Promise<FeatureSnapshot> {
-    const { db, systemDb, siteId, cache, env } = this.deps;
+  protected async readSettings(db: Database): Promise<StoredSettings> {
     const rows = await db
       .select({ key: settings.key, value: settings.value })
       .from(settings)
-      .where(and(eq(settings.siteId, siteId), inArray(settings.key, [...managedSettingsKeys(this.catalog, this.registry)])));
-    const stored = new Map<string, unknown>(rows.map((row) => [row.key, row.value]));
-    const flags = await evaluateReleaseFlags({
-      db,
-      systemDb,
-      cache,
-      siteId,
-      env: releaseEnvFromRecord(env),
-      registry: this.registry,
-      siteValues: composeSiteValues(stored, this.registry),
+      .where(
+        and(eq(settings.siteId, this.deps.siteId), inArray(settings.key, [...managedSettingsKeys(this.catalog, this.registry)])),
+      );
+    return new Map(rows.map((row) => [row.key, row.value]));
+  }
+
+  protected releaseInputs(): Promise<InstanceReleaseInputs> {
+    const { systemDb, cache, siteId, env } = this.deps;
+    return loadInstanceReleaseInputs({ systemDb, cache, siteId, env: releaseEnvFromRecord(env), registry: this.registry });
+  }
+
+  /** Only asks for what the feature declares it needs. */
+  protected async instanceInputs(feature: CmsFeatureDescriptor): Promise<FeatureInstanceInputs> {
+    const { migrations, env, providers } = feature.requires;
+    const [release, migrationStatus, probed] = await Promise.all([
+      this.releaseInputs(),
+      migrations?.length ? readMigrationStatus(this.deps.systemDb) : null,
+      Promise.all((providers ?? []).map(async (name) => [name, await this.probe(name)] as const)),
+    ]);
+    return {
+      release,
+      facts: {
+        pendingMigrations: migrationStatus?.pending ?? null,
+        missingEnv: (env ?? []).map(({ name }) => name).filter((name) => !this.hasEnv(name)),
+        providers: new Map(probed),
+      },
+    };
+  }
+
+  protected customFindings(
+    feature: CmsFeatureDescriptor,
+    phase: FeatureCheckPhase,
+    current: FeatureSnapshot,
+    proposed: FeatureSnapshot,
+  ): Promise<FeatureFinding[]> {
+    return customFindings({
+      feature,
+      db: this.deps.db,
+      context: {
+        siteId: this.deps.siteId,
+        phase,
+        flags: current.flags,
+        config: configValues(feature, proposed),
+        proposed: switchValues(feature, proposed),
+        hasEnv: (name) => this.hasEnv(name),
+        hasProvider: async (name) => (await this.probe(name)) === true,
+        now: this.now(),
+      },
     });
-    return { settings: stored, flags };
+  }
+
+  private async probe(name: FeatureRuntimeProvider): Promise<boolean | null> {
+    return (await this.deps.probeProvider?.(name)) ?? null;
+  }
+
+  /** Bindings first, then `process.env`, like the release variables. */
+  private hasEnv(name: string): boolean {
+    const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    return [this.deps.env[name], proc?.[name]].some((value) => typeof value === 'string' && value.trim() !== '');
   }
 
   private view(feature: CmsFeatureDescriptor, snapshot: FeatureSnapshot): FeatureView {
@@ -153,17 +285,16 @@ export class FeatureCatalogService {
       owner: feature.owner,
       schemaVersion: feature.schemaVersion,
       docs: feature.docs,
-      enabled: flag?.enabled ?? true,
+      enabled: isFeatureEnabled(feature, snapshot.flags),
       flag,
       subFlags: (feature.subFlags ?? []).map((key) => this.switchView(key, snapshot)),
       config: feature.config.map((field) => {
-        const object = asRecord(snapshot.settings.get(field.settingsKey));
-        const isDefault = !Object.hasOwn(object, field.field);
+        const stored = storedValue(snapshot.settings, field);
         return {
           id: field.id,
           description: field.description,
-          value: isDefault ? field.default : (object[field.field] as JsonValue),
-          isDefault,
+          value: stored === undefined ? field.default : stored,
+          isDefault: stored === undefined,
           agentProposable: field.agentProposable,
         };
       }),

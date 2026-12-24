@@ -1,6 +1,8 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { managedSettingsKeys } from '../modules/feature-catalog/catalog';
+import { FEATURE_CATALOG } from '../modules/feature-catalog/registry';
 
 /**
  * Every place that writes `lumibase_settings` directly.
@@ -49,6 +51,18 @@ describe('writers of lumibase_settings', () => {
       .map((file) => relative(srcRoot, file).split(sep).join('/'))
       .sort();
     expect(found).toEqual(Object.keys(WRITERS).sort());
+  });
+
+  it('with a fixed key of their own never name a key the feature catalog manages', () => {
+    const fixed = Object.entries(WRITERS).filter(([, reason]) => reason.includes('fixed key'));
+    expect(fixed.length).toBeGreaterThan(5);
+    const managed = [...managedSettingsKeys(FEATURE_CATALOG)];
+    for (const [file] of fixed) {
+      const source = readFileSync(join(srcRoot, file), 'utf8');
+      const named = managed.filter((key) => source.includes(`'${key}'`) || source.includes(`"${key}"`));
+      expect(named, file).toEqual([]);
+      expect(source, file).not.toMatch(/SITE_RELEASE_FLAGS(?:_SETTINGS)?_KEY|DECISION_SETTINGS_KEY/);
+    }
   });
 
   it('the pattern catches each form of write', () => {

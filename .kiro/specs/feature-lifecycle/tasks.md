@@ -168,10 +168,10 @@ một lần (review-log C11), không phải hai. Descriptor của E02/E03/E06/E0
 
 ## Slice 5 — Engine check + fingerprint (Req 3; §5.2, §5.4)
 
-- [ ] `cms/modules/feature-catalog/checks.ts`: check `core.*`, chạy check tuỳ biến trong
+- [x] `cms/modules/feature-catalog/checks.ts`: check `core.*`, chạy check tuỳ biến trong
       transaction `READ ONLY`, hạn 2 s/10 s.
-- [ ] `cms/modules/feature-catalog/fingerprint.ts`.
-- [ ] `FeatureCatalogService.preflight/verify`.
+- [x] `cms/modules/feature-catalog/fingerprint.ts`.
+- [x] `FeatureCatalogService.preflight/verify`.
 
 **Việc đầu tiên của slice:** test DB xác nhận **[Giả định]** `db.transaction(fn, { accessMode: 'read only' })`
 chạy qua wrapper RLS. Không được → dùng `SET TRANSACTION READ ONLY` và ghi vào review-log.
@@ -488,3 +488,12 @@ Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → ch�
 | 4 | một file descriptor không được import | đỏ: 2 ca |
 | 4 | import nhưng không đưa vào catalog | đỏ: 3 ca |
 | 4 | `routes/mcp.ts` không truyền `managedKeys` | đỏ: 1 ca |
+| 5 | check chạy trong transaction `read write` | đỏ: ca `INSERT` |
+| 5 | bỏ `site` khỏi fingerprint | đỏ: 1 ca |
+| 5 | bỏ `FLAG_NOT_RELEASED` | đỏ: 1 ca |
+| 5 | dòng † luôn chặn / không bao giờ chặn | đỏ: 1 ca / 2 ca |
+| 5 | bỏ `HUMAN_ONLY_SWITCH` | đỏ: 1 ca |
+| 5 | bỏ giới hạn thời gian bên trong transaction | đỏ: ca trả lại kết nối |
+| 5 | `CHECK_ERROR` mang chi tiết lỗi | đỏ: 1 ca |
+| 5 | fingerprint coi vắng như `null` | đỏ: 1 ca |
+| 5 | `CONFIG_INVALID` mang giá trị của site | đỏ: 1 ca |
