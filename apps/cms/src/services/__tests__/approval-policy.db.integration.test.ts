@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { settings, type Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
-import { approvalFixture } from '../../test-utils/approval-fixture';
+import { approvalFixture } from '../../__tests__/helpers/approval-fixture';
 import { ApprovalPolicyService } from '../approval-policy-service';
 
 describe.skipIf(!hasDbIntegrationUrl)('ApprovalPolicyService — DB integration', () => {

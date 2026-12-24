@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
-import { approvalFixture } from '../../../test-utils/approval-fixture';
+import { approvalFixture } from '../../../__tests__/helpers/approval-fixture';
 import { ApprovalPolicyService, type ApprovalPolicyView } from '../../../services/approval-policy-service';
 import type { ConfigService } from '../../../services/config-service';
 import type { ApprovalDecider } from '../../../services/external-action-audit';

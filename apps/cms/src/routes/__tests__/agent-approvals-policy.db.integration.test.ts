@@ -7,7 +7,7 @@ import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpe
 import type { AppEnv, AuthPrincipal } from '../../env';
 import { withControlPlaneAccessGuard } from '../../middleware/control-plane-access-guard';
 import { CORE_SKILLS } from '../../services/ai-harness';
-import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../test-utils/approval-fixture';
+import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../__tests__/helpers/approval-fixture';
 import { agentRouter } from '../agent';
 
 /** `GET|PUT /agent/approvals/policy`, behind the same control-plane guard the app mounts. */

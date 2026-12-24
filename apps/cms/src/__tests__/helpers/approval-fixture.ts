@@ -13,7 +13,7 @@ import {
   users,
   type Database,
 } from '@lumibase/database';
-import { AISecureHarness, CORE_SKILLS, type AISecureHarnessConfig } from '../services/ai-harness';
+import { AISecureHarness, CORE_SKILLS, type AISecureHarnessConfig } from '../../services/ai-harness';
 
 /** An ordinary (not human-only) approval: dangerous, so it parks; it runs whatever the test passes. */
 export const EXPIRY_PROBE = 'probeExpiry';

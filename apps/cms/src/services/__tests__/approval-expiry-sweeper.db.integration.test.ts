@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { eq } from 'drizzle-orm';
 import { agentApprovals, agentGoals, agentRuns, aiApprovals, collections, contentIntents, fields, items, settings, type Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
-import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../test-utils/approval-fixture';
+import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../__tests__/helpers/approval-fixture';
 import { CORE_SKILLS } from '../ai-harness';
 import { sweepExpiredApprovals } from '../approval-claim-sweeper';
 import { DriftService } from '../drift-service';
