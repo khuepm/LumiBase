@@ -37,7 +37,7 @@
     "@lumibase/contracts": "workspace:*",
     "@lumibase/sdk": "workspace:*",
     "jiti": "^2.7.0",
-    "mongodb": "^7.0.0",
+    "mongodb": "^7.10.1",
     "picocolors": "^1.1.1"
   },
   "devDependencies": {
