@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import type { PermissionAction } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useReleaseFlag } from '@/lib/release-flags';
 import { usePermissions } from '@/lib/use-permissions';
 import { PermissionRowEditor } from './permission-row-editor';
 import {
@@ -28,6 +29,7 @@ export function PolicyDetailPage() {
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
   const perms = usePermissions();
+  const forms = useReleaseFlag('forms') === true;
 
   const policyQuery = useQuery({
     queryKey: ['access', 'policy', id],
@@ -163,6 +165,7 @@ export function PolicyDetailPage() {
           collectionGroups={buildAccessCollectionGroups(
             (collectionsQuery.data ?? []).map((c) => c.name),
             perms.isAdmin,
+            forms,
           )}
           onClose={() => setAdding(false)}
           onSubmit={(collection, action) => addPermission.mutate({ collection, action })}

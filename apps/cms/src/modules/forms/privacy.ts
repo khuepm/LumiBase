@@ -92,8 +92,8 @@ export async function exportSubmissions(deps: { db: Database; siteId: string; ke
     const rows = await deps.db
       .select({ row: formSubmissions, formKey: formDefinitions.key, formName: formDefinitions.name, consentText: formConsentVersions.text, consentVersion: formConsentVersions.version })
       .from(formSubmissions)
-      .innerJoin(formDefinitions, eq(formDefinitions.id, formSubmissions.formId))
-      .leftJoin(formConsentVersions, eq(formConsentVersions.id, formSubmissions.consentVersionId))
+      .innerJoin(formDefinitions, and(eq(formDefinitions.id, formSubmissions.formId), eq(formDefinitions.siteId, formSubmissions.siteId)))
+      .leftJoin(formConsentVersions, and(eq(formConsentVersions.id, formSubmissions.consentVersionId), eq(formConsentVersions.siteId, formSubmissions.siteId)))
       .where(and(person, cursor ? gt(formSubmissions.id, cursor) : undefined))
       .orderBy(asc(formSubmissions.id))
       .limit(SAR_PAGE);

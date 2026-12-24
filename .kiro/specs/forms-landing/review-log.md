@@ -263,3 +263,25 @@ database chạy trước, thì không được routing ngay mà chờ lượt qu
 | bỏ cổng ở menu | đỏ (6) |
 | bỏ cổng ở `/settings/forms` / ở cây admin-path | đỏ (4) / đỏ (4) |
 | bỏ cổng ở trigger của Flow | đỏ (1) |
+
+## Bổ sung sau khi làm S10–S12
+
+- **S10**: `ConfigExportService` / `ConfigImportService` nhận `forms?: boolean`, mặc định tắt. Route đọc cờ;
+  CLI đi qua route nên theo cùng cờ; gitops và backend template chỉ dùng scope `schema`. Test cấu hình của
+  epic (11 chỗ trong `forms-admin`, `forms-merge`) nay truyền `forms: true`, khẳng định giữ nguyên.
+  Export ở route đọc form rồi bỏ khoá: `config-export.test.ts` có sẵn đếm thứ tự truy vấn, nên cờ được hỏi sau.
+- **Quan sát ngoài phạm vi** (E01): `release.flags` là một setting của site, nên có trong manifest xuất ra và
+  import ghi lại nó. Import manifest xuất lúc Forms bật sẽ bật lại Forms. Chỉ site admin import được và cờ
+  chưa Released vẫn tắt; tôi báo điều phối, không sửa.
+- **S11**: collection `form_embed` được coi là của Forms khi còn nguyên `note` lúc cài, hoặc có field `form`
+  kiểu `string` (field mà block cần). Còn lại → `409 COLLECTION_EXISTS`. Hai `JOIN` thêm `site_id` không có
+  đột biến riêng (spec cho phép): FK cùng form khiến kết quả không đổi.
+- **S12**: chỉ hộp thoại thêm quyền ẩn hai dòng; quyền Forms đã cấp trong policy vẫn hiện để còn gỡ được.
+
+| Đột biến S10–S11 | Kết quả |
+|---|---|
+| import bỏ qua cờ | đỏ |
+| export bỏ qua cờ | đỏ |
+| bỏ audit đổi trạng thái | đỏ |
+| trả lỗi mail cho mọi người | đỏ |
+| nhận mọi collection `form_embed` | đỏ |

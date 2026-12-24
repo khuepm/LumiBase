@@ -256,7 +256,7 @@ formsRouter.get(
   handle(async (c) => {
     const query = ListQuery.parse(c.req.query());
     const { form, fields } = await inboxForm(c, query.reveal);
-    const { rows, nextCursor } = await inbox(c).list(form, { ...query, fields });
+    const { rows, nextCursor } = await inbox(c).list(form, { ...query, fields, notifyError: await isSiteAdmin(c) });
     if (query.reveal && rows.length > 0) {
       await auditForm(c, 'form_submissions_revealed', { formId: form.id, key: form.key, submissionIds: rows.map((r) => r.id) });
     }
@@ -270,7 +270,7 @@ formsRouter.get(
   handle(async (c) => {
     const query = ExportQuery.parse(c.req.query());
     const { form, fields } = await inboxForm(c, query.reveal);
-    const { rows, nextCursor } = await inbox(c).export(form, { ...query, fields });
+    const { rows, nextCursor } = await inbox(c).export(form, { ...query, fields, notifyError: await isSiteAdmin(c) });
     await auditForm(c, 'form_submissions_exported', { formId: form.id, key: form.key, count: rows.length, format: query.format, revealed: query.reveal });
     c.header('Cache-Control', 'no-store');
     if (nextCursor) c.header('X-LumiBase-Next-Cursor', nextCursor);
@@ -289,7 +289,9 @@ formsRouter.patch(
     await requireSubmissionRight(c, form, 'update');
     const id = c.req.param('submissionId')!;
     // Out of spam: what the first pass skipped happens now.
-    if (await inbox(c).setStatus(form, id, status)) startRouting(c, id);
+    const route = await inbox(c).setStatus(form, id, status);
+    await auditForm(c, 'form_submission_status_changed', { formId: form.id, key: form.key, submissionId: id, status });
+    if (route) startRouting(c, id);
     return c.json({ data: { id, status } });
   }),
 );

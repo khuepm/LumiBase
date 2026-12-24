@@ -26,13 +26,15 @@ import {
 export interface ConfigExportServiceDeps {
   db: Database;
   siteId: string;
+  /** Whether the site's release flag `forms` is on. Off (the default) leaves the forms out. */
+  forms?: boolean;
 }
 
 export class ConfigExportService {
   constructor(private readonly deps: ConfigExportServiceDeps) {}
 
   /** Load the full config state for the site, scoped by `site_id`. */
-  async loadState(): Promise<ConfigState & { forms: FormConfig[] }> {
+  async loadState(): Promise<ConfigState & { forms?: FormConfig[] }> {
     const { db, siteId } = this.deps;
 
     const [collectionRows, relationRows, webhookRows, settingRows] = await Promise.all([
@@ -48,7 +50,7 @@ export class ConfigExportService {
       .select()
       .from(fields)
       .where(scopeSite(fields.siteId, siteId));
-    const forms = await new FormService({ db, siteId, capabilities: { encryption: false, challenge: false } }).list();
+    const forms = this.deps.forms ? await new FormService({ db, siteId, capabilities: { encryption: false, challenge: false } }).list() : undefined;
     const collectionNameById = new Map(collectionRows.map((c) => [c.id, c.name]));
 
     return {
@@ -60,7 +62,7 @@ export class ConfigExportService {
       relations: relationRows,
       webhooks: webhookRows,
       settings: settingRows,
-      forms: forms.map(toFormConfig),
+      ...(forms ? { forms: forms.map(toFormConfig) } : {}),
     };
   }
 

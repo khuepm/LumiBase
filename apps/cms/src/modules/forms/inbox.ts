@@ -32,6 +32,8 @@ export interface ListOptions {
   limit: number;
   cursor?: string;
   reveal: boolean;
+  /** The mail server's own words, for a site admin only: they can name internal hosts. */
+  notifyError?: boolean;
   /** Field whitelist of the caller's grant; everything when absent. */
   fields?: string[];
 }
@@ -65,7 +67,7 @@ export class SubmissionInbox {
     const rows = await this.deps.db
       .select({ row: formSubmissions, version: formConsentVersions.version, exact })
       .from(formSubmissions)
-      .leftJoin(formConsentVersions, eq(formConsentVersions.id, formSubmissions.consentVersionId))
+      .leftJoin(formConsentVersions, and(eq(formConsentVersions.id, formSubmissions.consentVersionId), eq(formConsentVersions.siteId, formSubmissions.siteId)))
       .where(
         and(
           this.where(form),
@@ -99,7 +101,7 @@ export class SubmissionInbox {
     }
   }
 
-  private async view(form: FormDefinition, row: typeof formSubmissions.$inferSelect, version: number | null, { reveal, fields }: ListOptions): Promise<SubmissionView> {
+  private async view(form: FormDefinition, row: typeof formSubmissions.$inferSelect, version: number | null, { reveal, fields, notifyError }: ListOptions): Promise<SubmissionView> {
     const visible = new Set(applyFieldMask(Object.keys(row.data as object), fields ?? ['*']));
     const sensitiveFields = [...hiddenFields(row, form.fields)].filter((n) => visible.has(n));
     let data = maskAnswers(row, form.fields);
@@ -120,7 +122,7 @@ export class SubmissionInbox {
       unreadable,
       consent: row.consentAccepted === null ? null : { accepted: row.consentAccepted, version },
       flags: row.flags as string[],
-      notify: { status: row.notifyStatus, attempts: row.notifyAttempts, error: row.notifyError },
+      notify: { status: row.notifyStatus, attempts: row.notifyAttempts, error: notifyError ? row.notifyError : null },
       createdAt: row.createdAt.toISOString(),
     };
   }

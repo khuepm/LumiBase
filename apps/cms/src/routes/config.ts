@@ -4,6 +4,7 @@ import { formCapabilities } from '../modules/forms/capabilities';
 import { AuditLogger } from '../modules/audit/logger';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { ConfigExportService } from '../services/config-export-service';
+import { isReleaseFlagEnabled } from '../modules/release-flags/middleware';
 import { purgeCachedForms } from '../modules/forms/public-cache';
 import { ConfigImportService } from '../services/config-import-service';
 import type { ApplyMode } from '../services/config-diff';
@@ -42,7 +43,9 @@ configRouter.get('/export', async (c) => {
   const manifest = await new ConfigExportService({
     db: c.get('db'),
     siteId: c.get('siteId'),
+    forms: true,
   }).export({ scope, exportedAt: new Date().toISOString() });
+  if (!(await isReleaseFlagEnabled(c, 'forms'))) delete manifest.forms;
   return c.json({ data: manifest });
 });
 
@@ -56,6 +59,7 @@ configRouter.post('/import', async (c) => {
     db: c.get('db'),
     siteId: c.get('siteId'),
     cache: c.get('runtime')?.cache,
+    forms: await isReleaseFlagEnabled(c, 'forms'),
     formCapabilities: await formCapabilities(c),
     environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
     env: c.env as unknown as Record<string, unknown>,

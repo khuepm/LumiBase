@@ -57,6 +57,8 @@ export interface ConfigImportServiceDeps {
   environmentLimits?: EnvironmentLimits;
   /** Instance env (Worker bindings / process env): checks a captcha secret's site binding on write. */
   env?: Record<string, unknown>;
+  /** Whether the site's release flag `forms` is on. Off (the default): forms in the manifest are reported, not applied. */
+  forms?: boolean;
   /** What an active form may rely on here; omitted = neither encryption nor a challenge. */
   formCapabilities?: FormCapabilities;
 }
@@ -67,9 +69,9 @@ export interface ConfigImportError {
   message: string;
 }
 
-/** A setting the manifest carried that an import never writes (reported, not applied). */
+/** Something the manifest carried that this import does not write (reported, not applied). */
 export interface ConfigImportWarning {
-  code: SettingWriteErrorCode;
+  code: SettingWriteErrorCode | 'FORMS_DISABLED';
   key: string;
   message: string;
 }
@@ -118,7 +120,7 @@ export class ConfigImportService {
       };
     }
 
-    const exporter = new ConfigExportService({ db: this.deps.db, siteId: this.deps.siteId });
+    const exporter = new ConfigExportService({ db: this.deps.db, siteId: this.deps.siteId, forms: this.deps.forms });
     const currentState = withoutReservedSettings(await exporter.loadState());
     const existingCollections = new Set(currentState.collections.map((c) => c.name));
 
@@ -202,7 +204,7 @@ export class ConfigImportService {
     const schema = new SchemaService({ db: tx, siteId: this.deps.siteId });
 
     // Current state inside the tx, for merge-union + replace deletion decisions.
-    const exporter = new ConfigExportService({ db: tx, siteId: this.deps.siteId });
+    const exporter = new ConfigExportService({ db: tx, siteId: this.deps.siteId, forms: this.deps.forms });
     // Platform-owned keys are invisible to import: never written, never deleted.
     const currentState = withoutReservedSettings(await exporter.loadState());
     const existingCollectionNames = new Set(currentState.collections.map((c) => c.name));
@@ -404,7 +406,11 @@ export class ConfigImportService {
         throw err;
       }
     });
-    return { manifest: settings.length === manifest.settings.length ? manifest : { ...manifest, settings }, warnings };
+    const { forms, ...rest } = manifest;
+    const ignored = forms !== undefined && !this.deps.forms;
+    if (ignored) warnings.push({ code: 'FORMS_DISABLED', key: 'forms', message: 'Forms are switched off for this site. The forms of this manifest were not imported.' });
+    const allowed = ignored ? rest : manifest;
+    return { manifest: settings.length === manifest.settings.length ? allowed : { ...allowed, settings }, warnings };
   }
 
   private async applySettings(

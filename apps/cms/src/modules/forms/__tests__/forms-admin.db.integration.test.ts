@@ -101,9 +101,9 @@ describe.skipIf(!hasDbIntegrationUrl)('forms admin — DB integration', () => {
 
     it('round-trips a form to another site without its recipients', async () => {
       await admin()('POST', '/', { ...CONTACT, consent: { text: 'I agree' }, settings: { notifyEmails: ['secret@example.com'] } });
-      const manifest = await new ConfigExportService({ db, siteId: A }).export({ scope: 'forms' });
+      const manifest = await new ConfigExportService({ db, siteId: A, forms: true }).export({ scope: 'forms' });
       expect(JSON.stringify(manifest)).not.toContain('secret@example.com');
-      const target = new ConfigImportService({ db, siteId: B, formCapabilities: caps });
+      const target = new ConfigImportService({ db, siteId: B, forms: true, formCapabilities: caps });
       expect((await target.apply(manifest)).applied).toEqual({ created: 1, updated: 0, deleted: 0 });
       expect((await target.dryRun(manifest, 'replace-all')).diff?.clean).toBe(true);
       const [form] = (await admin(B)('GET', '/')).json.data;
@@ -112,16 +112,16 @@ describe.skipIf(!hasDbIntegrationUrl)('forms admin — DB integration', () => {
 
     it('keeps the recipients of this instance on import', async () => {
       const { id } = (await admin()('POST', '/', { ...CONTACT, settings: { notifyEmails: ['ops@example.com'] } })).json.data;
-      const manifest = await new ConfigExportService({ db, siteId: A }).export({ scope: 'forms' });
+      const manifest = await new ConfigExportService({ db, siteId: A, forms: true }).export({ scope: 'forms' });
       manifest.forms![0]!.name = 'Renamed';
-      await new ConfigImportService({ db, siteId: A, formCapabilities: caps }).apply(manifest);
+      await new ConfigImportService({ db, siteId: A, forms: true, formCapabilities: caps }).apply(manifest);
       expect((await admin()('GET', `/${id}`)).json.data).toMatchObject({ name: 'Renamed', settings: { notifyEmails: ['ops@example.com'] } });
     });
 
     it('touches no form when the manifest has no forms, and asks before deleting one', async () => {
       await admin()('POST', '/', CONTACT);
-      const svc = new ConfigImportService({ db, siteId: A, formCapabilities: caps });
-      const full = await new ConfigExportService({ db, siteId: A }).export();
+      const svc = new ConfigImportService({ db, siteId: A, forms: true, formCapabilities: caps });
+      const full = await new ConfigExportService({ db, siteId: A, forms: true }).export();
       const { forms: _forms, ...legacy } = full;
       await svc.apply(legacy, 'replace-all', { allowDestructive: true });
       const count = async () => (await db.select().from(formDefinitions).where(and(eq(formDefinitions.siteId, A), eq(formDefinitions.key, 'contact')))).length;
@@ -135,8 +135,8 @@ describe.skipIf(!hasDbIntegrationUrl)('forms admin — DB integration', () => {
 
     it('refuses an active form this deployment cannot run, before writing', async () => {
       await admin()('POST', '/', CONTACT);
-      const manifest = await new ConfigExportService({ db, siteId: A }).export({ scope: 'forms' });
-      const result = await new ConfigImportService({ db, siteId: B }).apply(manifest);
+      const manifest = await new ConfigExportService({ db, siteId: A, forms: true }).export({ scope: 'forms' });
+      const result = await new ConfigImportService({ db, siteId: B, forms: true }).apply(manifest);
       expect(result).toMatchObject({ valid: false, errors: [{ code: 'ENCRYPTION_UNAVAILABLE', path: 'forms[0]' }] });
     });
   });

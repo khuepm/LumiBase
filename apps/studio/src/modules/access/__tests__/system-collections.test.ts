@@ -109,4 +109,12 @@ describe('access system collection grouping', () => {
   it('returns the first visible option for dialog defaults', () => {
     expect(firstCollectionOption(buildAccessCollectionGroups(['posts'], false))).toBe('posts');
   });
+
+  it('offers the two form rights only while forms are on', () => {
+    const names = (forms?: boolean) => buildAccessCollectionGroups(['posts'], true, forms).flatMap((g) => g.options.map((o) => o.name));
+    expect(names(true)).toEqual(expect.arrayContaining(['lumibase_forms', 'lumibase_form_submissions']));
+    const off = names(false);
+    expect(off.filter((n) => n.startsWith('lumibase_form'))).toEqual([]);
+    expect(names(true)).toHaveLength(off.length + 2);
+  });
 });

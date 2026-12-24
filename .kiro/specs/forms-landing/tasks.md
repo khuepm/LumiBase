@@ -117,18 +117,18 @@ bất cứ thứ gì trong S1–S9. Trong S3, thứ tự ưu tiên nếu phải 
 
 ══════════════════════════ CUT LINE ══════════════════════════
 
-- [ ] **S10. Config-as-Code theo cờ** (R8.2, R8.3)
+- [x] **S10. Config-as-Code theo cờ** (R8.2, R8.3)
   - `routes/config.ts` truyền `forms: boolean`; export bỏ `forms` khi tắt; import bỏ qua kèm cảnh báo `FORMS_DISABLED`; CLI và gitops mặc định tắt.
   - Files: `apps/cms/src/routes/config.ts`, `services/config-{import,export}-service.ts`, `apps/cms/scripts/config-cli.ts`, test config có sẵn + test mới.
   - Tests: 🔒 cờ tắt + manifest có `forms` → không row form nào đổi, có cảnh báo; `scope: 'schema'` không áp form (test này thuộc S1 nếu S10 bị cắt).
   - Nếu cắt: ghi B303 và một dòng trong docs ("config import vẫn tạo được form khi cờ tắt; form đó không phục vụ ai cho tới khi bật").
 
-- [ ] **S11. Các sửa Low** (R5.7–R5.9, R8.4)
+- [x] **S11. Các sửa Low** (R5.7–R5.9, R8.4)
   - Audit đổi trạng thái submission; `site_id` trong ba `JOIN`; `notify.error` chỉ cho admin; `block/install` từ chối collection `form_embed` lạ.
   - Tests: một test cho mỗi mục; hai mục đầu không cần đột biến.
   - Nếu cắt: B304.
 
-- [ ] **S12. Ẩn dòng quyền Forms trong Studio khi cờ tắt**
+- [x] **S12. Ẩn dòng quyền Forms trong Studio khi cờ tắt**
   - `modules/access/system-collections.ts` lọc `FORM_COLLECTIONS` theo cờ. Nếu cắt: B305.
 
 ## Bảng truy vết

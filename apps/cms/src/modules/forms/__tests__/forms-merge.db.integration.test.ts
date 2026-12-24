@@ -47,9 +47,9 @@ describe.skipIf(!hasDbIntegrationUrl)('forms and the features they were merged w
 
   it('never touches forms through a schema-scoped import (#348)', async () => {
     await staffApp(db, { keys })('POST', '/', CONTACT);
-    const manifest = await new ConfigExportService({ db, siteId: A }).export();
+    const manifest = await new ConfigExportService({ db, siteId: A, forms: true }).export();
     manifest.collections.push({ name: 'pages', label: 'Pages' });
-    const target = new ConfigImportService({ db, siteId: B, formCapabilities: { encryption: true, challenge: false } });
+    const target = new ConfigImportService({ db, siteId: B, forms: true, formCapabilities: { encryption: true, challenge: false } });
     const plan = await target.dryRun(manifest, 'replace-all', { scope: 'schema' });
     expect(plan.diff?.forms?.entries).toEqual([]);
     expect(plan.diff?.collections.create).toBe(1);
@@ -58,7 +58,7 @@ describe.skipIf(!hasDbIntegrationUrl)('forms and the features they were merged w
     expect(await db.select().from(formDefinitions).where(eq(formDefinitions.siteId, B))).toHaveLength(0);
 
     // Nor does it delete the forms a repo file says nothing about, or says are gone.
-    const source = new ConfigImportService({ db, siteId: A });
+    const source = new ConfigImportService({ db, siteId: A, forms: true });
     await source.apply({ ...manifest, forms: [] }, 'replace-all', { scope: 'schema', allowDestructive: true });
     expect(await db.select().from(formDefinitions).where(eq(formDefinitions.siteId, A))).toHaveLength(1);
   });

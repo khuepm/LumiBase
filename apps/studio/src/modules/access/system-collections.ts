@@ -155,11 +155,14 @@ export const ACCESS_COLLECTION_GROUPS: Record<AccessCollectionGroupId, Omit<Acce
 export function buildAccessCollectionGroups(
   collectionNames: string[],
   isAdmin: boolean,
+  /** Whether the release flag `forms` is on. While it is off its two rights are not offered. */
+  forms = true,
 ): AccessCollectionGroup[] {
   const names = new Set<string>([
     ...collectionNames.map((name) => name.trim()).filter(Boolean),
     ...SYSTEM_CONTRACT_COLLECTIONS,
   ]);
+  if (!forms) for (const name of FORM_COLLECTIONS) names.delete(name);
 
   const grouped: Record<AccessCollectionGroupId, AccessCollectionOption[]> = {
     content: [],
