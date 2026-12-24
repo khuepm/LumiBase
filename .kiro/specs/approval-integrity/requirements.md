@@ -105,3 +105,113 @@ Khai `humanOnly: true` trên một `SkillDefinition` thì được bảo đảm,
 
 Epic khác **không** được: thêm tên vào hai tập trong harness (khai trên skill của mình), tự gọi
 `parkForApproval`, hay tự kiểm decider.
+
+### Requirement 2 — Approval mới có hạn (slice 2 · B171 · D2)
+
+**User Story:** Là operator, tôi muốn một đề xuất không ai xử lý tự đóng lại sau một thời hạn,
+để không ai duyệt nhầm một thao tác trên nội dung và cấu hình đã đổi từ lâu.
+
+#### Acceptance Criteria
+
+1. WHEN `parkForApproval` tạo một Approval THEN nó SHALL ghi `expires_at = now + TTL` của site
+   trong cùng transaction. TTL mặc định `168` giờ (7 ngày).
+2. TTL SHALL cấu hình được theo site ở setting `agentApprovals.ttlHours`: số nguyên
+   `1…2160` (90 ngày), hoặc `null` = không hạn. Giá trị thiếu ⇒ mặc định. Giá trị đã lưu mà sai
+   dạng hay ngoài khoảng ⇒ đọc ra là **mặc định** (không phải "không hạn") và được báo ở
+   `findings` của Req 2.10.
+3. Approval có `expires_at IS NULL` SHALL NOT bao giờ hết hạn. Nâng cấp SHALL NOT ghi
+   `expires_at` cho dòng đã có (D2: không hồi tố). Đổi TTL chỉ áp cho Approval park sau đó.
+4. Sweeper SHALL chạy trên cả hai runtime (cron 5 phút của `serve.ts` và `scheduled` của
+   `cloudflare.ts`), theo từng site scope, và với mỗi Approval `kind = 'approval'`,
+   `status = 'pending'`, `expires_at <= now`, trong **một** transaction:
+   a. chuyển `agent_approvals.status → 'expired'` (`decided_at = now`, `decided_by = null`,
+      `decision_reason` nêu hạn);
+   b. chuyển dòng `ai_approvals` liên kết `pending → 'expired'`;
+   c. chuyển tool call `pending_approval → 'denied'` với lỗi nêu lý do;
+   d. nếu run không còn Approval `pending`/`deciding` nào khác: chuyển run
+      `awaiting_approval → 'failed'` với `metrics.stopReason = 'approval_expired'`;
+   e. ghi `activity` `approval.expired`.
+   Một dòng lỗi SHALL NOT chặn các dòng khác; sweeper SHALL NOT ném.
+5. Sweeper SHALL NOT đụng dòng `deciding` (đang có người giữ claim), dòng `kind` khác
+   (`question`, `veto`, `promotion`), hay dòng không có hạn.
+6. Duyệt và hết hạn SHALL loại trừ nhau: claim `pending → deciding` SHALL có điều kiện
+   `expires_at IS NULL OR expires_at > now` ngay trong câu UPDATE, và với một Approval bất kỳ,
+   đúng một trong hai (claim, expire) thành công. Một claim lấy được **trước** hạn SHALL được chạy
+   tới cùng dù hạn trôi qua trong lúc thực thi.
+7. Quyết định trên Approval đã quá hạn (dù sweeper chưa kịp chạy) SHALL bị từ chối, không ghi
+   gì: `POST /agent/approvals/:id/decide` ⇒ `409 EXPIRED` cho cả `approved` lẫn `rejected`;
+   `POST /ai/approvals/:id/decide` ⇒ `403` với `code: 'EXPIRED'`; reviewer ⇒ `409 EXPIRED`.
+8. Approval `expired` là trạng thái cuối: không duyệt, không từ chối, không reopen được
+   (`409`). Muốn làm lại thì agent đề xuất lại.
+9. WHEN một Approval `failed` được reopen THEN `expires_at` SHALL được đặt lại `now + TTL` hiện
+   tại của site (hoặc `null` nếu site không hạn).
+10. `GET /api/v1/agent/approvals/policy` (control-plane admin, chỉ đọc) SHALL trả: `ttlHours`,
+    `source` (`default`|`site`), `bounds`, số Approval `pending`, `pendingWithoutExpiry`,
+    `expiringWithin24h`, `expiredLast30d`, `nextExpiryAt`, `humanOnlySkills` (sinh từ registry),
+    và `findings[]` có mã ổn định: `APPROVAL_TTL_STORED_INVALID`, `APPROVAL_SWEEP_OVERDUE`
+    (có Approval quá hạn hơn 15 phút vẫn `pending` ⇒ sweeper không chạy).
+11. `PUT /api/v1/agent/approvals/policy` `{ ttlHours }` SHALL chỉ nhận Human decider là
+    control-plane admin (`403 HUMAN_APPROVAL_REQUIRED` / `403 FORBIDDEN`), từ chối giá trị sai
+    bằng `400 APPROVAL_TTL_INVALID`, ghi merge theo field (không xoá field anh em), và ghi
+    `activity` `approval.policy_updated` có **cả giá trị cũ lẫn mới**.
+12. Skill `getApprovalPolicy` (`config:read`) SHALL trả đúng dữ liệu của Req 2.10; skill
+    `setApprovalTtl` (`config:write`, `humanOnly: true`) SHALL gọi đúng service của Req 2.11.
+    Cả hai có schema trong `@lumibase/contracts`.
+13. Ghi `agentApprovals` qua đường settings chung (`PUT /settings`, skill `upsertSetting`,
+    config import) SHALL qua cùng phép kiểm (`400 SETTING_INVALID` nếu sai).
+14. Hai site: sweeper, policy và skill của site A SHALL NOT đọc hay đổi dòng của site B.
+
+### Requirement 3 — Thấy hạn trước khi nó tới (slice 3)
+
+1. `GET /api/v1/agent/approvals` SHALL tiếp tục trả `expiresAt`; Mission Control SHALL hiện
+   đếm ngược cho Approval có hạn, xếp Approval sắp hết hạn lên trước, và hiện nhãn "chỉ người
+   duyệt" khi `approvalPolicy = 'human_required'`.
+2. Trang approvals trong Studio SHALL lọc và hiện được trạng thái `expired` kèm lý do.
+3. Sweeper SHALL phát một notification `kind: 'approval'`, `severity: 'warning'` và ghi
+   `activity` `approval.expiring` khi một Approval `pending` còn dưới
+   `min(24 giờ, một nửa thời hạn của chính nó)`, tối đa một lần cho mỗi Approval trên runtime
+   có leader lock (Docker). Trên Workers, hai sweep chồng nhau MAY phát trùng.
+4. Admin SHALL đổi được TTL trong Mission Control (ô số giờ + lựa chọn "không hạn"), gọi
+   Req 2.11.
+
+### Requirement 4 — Publish gate chạy được `llm_judge` (slice 4 · B183)
+
+1. `publishArtifact` SHALL dựng `ConstitutionService` với LLM đã resolve cho site (tính vào
+   generation quota), để evaluator `llm_judge` thật sự chấm thay vì luôn `LLM_NOT_CONFIGURED`.
+2. WHEN không có provider nào được cấu hình THEN hành vi SHALL như hôm nay: evaluator
+   `llm_judge` blocking chặn publish (fail closed), thông điệp nêu `LLM_NOT_CONFIGURED`.
+3. WHEN nội dung gửi judge dài hơn giới hạn THEN evaluator SHALL trả `error`
+   (`LLM_JUDGE_CONTENT_TOO_LARGE`) thay vì cắt im lặng rồi `pass`.
+4. Quota hết SHALL trả lỗi quota có cấu trúc của hệ thống, không phải `500`.
+5. Override bằng `overrideReason` SHALL giữ nguyên.
+
+### Requirement 5 — Provider không dùng được thì báo lỗi (slice 5 · B186)
+
+1. WHEN `LLM_PROVIDER` không đặt, rỗng, hoặc là `echo` THEN `createLLMProvider` SHALL trả
+   `EchoProvider` như hôm nay. Phát triển local không có key SHALL NOT đổi hành vi.
+2. WHEN `LLM_PROVIDER` là tên không nhận ra, hoặc là tên hợp lệ nhưng thiếu credential của nó
+   THEN `createLLMProvider` SHALL trả một provider mà mọi `chat()` reject bằng lỗi có
+   `code: 'LLM_NOT_CONFIGURED'`, thông điệp nêu tên biến cần đặt và cách quay về echo; SHALL NOT
+   ném lúc dựng; SHALL NOT in giá trị của bất kỳ biến bí mật nào.
+3. `POST /ai/chat` (đồng bộ) SHALL trả `503 LLM_NOT_CONFIGURED`; đường worker SHALL kết thúc
+   run `failed` với cùng mã.
+4. Đường resolver theo site trả "không có gì" (`resolveLLMProvider`) SHALL giữ echo như hôm nay.
+
+### Requirement 6 — Requester trả lời được câu hỏi của agent; id approval là UUIDv7 (slice 6 · B207, B197)
+
+1. User đã đăng nhập, không phải admin, là Requester của một question SHALL gọi được
+   `GET /api/v1/agent/questions/:id` và `POST /api/v1/agent/questions/:id/answer` cho đúng
+   question đó. Mọi route `/api/v1/agent/*` khác SHALL vẫn `403 CONTROL_PLANE_FORBIDDEN` với họ.
+2. User không phải Requester cũng không phải Approver SHALL nhận `404` ở `GET` và `403` ở
+   `answer` (như hôm nay), không lộ sự tồn tại của question site khác.
+3. API key, phiên frontend, anonymous SHALL vẫn bị chặn ở guard.
+4. Approval tạo mới trên đường governed (cả hai bảng) SHALL có id UUIDv7; id đã có giữ nguyên.
+
+### Requirement 7 — Agent tự vận hành (hợp đồng `agent-operability-contract.md` §1)
+
+1. Docs của tính năng (en + vi) SHALL có mục **"Agent runbook"** đủ 7 dòng Discover, Preflight,
+   Enable/disable, Modify, Upgrade, Verify, Roll back với lệnh hoặc tool cụ thể (design §14).
+2. Roll back TTL: đặt lại giá trị cũ (lấy từ `approval.policy_updated`) hoặc `null` SHALL không
+   làm mất Approval nào; test: đặt hạn → park → đặt `null` → park → đặt lại, cả hai Approval
+   còn nguyên và mỗi cái giữ `expires_at` lúc nó được park.
+3. Human-only SHALL NOT có đường tắt hay rollback bằng cấu hình (Req 1.12).
