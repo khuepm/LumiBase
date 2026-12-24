@@ -756,6 +756,20 @@
       "key"
     ]
   },
+  "proposeFeatureChange": {
+    "properties": [
+      "change",
+      "fingerprint",
+      "key",
+      "reason"
+    ],
+    "required": [
+      "change",
+      "fingerprint",
+      "key",
+      "reason"
+    ]
+  },
   "proposeSiteSkill": {
     "properties": [
       "body",
@@ -835,6 +849,16 @@
     ],
     "required": [
       "id"
+    ]
+  },
+  "rollbackFeatureChange": {
+    "properties": [
+      "changeId",
+      "reason"
+    ],
+    "required": [
+      "changeId",
+      "reason"
     ]
   },
   "rotateApiKey": {

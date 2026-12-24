@@ -115,6 +115,18 @@ export class FeatureChangeService extends FeatureCatalogService {
   }
 
   async apply(input: FeatureApplyInput): Promise<FeatureChangeResult> {
+    const { plan, instance } = await this.planChange(input);
+    const [result] = await this.commit([plan], input, instance);
+    return result!;
+  }
+
+  /** Everything {@link apply} would refuse now, without changing anything. */
+  async assertApplicable(input: FeatureApplyInput): Promise<void> {
+    const { plan, instance } = await this.planChange(input);
+    await this.decide(this.deps.db, plan, input, instance, await this.readSettings(this.deps.db));
+  }
+
+  private async planChange(input: FeatureApplyInput): Promise<{ plan: Plan; instance: FeatureInstanceInputs }> {
     const feature = this.feature(input.featureKey);
     const { targets, unknown } = changeTargets(feature, input, this.registry);
     const [instance, before] = await Promise.all([this.instanceInputs(feature), this.readSettings(this.deps.db)]);
@@ -131,8 +143,7 @@ export class FeatureChangeService extends FeatureCatalogService {
       expectedFingerprint: input.expectedFingerprint,
       checked: { settings: before, findings },
     };
-    const [result] = await this.commit([plan], input, instance);
-    return result!;
+    return { plan, instance };
   }
 
   /**
@@ -161,6 +172,18 @@ export class FeatureChangeService extends FeatureCatalogService {
    * checks are skipped: they must not keep a site in a state it wants to leave.
    */
   async rollback(changeId: string, origin: FeatureChangeOrigin): Promise<FeatureChangeResult> {
+    const { plan, instance } = await this.planRollback(changeId);
+    const [result] = await this.commit([plan], origin, instance);
+    return result!;
+  }
+
+  /** Everything {@link rollback} would refuse now, without changing anything. */
+  async assertRollbackPossible(changeId: string, origin: FeatureChangeOrigin): Promise<void> {
+    const { plan, instance } = await this.planRollback(changeId);
+    await this.decide(this.deps.db, plan, origin, instance, await this.readSettings(this.deps.db));
+  }
+
+  private async planRollback(changeId: string): Promise<{ plan: Plan; instance: FeatureInstanceInputs }> {
     const [reverts] = await this.deps.db
       .select()
       .from(featureChanges)
@@ -169,8 +192,7 @@ export class FeatureChangeService extends FeatureCatalogService {
     if (!reverts) throw new FeatureCatalogError('CHANGE_NOT_FOUND', 'No feature change has this id.');
     const feature = this.feature(reverts.featureKey);
     const { targets, unknown } = changeTargets(feature, reversal(reverts.targets), this.registry);
-    const [result] = await this.commit([{ feature, targets, unknown, reverts }], origin, await this.instanceInputs(feature));
-    return result!;
+    return { plan: { feature, targets, unknown, reverts }, instance: await this.instanceInputs(feature) };
   }
 
   /** History of the site, newest first. `cursor` is the id of the last row already seen. */
@@ -228,9 +250,9 @@ export class FeatureChangeService extends FeatureCatalogService {
     return done.accepted.map(({ plan }, index) => ({ change: done.changes[index]!, feature: this.view(plan.feature, snapshot) }));
   }
 
-  /** The targets to write for one feature, or a refusal. Runs under the lock. */
+  /** The targets to write for one feature, or a refusal. Binding only when `db` is the transaction holding the lock. */
   private async decide(
-    tx: Database,
+    db: Database,
     plan: Plan,
     origin: FeatureChangeOrigin,
     instance: Omit<FeatureInstanceInputs, 'facts'> & { readonly facts: FeatureInstanceInputs['facts'] | null },
@@ -238,7 +260,7 @@ export class FeatureChangeService extends FeatureCatalogService {
   ): Promise<FeatureTarget[]> {
     const { feature, targets, unknown, reverts } = plan;
     const { siteId } = this.deps;
-    if (reverts) await this.assertRevertible(tx, reverts, before, targets);
+    if (reverts) await this.assertRevertible(db, reverts, before, targets);
 
     const changed = changedTargets(before, targets);
     if (changed.length === 0 && unknown.length === 0) {
@@ -275,8 +297,8 @@ export class FeatureChangeService extends FeatureCatalogService {
     return changed;
   }
 
-  private async assertRevertible(tx: Database, reverts: FeatureChangeRow, before: StoredSettings, targets: readonly FeatureTarget[]) {
-    const [existing] = await tx
+  private async assertRevertible(db: Database, reverts: FeatureChangeRow, before: StoredSettings, targets: readonly FeatureTarget[]) {
+    const [existing] = await db
       .select({ id: featureChanges.id })
       .from(featureChanges)
       .where(and(eq(featureChanges.siteId, this.deps.siteId), eq(featureChanges.revertsChangeId, reverts.id)))

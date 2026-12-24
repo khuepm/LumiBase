@@ -3,10 +3,12 @@ import type { RuntimeContext } from '@lumibase/runtime';
 import type { Context } from 'hono';
 import type { AppEnv } from '../../env';
 import { isSiteAdmin } from '../../middleware/site-admin';
+import { isLocalHumanDecider } from '../../services/external-action-audit';
+import { approvalDeciderFromAuth } from '../../services/governed-capabilities';
 import type { MagicContext } from '../../services/permission-dsl';
 import { PermissionService } from '../../services/permission-service';
 import type { FeatureLifecycleToolContext } from './agent-tools';
-import { FeatureChangeService } from './change-service';
+import { featureActorFromAuth, FeatureChangeService } from './change-service';
 import { runtimeProviderProbe } from './provider-probe';
 import { featureChangeServiceFor } from './request';
 
@@ -20,6 +22,10 @@ export function featureLifecycleToolsFor(c: Context<AppEnv>): FeatureLifecycleTo
     service: () => featureChangeServiceFor(c, { eventSource: 'agent' }),
     callerIsAdmin: () => isSiteAdmin(c),
     isAdmin: (principal) => isAdminNow(c.get('db'), principal),
+    decision: {
+      isHumanAdmin: async () => isLocalHumanDecider(approvalDeciderFromAuth(c.get('auth'))) && (await isSiteAdmin(c)),
+      actor: () => featureActorFromAuth(c.get('auth')),
+    },
   };
 }
 

@@ -50,7 +50,8 @@ export interface ConfigServiceDeps {
 export class ConfigService {
   constructor(private readonly deps: ConfigServiceDeps) {}
 
-  private assertNotManaged(key: string): void {
+  /** Refuse a key that has its own governed way of being changed. */
+  assertNotManaged(key: string): void {
     if (FLAG_SETTINGS_KEYS.has(key) || this.deps.managedKeys?.has(key)) {
       throw new SettingWriteError(
         'SETTING_MANAGED',

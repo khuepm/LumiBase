@@ -130,6 +130,11 @@ export class FeatureCatalogService {
     return { ok: isOk(findings), findings, checkedAt: this.now().toISOString() };
   }
 
+  /** Whether a release flag is in effect on the site. */
+  async isFlagEnabled(key: string): Promise<boolean> {
+    return (await this.snapshot()).flags.get(key)?.enabled === true;
+  }
+
   protected async snapshot(): Promise<FeatureSnapshot> {
     const [release, stored] = await Promise.all([this.releaseInputs(), this.readSettings(this.deps.db)]);
     return snapshotOf(stored, release, this.registry);

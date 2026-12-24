@@ -303,13 +303,13 @@ rollback (dán lệnh và output vào báo cáo).
 
 Cần `humanOnly` (E02 slice 1) trên nhánh và quyết định OD-1.
 
-- [ ] `cms/services/ai-harness.ts`: `SkillDefinition.precheck` + điểm gọi (nếu E02 chưa thêm);
+- [x] `cms/services/ai-harness.ts`: `SkillDefinition.precheck` + điểm gọi (nếu E02 chưa thêm);
       hai tên vào `NEVER_AUTONOMOUS_SKILLS`.
-- [ ] `cms/modules/feature-catalog/agent-tools.ts`: `proposeFeatureChange`,
+- [x] `cms/modules/feature-catalog/agent-tools.ts`: `proposeFeatureChange`,
       `rollbackFeatureChange` (`dangerous`, `humanOnly`, `precheck`, handler §6.4).
-- [ ] `packages/ai-skills/src/skills.ts`: metadata 2 skill.
-- [ ] `packages/mcp-server/src/governed.ts`: hai binding; tool stdio **không** có REST fallback.
-- [ ] Golden cập nhật.
+- [x] `packages/ai-skills/src/skills.ts`: metadata 2 skill.
+- [x] `packages/mcp-server/src/governed.ts`: hai binding; tool stdio **không** có REST fallback.
+- [x] Golden cập nhật.
 
 **Test** `agent-writes.db.integration.test.ts` — dựng harness thật + DB, đi qua
 `execute` → `executeApproved`:
@@ -351,6 +351,10 @@ Cần `humanOnly` (E02 slice 1) trên nhánh và quyết định OD-1.
 - bỏ kiểm `requester() === null` → #17.
 
 **Xong khi:** bảng đột biến có đủ kết quả; `tools/list` có 7 tool feature (9 nếu slice 13 làm).
+
+**Khác thiết kế:** hai skill là human-only bằng khai báo `humanOnly: true`, không thêm tên vào
+`NEVER_AUTONOMOUS_SKILLS`. Cùng mức ép buộc (`isHumanOnlySkill`), không đụng danh sách của E02.
+Lỗi từ chối của handler không tính là "đã chạm dịch vụ", nên approval quay về `pending`.
 
 ## Slice 10 — `POST /settings` trên key do catalog quản lý (Req 4.6, 7.3; §7, §9)
 
@@ -520,3 +524,13 @@ Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → ch�
 | 8 | thêm key lạ vào `HUMAN_ONLY_FLAG_KEYS`; bớt một key | đỏ: sync test, cả hai chiều |
 | 8 | run xếp hàng không có principal được coi là admin | đỏ |
 | 8 | tool hiện với member | đỏ |
+| 9 | bỏ hook `precheck` ở `execute` và nhánh legacy | đỏ: 9 ca (mọi ca "0 approval") |
+| 9 | `precheck` không xem `agent-writes` / handler không xem | đỏ: 2 ca / 1 ca |
+| 9 | handler không kiểm người duyệt; không cần đăng nhập tại chỗ; không cần là admin | đỏ, cả ba (gọi với `decider` giả là người, nên lớp của E02 không che) |
+| 9 | bỏ `humanOnly`; bỏ cả `dangerous` | đỏ: 3 ca; 8 ca |
+| 9 | requester không được kiểm lại là admin | lần đầu **xanh** (harness chặn trước); thêm ca gọi thẳng handler → đỏ |
+| 9 | schema cho qua flag human-only; bỏ thêm luật trong service | đỏ: 3 ca (mã đổi thành `HUMAN_ONLY_SWITCH`: lớp sau chặn); 4 ca |
+| 9 | bỏ kiểm `agentProposable` trong service | đỏ: ca `minConfidence` |
+| 9 | chạy được không cần approval | đỏ |
+| 9 | nhánh legacy không `precheck`; skill settings không `precheck` | đỏ: 1 ca; 2 ca |
+| 9 | lời từ chối tính là side effect | đỏ: approval không về `pending` |

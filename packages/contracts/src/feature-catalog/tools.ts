@@ -32,6 +32,8 @@ const change = z
   })
   .strict();
 
+const reason = z.string().trim().min(10).max(500);
+
 /** Agent tools of the feature catalog. Site admins only. */
 export const FeatureLifecycleToolSchemas = {
   listFeatures: z.object({}).strict(),
@@ -44,6 +46,17 @@ export const FeatureLifecycleToolSchemas = {
       limit: z.number().int().min(1).max(100).optional(),
       cursor: z.uuid().optional().describe('Id of the last change you have: continues after it.'),
     })
+    .strict(),
+  proposeFeatureChange: z
+    .object({
+      key,
+      change,
+      reason: reason.describe('Why, for the person who decides.'),
+      fingerprint: z.string().regex(/^[0-9a-f]{64}$/).describe('From preflightFeature for this same change.'),
+    })
+    .strict(),
+  rollbackFeatureChange: z
+    .object({ changeId: z.uuid().describe('Id of the change to undo, from listFeatureChanges.'), reason })
     .strict(),
 } as const satisfies Record<string, z.ZodType>;
 

@@ -1473,4 +1473,32 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
     },
     requiredCapabilities: ['config:read'],
   },
+  proposeFeatureChange: {
+    name: 'proposeFeatureChange',
+    description: 'Propose a change to a feature. A signed-in person has to approve it. Call preflightFeature first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: 'Feature key from listFeatures.' },
+        change: { type: 'object', description: '{ flags?, config?, unset? }, the same as in the preflight.' },
+        reason: { type: 'string', description: 'Why, for the person who decides.' },
+        fingerprint: { type: 'string', description: 'The fingerprint from preflightFeature for this same change.' },
+      },
+      required: ['key', 'change', 'reason', 'fingerprint'],
+    },
+    requiredCapabilities: ['config:write'],
+  },
+  rollbackFeatureChange: {
+    name: 'rollbackFeatureChange',
+    description: 'Propose to undo a feature change. A signed-in person has to approve it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        changeId: { type: 'string', description: 'Id of the change to undo, from listFeatureChanges.' },
+        reason: { type: 'string', description: 'Why, for the person who decides.' },
+      },
+      required: ['changeId', 'reason'],
+    },
+    requiredCapabilities: ['config:write'],
+  },
 };

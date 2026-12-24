@@ -38,6 +38,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   with their state, preflight a change, make it, verify, read the history and roll back. The same reads
   are agent tools: `listFeatures`, `getFeature`, `preflightFeature`, `verifyFeature`, `listFeatureChanges` (stdio:
   `list_features`, `get_feature`, `preflight_feature`, `verify_feature`, `list_feature_changes`).
+- **Agents can propose feature changes** (epic feature-lifecycle): `proposeFeatureChange` and `rollbackFeatureChange`
+  (stdio: `propose_feature_change`, `rollback_feature_change`). Each one waits for a signed-in site admin, and is refused
+  before anybody is asked when its preflight fails or it names a switch only a person may change. Off by default: the
+  deployment has to release `feature-lifecycle.agent-writes` and a site admin has to switch it on.
 
 ### Changed
 - **Security:** the skills that cannot be undone or that extend the system's own privileges are human-only:
@@ -58,7 +62,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   An API key or a connector token can no longer switch on a flag that is `humanOnly` (`403 HUMAN_REQUIRED`); switching
   one off still works.
 - The agent skills `upsertSetting` and `deleteSetting` refuse settings keys managed by the feature catalog
-  (epic feature-lifecycle).
+  (epic feature-lifecycle). The refusal comes before an approval is created.
 
 ## [2.6.0] - 2026-12-24
 
