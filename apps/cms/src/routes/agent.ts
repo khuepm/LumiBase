@@ -6,7 +6,7 @@ import {
   agentRuns,
   type Database,
 } from '@lumibase/database';
-import { ASK_USER_LIMITS, goalListQuerySchema, RUN_RESULT_SCHEMA_VERSIONS, runListQuerySchema } from '@lumibase/contracts';
+import { ASK_USER_LIMITS, dispatchKeySchema, goalListQuerySchema, RUN_RESULT_SCHEMA_VERSIONS, runListQuerySchema } from '@lumibase/contracts';
 import { and, desc, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -17,10 +17,21 @@ import { AGENT_RUNS_QUEUE, type AgentRunJobPayload } from '../services/agent-run
 import {
   AgentRunReadService,
   InvalidCursorError,
+  stopReasonOf,
+  type AgentGoalRow,
   type AgentRunRow,
   type RunAccess,
 } from '../services/agent-run-read-service';
-import { admitsAgentScopedRequest } from '../services/agent-scoped-credential';
+import {
+  AGENT_SCOPE_BUDGET_KEYS,
+  AgentGoalDispatch,
+  AgentRunLimitError,
+  dispatchFingerprint,
+  fingerprintMetadata,
+  fingerprintOf,
+  goalForCaller,
+} from '../services/agent-goal-dispatch';
+import { admitsAgentScopedRequest, agentNameForScope, runAccessFor } from '../services/agent-scoped-credential';
 import { AgentArtifactService } from '../services/agent-artifact-service';
 import { AgentEvaluationService } from '../services/agent-evaluation-service';
 import { AgentMemoryService } from '../services/agent-memory-service';
@@ -77,6 +88,8 @@ const createGoalSchema = z.object({
     })
     .optional(),
   budget: z.record(z.string(), z.unknown()).default({}),
+  /** The caller's name for this submission: sending it again returns the first goal (#1116). */
+  dispatchKey: dispatchKeySchema.optional(),
 });
 
 const artifactSchema = z.object({
@@ -110,6 +123,9 @@ async function runForCaller(access: RunAccess, reads: AgentRunReadService, run: 
   return access.kind === 'admin' ? { ...summary!, metrics: run.metrics, budget: run.budget } : summary!;
 }
 
+const runAccessDenied = (c: Context<AppEnv>) =>
+  c.json({ errors: [{ code: 'FORBIDDEN', message: 'Agent goals and runs require an admin or an agent-scoped API key.' }] }, 403);
+
 const notFound = (c: Context<AppEnv>, what: 'Goal' | 'Run') =>
   c.json({ errors: [{ code: 'NOT_FOUND', message: `${what} not found` }] }, 404);
 
@@ -122,7 +138,7 @@ agentRouter.get('/goals', async (c) => {
   const access: RunAccess = { kind: 'admin' };
   try {
     const { rows, nextCursor } = await new AgentRunReadService(c.get('db'), c.get('siteId')).listGoals(access, parsed.data);
-    return c.json({ data: rows, meta: { nextCursor, limit: parsed.data.limit } });
+    return c.json({ data: rows.map((goal) => goalForCaller(access, goal)), meta: { nextCursor, limit: parsed.data.limit } });
   } catch (error) {
     if (error instanceof InvalidCursorError) return invalidCursor(c, error);
     throw error;
@@ -135,18 +151,64 @@ agentRouter.get('/goals/:id', async (c) => {
   const goal = await reads.getGoal(access, c.req.param('id'));
   if (!goal) return notFound(c, 'Goal');
   const run = await reads.latestRun(goal.id);
-  return c.json({ data: { ...goal, latestRun: run ? await runForCaller(access, reads, run) : null } });
+  return c.json({ data: { ...goalForCaller(access, goal), latestRun: run ? await runForCaller(access, reads, run) : null } });
 });
 
+/** The answer to a dispatch key that was used before. Reads only, so it works on a frozen site too. */
+async function replayGoal(c: Context<AppEnv>, access: RunAccess, goal: AgentGoalRow, fingerprint: string | null) {
+  if (fingerprintOf(goal) !== fingerprint) {
+    return c.json(
+      { errors: [{ code: 'DISPATCH_KEY_CONFLICT', message: 'This dispatchKey was already used for a different request.' }] },
+      409,
+    );
+  }
+  const run = await new AgentRunReadService(c.get('db'), c.get('siteId')).latestRun(goal.id);
+  const body = goalForCaller(access, goal);
+  return c.json({
+    data: run
+      ? { goal: body, runId: run.id, status: run.status, stopReason: stopReasonOf(run), replayed: true }
+      : { ...body, replayed: true },
+  });
+}
+
 agentRouter.post('/goals', async (c) => {
+  const access = await runAccessFor(c);
+  if (!access) return runAccessDenied(c);
   const parsed = createGoalSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
     return validationError(c, parsed.error);
+  }
+  const ownerAgent = access.kind === 'agent' ? access.scope : null;
+  if (ownerAgent !== null) {
+    if (parsed.data.execution !== 'async') {
+      return c.json(
+        { errors: [{ code: 'AGENT_SCOPE_ASYNC_ONLY', message: 'An agent-scoped API key submits goals with execution: "async".' }] },
+        400,
+      );
+    }
+    const refused = Object.keys(parsed.data.budget).filter((key) => !AGENT_SCOPE_BUDGET_KEYS.has(key));
+    if (refused.length > 0) {
+      const message = `An agent-scoped API key may only set budget: ${[...AGENT_SCOPE_BUDGET_KEYS].join(', ')}.`;
+      return c.json({ errors: [{ code: 'VALIDATION', message, path: ['budget'] }] }, 400);
+    }
+    // Whatever the body says: the name decides autonomy and the kill switch.
+    parsed.data.assigneeAgent = agentNameForScope(ownerAgent);
+    parsed.data.source = 'api';
   }
   const db = c.get('db');
   const siteId = c.get('siteId');
   const auth = c.get('auth');
   const queue = c.get('runtime').queue;
+
+  // Before every check that a repeated request could newly fail: the caller asks
+  // what became of a submission, and its own run may be what fills the limit.
+  const { dispatchKey } = parsed.data;
+  const dispatch = new AgentGoalDispatch(db, siteId, ownerAgent);
+  const fingerprint = dispatchKey ? await dispatchFingerprint(parsed.data) : null;
+  if (dispatchKey) {
+    const known = await dispatch.find(dispatchKey);
+    if (known) return replayGoal(c, access, known, fingerprint);
+  }
 
   // A frozen site rejects new goal/run creation; reads stay available (Req 14.4).
   {
@@ -191,31 +253,61 @@ agentRouter.post('/goals', async (c) => {
     assigneeAgent: parsed.data.assigneeAgent,
     priority: parsed.data.priority,
     successCriteria: parsed.data.successCriteria,
-    metadata: { requestId: safeRequestId(c.get('requestId')), ...(parsed.data.execution === 'async' ? { asyncTask: maskSecrets(parsed.data.task) } : {}) },
+    ownerAgent,
+    dispatchKey: dispatchKey ?? null,
+    metadata: {
+      requestId: safeRequestId(c.get('requestId')),
+      ...(parsed.data.execution === 'async' ? { asyncTask: maskSecrets(parsed.data.task) } : {}),
+      ...fingerprintMetadata(fingerprint),
+    },
   }).returning())[0];
+
+  /**
+   * The unique index decides a race between equal dispatch keys. The loser waits
+   * for the winner to commit and then fails, on the index or on a limit the
+   * winner's run just filled; either way the goal it asked for now exists.
+   */
+  const orReplay = async (error: unknown): Promise<Response> => {
+    const winner = dispatchKey ? await dispatch.find(dispatchKey) : null;
+    if (winner) return replayGoal(c, access, winner, fingerprint);
+    if (error instanceof AgentRunLimitError) {
+      return c.json({ errors: [{ code: 'AGENT_RUN_LIMIT', message: error.message }] }, 429);
+    }
+    throw error;
+  };
 
   if (parsed.data.execution === 'async') {
     const runService = new AgentRunService(db, siteId, queue, buildAgentNotifier(c));
     // Count dimension `agent.runs` (#1113): the goal and its run are written
     // together under the dimension's lock, so a refusal writes neither. With
     // no resolver registered `admit` runs them on the request's handle.
-    const { goal, run } = await quotaGateFor(c, 'rest').admit(
+    const submitted = await quotaGateFor(c, 'rest').admit(
       { dimension: ENTITLEMENT_DIMENSIONS.agentRuns, siteId, count: countActiveAgentRuns },
-      async (tx) => {
-        const created = await insertGoal(tx ?? db);
-        const started = await new AgentRunService(tx ?? db, siteId, queue).ensureRun({
-          requestId: c.get('requestId'),
-          goalId: created!.id,
-          agentName: parsed.data.assigneeAgent,
-          title: parsed.data.title,
-          contextMessage: parsed.data.description,
-          createdBy: auth.userId ?? null,
-          budget: parsed.data.budget,
-          status: 'queued',
-        });
-        return { goal: created, run: started };
+      async (gateTx) => {
+        const write = async (tx: typeof db) => {
+          await dispatch.admit(tx);
+          const created = await insertGoal(tx);
+          const started = await new AgentRunService(tx, siteId, queue).ensureRun({
+            requestId: c.get('requestId'),
+            goalId: created!.id,
+            agentName: parsed.data.assigneeAgent,
+            title: parsed.data.title,
+            contextMessage: parsed.data.description,
+            createdBy: auth.userId ?? null,
+            budget: parsed.data.budget,
+            status: 'queued',
+            principalAgentScope: ownerAgent,
+          });
+          return { goal: created, run: started };
+        };
+        if (gateTx) return write(gateTx);
+        // A dispatch key must never name a goal whose run was not written, and the
+        // scope's bound is counted under a lock: both need one transaction.
+        return dispatchKey || ownerAgent !== null ? db.transaction((tx) => write(tx as unknown as typeof db)) : write(db);
       },
-    );
+    ).catch(orReplay);
+    if (submitted instanceof Response) return submitted;
+    const { goal, run } = submitted;
     const payload: AgentRunJobPayload = {
       requestId: safeRequestId(c.get('requestId')) ?? undefined,
       siteId,
@@ -237,13 +329,16 @@ agentRouter.post('/goals', async (c) => {
       // A transport can accept a job and then lose the acknowledgement. Only
       // settle an unclaimed row; never overwrite a worker's actual outcome.
       await runService.failQueuedRun(run.runId, 'enqueue_failed');
-      return c.json({ errors: [{ code: 'ENQUEUE_FAILED', message: 'The run could not be queued. Retry this run after queue recovery.', goalId: goal!.id, runId: run.runId }] }, 503);
+      return c.json({ errors: [{ code: 'ENQUEUE_FAILED', message: ownerAgent !== null
+        ? 'The run could not be queued and has failed. Submit the goal again with a new dispatchKey.'
+        : 'The run could not be queued. Retry this run after queue recovery.', goalId: goal!.id, runId: run.runId }] }, 503);
     }
-    return c.json({ data: { goal, runId: run.runId, status: 'queued' } }, 202);
+    return c.json({ data: { goal: goalForCaller(access, goal!), runId: run.runId, status: 'queued' } }, 202);
   }
 
-  const goal = await insertGoal(db);
-  return c.json({ data: goal }, 201);
+  const goal = await insertGoal(db).catch(orReplay);
+  if (goal instanceof Response) return goal;
+  return c.json({ data: goalForCaller(access, goal!) }, 201);
 });
 
 // ── Agent roles + planner delegation (content-os task 10; Req 10.1-10.5) ───

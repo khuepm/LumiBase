@@ -108,6 +108,12 @@ export interface AgentRunEnvelope {
    * Carries no capabilities on purpose; see `services/approval-requester.ts`.
    */
   requestedByPrincipal?: ApprovalRequester | null;
+  /**
+   * Scope of the agent-scoped API key whose rights this run executes with
+   * (#1116). That key may read the run's inputs and outputs; left out, no
+   * agent-scoped key can.
+   */
+  principalAgentScope?: string | null;
 }
 
 export interface AgentRunContext {
@@ -384,6 +390,7 @@ export class AgentRunService {
         model: envelope.model ?? 'tool-registry',
         budget: envelope.budget ?? {},
         policySnapshotHash: envelope.policySnapshotHash ?? null,
+        principalAgentScope: envelope.principalAgentScope ?? null,
         status: envelope.status ?? 'running',
         metrics: {
           requestId: safeRequestId(envelope.requestId),

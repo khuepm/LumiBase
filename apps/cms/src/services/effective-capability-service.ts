@@ -33,6 +33,7 @@ export type CapabilityDenialCode =
   | 'API_KEY_REVOKED'
   | 'API_KEY_EXPIRED'
   | 'SITE_NOT_IN_ORGANIZATION'
+  | 'AGENT_SCOPE_ADMIN_FORBIDDEN'
   | 'DEV_PRINCIPAL_FORBIDDEN';
 
 /**
@@ -360,6 +361,7 @@ export class EffectiveCapabilityService {
         id: apiKeys.id,
         prefix: apiKeys.prefix,
         scope: apiKeys.scope,
+        agentScope: apiKeys.agentScope,
         organizationId: apiKeys.organizationId,
         revokedAt: apiKeys.revokedAt,
         expiresAt: apiKeys.expiresAt,
@@ -412,6 +414,17 @@ export class EffectiveCapabilityService {
       apiKey: { id: principal.apiKeyId },
     });
     const bundle = await this.bundle(context);
+
+    // An agent-scoped key never acts as an administrator (#1116). Read live, so
+    // it also stops a queued run, or one waiting for approval, whose key was
+    // given an administrator role or policy after the run was submitted.
+    if (apiKey.agentScope !== null && bundle.admin) {
+      return this.deny(
+        principal,
+        'AGENT_SCOPE_ADMIN_FORBIDDEN',
+        'An agent-scoped API key must not hold administrator access.',
+      );
+    }
 
     // API keys can carry an admin policy for data-plane parity, but the current
     // HTTP control-plane backstop deliberately accepts human/dev admins only.

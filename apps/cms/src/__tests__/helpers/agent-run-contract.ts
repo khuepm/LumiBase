@@ -6,9 +6,15 @@ import { eq, inArray } from 'drizzle-orm';
 import {
   agentGoals,
   agentRuns,
+  apiKeyPolicies,
   apiKeyRoles,
   apiKeys,
+  collections,
+  fields,
+  items,
   organizations,
+  permissions,
+  policies,
   sites,
   userSites,
   users,
@@ -23,6 +29,8 @@ import { withStudioAccess } from '../../middleware/studio-access';
 import { withTenant } from '../../middleware/tenant';
 import { releaseFlagsRouter } from '../../modules/release-flags';
 import { agentRouter } from '../../routes/agent';
+import { processAgentRunJob, type AgentRunJobPayload } from '../../services/agent-run-worker';
+import { PermissionService } from '../../services/permission-service';
 import { AGENT_SCOPED_CREDENTIALS_FLAG } from '../../services/agent-scoped-credential';
 import { provisionSite } from '../../services/site-provisioning';
 
@@ -58,6 +66,20 @@ export interface ContractFixture {
   key(values?: Partial<typeof apiKeys.$inferInsert> & { roleId?: string }): Promise<Caller & { id: string }>;
   /** The role an administrator holds on a site. */
   administratorRole(siteId?: string): string;
+  /** Jobs the routes have enqueued and {@link ContractFixture.work} has not run. */
+  jobs: AgentRunJobPayload[];
+  /** Makes the next enqueue fail. */
+  breakQueue(): void;
+  /** Orphans the site's compiled permissions, as the routes that change them do. */
+  permissionsChanged(siteId?: string): Promise<void>;
+  /** Runs every queued job with the real worker. */
+  work(): Promise<void>;
+  /**
+   * A `posts` collection with one item, and a policy that lets a key read,
+   * create, update and delete its `title` but not see its `secret`.
+   */
+  posts(siteId?: string): Promise<{ policyId: string; itemId: string }>;
+  attachPolicy(keyId: string, policyId: string, siteId?: string): Promise<void>;
   /** Switches the scoped-credential flag for a site the way an administrator does. */
   setFlag(enabled: boolean, siteId?: string): Promise<void>;
   goal(values?: Partial<typeof agentGoals.$inferInsert>): Promise<string>;
@@ -74,13 +96,26 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
   // Released on the deployment; each site still has to switch it on.
   const env = { JWT_SECRET: SECRET, LUMIBASE_RELEASE_FLAGS: `${AGENT_SCOPED_CREDENTIALS_FLAG}=on` } as unknown as AppEnv['Bindings'];
   let cache = new MemoryCacheProvider();
+  const jobs: AgentRunJobPayload[] = [];
+  let queueBroken = false;
+  const queue = {
+    supportsQueue: () => true,
+    enqueue: async (_queue: string, _name: string, payload: AgentRunJobPayload) => {
+      if (queueBroken) {
+        queueBroken = false;
+        throw new Error('queue down');
+      }
+      jobs.push(structuredClone(payload));
+      return 'job';
+    },
+  };
   const administratorRoles = new Map<string, string>();
   let keys = 0;
 
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
     c.set('db', db);
-    c.set('runtime', { cache } as never);
+    c.set('runtime', { cache, queue } as never);
     c.set('requestId', `req_${prefix}`);
     await next();
   });
@@ -135,6 +170,35 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
       if (roleId) await db.insert(apiKeyRoles).values({ siteId, apiKeyId: row!.id, roleId });
       return { token, siteId, id: row!.id };
     },
+    jobs,
+    breakQueue: () => {
+      queueBroken = true;
+    },
+    permissionsChanged: (siteId = siteA) => PermissionService.bumpVersion(cache, siteId),
+    async work() {
+      for (const job of jobs.splice(0)) {
+        await processAgentRunJob({ db, cache, env: { LLM_PROVIDER: 'echo', LUMIBASE_ENV: 'development' } } as never, job);
+      }
+    },
+    async posts(siteId = siteA) {
+      const [collection] = await db.insert(collections).values({ siteId, name: 'posts', label: 'Posts' }).returning();
+      await db.insert(fields).values(
+        ['title', 'secret'].map((name) => ({ siteId, collectionId: collection!.id, name, type: 'string', interface: 'input' })),
+      );
+      const [item] = await db
+        .insert(items)
+        .values({ siteId, collectionId: collection!.id, data: { title: 'First', secret: `hidden-${siteId}` } })
+        .returning();
+      const policyId = `pol_${siteId}`;
+      await db.insert(policies).values({ id: policyId, siteId, name: policyId, key: policyId, adminAccess: false, appAccess: false });
+      await db.insert(permissions).values(
+        ['read', 'create', 'update', 'delete'].map((action) => ({ siteId, policyId, collection: 'posts', action, fields: ['title'] })),
+      );
+      return { policyId, itemId: item!.id };
+    },
+    async attachPolicy(keyId, policyId, siteId = siteA) {
+      await db.insert(apiKeyPolicies).values({ siteId, apiKeyId: keyId, policyId, priority: 0 });
+    },
     administratorRole: (siteId = siteA) => administratorRoles.get(siteId)!,
     async setFlag(enabled, siteId = siteA) {
       const res = await fixture.request(await fixture.admin(siteId), 'PUT', '/api/v1/release-flags/site', {
@@ -155,6 +219,8 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
     },
     async reset() {
       cache = new MemoryCacheProvider();
+      jobs.length = 0;
+      queueBroken = false;
       await clean();
       await db.insert(organizations).values({ id: org, slug: org, name: org });
       await db.insert(users).values({ id: adminId, email: `${adminId}@example.test`, status: 'active' });
@@ -165,7 +231,8 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
       }
     },
     clean,
-  };  return fixture;
+  };
+  return fixture;
 }
 
 /** Every route `routes/agent.ts` declares, read from its source, with `x` for each parameter. */

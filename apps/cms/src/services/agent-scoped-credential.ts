@@ -34,7 +34,9 @@ export interface AgentScopedRoute {
 }
 
 /** Everything an agent-scoped key may call under `/api/v1/agent`. Anything absent is refused. */
-export const AGENT_SCOPED_ROUTES: readonly AgentScopedRoute[] = [];
+export const AGENT_SCOPED_ROUTES: readonly AgentScopedRoute[] = [
+  { method: 'POST', pattern: /^\/api\/v1\/agent\/goals$/, op: 'goal.submit' },
+];
 
 export function matchAgentScopedRoute(
   method: string,

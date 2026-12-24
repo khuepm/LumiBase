@@ -45,6 +45,14 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 
 ## Lệch so với design khi xây
 
+- **S6, giới hạn 20 là chính xác, không phải "mềm".** Vì C1 đã mở transaction, phép đếm chạy dưới advisory lock theo
+  `(site, scope)`: 8 request đua nhau khi còn 3 chỗ ⇒ đúng 3 được nhận.
+- **S6, thua đua thì tra lại, không phân loại lỗi.** Design §4.4 muốn nhận diện unique violation bằng tên constraint. Request
+  thua còn có thể ngã ở giới hạn mà request thắng vừa làm đầy (có test). Bản này: lỗi bất kỳ khi ghi ⇒ tra dispatch key;
+  thấy ⇒ replay, không thấy ⇒ ném lại lỗi gốc. Không cần xuất `isUniqueViolation`.
+- **S6, transaction chỉ mở khi có dispatch key hoặc scoped key.** Đường cũ của admin (không dispatch key) giữ nguyên.
+- **S6, C6 chặn ngay khi đổi quyền qua route.** Bundle có cache; route gắn role/policy tăng version nên lần giải kế tiếp thấy
+  ngay. Ghi thẳng DB, bỏ qua route: run vẫn dùng bundle **cũ** (không admin) tối đa 60 giây.
 - **S5, một file test có sẵn đỏ, chờ quyết định.** `modules/release-flags/__tests__/organization-defaults.db.integration.test.ts`
   ghim nguyên danh sách flag mà tổ chức đặt mặc định được (`toEqual(['co-editing', FLAG])`, `toHaveLength(2)`), nên thêm
   bất kỳ flag `dark` có `siteToggle` nào cũng làm đỏ hai ca. Tôi chưa sửa. Đề nghị: thêm khoá mới vào danh sách và đổi 2 thành 3.
@@ -86,6 +94,15 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 | S5 | Cổng 2 trong router | đỏ: "stops in the router…" |
 | S5 | `agentScope` trong `apiKeySnapshot` | đỏ: "admits it on a listed route…" |
 | S5 | Dòng admit ở `studio-access`, ở `control-plane-access-guard` | đỏ cả hai: `security-guards.wiring` |
+| S6 | Ghi đè `assigneeAgent`; `source` | đỏ: "records the scope as owner…" |
+| S6 | `agentNameForScope` trả nguyên scope | đỏ: "does not inherit the autonomy…" (có đối chứng: chính grant đó thực thi được khi agent mang tên `orchestra`) |
+| S6 | Danh sách khoá `budget` (C5); bắt buộc `async` | đỏ: "lets a scoped key tighten its budget…"; "accepts async goals only" |
+| S6 | Phép tra dispatch key; điều kiện owner; điều kiện `site_id` | đỏ; ca `site_id` lần đầu **xanh**, đã thêm test "means nothing on another site…" |
+| S6 | Tra lại sau khi thua đua; unique index (C15, `DROP INDEX` trên một bản sao DB rồi xoá bản sao) | đỏ cả hai: "survives a race…" |
+| S6 | Transaction chung (C1); khoá đếm in-flight; đếm theo owner | đỏ cả ba: "holds a scope to 20 unfinished runs, also under a race" |
+| S6 | So dấu vân tay; băm sau khi mask; trả dấu vân tay ra ngoài | đỏ cả ba |
+| S6 | Bundle admin (C6) | đỏ: "a key that became an administrator runs nothing" và "nor does it on any other path…" |
+| S6 | Ghi `principal_agent_scope` | đỏ: "records the scope as owner…" |
 
 ## Đo và số liệu
 
