@@ -61,7 +61,7 @@ cũng không giải phóng kết nối của một query treo.
 
 **C7 — Không chạy check tuỳ biến (và `systemDb`) khi đang giữ khoá.** §5.3 đặt preflight ở bước 6,
 trong transaction ghi. Check cần transaction `READ ONLY` riêng → kết nối thứ hai từ cùng pool trong
-lúc giữ kết nối thứ nhất; pool request-path là `max: 5` ở nhánh Hyperdrive (`middleware/db.ts:162`).
+lúc giữ kết nối thứ nhất; pool request-path là `max: 5` ở nhánh Hyperdrive (`middleware/db.ts:138`).
 Năm `apply` đồng thời giữ đủ năm kết nối và chờ nhau. `evaluateReleaseFlags` cũng đọc `systemDb`.
 *Đề xuất:* trước transaction: đọc đầu vào mức instance (env, manifest, mặc định organization,
 migration) và chạy check tuỳ biến. Trong khoá: chỉ đọc `settings` bằng `tx`, tính lại `before`,
