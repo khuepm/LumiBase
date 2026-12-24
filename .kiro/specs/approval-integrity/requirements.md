@@ -84,9 +84,18 @@ không bao giờ tự mở cổng cho agent.
    Sau lần từ chối, Approval SHALL vẫn `pending` và một người vẫn duyệt được.
 8. `POST /api/v1/agent/approvals/:id/decide` SHALL trả đúng mã lỗi của harness khi có
    (`HUMAN_APPROVAL_REQUIRED` → 403), thay vì gói mọi thất bại thành `409 EXECUTION_FAILED`.
-9. **Từ chối** (`rejected`) một Approval human-only SHALL vẫn mở cho mọi decider đang có quyền từ
-   chối hôm nay (từ chối chỉ thu hẹp, không nới). Agent reviewer vẫn không ghi được quyết định
-   nào lên Approval human-only (`403 HUMAN_ONLY` cho cả `approved` lẫn `rejected`).
+9. Một quyết định trên Approval — `approved` **hoặc** `rejected`, human-only hay không — qua
+   `POST /api/v1/agent/approvals/:id/decide` và `POST /api/v1/ai/approvals/:id/decide` SHALL đòi
+   decider có `userId`; decider không có (API key mọi scope) SHALL nhận
+   `403 HUMAN_APPROVAL_REQUIRED` và dòng approval, run, tool call SHALL NOT đổi (điều phối chốt,
+   review-log C10 phương án a). Đây là hành vi thực tế hôm nay được nói thẳng: `decided_by` là
+   khoá ngoại tới `users`, nên các request đó vốn kết thúc bằng lỗi `500`. Decider có `userId`
+   nhưng không phải Human decider (ví dụ webhook chat) vẫn **từ chối** được mọi Approval và
+   duyệt được Approval thường, như trước. Agent reviewer vẫn không ghi được quyết định nào lên
+   Approval human-only (`403 HUMAN_ONLY`).
+9b. Route agent reviewer (`…/agent-decide`) SHALL ghi `decided_by = null` khi reviewer không có
+   `userId`, và ghi run của reviewer là người quyết định (`approver_type = 'agent'`,
+   `approver_run_id`); SHALL NOT ghi một giá trị không phải id user vào `decided_by`.
 10. Quyết định promotion (`POST /api/v1/agent/autonomy/promotions/:id/decide`) — đường duy nhất
     nâng autonomy grant — SHALL đòi Local human decider (`403 HUMAN_APPROVAL_REQUIRED`
     nếu không), thay cho phép kiểm riêng "`userId` khác rỗng". Hôm nay không có khai thác đã
@@ -155,7 +164,7 @@ Epic khác **không** được: thêm tên vào hai tập trong harness (khai tr
    `POST /ai/approvals/:id/decide` ⇒ `403` với `code: 'EXPIRED'`; reviewer ⇒ `409 EXPIRED`.
 8. Approval `expired` là trạng thái cuối: không duyệt, không từ chối, không reopen được
    (`409`). Muốn làm lại thì agent đề xuất lại.
-9. WHEN một Approval `failed` được reopen THEN `expires_at` SHALL được đặt lại `now + TTL` hiện
+9. WHEN một Approval `failed` (`kind = 'approval'`; dòng `kind` khác giữ nguyên `expires_at`) được reopen THEN `expires_at` SHALL được đặt lại `now + TTL` hiện
    tại của site (hoặc `null` nếu site không hạn).
 10. `GET /api/v1/agent/approvals/policy` (control-plane admin, chỉ đọc) SHALL trả: `ttlHours`,
     `source` (`default`|`site`), `bounds`, số Approval `pending`, `pendingWithoutExpiry`,
@@ -181,7 +190,7 @@ Epic khác **không** được: thêm tên vào hai tập trong harness (khai tr
 2. Trang approvals trong Studio SHALL lọc và hiện được trạng thái `expired` kèm lý do.
 3. Sweeper SHALL phát một notification `kind: 'approval'`, `severity: 'warning'` và ghi
    `activity` `approval.expiring` khi một Approval `pending` còn dưới
-   `min(24 giờ, một nửa thời hạn của chính nó)`, tối đa một lần cho mỗi Approval trên runtime
+   `min(24 giờ, một nửa thời hạn của chính nó)`, tối đa một lần cho mỗi cặp (Approval, hạn) — approval được reopen với hạn mới thì báo lại — trên runtime
    có leader lock (Docker). Trên Workers, hai sweep chồng nhau MAY phát trùng.
 4. Admin SHALL đổi được TTL trong Mission Control (ô số giờ + lựa chọn "không hạn"), gọi
    Req 2.11.
