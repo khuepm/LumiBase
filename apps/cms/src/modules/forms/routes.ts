@@ -21,7 +21,8 @@ import { z } from 'zod';
 import { FORM_SUBMISSION_STATUSES, FormCreateSchema } from '@lumibase/contracts/schemas';
 import type { AppEnv } from '../../env';
 import { formatSafeError } from '@lumibase/contracts/utils';
-import { requireSiteAdmin } from '../../middleware/site-admin';
+import { isSiteAdmin, requireSiteAdmin } from '../../middleware/site-admin';
+import { PermissionService } from '../../services/permission-service';
 import { applyFieldMask } from '../../services/permission-dsl';
 import { SchemaService } from '../../services/schema-service';
 import { runDetached } from '../../lib/detached';
@@ -30,6 +31,7 @@ import { AuditLogger } from '../audit/logger';
 import { extractClientIp } from '../login-guard/ip-extract';
 import { releaseFlagStates, requireReleaseFlag } from '../release-flags';
 import { formRight, requireSettingsRights, requireSubmissionRight } from './access';
+import type { FormToolContext } from './agent-tools';
 import { formCapabilities } from './capabilities';
 import { FormError, formErrorResponse } from './errors';
 import { SubmissionInbox, toCsv } from './inbox';
@@ -52,11 +54,11 @@ export function handle(fn: (c: C) => Promise<Response>) {
   };
 }
 
-export async function formService(c: C): Promise<FormService> {
+export async function formService(c: C, userId = c.get('auth')?.userId ?? null): Promise<FormService> {
   return new FormService({
     db: c.get('db'),
     siteId: c.get('siteId'),
-    userId: c.get('auth')?.userId ?? null,
+    userId,
     capabilities: await formCapabilities(c),
   });
 }
@@ -99,6 +101,25 @@ export async function formsStatusFor(c: C): Promise<FormsStatus> {
     flag: { released: state?.released === true, enabled: state?.enabled === true },
     clientIp: extractClientIp(c),
   });
+}
+
+/** What the forms tools of an agent work with: the services, flag and admin rule of this router. */
+export function formToolsFor(c: C): FormToolContext {
+  let callerAdmin: Promise<boolean> | undefined;
+  return {
+    callerIsAdmin: () => (callerAdmin ??= isSiteAdmin(c)),
+    // No cache: a requester who lost the role a second ago must be refused now.
+    isAdmin: async (principal) => (await new PermissionService({ db: c.get('db'), ctx: principal }).bundle()).admin === true,
+    flag: async () => {
+      const state = (await releaseFlagStates(c)).get('forms');
+      return { released: state?.released === true, enabled: state?.enabled === true };
+    },
+    forms: (userId) => formService(c, userId ?? undefined),
+    inbox: () => inbox(c),
+    status: () => formsStatusFor(c),
+    audit: (event, metadata) => auditForm(c, event, { ...metadata, via: 'agent' }),
+    purgeCache: () => purgeCachedForms(c.get('runtime'), c.get('siteId')),
+  };
 }
 
 export const formsRouter = new Hono<AppEnv>();

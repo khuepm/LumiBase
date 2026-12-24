@@ -117,7 +117,7 @@ export function isUnsafeFormPattern(pattern: string): boolean {
 const FormRuleSchema = z
   .object({
     rule: z.enum(['min', 'max', 'regex', 'email', 'url']),
-    options: z.union([z.number(), z.string()]).optional(),
+    options: z.union([z.number(), z.string().max(1_000)]).optional(),
     message: z.string().max(300).optional(),
   })
   .strict()

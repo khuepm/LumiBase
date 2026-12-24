@@ -104,7 +104,7 @@ export async function exportSubmissions(deps: { db: Database; siteId: string; ke
         form: { key: formKey, name: formName },
         submittedAt: row.createdAt.toISOString(),
         status: row.status,
-        data: data ?? maskAnswers(row),
+        data: data ?? maskAnswers(row, []),
         unreadable: data === null,
         consent: row.consentAccepted === null ? null : { accepted: row.consentAccepted, version: consentVersion, text: consentText },
       };

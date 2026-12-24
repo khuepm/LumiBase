@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CdcOperationSchema, CdcSubscriptionKindSchema } from '../schemas/cdc-feed';
 import { DeploymentStatusSchema } from '../schemas/deployment';
 import { BackendTemplateToolSchemas } from '../backend-templates/tools';
+import { FormToolSchemas } from './forms';
 import { ThemeOverridesSchema } from '../schemas/site-config';
 
 /**
@@ -600,6 +601,8 @@ export const AgentToolSchemas = {
     .strict(),
   // ── backend templates (#906) ─────────────────────────────────────────────
   ...BackendTemplateToolSchemas,
+  // ── forms (#870) ─────────────────────────────────────────────────────────
+  ...FormToolSchemas,
 } as const satisfies Record<string, z.ZodType>;
 
 export type AgentToolName = keyof typeof AgentToolSchemas;

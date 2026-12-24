@@ -217,3 +217,49 @@ database chạy trước, thì không được routing ngay mà chờ lượt qu
 | không báo limiter đếm trong bộ nhớ | đỏ |
 | bỏ kiểm admin / trả lời khi chưa Released | đỏ / đỏ |
 | `routing` đếm cả site khác / cảnh báo khi site tắt | đỏ / đỏ |
+
+## Bổ sung sau khi làm S6
+
+- Schema input nằm ở file riêng `packages/contracts/src/agent-tools/forms.ts` (mẫu `backend-templates/tools.ts`),
+  gộp vào `AgentToolSchemas`. `updateForm.patch` kiểm ở contract rồi `FormPatchSchema` của service đọc lại.
+- **Test có sẵn phải đổi**, đều là danh sách đóng: `human-only-gate.db.integration.test.ts` › "exactly
+  these core skills are human-only by declaration alone" (thêm `createForm`, `updateForm`; test của E02),
+  `g2-mcp-contract-repro.test.ts` › R19 (thêm `updateForm`). Hai golden của `packages/mcp-server`
+  sinh lại bằng lệnh ghi trong chính chúng, chỉ có dòng thêm.
+- Chuỗi trong `rules[].options` nay tối đa 1 000 ký tự. Trước đó không có trần ở contract (regex quá
+  200 ký tự vẫn bị từ chối sau đó), và `tools/list` ra một kiểu gộp mà client MCP chế độ strict không nhận.
+- MCP chỉ quảng bá bốn skill cho site admin, như backend templates. Khi cờ tắt chúng vẫn hiện, vì
+  `listForms` là chỗ agent biết còn thiếu gì.
+- Trong `answers` dấu `<` được viết `\u003c`, nên không câu trả lời nào tạo được thẻ, kể cả thẻ mà
+  `untrustedBlock` không nhận ra.
+- Audit khi duyệt: `actorId` là người duyệt, `requestedBy` là người yêu cầu, `via: 'agent'`.
+- **P15 (cần reviewer xem)**: harness lưu output của mọi tool call vào `agent_tool_calls`. Output của
+  `listFormSubmissions` đã che dữ liệu cá nhân, nhưng câu trả lời **không phân loại** nằm lại đó sau khi
+  submission bị xoá theo yêu cầu của chủ thể, như với `listItems` hiện nay. Sửa ở harness là phạm vi E02,
+  nên tôi ghi vào docs và data map, không đổi harness.
+
+| Đột biến S6 | Kết quả |
+|---|---|
+| bỏ kiểm admin | đỏ |
+| kiểm người duyệt thay vì người yêu cầu | đỏ (lần đầu xanh: harness đã chặn trước; thêm test gọi thẳng handler) |
+| bỏ kiểm cờ | đỏ |
+| bỏ `humanOnly` ở `createForm` / `updateForm` | đỏ / đỏ |
+| skill hiện dữ liệu cá nhân | đỏ |
+| bỏ phần hợp với định nghĩa hiện tại | đỏ |
+| bỏ kiểm `expectedUpdatedAt` | đỏ |
+| bỏ `untrustedBlock` | đỏ |
+| bỏ trần 20 submission | đỏ |
+| trả địa chỉ `notifyEmails` | đỏ |
+| không xoá cache khi `updateForm` | đỏ (lần đầu xanh: test không dùng edge cache; đã sửa test) |
+
+## Bổ sung sau khi làm S7
+
+- Khi cờ tắt, ô chọn form trong trình sửa Flow vẫn hiện nếu flow **đã có** trigger form: ẩn hẳn thì
+  không ai thấy hay gỡ được trigger đó, và bộ lọc nội dung cũng bị nó ẩn theo.
+- Trong lúc danh sách cờ đang tải, URL Forms hiện vòng chờ, không phải "Not Found".
+
+| Đột biến S7 | Kết quả |
+|---|---|
+| bỏ cổng ở menu | đỏ (6) |
+| bỏ cổng ở `/settings/forms` / ở cây admin-path | đỏ (4) / đỏ (4) |
+| bỏ cổng ở trigger của Flow | đỏ (1) |

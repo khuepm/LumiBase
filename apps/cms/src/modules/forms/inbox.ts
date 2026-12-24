@@ -2,7 +2,7 @@ import { and, desc, eq, gte, lt, sql } from 'drizzle-orm';
 import { formConsentVersions, formSubmissions, type Database } from '@lumibase/database';
 import type { KeyProvider } from '@lumibase/runtime';
 import type { FormSubmissionStatus } from '@lumibase/contracts/schemas';
-import { maskAnswers, openAnswers, sensitiveNames } from './crypto';
+import { hiddenFields, maskAnswers, openAnswers } from './crypto';
 import { applyFieldMask } from '../../services/permission-dsl';
 import { FormError } from './errors';
 import type { FormDefinition } from './service';
@@ -80,7 +80,7 @@ export class SubmissionInbox {
     const page = rows.slice(0, o.limit);
     const last = page.at(-1);
     return {
-      rows: await Promise.all(page.map((r) => this.view(r.row, r.version, o))),
+      rows: await Promise.all(page.map((r) => this.view(form, r.row, r.version, o))),
       nextCursor: rows.length > o.limit && last ? `${last.exact}_${last.row.id}` : null,
     };
   }
@@ -99,10 +99,10 @@ export class SubmissionInbox {
     }
   }
 
-  private async view(row: typeof formSubmissions.$inferSelect, version: number | null, { reveal, fields }: ListOptions): Promise<SubmissionView> {
+  private async view(form: FormDefinition, row: typeof formSubmissions.$inferSelect, version: number | null, { reveal, fields }: ListOptions): Promise<SubmissionView> {
     const visible = new Set(applyFieldMask(Object.keys(row.data as object), fields ?? ['*']));
-    const sensitiveFields = sensitiveNames(row).filter((n) => visible.has(n));
-    let data = maskAnswers(row);
+    const sensitiveFields = [...hiddenFields(row, form.fields)].filter((n) => visible.has(n));
+    let data = maskAnswers(row, form.fields);
     let unreadable = false;
     if (reveal && sensitiveFields.length > 0) {
       try {

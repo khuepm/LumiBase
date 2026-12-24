@@ -67,7 +67,7 @@ async function save(deps: RoutingDeps, row: Row, set: Partial<typeof formSubmiss
 async function publish(deps: RoutingDeps, form: FormDefinition, row: Row): Promise<void> {
   const { db, queue, cache } = deps;
   const { siteId } = row;
-  const data = maskAnswers(row);
+  const data = maskAnswers(row, form.fields);
   const submittedAt = row.createdAt.toISOString();
   const written = await new OutboxWriter({ db, siteId, cache, getSensitiveFields: async () => new Set<string>() }).write(
     {
@@ -101,7 +101,7 @@ function answerText(value: unknown): string {
 
 /** The notification. Everything a visitor typed is escaped, and never becomes a header. */
 export function renderNotification(form: Pick<FormDefinition, 'name' | 'fields'>, row: Pick<Row, 'id' | 'createdAt' | 'data' | 'sensitiveFields'>) {
-  const data = maskAnswers(row);
+  const data = maskAnswers(row, form.fields);
   const lines = form.fields.filter((f) => f.name in data).map((f) => [f.label, answerText(data[f.name])] as const);
   const footer = `Submission ${row.id}, ${row.createdAt.toISOString()}. Personal data is hidden; open the form in Studio to read it.`;
   return {

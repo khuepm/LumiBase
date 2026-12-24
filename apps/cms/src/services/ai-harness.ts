@@ -4,6 +4,7 @@ import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '.
 import { validateGroundedContent, type GroundingSource } from './grounded-content';
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
+import { formSkills, type FormToolContext } from '../modules/forms/agent-tools';
 import { SkillError } from './skill-error';
 import {
   agentApprovals,
@@ -263,6 +264,8 @@ export interface AISecureHarnessConfig {
    * build version and runtime providers.
    */
   backendTemplates?: BackendTemplateToolContext;
+  /** Forms tools (#870), built per request by the route (`formToolsFor`). */
+  forms?: FormToolContext;
 }
 
 // ---------------------------------------------------------------------------
@@ -326,6 +329,8 @@ interface SkillServices {
   llm?: ConfiguredLLM | null;
   /** Backend template tools (#906); absent, they refuse with NOT_CONFIGURED. */
   backendTemplates?: BackendTemplateToolContext;
+  /** Forms tools (#870); absent, they refuse with NOT_CONFIGURED. */
+  forms?: FormToolContext;
   /** The approval requester while an approval executes; null on a direct call. */
   requester?: () => MagicContext | null;
 }
@@ -2749,6 +2754,8 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
     skills,
     backendTemplateSkills(services.backendTemplates, services.requester ?? (() => null), () => services.markTouched?.()),
   );
+  // Forms (#870, E07): the same services REST uses.
+  Object.assign(skills, formSkills(services.forms, services.requester ?? (() => null), () => services.markTouched?.()));
 
   // One schema source, two consumers (#454). The canonical Zod contracts in
   // `@lumibase/contracts` are what the harness validates against; deriving the
@@ -3072,6 +3079,7 @@ export class AISecureHarness {
         config.configService ||
         config.extensionsService ||
         config.backendTemplates ||
+        config.forms ||
         config.keys,
     );
     this.agentHarnessEnabled = config.enableAgentHarnessAudit ?? hasService;
@@ -3102,6 +3110,7 @@ export class AISecureHarness {
         ...(config.attachments ? { attachments: config.attachments } : {}),
         ...(config.retrieval ? { retrieval: config.retrieval } : {}),
         backendTemplates: config.backendTemplates,
+        forms: config.forms,
         requester: () => this.activeRequester,
         // Preserve the "offline registry" mode when callers never resolved
         // an LLM; forward null/instance when they did (Req 2.1/2.2).

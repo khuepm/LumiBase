@@ -33,6 +33,8 @@ import { ToolRegistryService } from '../services/tool-registry-service';
 import { loadSiteExtensionMcp, siteExternalToolRegistry, type SiteExtensionMcp } from '../extensions/mcp-extension-tools';
 import { mcpResourceContext } from '../middleware/mcp-oauth';
 import { backendTemplateToolsFor } from './backend-templates';
+import { formToolsFor } from '../modules/forms/routes';
+import { FORM_TOOL_NAMES } from '@lumibase/contracts';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
 import { DECISION_CAPABILITY, principalRefFromAuth, satisfiesCapability } from '../services/effective-capability-service';
 import { governedResources, isLumibaseResourceUri, resolveResourceRead } from '../services/mcp-resources';
@@ -164,7 +166,7 @@ async function handleMcp(c: Context<AppEnv>) {
   const externalTools = await siteExternalToolRegistry({ db, siteId, ...(extensionMcp ? { preloaded: extensionMcp } : {}) });
   const registry = new ToolRegistryService(db, siteId, skillCatalog(externalTools));
   const backendTemplates = backendTemplateToolsFor(c);
-  const templateToolNames = new Set<string>(BACKEND_TEMPLATE_TOOL_NAMES);
+  const adminToolNames = new Set<string>([...BACKEND_TEMPLATE_TOOL_NAMES, ...FORM_TOOL_NAMES]);
   const harness = new AISecureHarness({
     retrieval: retrievalServiceForRequest(c),
     quota: quotaGateFor(c, 'mcp'),
@@ -208,6 +210,8 @@ async function handleMcp(c: Context<AppEnv>) {
     env: c.env as unknown as Record<string, unknown>,
     // Backend templates (#906): same services and admin gate as REST.
     backendTemplates,
+    // Forms (#870): same services, admin gate and release flag as REST.
+    forms: formToolsFor(c),
   });
 
   // Capabilities come from the live RBAC bundle, not from `auth.roles` (#472).
@@ -272,7 +276,7 @@ async function handleMcp(c: Context<AppEnv>) {
         : null;
     },
     listTools: async () => {
-      const showTemplateTools = await backendTemplates.callerIsAdmin();
+      const showAdminTools = await backendTemplates.callerIsAdmin();
       return [
       ...(await registry.listTools())
         // An external-action tool is advertised only to a caller that holds
@@ -280,9 +284,9 @@ async function handleMcp(c: Context<AppEnv>) {
         // every call), but a tool that reaches a third party should not be
         // discoverable by a token that could never use it.
         .filter((tool) => !tool.external || (grant.allowed && satisfiesCapability(grant.capabilities, tool.external.capability)))
-        // Backend template tools are for site admins, as their REST routes are
-        // (#906): hidden from anyone else, and refused if called anyway.
-        .filter((tool) => !templateToolNames.has(tool.name) || showTemplateTools)
+        // Backend template (#906) and forms (#870) tools are for site admins, as
+        // their REST routes are: hidden from anyone else, and refused if called anyway.
+        .filter((tool) => !adminToolNames.has(tool.name) || showAdminTools)
         .map((tool) => ({
         name: tool.name,
         description: tool.description,

@@ -159,7 +159,8 @@ export class FormService {
     }
   }
 
-  async update(id: string, patch: FormPatch): Promise<FormDefinition> {
+  /** With `expectedUpdatedAt`, only while the form is still the one the caller read. */
+  async update(id: string, patch: FormPatch, opts: { expectedUpdatedAt?: string } = {}): Promise<FormDefinition> {
     try {
       await this.inTransaction(async (db) => {
         // The row lock serialises edits, so consent versions stay gapless.
@@ -171,6 +172,9 @@ export class FormService {
         if (!locked) throw new FormError('NOT_FOUND', 404, 'Form not found.');
         const [row] = await this.select(db).where(and(eq(formDefinitions.siteId, this.deps.siteId), eq(formDefinitions.id, id))).limit(1);
         const current = view(row!.form, row!.consent);
+        if (opts.expectedUpdatedAt !== undefined && Date.parse(opts.expectedUpdatedAt) !== Date.parse(current.updatedAt)) {
+          throw new FormError('FORM_CHANGED', 409, 'The form was changed in the meantime. Read it again and repeat the change.');
+        }
         const next = { ...current, ...patch, settings: { ...current.settings, ...(patch.settings ?? {}) } };
         assertPublishable(next, this.deps.capabilities);
         await db

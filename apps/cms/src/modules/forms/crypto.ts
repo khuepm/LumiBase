@@ -111,9 +111,20 @@ export async function openAnswers(keys: KeyProvider | undefined, row: SealedRow)
 
 export const MASKED_ANSWER = '[masked]';
 
-/** The answers with every sensitive value replaced. */
-export function maskAnswers(row: Pick<SealedRow, 'data' | 'sensitiveFields'>): Record<string, unknown> {
+type ClassifiedField = { name: string; classification?: string; validation?: { rules?: ReadonlyArray<{ rule: string }> } };
+
+/**
+ * The answers to hide: those stored as personal data, and those the form
+ * classifies as personal data now. An answer given before the field was
+ * classified is stored in clear, but nobody is shown it unasked (E07 R5.11).
+ */
+export function hiddenFields(row: Pick<SealedRow, 'sensitiveFields'>, fields: readonly ClassifiedField[]): Set<string> {
+  return new Set([...sensitiveNames(row), ...fields.filter((f) => isSensitiveFormField({ classification: f.classification ?? 'none' }) || isEmailField(f)).map((f) => f.name)]);
+}
+
+/** The answers with every sensitive value replaced. `fields` are those of the form as it is now. */
+export function maskAnswers(row: Pick<SealedRow, 'data' | 'sensitiveFields'>, fields: readonly ClassifiedField[]): Record<string, unknown> {
   const data = { ...(row.data as Record<string, unknown>) };
-  for (const name of sensitiveNames(row)) if (name in data) data[name] = MASKED_ANSWER;
+  for (const name of hiddenFields(row, fields)) if (name in data) data[name] = MASKED_ANSWER;
   return data;
 }
