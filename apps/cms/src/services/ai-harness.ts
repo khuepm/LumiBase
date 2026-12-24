@@ -1,3 +1,4 @@
+import { agentRunSkills, type AgentRunToolContext } from './agent-run-tools';
 import type { RetrievalService } from './retrieval-service';
 import type { EntitlementDenialBody } from '@lumibase/contracts/platform';
 import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '../platform/quota';
@@ -263,6 +264,8 @@ export interface AISecureHarnessConfig {
    * build version and runtime providers.
    */
   backendTemplates?: BackendTemplateToolContext;
+  /** Agent run tools (#1116), built per request: they need the request's principal. */
+  agentRuns?: AgentRunToolContext;
 }
 
 // ---------------------------------------------------------------------------
@@ -326,6 +329,8 @@ interface SkillServices {
   llm?: ConfiguredLLM | null;
   /** Backend template tools (#906); absent, they refuse with NOT_CONFIGURED. */
   backendTemplates?: BackendTemplateToolContext;
+  /** Agent run tools (#1116); absent, they refuse with NOT_CONFIGURED. */
+  agentRuns?: AgentRunToolContext;
   /** The approval requester while an approval executes; null on a direct call. */
   requester?: () => MagicContext | null;
 }
@@ -2750,6 +2755,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
     skills,
     backendTemplateSkills(services.backendTemplates, services.requester ?? (() => null), () => services.markTouched?.()),
   );
+  Object.assign(skills, agentRunSkills(services.agentRuns));
 
   // One schema source, two consumers (#454). The canonical Zod contracts in
   // `@lumibase/contracts` are what the harness validates against; deriving the
@@ -3103,6 +3109,7 @@ export class AISecureHarness {
         ...(config.attachments ? { attachments: config.attachments } : {}),
         ...(config.retrieval ? { retrieval: config.retrieval } : {}),
         backendTemplates: config.backendTemplates,
+        agentRuns: config.agentRuns,
         requester: () => this.activeRequester,
         // Preserve the "offline registry" mode when callers never resolved
         // an LLM; forward null/instance when they did (Req 2.1/2.2).

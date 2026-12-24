@@ -30,7 +30,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Added
 - **Agent run contract** (#1116): an orchestrator can submit an agent goal idempotently (`dispatchKey`), page through runs
   (`GET /agent/runs`, `/runs/:id`), read a versioned result (`GET /agent/runs/:id/result`) with metered token usage, and ask
-  what the site supports (`GET /agent/run-contract`). See `docs/en/features/agent-run-contract.md`.
+  what the site supports (`GET /agent/run-contract`). Over MCP: the tools `getAgentRun` and `listAgentRuns`. See `docs/en/features/agent-run-contract.md`.
 - **Agent-scoped API keys** (#1116), behind the release flag `agent-runs.scoped-credentials` (dark): `POST /api/v1/api-keys`
   and the `createApiKey` skill take `agentScope`. Such a key submits goals and reads or cancels only the runs of its own
   agent; every other agent route stays closed to it. The SDK's API key types carry `agentScope`.

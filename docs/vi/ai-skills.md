@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-24T21:19:05.841Z
+version: 12
+lastUpdated: 2026-12-24T22:27:42.362Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8b19e276ff99b46a
+sourceHash: 55a841c93307e5d2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T21:19:05.841Z
-codeVerifiedHash: 8b19e276ff99b46a
+codeVerified: 2026-12-24T22:27:42.362Z
+codeVerifiedHash: 55a841c93307e5d2
 codeVerifiedClaims: 12
 ---
 
@@ -119,6 +119,7 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 | `listDeploymentTargets` / `listDeployments` / `getDeploymentStatus` / `triggerDeployment` | `deployments:read` / `deployments:write` | safe / dangerous (`trigger` gated by HITL below autopilot) |
 | `listCdcSubscriptions` / `getCdcSubscriptionStatus` / `createCdcSubscription` / `replayCdcSubscription` / `deleteCdcSubscription` | `cdc:manage` | reads safe; `create`/`replay`/`delete` are control-plane → HITL below autopilot. `create`/`replay` carry an explicit `dangerous` flag, `delete` via the `delete` name prefix — so the agent/MCP path matches the admin-only `/api/v1/cdc` REST surface |
 | `askUser` / `getUserAnswer` | `items:read` | an toàn — `askUser` đỗ run ở `waiting_user` tới khi một người trả lời trong Mission Control (hoặc hết hạn / bị huỷ); `getUserAnswer` chỉ trả câu trả lời cho người đã hỏi, dưới dạng dữ liệu không tin cậy. Không nằm trên thang autonomy: được hỏi ở mọi mức. Không được cung cấp cho Copilot chat, vốn không có run nào để tạm dừng. Xem [agent harness](features/agent-harness-layer.md#54-hỏi-người-dùng-askuser-710) |
+| `getAgentRun` / `listAgentRuns` | `items:read` | an toàn — chỉ đọc. Capability chỉ cho phép gọi: run được hiện cho quản trị viên, và cho key theo agent với agent của chính nó; mọi bên khác nhận `FORBIDDEN` và không được giới thiệu hai tool này. Chỉ qua MCP. Mỗi lời gọi tự nó được ghi thành một run, nên hãy poll bằng REST. Xem [hợp đồng agent run](features/agent-run-contract.md) |
 | `describeImage` / `extractFieldsFromPdf` | `items:read` | an toàn — chỉ đọc; file được đọc bằng quyền `files::read` của người gọi. `describeImage` trả alt text, `extractFieldsFromPdf` đề xuất giá trị field cho một item mới (việc tạo item là một lời gọi `createItem` riêng). Xem [Ảnh và PDF làm đầu vào](#ảnh-và-pdf-làm-đầu-vào-709) |
 | `proposeSiteSkill` | `config:write` | nguy hiểm — dưới autopilot luôn chờ một người duyệt; đề xuất được duyệt tạo ra một Site Skill **draft** (không bao giờ active, không ghi đè slug đã có), với tên agent và `rationale` trên version trail. Xem [Site Skills](features/site-skills.md#agent-đề-xuất-skill) |
 | `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | chỉ site admin; đọc và soạn catalog là an toàn, `instantiate` là control-plane → luôn chờ duyệt, gắn với plan. Chỉ nối trên `POST /api/v1/mcp` và các route duyệt; không cung cấp cho Copilot chat. Xem [Backend templates](features/backend-templates.md#mcp-và-agent-tool) |

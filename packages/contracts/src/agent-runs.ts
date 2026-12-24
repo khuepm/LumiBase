@@ -41,6 +41,19 @@ export const runListQuerySchema = z.object({
 });
 export type RunListQuery = z.infer<typeof runListQuerySchema>;
 
+/** Inputs of the run tools an agent calls: the REST parameters, strict. */
+export const AgentRunToolSchemas = {
+  getAgentRun: z.strictObject({ runId: recordId, includeResult: z.boolean().optional() }),
+  listAgentRuns: z.strictObject({
+    goalId: recordId.optional(),
+    status: z.array(z.enum(AGENT_RUN_STATUSES)).optional(),
+    stopReason: runListQuerySchema.shape.stopReason,
+    limit: z.number().int().min(1).max(RUN_PAGE.maxLimit).optional(),
+    cursor,
+  }),
+};
+export const AGENT_RUN_TOOL_NAMES = Object.keys(AgentRunToolSchemas) as (keyof typeof AgentRunToolSchemas)[];
+
 export const goalListQuerySchema = z.object({
   dispatchKey: dispatchKeySchema.optional(),
   status: z.string().regex(/^[a-z_]{1,40}$/).optional(),

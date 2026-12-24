@@ -1,4 +1,4 @@
-import { AGENT_SCOPE_PATTERN } from '../agent-runs';
+import { AGENT_SCOPE_PATTERN, AgentRunToolSchemas } from '../agent-runs';
 import { z } from 'zod';
 import { CdcOperationSchema, CdcSubscriptionKindSchema } from '../schemas/cdc-feed';
 import { DeploymentStatusSchema } from '../schemas/deployment';
@@ -603,6 +603,9 @@ export const AgentToolSchemas = {
     .strict(),
   // ── backend templates (#906) ─────────────────────────────────────────────
   ...BackendTemplateToolSchemas,
+
+  // ── Agent runs (#1116) ───────────────────────────────────────────────────
+  ...AgentRunToolSchemas,
 } as const satisfies Record<string, z.ZodType>;
 
 export type AgentToolName = keyof typeof AgentToolSchemas;

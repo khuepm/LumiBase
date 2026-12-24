@@ -1,13 +1,13 @@
 ---
-version: 4
+version: 5
 sourceLang: en
 translatedFrom: en
-lastUpdated: 2026-12-24T22:16:34.911Z
-sourceHash: 723a60a4b4901f63
+lastUpdated: 2026-12-24T22:27:40.110Z
+sourceHash: 2c434c4661ef1dbe
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:16:34.911Z
-codeVerifiedHash: 723a60a4b4901f63
+codeVerified: 2026-12-24T22:27:40.110Z
+codeVerifiedHash: 2c434c4661ef1dbe
 codeVerifiedClaims: 20
 ---
 
@@ -201,7 +201,7 @@ và chờ `404`.
 | Bật hoặc tắt | Người vận hành: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Sau đó một quản trị viên site, đăng nhập với tư cách người (API key hay agent không bật được): `PUT /api/v1/release-flags/site` với `{ "flags": { "agent-runs.scoped-credentials": true } }` |
 | Sửa đổi | `createApiKey` với `agentScope` (một người duyệt), rồi `revokeApiKey` cho key cũ |
 | Nâng cấp | Áp migration `0096` trước; so `resultSchemaVersions` với phiên bản mà client của bạn đọc |
-| Xác minh | `GET /api/v1/agent/run-contract` bằng key theo agent trả `principal.kind: "agent"` |
+| Xác minh | `GET /api/v1/agent/run-contract` bằng key theo agent trả `principal.kind: "agent"`; `getAgentRun` cho một run của nó |
 | Quay lui | Tắt flag; thu hồi các key. Goal và run vẫn còn |
 
 Tắt flag thì key theo agent bị từ chối trên các route agent ngay từ request tiếp
@@ -211,8 +211,9 @@ lại key trước khi thực thi một run đang xếp hàng. Ngoài các route
 hoặc content API, key vẫn dùng được như một site key bình thường; thu hồi nó là
 cách duy nhất để chặn mọi đường.
 
-Agent poll bằng MCP tool thay vì REST sẽ tạo một agent run cho mỗi `tools/call`,
-vì đó là cách harness ghi lại mọi lời gọi. Nên dùng REST để poll.
+Qua MCP, `getAgentRun` (thêm `includeResult` để lấy tài liệu kết quả) và
+`listAgentRuns` đọc cùng dữ liệu theo cùng quy tắc. Mỗi `tools/call` tự nó được ghi
+thành một agent run, nên hãy dùng chúng để tra cứu và poll bằng REST.
 
 ## Nâng cấp
 

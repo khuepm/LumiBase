@@ -474,6 +474,15 @@
     "properties": [],
     "required": []
   },
+  "getAgentRun": {
+    "properties": [
+      "includeResult",
+      "runId"
+    ],
+    "required": [
+      "runId"
+    ]
+  },
   "getBackendTemplate": {
     "properties": [
       "slug",
@@ -572,6 +581,16 @@
     "required": [
       "email"
     ]
+  },
+  "listAgentRuns": {
+    "properties": [
+      "cursor",
+      "goalId",
+      "limit",
+      "status",
+      "stopReason"
+    ],
+    "required": []
   },
   "listApiKeys": {
     "properties": [],

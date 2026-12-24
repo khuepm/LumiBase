@@ -1,10 +1,10 @@
 ---
-version: 4
+version: 5
 sourceLang: en
-lastUpdated: 2026-12-24T22:16:34.911Z
-contentHash: 723a60a4b4901f63
-codeVerified: 2026-12-24T22:16:34.911Z
-codeVerifiedHash: 723a60a4b4901f63
+lastUpdated: 2026-12-24T22:27:40.110Z
+contentHash: 2c434c4661ef1dbe
+codeVerified: 2026-12-24T22:27:40.110Z
+codeVerifiedHash: 2c434c4661ef1dbe
 codeVerifiedClaims: 20
 ---
 
@@ -202,7 +202,7 @@ expect `404`.
 | Enable or disable | Operator: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Then a site administrator, signed in as a person (an API key or agent cannot turn it on): `PUT /api/v1/release-flags/site` with `{ "flags": { "agent-runs.scoped-credentials": true } }` |
 | Modify | `createApiKey` with `agentScope` (a person approves it), then `revokeApiKey` for the old key |
 | Upgrade | Apply migration `0096` first; compare `resultSchemaVersions` with what your client reads |
-| Verify | `GET /api/v1/agent/run-contract` with the scoped key answers `principal.kind: "agent"` |
+| Verify | `GET /api/v1/agent/run-contract` with the scoped key answers `principal.kind: "agent"`; `getAgentRun` for one of its runs |
 | Roll back | Turn the flag off; revoke the keys. Goals and runs stay |
 
 Turning the flag off refuses scoped keys on the agent routes from the next
@@ -212,9 +212,10 @@ worker checks again before it executes a queued run. Outside the agent routes, o
 MCP or the content API, the key keeps working as an ordinary site key; revoking it
 is the only way to stop every path.
 
-An agent that polls through MCP tools instead of REST creates one agent run per
-`tools/call`, which is how the harness records every call. Prefer REST for
-polling.
+Over MCP, `getAgentRun` (with `includeResult` for the result document) and
+`listAgentRuns` read the same data under the same rules. Every `tools/call` is
+itself recorded as an agent run, so use them to look something up and poll over
+REST.
 
 ## Upgrade
 

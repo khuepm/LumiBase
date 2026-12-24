@@ -53,6 +53,7 @@ Vòng 1: 15/15 accepted, spec đã sửa trên `claude/v270-agent-run-contract-s
 
 ## Lệch so với design khi xây
 
+- **S10, tool còn bị ẩn khỏi `tools/list`** với bên gọi không có quyền xem run (giống backend template tools); spec chỉ đòi từ chối.
 - **S9, key tổ chức + `agentScope` trả `400 VALIDATION`**, không phải `AGENT_SCOPE_INVALID` (Req 6.3): `OrgKeyCreateSchema` là
   `strictObject` nên đã từ chối field lạ từ trước; CHECK trong DB là lớp thứ hai. Không sửa `routes/orgs.ts`.
 - **S9, hai fixture hợp đồng tool đổi có chủ ý**: `canonical-agent-tool-schemas.json` và `http-tools-list.json` thêm đúng một field
@@ -137,6 +138,7 @@ Vòng 1: 15/15 accepted, spec đã sửa trên `claude/v270-agent-run-contract-s
 | S9 | Đọc scope từ `metadata`; cho rotate đổi scope; bỏ scope khỏi audit | đỏ cả ba |
 | S9 | Descriptor: bỏ `humanOnly` khỏi flag; schema check luôn đúng | đỏ cả hai |
 | S7 | Trả lời của `updateItem` đã duyệt không lộ field ẩn (khôi phục sau `5e60edb6e`): đặt lại `item-service.ts` trước bản sửa | đỏ: "shows an approved core call to the key that asked for it" |
+| S10 | Bỏ cổng `access()`; đọc với tư cách admin; quảng bá tool cho mọi người; bỏ qua flag | đỏ cả bốn |
 
 ## Đo và số liệu
 
