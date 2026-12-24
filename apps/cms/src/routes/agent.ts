@@ -1550,8 +1550,18 @@ agentRouter.post('/artifacts/:id/publish', async (c) => {
   if (!body.success) {
     return validationError(c, body.error);
   }
-  const service = new AgentArtifactService(c.get('db'), c.get('siteId'));
-  const result = await service.publishArtifact(c.req.param('id'), body.data.overrideReason);
+  const { aiScopeFor, resolveBudgetedConfiguredLLM } = await import('../services/ai-provider-resolution');
+  const { generationBudgetForRequest, GenerationQuotaError, generationQuotaResponse } = await import('../services/generation-quota');
+  const service = new AgentArtifactService(c.get('db'), c.get('siteId'), {
+    llm: await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c)),
+  });
+  let result: Awaited<ReturnType<typeof service.publishArtifact>>;
+  try {
+    result = await service.publishArtifact(c.req.param('id'), body.data.overrideReason);
+  } catch (err) {
+    if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
+    throw err;
+  }
   if (!result.allowed) {
     return c.json({ errors: [{ code: 'FORBIDDEN', message: result.message }] }, 403);
   }
