@@ -38,7 +38,7 @@ worktree đó (không đẩy), đổi migration thành `0094`, rồi chạy:
 | `pnpm -F @lumibase/studio typecheck` | sạch |
 | `vitest run src/modules/forms` + 6 file wiring/config liên quan (CMS, có `DATABASE_URL`) | 12 file, 177 test xanh |
 | `vitest run src/modules/forms src/modules/access` (Studio) | 10 file, 52 test xanh |
-| Toàn bộ suite CMS | đã khởi chạy; chưa có kết quả khi viết. Implementer chạy lại ở slice 1 |
+| Toàn bộ suite CMS (942 file) | 936 file xanh, 2 skip, **4 test đỏ**; xem 2.3 |
 | `pnpm test` toàn repo, SDK, adapter, `pnpm registry:check`, docs i18n | **chưa chạy** |
 
 **[Giả định]** E02, E06, E03 merge trước E07 và sẽ chạm `ai-harness.ts`, `flow-dispatch.ts`,
@@ -79,6 +79,17 @@ Integration_Branch thật và so danh sách conflict với bảng dưới.
 | 12 | Tenant state, DB resolver, client IP | Không file nào trong `middleware/db.ts`, `middleware/tenant-state.ts`, `platform/tenant-state.ts`, `login-guard/ip-extract.ts`, `rate-limit-helper.ts`, `client-ip-hash.ts` đổi trên `main` kể từ merge base. Wiring của nhánh (`withPublicTenantState`, `perDatabase`, `ROUTED_DOCKER_CRON_TASKS`, `extractClientIp`) còn nguyên | Không sửa. `platform-seams.wiring.test.ts`, `sweep-site-scope.test.ts`, `cloudflare-cron-parity.test.ts` xanh sau merge |
 | 13 | `rls-policies.sql` | Merge sạch; ba bảng Forms còn trong mảng | `rls-policies.db.integration.test.ts` phải xanh (chưa chạy riêng) |
 
+### 2.3 Bốn test đỏ của full suite
+
+| Test | Nguyên nhân | Do merge? |
+|---|---|---|
+| `sdk-auth-client.db.integration.test.ts` (TOTP) | Container không chạy Redis; bật Redis thì xanh | Không (môi trường) |
+| `golden-path.e2e.test.ts` (login trả 500) | Đỏ y hệt trên `main` `0185dc0b` chưa sửa gì, cùng container, database sạch | Không. Chưa tìm nguyên nhân; không thuộc E07 |
+| `config/__tests__/production.test.ts` (path traversal `*_FILE`) | Đỏ y hệt trên `main` chưa sửa gì | Không (có thể do chạy bằng root) **[Giả định]** |
+| `forms-routing.db.integration.test.ts` › "routes from the request itself…" | **Chập chờn**: 3 lần đỏ trong 6 lần chạy riêng file, database sạch. Xem SEC-15 | Không; lỗi có sẵn trên nhánh epic |
+
+Lần chạy 177/177 ở trên xanh vì 12 file chạy song song làm request chậm đi; chạy riêng thì lộ.
+
 ## 3. Security review vòng một (đọc code)
 
 Mức: **High** chặn merge · **Medium** chặn merge trừ khi ghi "hoãn" · **Low** sửa nếu rẻ, không thì backlog.
@@ -99,6 +110,7 @@ Mức: **High** chặn merge · **Medium** chặn merge trừ khi ghi "hoãn" ·
 | SEC-11 | Low | `forms/inbox.ts:123` | `notify.error` (chuỗi lỗi của mail server, có thể chứa hostname) trả cho mọi người có `read` trên submission | R5.9 |
 | SEC-12 | Low (vận hành) | `forms/public-routes.ts:100` | Khoá `rl:forms:ip:<bucket>` không mang site. Khi proxy không nằm trong `LUMIBASE_TRUSTED_PROXIES`, mọi visitor của mọi site dùng chung một bucket 20/phút; IP `unknown` cũng vậy | Không đổi khoá (trần xuyên site là có chủ ý). Status_Check cảnh báo `CLIENT_IP_UNKNOWN` (R6.7) + docs |
 | SEC-13 | Low | sweep `form-routing` | Email từ sweep không vào usage scope **[Giả định]** | B301 |
+| SEC-15 | Low (đúng đắn, CI) | `forms/routing.ts:54-61`, `packages/database/src/schema/forms.ts` (`route_after` mặc định `now()`), `forms/submit.ts:85-98` | Routing ngay trong request bị bỏ qua khoảng một nửa số lần trên máy nhanh. Nguyên nhân tôi cho là đúng **[Giả định, chưa chứng minh bằng log]**: `route_after` do Postgres đặt (micro giây), còn `claim` so với `new Date()` của Node (mili giây, bị cắt), nên claim chạy trong cùng mili giây thấy row "chưa đến hạn". Không mất submission (sweep một phút nhặt lại), nhưng email và Flow trễ tới một phút và test chập chờn | `acceptSubmission` đặt `routeAfter` bằng chính đồng hồ của Node (`new Date()`), hoặc `claim` so với `now()` của database. Thêm test lặp 50 lần |
 | SEC-14 | Low | `forms/form-block.ts:18-27` | `installFormBlock` thêm field vào collection `form_embed` có sẵn dù nó do người dùng tạo | R8.4 (dưới cut line) |
 
 ### Đã kiểm và thấy ổn (Phase 3 tấn công lại)

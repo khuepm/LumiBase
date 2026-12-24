@@ -33,9 +33,11 @@ bất cứ thứ gì trong S1–S9. Trong S3, thứ tự ưu tiên nếu phải 
   - [ ] 1.3 `git mv packages/database/drizzle/0085_forms.sql 0094_forms.sql`; sửa chú thích dòng 1; journal `idx 94`, `when 1799654400007` (hoặc lớn hơn entry cuối nếu E01/E02/E03 đã thêm migration: số của họ là 0095–0097, không đụng 0094).
   - [ ] 1.4 Sửa `ConfigDiff.forms` cho thống nhất (§2.2 #1) mà không sửa `gitops-schema.test.ts`.
   - [ ] 1.5 Setup Impact: chuyển các row Forms của nhánh sang 560–565.
+  - [ ] 1.6 SEC-15: sửa race `route_after` (design §2.3, §3) để `forms-routing.db.integration.test.ts` hết chập chờn; không nới `vi.waitFor`, không sửa assertion. Test mới: 50 submission liên tiếp đều có `dispatched_at` mà không cần sweep. Đột biến: bỏ bản sửa → test mới đỏ ít nhất một lần trong 50.
   - Files: `packages/database/drizzle/**`, `packages/database/src/schema/index.ts`, `apps/cms/src/services/{validation,flow-dispatch,config-import-service,config-diff}.ts`, `apps/studio/src/modules/access/system-collections.ts`, `.kiro/specs/admin-setup-wizard/setup-impact.md`, 16 file docs.
   - Tests: `pnpm db:migrate` trên database sạch **và** trên database dừng ở `0093` (`MIGRATE_TARGET=0093_translation_permissions_backfill` rồi migrate tiếp); `pnpm typecheck`; `pnpm -F @lumibase/cms test` toàn bộ; `pnpm -F @lumibase/studio test`; test của `packages/{sdk,vue,svelte,astro,contracts,database}`; `rls-policies.db.integration.test.ts`; thêm test §2.2 #4 (SSE không lọc không nhận `form:*`) và #9 (map ngôn ngữ bị từ chối).
-  - Done: mọi lệnh trên xanh; `git grep -n "0085_forms\|0081_forms"` rỗng; `pnpm registry:check` xanh.
+  - Lưu ý môi trường: cần Redis đang chạy; `golden-path.e2e.test.ts` và `config/__tests__/production.test.ts` đỏ trên `main` chưa sửa trong container của phiên research (design §2.3). Nếu chúng đỏ ở bạn, chứng minh bằng cách chạy trên `main` rồi ghi vào báo cáo; không sửa chúng.
+  - Done: mọi lệnh trên xanh (trừ hai test nêu ở lưu ý, nếu cũng đỏ trên `main`); `git grep -n "0085_forms\|0081_forms"` rỗng; `pnpm registry:check` xanh.
 
 - [ ] **S2. Release flag `forms`** (R2; SEC-00, SEC-07)
   - [ ] 2.1 Thêm định nghĩa `forms` vào `release-flags/registry.ts`.
