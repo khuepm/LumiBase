@@ -13,6 +13,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - Agents can no longer change `contentOs`, `aiDecisions` or `release.flags` through the `upsertSetting` and
   `deleteSetting` skills, even with an approval (`SETTING_MANAGED`). Studio, `POST /settings`, config import and restore
   are unaffected.
+- Migration `0095` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
 
 ### Added
 - **Switches only a person can loosen** (epic feature-lifecycle). A release flag can be declared `humanOnly`:

@@ -1,13 +1,13 @@
 ---
-version: 55
-lastUpdated: 2026-12-20T06:22:36.786Z
+version: 56
+lastUpdated: 2026-12-24T21:09:08.693Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fed7dc3c145a4ce2
+sourceHash: 12fdb817c7a9eecc
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T06:22:36.786Z
-codeVerifiedHash: fed7dc3c145a4ce2
+codeVerified: 2026-12-24T21:09:08.693Z
+codeVerifiedHash: 12fdb817c7a9eecc
 codeVerifiedClaims: 22
 ---
 
@@ -50,6 +50,7 @@ Các file schema được chia theo domain:
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
 | `instance.ts` | `lumibase_instance_provisionings` |
+| `feature-catalog.ts` | `lumibase_feature_changes` |
 
 Migration nằm ở `packages/database/migrations/` và `packages/database/drizzle/`.
 
@@ -757,6 +758,17 @@ organization của origin). Ba bảng ghép nó với origin. Xem
 
 Cả ba bảng nằm trong danh sách RLS `site_isolation`. Site con còn mang setting
 dành riêng `environment.origin` (`{ originSiteId, key }`).
+
+## 11h. Lịch sử thay đổi tính năng (`feature-catalog.ts`, migration `0095`)
+
+### `lumibase_feature_changes`
+- `id` (uuidv7, nên cũng là thứ tự thời gian và con trỏ phân trang), `siteId` (FK cascade), `featureKey`, `kind` (`change` | `rollback`, CHECK), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`, CHECK).
+- `targets` (jsonb): từng công tắc hoặc trường config mà thay đổi chạm tới, kèm giá trị trước và sau. Với flag, `null` nghĩa là site chưa từng chọn. Với trường config, `null` là một giá trị; trường chưa được đặt thì không có thuộc tính `before` / `after`.
+- `actorType` (`user` | `api_key`, CHECK), `actorUserId`, `actorApiKeyId`: principal có thẩm quyền đã ghi thay đổi. `requestedByAgent`, `requestedByUserId`, `approvalId`: ai đã yêu cầu, khi bên yêu cầu là agent. Không có khoá ngoại, nên xoá một user không xoá bằng chứng.
+- `reason`, `revertsChangeId` (có giá trị đúng khi `kind = 'rollback'`, CHECK), `descriptorSchemaVersion`, `cmsVersion`, `createdAt`.
+- Unique `(siteId, revertsChangeId)` khi có giá trị: một thay đổi chỉ được rollback nhiều nhất một lần. Index `(siteId, id)` và `(siteId, featureKey, id)`.
+
+Chỉ ghi thêm: không code nào sửa hay xoá một dòng, và rollback là một dòng mới. Lịch sử bắt đầu từ thay đổi đầu tiên trên phiên bản này; không backfill gì. Bảng nằm trong danh sách RLS `site_isolation`, nên hãy áp lại `rls-policies.sql` sau khi migrate nếu bạn dùng file đó.
 
 ## 12. Indexing & RLS
 

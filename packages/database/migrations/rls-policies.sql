@@ -185,7 +185,10 @@ DECLARE
     -- Governed retrieval (ADR-016, R05): pgvector chunk store. OPTIONAL — see below.
     'lumibase_retrieval_chunks',
     -- Governed retrieval: per-chunk embedding cache (0077, no pgvector needed).
-    'lumibase_retrieval_embeddings'
+    'lumibase_retrieval_embeddings',
+    -- Feature change history (feature-lifecycle): requests read and append
+    -- rows of their own site only; nothing reads it across sites.
+    'lumibase_feature_changes'
   ];
   -- Tables that exist only where the extension they need is available
   -- (lumibase_retrieval_chunks: pgvector, migration 0076). Skipped when absent,

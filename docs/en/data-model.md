@@ -1,10 +1,10 @@
 ---
-version: 55
-lastUpdated: 2026-12-20T06:22:36.786Z
+version: 56
+lastUpdated: 2026-12-24T21:09:08.693Z
 sourceLang: en
-contentHash: fed7dc3c145a4ce2
-codeVerified: 2026-12-20T06:22:36.786Z
-codeVerifiedHash: fed7dc3c145a4ce2
+contentHash: 12fdb817c7a9eecc
+codeVerified: 2026-12-24T21:09:08.693Z
+codeVerifiedHash: 12fdb817c7a9eecc
 codeVerifiedClaims: 22
 ---
 
@@ -46,6 +46,7 @@ Schema files are split by domain:
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
 | `instance.ts` | `lumibase_instance_provisionings` |
+| `feature-catalog.ts` | `lumibase_feature_changes` |
 
 Migrations live in `packages/database/migrations/` and `packages/database/drizzle/`.
 
@@ -754,6 +755,17 @@ organization). Three tables pair it with its origin. See
 
 All three are in the RLS `site_isolation` list. The child site also carries the
 reserved setting `environment.origin` (`{ originSiteId, key }`).
+
+## 11h. Feature change history (`feature-catalog.ts`, migration `0095`)
+
+### `lumibase_feature_changes`
+- `id` (uuidv7, so it is also the time order and the page cursor), `siteId` (FK cascade), `featureKey`, `kind` (`change` | `rollback`, CHECK), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`, CHECK).
+- `targets` (jsonb): each switch or config field the change touched, with its value before and after. For a flag, `null` means the site never chose. For a config field, `null` is a value; a field that was not set has no `before` / `after` property.
+- `actorType` (`user` | `api_key`, CHECK), `actorUserId`, `actorApiKeyId`: the principal whose authority wrote it. `requestedByAgent`, `requestedByUserId`, `approvalId`: who asked, when an agent did. No foreign keys, so deleting a user does not delete the evidence.
+- `reason`, `revertsChangeId` (set exactly when `kind = 'rollback'`, CHECK), `descriptorSchemaVersion`, `cmsVersion`, `createdAt`.
+- Unique `(siteId, revertsChangeId)` when it is set: a change is rolled back at most once. Indexes `(siteId, id)` and `(siteId, featureKey, id)`.
+
+Append-only: no code updates or deletes a row, and a rollback is a new row. History starts with the first change made on this version; nothing is backfilled. The table is in the `site_isolation` RLS list, so re-apply `rls-policies.sql` after migrating if you use it.
 
 ## 12. Indexing & RLS
 

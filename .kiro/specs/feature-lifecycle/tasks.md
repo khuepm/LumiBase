@@ -106,11 +106,11 @@ CHANGELOG có dòng "agent skill `upsertSetting`/`deleteSetting` refuse feature-
 
 ## Slice 3 — Migration `0095` + schema + RLS (Req 4.3, 4.4, 4.8, 10.1; §4)
 
-- [ ] `packages/database/src/schema/feature-catalog.ts` (mới) + export ở `schema/index.ts`.
-- [ ] `packages/database/drizzle/0095_feature_changes.sql` (viết tay: snapshot meta chỉ có
+- [x] `packages/database/src/schema/feature-catalog.ts` (mới) + export ở `schema/index.ts`.
+- [x] `packages/database/drizzle/0095_feature_changes.sql` (viết tay: snapshot meta chỉ có
       `0000`, portfolio E11) + entry journal `idx: 95`.
-- [ ] `packages/database/migrations/rls-policies.sql`: thêm bảng vào mảng `tables`.
-- [ ] `docs/{en,vi}/data-model.md`: một mục bảng mới (stamp ở slice 11).
+- [x] `packages/database/migrations/rls-policies.sql`: thêm bảng vào mảng `tables`.
+- [x] `docs/{en,vi}/data-model.md`: một mục bảng mới (stamp ở slice 11).
 
 **Test**
 - `migration-journal.test.ts` hiện có xanh.
@@ -471,3 +471,6 @@ Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → ch�
 | 2 | bỏ phép từ chối trong `deleteSetting` | đỏ: 4 ca, gồm ca qua harness |
 | 2 | bỏ danh sách key dựng sẵn (fail open) | đỏ: 5 ca |
 | 2 | thêm một writer settings mới | đỏ: `settings-writers.architecture` |
+| 3 | bỏ bảng khỏi danh sách RLS | đỏ: 2 ca (đọc và ghi chéo site) |
+| 3 | index `reverts` không còn unique | đỏ: 1 ca |
+| 3 | thêm một câu `update(featureChanges)` trong src | đỏ: `feature-changes.append-only.architecture` |
