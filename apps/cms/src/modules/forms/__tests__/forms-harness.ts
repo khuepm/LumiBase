@@ -2,9 +2,10 @@ import { eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { EnvKeyProvider, MemoryCacheProvider, type EdgeCacheProvider, type KeyProvider } from '@lumibase/runtime';
-import { permissions, policies, roles, sites, userPolicies, userSites, users, type Database } from '@lumibase/database';
+import { permissions, policies, roles, settings, sites, userPolicies, userSites, users, type Database } from '@lumibase/database';
 import type { AppEnv, AuthPrincipal } from '../../../env';
 import { __resetPermissionProcessCacheForTests } from '../../../services/permission-service';
+import { siteReleaseCacheKey } from '../../release-flags/service';
 import { getPublicForm, postSubmission } from '../public-routes';
 import { formsRouter } from '../routes';
 
@@ -33,7 +34,19 @@ export async function seedForms(db: Database): Promise<void> {
     await db.insert(userSites).values({ siteId, userId: ADMIN, roleId: role!.id });
   }
   await db.insert(userSites).values({ siteId: A, userId: EDITOR });
+  // For the sweeps, which read the stored choice. Site B stays without a settings
+  // row, so a config diff against it is empty; its requests are primed in `context`.
+  await setFormsFlag(db, A, true);
 }
+
+/** A site admin's choice, as `PUT /api/v1/release-flags/site` stores it. */
+export async function setFormsFlag(db: Database, siteId: string, on: boolean): Promise<void> {
+  const value = { forms: on };
+  await db.insert(settings).values({ siteId, key: 'release.flags', value, scope: 'site' }).onConflictDoUpdate({ target: [settings.siteId, settings.key], set: { value } });
+}
+
+/** The operator released forms on this deployment. */
+export const RELEASED = { LUMIBASE_RELEASE_FLAGS: 'forms=on' };
 
 /** Replace the editor's grants on site A. */
 export async function grantEditor(db: Database, grants: Array<{ collection: string; action: string; permissions?: unknown; fields?: string[] }>): Promise<void> {
@@ -58,11 +71,14 @@ export interface AppOptions {
   cache?: MemoryCacheProvider;
   edgeCache?: EdgeCacheProvider;
   rateLimiter?: unknown;
+  /** Read the site's stored `forms` choice instead of assuming ON. */
+  storedFlag?: boolean;
 }
 
 export function context(db: Database, o: AppOptions): MiddlewareHandler<AppEnv> {
   const cache = o.cache ?? new MemoryCacheProvider();
   return async (c, next) => {
+    if (!o.storedFlag) await cache.set(siteReleaseCacheKey(o.siteId ?? A), JSON.stringify({ forms: true }));
     c.set('siteId', o.siteId ?? A);
     c.set('db', db);
     c.set('runtime', { cache, edgeCache: o.edgeCache, keys: o.keys, rateLimiter: o.rateLimiter } as unknown as AppEnv['Variables']['runtime']);
@@ -77,7 +93,7 @@ function caller(app: Hono<AppEnv>, o: AppOptions) {
     const res = await app.request(
       `http://localhost/forms${path === '/' ? '' : path}`,
       { method, headers: { 'content-type': 'application/json', host: 'localhost', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
-      o.env ?? {},
+      { ...RELEASED, ...o.env },
     );
     const text = await res.text();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

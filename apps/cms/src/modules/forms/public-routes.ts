@@ -9,6 +9,10 @@
  * `:formId` is the form id or its key. Order of the checks on a write: content
  * type, per-IP limit, size, shape, form state, origin, per-form limit,
  * challenge, answers. The session cookie and `Authorization` are never read.
+ *
+ * Both handlers carry the `forms` release flag themselves, so they cannot be
+ * mounted without it. The flag is checked first: before the shared cache and
+ * before any form is read (E07 R2).
  */
 
 import type { Context, Handler } from 'hono';
@@ -17,6 +21,7 @@ import type { AppEnv } from '../../env';
 import { resolveCorsOrigin } from '../../config/cors';
 import { consumeRateLimit } from '../../middleware/rate-limit-helper';
 import { readCappedJson } from '../../services/read-capped-body';
+import { requireReleaseFlag } from '../release-flags';
 import { clientHashSecret, hashClientIdentifier } from '../../services/client-ip-hash';
 import { ipBucket } from '../activitypub/federation';
 import { extractClientIp } from '../login-guard/ip-extract';
@@ -28,6 +33,20 @@ import type { FormDefinition } from './service';
 import { acceptSubmission, toPublicForm } from './submit';
 
 type C = Context<AppEnv>;
+
+const formsReleased = requireReleaseFlag('forms');
+
+/** A public handler that answers like an unknown route while the flag is off. */
+function released(fn: (c: C) => Promise<Response>): Handler<AppEnv> {
+  const run = handle(fn);
+  return async (c) => {
+    let response: Response | undefined;
+    const refused = await formsReleased(c, async () => {
+      response = await run(c);
+    });
+    return (refused as Response | undefined) ?? response!;
+  };
+}
 
 export const FORM_BODY_LIMIT = 256 * 1024;
 const DEFAULT_IP_LIMIT = 20;
@@ -71,7 +90,7 @@ async function openForm(c: C): Promise<FormDefinition> {
   return form;
 }
 
-export const getPublicForm: Handler<AppEnv> = handle(async (c) => {
+export const getPublicForm: Handler<AppEnv> = released(async (c) => {
   const siteId = c.get('siteId');
   const runtime = c.get('runtime');
   const cacheUrl = publicFormCacheUrl(c.req.url, siteId);
@@ -89,7 +108,7 @@ export const getPublicForm: Handler<AppEnv> = handle(async (c) => {
   return response;
 });
 
-export const postSubmission: Handler<AppEnv> = handle(async (c) => {
+export const postSubmission: Handler<AppEnv> = released(async (c) => {
   c.header('Cache-Control', 'no-store');
   // Anything else is a "simple" request a foreign page could send without a preflight.
   if (!/^application\/json\s*(;|$)/i.test(c.req.header('content-type') ?? '')) {

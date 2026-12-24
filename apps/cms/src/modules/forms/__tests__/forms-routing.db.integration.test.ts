@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { cdcChangeEvents, emailSuppressions, flows, formSubmissions, settings, type Database } from '@lumibase/database';
 import { cdcEventType, EventEnvelopeSchema, encodeCdcCursor } from '@lumibase/contracts/schemas';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
@@ -177,6 +177,14 @@ describe.skipIf(!hasDbIntegrationUrl)('form routing — DB integration', () => {
     await store();
     expect(await sweepFormRouting(deps({ scope: { include: [B] } }))).toBe(0);
     expect(await sweepFormRouting(deps({ scope: { include: [A] } }))).toBe(1);
+  });
+
+  it('a new submission is due on the clock of the process that routes it', async () => {
+    await make();
+    const res = await publicApp(db, { keys, env: OFF })('POST', '/contact/submissions', { data: { name: 'A', email: 'a@example.com' }, website: 'hold' });
+    // The database default carries microseconds, so it can be later than the "now" of the claim.
+    const [due] = await db.select({ exact: sql<boolean>`${formSubmissions.routeAfter} = date_trunc('milliseconds', ${formSubmissions.routeAfter})` }).from(formSubmissions).where(eq(formSubmissions.id, res.json.data.id));
+    expect(due!.exact).toBe(true);
   });
 
   it('sends nothing out of a content environment', async () => {

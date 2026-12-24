@@ -121,15 +121,15 @@ describe.skipIf(!hasDbIntegrationUrl)('release flags — organization defaults (
     const { status, body } = await request(`/orgs/${A}/release-flags`, tokens.owner!);
     expect(status).toBe(200);
     const keys = (body.data as Array<{ key: string }>).map((f) => f.key);
-    // Every dark/beta flag a site may toggle (#853 content-environments, #854 co-editing).
-    expect([...keys].sort()).toEqual(['co-editing', FLAG]);
+    // Every dark/beta flag a site may toggle (#853 content-environments, #854 co-editing, #870 forms).
+    expect([...keys].sort()).toEqual(['co-editing', FLAG, 'forms']);
     expect((body.data as Array<{ key: string }>).find((f) => f.key === FLAG)).toMatchObject({ key: FLAG, released: true, releasedBy: 'env', siteDefault: false, organizationValue: null });
   });
 
   it('members without settings rights see released flags only', async () => {
     released = false;
     expect((await request(`/orgs/${A}/release-flags`, tokens.member!)).body.data).toEqual([]);
-    expect((await request(`/orgs/${A}/release-flags`, tokens.owner!)).body.data).toHaveLength(2);
+    expect((await request(`/orgs/${A}/release-flags`, tokens.owner!)).body.data).toHaveLength(3);
     released = true;
     resetReleaseFlagStateForTests();
     expect((await request(`/orgs/${A}/release-flags`, tokens.member!)).body.data).toHaveLength(1);

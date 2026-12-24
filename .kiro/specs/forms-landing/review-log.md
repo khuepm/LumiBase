@@ -125,3 +125,34 @@ approval. Kiểm phải nằm trong transaction của `FormService.update`, sau 
 
 SSE không lọc không phát `form:*` (test đi qua store thật); map ngôn ngữ bị từ chối cho `string` và
 `text`; O1–O5 giữ nguyên theo quyết định điều phối.
+
+## Bổ sung sau khi làm S2
+
+### P13 (C) — cú pháp của `LUMIBASE_RELEASE_FLAGS`
+
+Spec §8.2 và portfolio viết `LUMIBASE_RELEASE_FLAGS=forms`. `parseReleaseFlagOverrides`
+(`modules/release-flags/resolver.ts`) bỏ qua mục không có `=`: phải là `forms=on`. Docs của tôi dùng `forms=on`.
+
+### P14 (B) — chỗ đặt cờ, và R2.4
+
+- `platform-seams.wiring.test.ts` ghim nguyên văn hai dòng mount công khai. Để không sửa test đó, cờ
+  nằm trong chính hai handler được export (`released(...)`, dùng `requireReleaseFlag('forms')`), tức
+  vẫn sau `withPublicTenantState` và trước cache. Lợi thêm: không thể mount handler mà quên cờ.
+- R2.4 (purge khi tắt): không có hook, và không cần. Cờ được kiểm trước khi đọc cache của origin nên
+  bản cache đó không bao giờ được phục vụ khi tắt. Bản ở CDN phía trước hoặc trình duyệt sống tối đa
+  300 giây; purge theo tag của ta không chạm tới. Docs ghi giới hạn này.
+- `organization-defaults.db.integration.test.ts` liệt kê mọi cờ organization đặt mặc định được, nên
+  tôi thêm `forms` vào danh sách và đổi số đếm 2 → 3. Đây là test có sẵn duy nhất phải sửa ở S2.
+
+### Lỗi có sẵn trên nhánh epic, đã sửa
+
+`route_after` lấy mặc định từ đồng hồ database (micro giây) còn lần claim ngay sau đó so với
+`new Date()` của tiến trình (mili giây). Submission lưu và claim trong cùng mili giây, hoặc khi đồng hồ
+database chạy trước, thì không được routing ngay mà chờ lượt quét mỗi phút. `acceptSubmission` nay tự
+đặt `route_after`. Đây cũng là nguyên nhân test "routes from the request itself" lúc xanh lúc đỏ.
+
+| Đột biến S2 | Kết quả |
+|---|---|
+| bỏ cờ ở `getPublicForm` | đỏ (5) |
+| bỏ cờ ở `postSubmission` | đỏ (2) |
+| bỏ `formsRouter.use` | đỏ (3) |

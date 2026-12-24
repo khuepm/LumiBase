@@ -26,6 +26,7 @@ import { SchemaService } from '../../services/schema-service';
 import { runDetached } from '../../lib/detached';
 import { EmailService } from '../../services/email/email-service';
 import { AuditLogger } from '../audit/logger';
+import { requireReleaseFlag } from '../release-flags';
 import { formRight, requireSettingsRights, requireSubmissionRight } from './access';
 import { formCapabilities } from './capabilities';
 import { FormError, formErrorResponse } from './errors';
@@ -83,6 +84,9 @@ const body = (c: C) => c.req.json().catch(() => null) as Promise<unknown>;
 const notFound = () => new FormError('NOT_FOUND', 404, 'Form not found.');
 
 export const formsRouter = new Hono<AppEnv>();
+// Dark until released (#870, E07): every staff route answers like an unknown one.
+// Retention, erasure, subject access and key rotation never ask this flag.
+formsRouter.use('*', requireReleaseFlag('forms'));
 
 formsRouter.get(
   '/',

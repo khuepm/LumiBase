@@ -266,3 +266,22 @@ describe('security guard wiring — git integration surface', () => {
     expect(publicIdx).toBeLessThan(apiMountIdx);
   });
 });
+
+describe('security guard wiring — forms release flag (#870, E07)', () => {
+  const publicRoutes = read('modules/forms/public-routes.ts');
+  const staffRoutes = read('modules/forms/routes.ts');
+
+  it('both anonymous handlers carry the flag themselves, and only they are mounted', () => {
+    expect(publicRoutes).toContain("const formsReleased = requireReleaseFlag('forms');");
+    expect(publicRoutes).toMatch(/const refused = await formsReleased\(c, async \(\) => \{/);
+    const handlers = [...publicRoutes.matchAll(/^export const (\w+): Handler<AppEnv> = (\w+)\(/gm)].map((m) => [m[1], m[2]]);
+    expect(handlers).toEqual([['getPublicForm', 'released'], ['postSubmission', 'released']]);
+    expect(read('index.ts')).toContain("import { getPublicForm, postSubmission } from './modules/forms/public-routes';");
+  });
+
+  it('the staff router checks the flag before its first route', () => {
+    const gate = staffRoutes.indexOf("formsRouter.use('*', requireReleaseFlag('forms'));");
+    expect(gate).toBeGreaterThan(-1);
+    expect(staffRoutes.search(/formsRouter\.(get|post|patch|put|delete)\(/)).toBeGreaterThan(gate);
+  });
+});

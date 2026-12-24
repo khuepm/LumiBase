@@ -94,6 +94,9 @@ export async function acceptSubmission(deps: SubmitDeps, form: FormDefinition, i
       ipHash: deps.ipHash,
       userAgentHash: deps.userAgentHash,
       idempotencyKey: input.idempotencyKey ?? null,
+      // This process claims the row next, by its own clock. The column default is
+      // the database's, in microseconds, and can lie ahead of that.
+      routeAfter: new Date(),
       notifyStatus: !spam && form.settings.notifyEmails.length > 0 ? 'pending' : 'none',
     });
   } catch (err) {
