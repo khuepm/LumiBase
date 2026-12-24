@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-23T13:13:47.980Z
+version: 12
+lastUpdated: 2026-12-24T21:19:18.955Z
 sourceLang: en
-contentHash: dbb60ce72d1094e0
-codeVerified: 2026-12-23T13:13:47.980Z
-codeVerifiedHash: dbb60ce72d1094e0
+contentHash: 1d67aa058996b005
+codeVerified: 2026-12-24T21:19:18.955Z
+codeVerifiedHash: 1d67aa058996b005
 codeVerifiedClaims: 31
 ---
 
@@ -124,17 +124,17 @@ When a dangerous skill reaches Step 3, the harness resolves the effective autono
 - **≤ L2** — classic pre-execute HITL: an approval record is created and the run parks as `awaiting_approval`.
 - **L3 (veto window)** — stageable single-item patches (`updateItem` with a `data` patch) execute into a **staged revision** instead of live content, paired with a `kind='veto'` approval whose `autoCommitAt` defaults to 4 hours out. Silence means consent: a delayed queue job on `agent-veto-commits` (plus a 5-minute safety-net sweep) promotes the staging to live at the deadline with full provenance. A human veto (`POST /api/v1/agent/staged/:id/veto`, admin or `veto` role) before the deadline discards the staging — live content was never touched — and records a `veto` incident that automatically demotes the agent role on that capability. Fields pinned by a human **after** staging win at commit time: the pinned part of the patch is dropped (`auto_commit_partial`), never overwritten. Pending stagings are listed at `GET /api/v1/agent/staged` and announced via a `veto.staged` activity entry with a review deep-link. Commit failures leave the staging intact and retry with exponential backoff; exhausting the attempts opens an incident.
 - **L4 (autopilot)** — the dangerous action executes directly within capability and budget; the kill switch still applies.
-- Irreversible skills (`deleteCollection`, `deleteField`) are hard-capped at L2 by the resolver and can never stage or run on autopilot.
+- [Human-only skills](../ai-skills.md) (irreversible ones such as `deleteCollection`, and those that extend the system's own privileges) are hard-capped at L2 by the resolver and can never stage or run on autopilot.
 
 ### Agent-as-reviewer (Module C)
 
-With the `contentOs.agentReview` flag on, agents can decide routine approvals so humans only see exceptions (`POST /api/v1/agent/approvals/:id/agent-decide`). Hard rules: the reviewer needs `review:<domain>` for the approval's domain (schema-shaped tools → `review:schema`, item tools → `review:items`); **self-review is forbidden** — an approval belonging to goal-tree G can never be decided by a run inside G (ancestry paths are compared up to the root); veto-window approvals are human-only by definition. Only a confident approve (≥ the per-site `agentReviewMinConfidence`, default 0.8) finalizes — recorded with `approverType='agent'` and the reviewing run in `approverRunId`. A rejection or low-confidence verdict never finalizes: it escalates with a `review.escalated` activity entry and deep-link while the approval stays pending for a human (Req 11.4).
+With the `contentOs.agentReview` flag on, agents can decide routine approvals so humans only see exceptions (`POST /api/v1/agent/approvals/:id/agent-decide`). Hard rules: the reviewer needs `review:<domain>` for the approval's domain (schema-shaped tools → `review:schema`, item tools → `review:items`); **self-review is forbidden** — an approval belonging to goal-tree G can never be decided by a run inside G (ancestry paths are compared up to the root); veto-window approvals are human-only by definition, and so are the approvals of [human-only skills](../ai-skills.md) (`createApiKey`, `upsertSetting`, `deleteCollection`, …), which the reviewer can neither approve nor reject (`403 HUMAN_ONLY`). Only a confident approve (≥ the per-site `agentReviewMinConfidence`, default 0.8) finalizes — recorded with `approverType='agent'` and the reviewing run in `approverRunId`. A rejection or low-confidence verdict never finalizes: it escalates with a `review.escalated` activity entry and deep-link while the approval stays pending for a human (Req 11.4).
 
 ### Trust ledger: promotion is human-gated, demotion is automatic
 
 Autonomy levels are **earned**, and the asymmetry is deliberate: trust rises slowly through people, falls instantly through incidents.
 
-- **Promotion** (`trust-ledger-service.ts`) — a periodic sweep (`POST /api/v1/agent/autonomy/promotions/check`, or the `trust-promote-check` flow operation) evaluates every `(agentRole, capability)` grant below L4 against evidence: an unbroken streak of succeeded runs, enough decided approvals at the required approve-rate, and **zero open incidents**. Eligible candidates get a `kind='promotion'` approval proposing exactly **one level up** (capped at L4) with the evidence attached. The proposal is inert until a human decides it (`POST /api/v1/agent/autonomy/promotions/:id/decide`, admin-gated) — there is no auto-commit path for promotions, ever. Pending proposals are deduplicated and listed at `GET /api/v1/agent/autonomy/promotions`; current grants and open incidents at `GET /api/v1/agent/autonomy`.
+- **Promotion** (`trust-ledger-service.ts`) — a periodic sweep (`POST /api/v1/agent/autonomy/promotions/check`, or the `trust-promote-check` flow operation) evaluates every `(agentRole, capability)` grant below L4 against evidence: an unbroken streak of succeeded runs, enough decided approvals at the required approve-rate, and **zero open incidents**. Eligible candidates get a `kind='promotion'` approval proposing exactly **one level up** (capped at L4) with the evidence attached. The proposal is inert until an admin signed in to LumiBase decides it (`POST /api/v1/agent/autonomy/promotions/:id/decide`; `403 HUMAN_APPROVAL_REQUIRED` for anyone else) — there is no auto-commit path for promotions, ever. Pending proposals are deduplicated and listed at `GET /api/v1/agent/autonomy/promotions`; current grants and open incidents at `GET /api/v1/agent/autonomy`.
 - **Demotion** — event-driven from incident insert: −1 level immediately (severity `high` drops straight to L1), no human required. A veto records an incident, so a vetoed staging demotes the role on that capability as a side effect.
 
 ### Constitution: versioned publish-gate evaluators (Module D)

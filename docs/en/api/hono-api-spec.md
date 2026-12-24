@@ -1,10 +1,10 @@
 ---
-version: 108
-lastUpdated: 2026-12-23T18:59:38.115Z
+version: 110
+lastUpdated: 2026-12-24T21:19:12.152Z
 sourceLang: en
-contentHash: 1647a7663169eac0
-codeVerified: 2026-12-23T18:59:38.115Z
-codeVerifiedHash: 1647a7663169eac0
+contentHash: a9ff94642c9ffe89
+codeVerified: 2026-12-24T21:19:12.152Z
+codeVerifiedHash: a9ff94642c9ffe89
 codeVerifiedClaims: 958
 ---
 
@@ -1588,7 +1588,7 @@ X-Lumi-Site: <siteId>
 |--------|------|-------------|
 | `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot. `403 FORBIDDEN` before the body is read for publishable API keys, `frontend`-audience sessions, unresolved principals and roles with no permission. `429` / `503` from the per-site generation quota (below), refused before the turn is stored |
 | `GET` | `/api/v1/ai/approvals` | List pending HITL approvals |
-| `POST` | `/api/v1/ai/approvals/:id/decide` | Approve or reject a pending action |
+| `POST` | `/api/v1/ai/approvals/:id/decide` | Approve or reject a pending action. Approving a [human-only skill](../ai-skills.md) needs a user signed in to LumiBase: `403 HUMAN_APPROVAL_REQUIRED` otherwise. Other refusals of the harness also keep their own code |
 | `GET` | `/api/v1/ai/conversations` | List conversation history |
 | `GET` | `/api/v1/ai/conversations/:id/messages` | Get messages in a conversation |
 | `DELETE` | `/api/v1/ai/conversations/:id` | Delete a conversation |
@@ -1769,7 +1769,7 @@ All routes mount under the authenticated chain; the token's roles are the capabi
 | `POST` | `/api/v1/agent/runs/:id/retry` | Re-execute a `failed`/`cancelled` run as a new `queued` run (`retryOfRunId` → the original), enqueued on `agent-runs` under the requester's re-resolved rights. Only the goal's latest attempt, only while nothing on the goal is in flight — at most one new execution per request. `201` `{ goalId, runId, agentName, status, retryOfRunId }`; `404` unknown or other-tenant run; `409` not retryable, in flight, effect already recorded (`RUN_EFFECT_RECORDED`), superseded, goal closed or busy, intent not active, or task unrecoverable; `423` frozen; `400` no queue adapter; `503` enqueue failed. See [agent harness](../features/agent-harness-layer.md) |
 | `GET/POST/PATCH/DELETE` | `/api/v1/agent/roles[/:name]` | Agent role library CRUD (admin) — seeded with Planner, Writer, … |
 | `GET` | `/api/v1/agent/autonomy` | Trust ledger: grants + open incidents |
-| `GET/POST` | `/api/v1/agent/autonomy/promotions[...]` | Promotion proposals; `POST :id/decide` is the only path to a higher level (admin) |
+| `GET/POST` | `/api/v1/agent/autonomy/promotions[...]` | Promotion proposals; `POST :id/decide` is the only path to a higher level (admin, signed in to LumiBase; `403 HUMAN_APPROVAL_REQUIRED` otherwise) |
 | `GET` | `/api/v1/agent/receipts` | Agent receipts (#713): read-only aggregation of runs (by status/agent, failure rate), tool calls by skill × outcome with p50 latency, approvals (status, approver, latency p50/p90/avg), vetoes, `askUser` questions, human overrides, token/USD cost, drift, incidents, autonomy grants and promotions, a daily series and the alert thresholds crossed. `?since&until` (ISO, default the last 30 days, at most 180 days; `400 VALIDATION` / `WINDOW_TOO_WIDE`). Admin (control plane). See [agent receipts](../features/agent-receipts.md) |
 | `GET` | `/api/v1/agent/receipts/export` | CSV (`text/csv`) of `?kind=runs` (default) \| `tool_calls` \| `approvals` over the same window, at most 10,000 rows (`X-Export-Rows`, `X-Export-Truncated`). Tool inputs/outputs are never exported; text cells that start with `= + - @` are prefixed with `'` |
 | `GET/PUT` | `/api/v1/agent/receipts/alerts` | Alert thresholds (`maxRunFailureRate`, `maxVetoRate`, `maxOverrideRate`, `maxApprovalLatencyP90Minutes`, `maxCostUsd`, `maxTokens`, `maxOpenDrift`, `maxIncidents`); an absent key is not checked. Stored in the `agent.receipts.alerts` setting; unknown keys or rates outside 0–1 → `400 VALIDATION` |
@@ -1786,9 +1786,9 @@ All routes mount under the authenticated chain; the token's roles are the capabi
 | `POST` | `/api/v1/locale-generation/suggestions/decide-bulk` | `{ decision, locale, ids?, jobId?, collection?, limit? ≤ 200 }` → `{ approved, rejected, stale, failed, processed, failures }` |
 | `GET/POST` | `/api/v1/agent/staged[...]` | Veto window: pending stagings enriched with `approvalId/collection/itemId/patch/agentRole` from the staging revision (null fields when the staging is gone); `POST :id/veto` discards a staging |
 | `GET` | `/api/v1/agent/approvals` | Approval inbox, newest first, at most 100 rows. `?status=pending` (default) \| `deciding` \| `approved` \| `rejected` \| `expired` \| `failed` \| `all`; any other value → `400 VALIDATION`. `askUser` questions are never listed (see `/questions`) |
-| `POST` | `/api/v1/agent/approvals/:id/decide` | Human decision on a parked action. Body `{ decision: 'approved' \| 'rejected', reason? }`; needs `approvals:decide` (403 otherwise), `404` for an unknown or other-tenant id, `409` when the approval already left `pending`. On `approved` the harness owns the state transition, so execution and the status write happen once. Execution re-resolves **the requester's** current rights and runs with `requester ∩ decider`: an approval whose requester was since revoked, demoted or removed is denied, and one with no recorded requester (parked before provenance existed) is denied with `APPROVAL_PROVENANCE_MISSING`. An approval stored with `approvalPolicy: human_required` (every [external-action tool](../features/external-action-tools.md)) is released only by a signed-in user: an API key, a connector token or an agent gets `409 EXECUTION_FAILED` carrying `HUMAN_APPROVAL_REQUIRED`, and the approval stays `pending` |
+| `POST` | `/api/v1/agent/approvals/:id/decide` | Human decision on a parked action. Body `{ decision: 'approved' \| 'rejected', reason? }`; needs `approvals:decide` (403 otherwise), `404` for an unknown or other-tenant id, `409` when the approval already left `pending`. On `approved` the harness owns the state transition, so execution and the status write happen once. Execution re-resolves **the requester's** current rights and runs with `requester ∩ decider`: an approval whose requester was since revoked, demoted or removed is denied, and one with no recorded requester (parked before provenance existed) is denied with `APPROVAL_PROVENANCE_MISSING`. An approval stored with `approvalPolicy: human_required` (every [external-action tool](../features/external-action-tools.md) and every [human-only skill](../ai-skills.md)) is released only by a signed-in user: an API key, a connector token or an agent gets `403 HUMAN_APPROVAL_REQUIRED`, and the approval stays `pending`. A human-only skill also refuses a session from a trusted external issuer's JWT |
 | `POST` | `/api/v1/agent/approvals/:id/reopen` | Return a `failed` approval to `pending` so it can be decided again. Body `{ reason }` is **required** and audited; needs `approvals:decide`. A skill that reached a service and then failed is parked rather than re-offered, because retrying could repeat a non-idempotent write — this is the deliberate way back. A `veto` approval whose staged patch is already live (a commit that died after applying it) answers `409 VETO_ALREADY_APPLIED` instead, since reopening would apply it twice |
-| `POST` | `/api/v1/agent/approvals/:id/agent-decide` | Agent-as-reviewer decision (needs `review:<domain>`; self-review forbidden) |
+| `POST` | `/api/v1/agent/approvals/:id/agent-decide` | Agent-as-reviewer decision (needs `review:<domain>`; self-review forbidden). `403 HUMAN_ONLY` for an approval only a person may decide |
 | `GET` | `/api/v1/agent/questions` | `askUser` clarification questions, newest first. `?status=pending` (default) \| `answered` \| `expired` \| `cancelled` \| `all`. Each item: `{ id, runId, goalId, toolCallId, agentName, question, options, allowFreeText, context, status, expiresAt, createdAt, answer, answeredAt, answeredBy }`. Questions are not listed by `/approvals`, and `/approvals/:id/decide` and `/reopen` answer `409 NOT_AN_APPROVAL` for a question id. See [agent harness](../features/agent-harness-layer.md#asking-a-human-askuser-710) |
 | `GET` | `/api/v1/agent/questions/:id` | One question; `404` for an unknown or other-tenant id |
 | `POST` | `/api/v1/agent/questions/:id/answer` | Answer a question and resume its `waiting_user` run. Body `{ answer }` (1–2000 chars, trimmed; one of `options` when `allowFreeText` is false). Only a signed-in user answers: any API key, site- or organization-scoped and whatever its capabilities, gets `403`. Allowed for a holder of `approvals:decide` (or control-plane admin) and for the run's requesting **user**; today only site administrators reach the route (control-plane guard), so the requester rule takes effect once backlog B207 moves it out of the control plane. The claim and the resume are one transaction. `200` with the answered question (run `succeeded`); `400` `VALIDATION` / `ANSWER_INVALID` / `ANSWER_NOT_AN_OPTION`; `403`; `404`; `409` `ALREADY_ANSWERED`, `EXPIRED`, `QUESTION_CLOSED`, `RUN_NOT_WAITING`, `REQUESTER_REVOKED` (the requester lost access; the run is failed); `423` `FROZEN` (the run is cancelled) |
@@ -2437,7 +2437,7 @@ Public (no session; signature-verified; the site and integration are in the path
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/commands` | Slash command → ephemeral "Working on it…", answer via `response_url` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/interactions` | Approve / Reject buttons → `POST /ai/approvals/:id/decide` as the clicking user's link |
 | `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → synchronous Copilot result (`+ threadId`). The same signed request sent again is `409 DUPLICATE_DELIVERY`; optional `X-Lumibase-Delivery` also dedupes a retry signed again |
-| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → decided as the linked user |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → decided as the linked user. The caller states who decides, so this cannot approve a [human-only skill](../ai-skills.md) (`403 HUMAN_APPROVAL_REQUIRED`) |
 
 Signatures: Slack `X-Slack-Signature: v0=hex(HMAC-SHA256(secret, "v0:" + ts + ":" + body))`
 with `X-Slack-Request-Timestamp`; webhook `X-Lumibase-Signature: v1=hex(HMAC-SHA256(secret, ts + "." + body))`

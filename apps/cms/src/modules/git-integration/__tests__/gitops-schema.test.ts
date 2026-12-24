@@ -5,6 +5,7 @@ import type {
   ConfigDryRunResult,
 } from '../../../services/config-import-service';
 import type { ApprovalRequester } from '../../../services/approval-requester';
+import { approvalDeciderFromAuth } from '../../../services/governed-capabilities';
 import {
   GITOPS_SCHEMA_PATH,
   GitOpsSchemaError,
@@ -295,6 +296,17 @@ describe('GitOpsSchemaService', () => {
     await expect(
       svc.decide('gi_1', 'ap_1', 'approved', { kind: 'api_key', capabilities: ['admin'] }),
     ).rejects.toMatchObject({ code: 'HUMAN_APPROVER_REQUIRED' });
+  });
+
+  it('refuses a session acting as another user, and accepts an external issuer session', async () => {
+    await svc.propose(await plan(), { integrationId: 'gi_1', commitSha: 'sha1', requestedBy });
+    const session = { type: 'user' as const, userId: 'u_admin' };
+    const decide = (auth: Parameters<typeof approvalDeciderFromAuth>[0]) =>
+      svc.decide('gi_1', 'ap_1', 'approved', { ...approvalDeciderFromAuth(auth), capabilities: ['admin'] });
+    await expect(decide({ ...session, raw: { act: { sub: 'support' } } })).rejects.toMatchObject({
+      code: 'HUMAN_APPROVER_REQUIRED',
+    });
+    expect((await decide({ ...session, externalIssuer: 'https://idp.invalid', raw: {} })).status).toBe('approved');
   });
 
   it('refuses a decider without schema:write', async () => {
