@@ -36,3 +36,6 @@ Thứ tự tích hợp: E02 slice 1 (`humanOnly`) → E06 → E02 → E03 → E0
 | D11 | E06 | Người nhận mặc định: user của site cộng danh sách cho phép do admin đặt |
 | D12 | E03 | Cờ tắt: scoped key nhận cùng `403` như site key thường (lệch có chủ ý với "OFF → 404" của hợp đồng, vì các route này vẫn có cho admin) |
 | D13 | E03 | Scoped key chỉ đọc output của run chạy dưới chính scope đó; không retry; scope bất biến. Bỏ slice events/SSE |
+| D14 | E02 | Không có release flag cho epic này: human-only không được tắt; công tắc của hạn duyệt là TTL `null` |
+| D15 | E01 | API key admin không còn **nới** được các công tắc chỉ-người (`agentReview`, `vetoWindow`) qua REST; siết thì vẫn được |
+| D16 | E01 | Mỗi epic giao một `feature.descriptor.ts`; E01 tích hợp cuối và đăng ký tất cả |
