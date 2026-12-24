@@ -226,7 +226,7 @@ const RETRYABLE_RUN_STATES: readonly string[] = ['failed', 'cancelled'];
 export const WAITING_USER_RUN_STATUS = 'waiting_user';
 
 /** Run states in which work may still happen — the dispatcher's "in flight". */
-const IN_FLIGHT_RUN_STATES = ['queued', 'running', 'awaiting_approval', WAITING_USER_RUN_STATUS];
+export const IN_FLIGHT_RUN_STATES: readonly string[] = ['queued', 'running', 'awaiting_approval', WAITING_USER_RUN_STATUS];
 
 /** `agent.runs` (#1113): runs of the tenant's sites that have not finished. */
 export async function countActiveAgentRuns(db: Database, tenant: TenantRef): Promise<number> {

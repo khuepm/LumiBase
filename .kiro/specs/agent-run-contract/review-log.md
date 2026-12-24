@@ -47,6 +47,11 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 
 | Slice | Đã gỡ | Kết quả |
 |---|---|---|
+| S2 | `site_id` trong `getRun` | đỏ: "reads one run of the site…" |
+| S2 | `site_id` trong `getGoal` | đỏ: "reads one goal with its latest run…" |
+| S2 | Keyset chỉ so `created_at` | đỏ: "pages through runs that share a timestamp…" |
+| S2 | Vị trí cursor cắt về mili giây | đỏ: "keeps microseconds apart…" |
+| S2 | `site_id`/owner trong truy vấn cursor (run, goal: hai mutation) | đỏ cả hai: "gives one answer for every cursor…" |
 
 ## Đo và số liệu
 

@@ -6,7 +6,7 @@ import {
   agentRuns,
   type Database,
 } from '@lumibase/database';
-import { ASK_USER_LIMITS } from '@lumibase/contracts';
+import { ASK_USER_LIMITS, goalListQuerySchema, runListQuerySchema } from '@lumibase/contracts';
 import { and, desc, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -14,6 +14,12 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { observeApprovalDecision } from '../services/agent-metrics';
 import { AGENT_RUNS_QUEUE, type AgentRunJobPayload } from '../services/agent-run-worker';
+import {
+  AgentRunReadService,
+  InvalidCursorError,
+  type AgentRunRow,
+  type RunAccess,
+} from '../services/agent-run-read-service';
 import { AgentArtifactService } from '../services/agent-artifact-service';
 import { AgentEvaluationService } from '../services/agent-evaluation-service';
 import { AgentMemoryService } from '../services/agent-memory-service';
@@ -83,16 +89,38 @@ const generateAppSchema = z.object({
   approvalPolicy: z.string().default('before_commit'),
 });
 
+/** Admin responses add the raw metrics and budget; an agent-scoped key never gets them. */
+async function runForCaller(access: RunAccess, reads: AgentRunReadService, run: AgentRunRow) {
+  const [summary] = await reads.summarize([run]);
+  return access.kind === 'admin' ? { ...summary!, metrics: run.metrics, budget: run.budget } : summary!;
+}
+
+const notFound = (c: Context<AppEnv>, what: 'Goal' | 'Run') =>
+  c.json({ errors: [{ code: 'NOT_FOUND', message: `${what} not found` }] }, 404);
+
+const invalidCursor = (c: Context<AppEnv>, error: InvalidCursorError) =>
+  c.json({ errors: [{ code: 'INVALID_CURSOR', message: error.message }] }, 400);
+
 agentRouter.get('/goals', async (c) => {
-  const db = c.get('db');
-  const siteId = c.get('siteId');
-  const rows = await db
-    .select()
-    .from(agentGoals)
-    .where(eq(agentGoals.siteId, siteId))
-    .orderBy(desc(agentGoals.createdAt))
-    .limit(100);
-  return c.json({ data: rows });
+  const parsed = goalListQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return validationError(c, parsed.error);
+  const access: RunAccess = { kind: 'admin' };
+  try {
+    const { rows, nextCursor } = await new AgentRunReadService(c.get('db'), c.get('siteId')).listGoals(access, parsed.data);
+    return c.json({ data: rows, meta: { nextCursor, limit: parsed.data.limit } });
+  } catch (error) {
+    if (error instanceof InvalidCursorError) return invalidCursor(c, error);
+    throw error;
+  }
+});
+
+agentRouter.get('/goals/:id', async (c) => {
+  const access: RunAccess = { kind: 'admin' };
+  const reads = new AgentRunReadService(c.get('db'), c.get('siteId'));
+  const goal = await reads.getGoal(access, c.req.param('id'));
+  if (!goal) return notFound(c, 'Goal');
+  const run = await reads.latestRun(goal.id);
+  return c.json({ data: { ...goal, latestRun: run ? await runForCaller(access, reads, run) : null } });
 });
 
 agentRouter.post('/goals', async (c) => {
@@ -653,8 +681,23 @@ agentRouter.post('/runs/:id/cancel', async (c) => {
 });
 
 agentRouter.get('/runs', async (c) => {
-  const service = new AgentRunService(c.get('db'), c.get('siteId'), c.get('runtime').queue);
-  return c.json({ data: await service.listRuns() });
+  const parsed = runListQuerySchema.safeParse({ ...c.req.query(), status: c.req.queries('status') });
+  if (!parsed.success) return validationError(c, parsed.error);
+  const access: RunAccess = { kind: 'admin' };
+  try {
+    const { rows, nextCursor } = await new AgentRunReadService(c.get('db'), c.get('siteId')).listRuns(access, parsed.data);
+    return c.json({ data: rows, meta: { nextCursor, limit: parsed.data.limit } });
+  } catch (error) {
+    if (error instanceof InvalidCursorError) return invalidCursor(c, error);
+    throw error;
+  }
+});
+
+agentRouter.get('/runs/:id', async (c) => {
+  const access: RunAccess = { kind: 'admin' };
+  const reads = new AgentRunReadService(c.get('db'), c.get('siteId'));
+  const run = await reads.getRun(access, c.req.param('id'));
+  return run ? c.json({ data: await runForCaller(access, reads, run) }) : notFound(c, 'Run');
 });
 
 /**
