@@ -3,6 +3,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  DefaultGlobalNotFound,
   Outlet,
   redirect,
   useNavigate,
@@ -12,6 +13,7 @@ import { AppShell } from './components/app-shell';
 import { adminBaseRewrite } from './lib/admin-base';
 import { validateEditorIntentSearch } from './modules/content/editor-intent-search';
 import { BareLayout } from './components/bare-layout';
+import { useReleaseFlag } from './lib/release-flags';
 import { AdminReadyGate } from './modules/setup/admin-ready-gate';
 import { resolveAutoAdminPath } from './modules/setup/setup-environment';
 import { ShellServerSwitcher } from './components/shell-server-switcher';
@@ -875,10 +877,17 @@ const localeGeneratorRoute = createRoute({
 });
 
 // Public forms (epic #870).
+const LoadedFormsPage = withSuspense(FormsPage);
+/** While the release flag is off the address does not exist, as on the server. */
+function GatedFormsPage() {
+  const on = useReleaseFlag('forms');
+  if (on === undefined) return <PageLoader />;
+  return on ? <LoadedFormsPage /> : <DefaultGlobalNotFound />;
+}
 const formsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'forms',
-  component: withSuspense(FormsPage),
+  component: GatedFormsPage,
 });
 
 // Memberships & newsletters (epic #672).
@@ -1100,7 +1109,7 @@ const adminPathLocaleGeneratorRoute = createRoute({
 const adminPathFormsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'forms',
-  component: withSuspense(FormsPage),
+  component: GatedFormsPage,
 });
 
 const adminPathAudienceRoute = createRoute({

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { getApiClient } from '@/lib/api';
+import { useReleaseFlag } from '@/lib/release-flags';
 
 interface FormOption {
   id: string;
@@ -7,8 +8,22 @@ interface FormOption {
   name: string;
 }
 
-/** Event trigger on a form submission (#922). Picking a form replaces the content-change filters. */
-export function FormTriggerSelect({ value, onChange }: { value: unknown; onChange: (next: string | undefined) => void }) {
+interface Props {
+  value: unknown;
+  onChange: (next: string | undefined) => void;
+}
+
+/**
+ * Event trigger on a form submission (#922). Picking a form replaces the
+ * content-change filters. While forms are off it only shows for a flow that
+ * already has such a trigger, so that it can be seen and removed.
+ */
+export function FormTriggerSelect(props: Props) {
+  const on = useReleaseFlag('forms') === true;
+  return on || props.value ? <FormSelect {...props} /> : null;
+}
+
+function FormSelect({ value, onChange }: Props) {
   const query = useQuery({
     queryKey: ['flow-form-options'],
     queryFn: async () => (await getApiClient().rawRequest<FormOption[]>('/api/v1/forms')).data,
