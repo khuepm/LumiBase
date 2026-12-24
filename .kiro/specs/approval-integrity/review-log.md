@@ -25,6 +25,8 @@ tạo approval thực thi được, `runSkill` không có caller production ngo�
 | C7 | Hai skill cùng loại với tập never-autonomous nhưng không nằm trong đó | `createCdcSubscription` (`services/ai-harness.ts:2696`) mở kênh đẩy dữ liệu ra webhook/extension, như `createWebhook`. `createIntent` (`:2007`) đặt được `budget.maxPublishesPerHour`, tức nới ngân sách publish của chính agent (`:3274`) — trái tinh thần D4 | Khai `humanOnly: true` trên hai skill này (không thêm tên vào tập). Là đổi hành vi ngoài D3 nên cần điều phối đồng ý | Không; chưa làm | |
 | C8 | S1-T7 (promotion) nằm ở vùng của E03 | `portfolio.md` §3.4; tasks.md đã ghi phải báo trước | Xin phép điều phối: sửa đúng một phép kiểm trong handler `routes/agent.ts:394` | Không; chờ trả lời | |
 | C9 | Lỗi tham chiếu | Req 1.7 ghi webhook chat là "P7"; ở design §3.2 nó là P6 | Sửa thành P6 | Không | |
+| C10 | **API key hôm nay không quyết định được approval nào, kể cả từ chối**, nên Req 1.9 và K6 mô tả một hành vi không tồn tại | `decided_by` là khoá ngoại tới `users`, còn route truyền `auth.userId ?? auth.externalId ?? 'unknown'` (`routes/agent.ts:1216`, `routes/ai.ts:792`). Chạy trên mã gốc `137eed7a`, cả hai route, approve và reject: 500, `Key (decided_by)=(unknown) is not present in table "lumibase_users"` | Không sửa ở slice 1: sửa là **mở** cho key duyệt approval thường, cần quyết định. Test K6 và đối chứng dùng principal `delegatedBy` (không phải người, có user id). Đề xuất: ghi `null` khi không có user, hoặc trả 403 rõ ràng nếu không muốn key quyết định | Không; chờ quyết định | |
+| C11 | Từ chối qua `/ai/approvals/:id/decide` (cả nút Slack và webhook) **để lại dòng `agent_approvals` ở `pending`** | `routes/ai.ts:805` dựng harness không có service nên `agentHarnessEnabled = false`, và `rejectApproval` bỏ qua `agent_approvals`. Action không chạy được nữa vì dòng legacy đã `rejected`, nhưng inbox còn một mục ma | Sửa ở slice 2 (cùng chỗ với expiry): dùng `buildAuthorizedHarness` cho cả nhánh reject | Không | |
 
 ### Ghi nhận, không yêu cầu đổi
 
@@ -33,3 +35,30 @@ tạo approval thực thi được, `runSkill` không có caller production ngo�
   Làm theo spec và ghi vào CHANGELOG.
 - `addTeamMember`: đã kiểm, team không cấp role hay policy, nên không thuộc loại tự nới quyền.
 - `instantiateBackendTemplate`: cần `schema:create` nên luôn dangerous; chỉ cài schema và seed.
+
+### Slice 1 — kiểm đột biến
+
+Mỗi dòng: bỏ đúng một phép kiểm, chạy các file test liên quan, hoàn nguyên. "Đỏ" là số ca thất bại.
+
+| Phép kiểm bị bỏ | Kết quả |
+|---|---|
+| `humanOnly` trong `isDangerous` | đỏ 8 |
+| trần L2 (`irreversible: humanOnly`) | đỏ 23 |
+| nhánh `executeLegacy` | đỏ 1 |
+| `!humanOnly &&` ở nhánh L3 | **không đỏ**, đúng như tasks.md: trần L2 đã chặn, giữ làm phòng thủ thừa |
+| external: vế trong `autonomous` | đỏ 1 |
+| external: điều kiện vào khối (C1) | đỏ 1 |
+| external: resolve mức cho `read_only` (C1) | đỏ 1 |
+| đóng dấu `human_required` khi park | đỏ 26 |
+| `executeApproved`: khai báo hiện tại | đỏ 3 |
+| `executeApproved`: policy đã lưu | đỏ 1 |
+| `executeApproved`: chỉ từ chối `agent` | đỏ 13 |
+| ánh xạ mã ở `/agent/approvals/:id/decide` | đỏ 5 |
+| mã riêng ở `/ai/approvals/:id/decide` | đỏ 5 |
+| reviewer: nhánh tên / nhánh policy / cả khối | đỏ 1 / 1 / 4 |
+| decider: `delegatedBy` | đỏ 5 |
+| decider: phiên đóng vai người khác | đỏ 3 |
+| danh sách tool: bước `withHumanOnly` | đỏ 2 |
+
+Khác tasks.md: ca g của S1-T5 (đăng ký lại skill không có cờ) chạy ở mức `executeApproved`, không qua
+route, vì harness của route luôn dựng registry mới nên skill thử không có ở đó.
