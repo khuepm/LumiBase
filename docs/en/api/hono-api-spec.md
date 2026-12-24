@@ -1,11 +1,11 @@
 ---
-version: 110
-lastUpdated: 2026-12-24T21:19:12.152Z
+version: 112
+lastUpdated: 2026-12-24T22:11:08.732Z
 sourceLang: en
-contentHash: a9ff94642c9ffe89
-codeVerified: 2026-12-24T21:19:12.152Z
-codeVerifiedHash: a9ff94642c9ffe89
-codeVerifiedClaims: 958
+contentHash: 7c7ef1dce3a59bd2
+codeVerified: 2026-12-24T22:11:08.732Z
+codeVerifiedHash: 7c7ef1dce3a59bd2
+codeVerifiedClaims: 972
 ---
 
 # Hono API Specification — LumiBase
@@ -446,7 +446,7 @@ manifest and chosen per site. Full guide: [Release flags](../features/release-fl
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` of released flags only for the active site; site admins get every flag plus stage, `releasedBy`, `enabledBy` (`release` / `site` / `organization` / `site-default`), `siteValue`, `organizationValue`, owner and `removeBy` |
-| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the choice. Switches that predate the registry (`content-os.*`, `ai-decisions.flows`/`drift`) are written to their original settings object (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
+| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the choice. Switches that predate the registry (`content-os.*`, `ai-decisions.flows`/`drift`) are written to their original settings object (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE`; `403 HUMAN_REQUIRED` when an API key or a connector token switches on a `humanOnly` flag. Recorded in the feature history |
 | `GET` | `/api/v1/orgs/{orgId}/release-flags` | org member (`org:read`) | Flags an organization can default: release state, `siteDefault`, `organizationValue`. Roles without `org:settings:write` see released flags only |
 | `PUT` | `/api/v1/orgs/{orgId}/release-flags` | org owner/admin (`org:settings:write`), person only | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the default. A site's own choice still wins. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` / `NOT_ORGANIZATION_DEFAULT`; `403` for organization keys |
 | `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Accepted manifest, trusted key ids, pull configuration, last pull result in this process (`lastPull`) and the deployment-wide pull history (`pullHistory`) |
@@ -467,6 +467,23 @@ client can leave out UI for modules that are not installed. Guide:
 | `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — feature names, sorted, without duplicates. Always `{ "features": [] }` unless the deployment registers a feature gate. `Cache-Control: private, no-store` |
 
 The list describes additions only. No built-in endpoint is switched by it.
+
+### Feature catalog
+
+The state, checks, changes and history of each feature of the site. Site admins
+only. An API key cannot switch on a `humanOnly` flag or change a config field
+only a person may change (`403 HUMAN_REQUIRED`). Guide:
+[Feature lifecycle](../features/feature-lifecycle.md).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/feature-catalog` | site-admin | Every feature with its state on the site: switches, config values, dependencies, what switching it off does |
+| `GET` | `/api/v1/system/feature-catalog/features/:key` | site-admin | One feature, plus the JSON Schema of each config field, `requires` and `checks`. `404 FEATURE_NOT_FOUND` |
+| `POST` | `/api/v1/system/feature-catalog/features/:key/preflight` | site-admin | Body `{ change?: { flags?, config?, unset? } }` → `{ ok, findings, fingerprint, effective }`. Changes nothing |
+| `GET` | `/api/v1/system/feature-catalog/features/:key/verify` | site-admin | `{ ok, findings, checkedAt }` for the feature as it is |
+| `POST` | `/api/v1/system/feature-catalog/features/:key/changes` | site-admin | Body `{ flags?, config?, unset?, reason, expectedFingerprint? }` → `{ change, feature }`. `409 PREFLIGHT_FAILED` (`meta.findings`) / `STALE_PROPOSAL` / `NO_CHANGE`, `403 HUMAN_REQUIRED`, `503 HISTORY_UNAVAILABLE` |
+| `GET` | `/api/v1/system/feature-catalog/changes` | site-admin | History, newest first. `?feature=`, `?limit=` 1–100 (default 25), `?cursor=` with `meta.nextCursor` of the page before |
+| `POST` | `/api/v1/system/feature-catalog/changes/:id/rollback` | site-admin | Body `{ reason }`. Puts back the values from before the change. `404 CHANGE_NOT_FOUND`, `409 ROLLBACK_CONFLICT` (`meta.targets`) / `ALREADY_ROLLED_BACK`, `403 HUMAN_REQUIRED` |
 
 ### In-app upgrade
 
@@ -1891,6 +1908,12 @@ Realtime frames on the studio socket: client `doc.join` (`{ doc, grant }`),
 | `PUT` | `/api/v1/settings/:key` | Set single setting |
 | `POST` | `/api/v1/settings/export` | Export settings as JSON bundle |
 | `POST` | `/api/v1/settings/apply` | Apply settings bundle |
+
+Writing a settings key of the [feature catalog](../features/feature-lifecycle.md)
+(`contentOs`, `aiDecisions`, `release.flags`) with `POST /api/v1/settings` or
+`DELETE /api/v1/settings/:key` adds to the feature history. It answers
+`403 HUMAN_REQUIRED` when an API key or a connector token would switch on a
+`humanOnly` flag that way.
 
 ### Site configuration
 

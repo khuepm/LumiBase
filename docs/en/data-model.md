@@ -1,10 +1,10 @@
 ---
-version: 56
-lastUpdated: 2026-12-24T21:09:08.693Z
+version: 57
+lastUpdated: 2026-12-24T22:10:54.120Z
 sourceLang: en
-contentHash: 12fdb817c7a9eecc
-codeVerified: 2026-12-24T21:09:08.693Z
-codeVerifiedHash: 12fdb817c7a9eecc
+contentHash: b967a8b1b06cbfe8
+codeVerified: 2026-12-24T22:10:54.120Z
+codeVerifiedHash: b967a8b1b06cbfe8
 codeVerifiedClaims: 22
 ---
 
@@ -99,6 +99,8 @@ Unique indexes: `users_external_id_unique`, `users_is_bootstrap_unique` (partial
 **Email identity policy (migration `0027`).** The instance tier lives in `system_state.email_identity_mode` (`exact` | `root`, default `exact`; existing instances are backfilled to `exact`, so nothing changes on upgrade). Every writer — routes, SCIM, setup, seeds, an older app version — gets the same derived columns because triggers compute them: `lumibase_users_email_identity()` on `users` (reads the singleton `FOR SHARE`), `lumibase_user_sites_identity_key()` on `user_sites` (reads the site `FOR SHARE`) and `lumibase_users_rekey_memberships()` after an email change. The guarded change endpoint holds `FOR UPDATE` on the same rows, so a row is never keyed under a stale policy. See [User management](./security/user-management.md) and `/api/v1/admin/email-identity` in the API spec.
 
 **Release manifest (migration `0043`).** `release_manifests` is a singleton table (`id = 'current'`, CHECK-enforced) with `issued_at_ms` (bigint) and `manifest` (jsonb: the envelope as received, the verified `flags`, `issuedAt`, `acceptedAt`, `source` `push` | `pull`, `acceptedBy`). It holds the last signed release manifest the deployment accepted, written only after Ed25519 verification by an upsert that applies only when `issued_at_ms` is strictly greater. It has no `site_id`: release gates belong to the deployment. It is a separate table rather than a `system_state` column because Drizzle lists every declared column in an INSERT, so a new `system_state` column would break the startup INSERT of an image running on the previous schema. Per-site choices live in `settings` under key `release.flags`. See [Release flags](./features/release-flags.md).
+
+**Feature changes (migration `0095`).** `lumibase_feature_changes` is the append-only history of the feature catalog, one row per change of one feature: `id` (uuidv7), `site_id`, `feature_key`, `kind` (`change` | `rollback`), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`), `targets` (jsonb: each switch or config field with its value before and after; an absent key means nothing was stored), `reason`, `actor_type` (`user` | `api_key`) with `actor_user_id` / `actor_api_key_id`, `requested_by_agent` / `requested_by_user_id` / `approval_id` for a change an agent proposed, `reverts_change_id`, `descriptor_schema_version`, `cms_version` and `created_at`. A partial unique index on `(site_id, reverts_change_id)` allows one rollback per change. Actor ids carry no foreign key, so the history outlives the account. It is covered by `rls-policies.sql`. See [Feature lifecycle](./features/feature-lifecycle.md).
 
 ### `teams` / `team_members`
 - `teams`: `id`, `siteId`, `name`, `description`.

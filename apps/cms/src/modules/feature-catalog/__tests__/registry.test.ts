@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HUMAN_ONLY_FLAG_KEYS } from '@lumibase/contracts/feature-catalog';
@@ -32,6 +32,13 @@ describe('the feature registry', () => {
     expect(descriptorFiles.filter((file) => !imported.includes(file)).map((file) => relative(srcRoot, file).split(sep).join('/'))).toEqual([]);
     // Imported is not enough: it also has to be passed to the catalog.
     expect(FEATURE_CATALOG.size).toBe(descriptorFiles.length);
+  });
+
+  it('points every feature to a page that exists in both languages', () => {
+    const missing = [...FEATURE_CATALOG.values()].flatMap(({ docs }) =>
+      ['en', 'vi'].map((locale) => `docs/${locale}/${docs}`).filter((path) => !existsSync(resolve(srcRoot, '../../..', path))),
+    );
+    expect(missing).toEqual([]);
   });
 
   it('gives every release flag exactly one feature', () => {

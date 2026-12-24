@@ -374,22 +374,26 @@ Lỗi từ chối của handler không tính là "đã chạm dịch vụ", nên
 
 ## Slice 11 — Docs, runbook, vòng đời đầu-cuối (Req 9.5, 10.5; hợp đồng §1, §4)
 
-- [ ] `docs/{en,vi}/features/feature-lifecycle.md`: tổng quan, bảng Finding code, **Agent
+- [x] `docs/{en,vi}/features/feature-lifecycle.md`: tổng quan, bảng Finding code, **Agent
       runbook** (7 dòng: Discover, Preflight, Enable/disable, Modify, Upgrade, Verify, Roll back —
       mỗi dòng có skill/lệnh cụ thể), mục **Upgrade**, mục **Security** (Gate_Switch, phần hở).
-- [ ] Cập nhật `docs/{en,vi}/features/release-flags.md` (`humanOnly`), `api/hono-api-spec.md`,
+- [x] Cập nhật `docs/{en,vi}/features/release-flags.md` (`humanOnly`), `api/hono-api-spec.md`,
       `data-model.md`, `ai-skills.md`.
-- [ ] i18n: `parity` → `verify` → `stamp-pair --verified` → `detect` → bỏ artifact (`CLAUDE.md`).
-- [ ] `CHANGELOG.md`: tính năng; ba thay đổi hành vi (skill settings từ chối key managed; API
+- [x] i18n: `parity` → `verify` → `stamp-pair --verified` → `detect` → bỏ artifact (`CLAUDE.md`).
+- [x] `CHANGELOG.md`: tính năng; ba thay đổi hành vi (skill settings từ chối key managed; API
       key không nới được Gate_Switch; `PUT /release-flags/site` phát event) + upgrade note.
-- [ ] `.kiro/specs/admin-setup-wizard/setup-impact.md`: dòng 570 (kể cả kết quả `n/a`).
-- [ ] `.kiro/steering/out-of-scope-backlog.md`: B310 (import/restore không xoá cache flag),
+- [x] `.kiro/specs/admin-setup-wizard/setup-impact.md`: dòng 570 (kể cả kết quả `n/a`).
+- [x] `.kiro/steering/out-of-scope-backlog.md`: B310 (import/restore không xoá cache flag),
       B311 (`minConfidence` qua API key), và mọi phát hiện khác trong lúc làm.
-- [ ] `cms/modules/feature-catalog/__tests__/lifecycle.db.integration.test.ts` — bảy năng lực
+- [x] `cms/modules/feature-catalog/__tests__/lifecycle.db.integration.test.ts` — bảy năng lực
       của hợp đồng trên **chính** Feature `feature-lifecycle` và trên một Feature có dữ liệu:
       discover → preflight → enable → modify → verify → disable → enable lại, **dữ liệu ghi lúc
       bật còn nguyên** (Roll back); chạy cả với flag ON và OFF.
-- [ ] DoD: §2 Setup impact, §2b, §2c, §2d (nếu làm slice 14), §4a, §7.
+- [x] DoD: §2 Setup impact, §2b, §2c, §2d (nếu làm slice 14), §4a, §7.
+
+**Khác thiết kế:** `feature-lifecycle` và `content-environments` không có trường cấu hình, nên
+bước *modify* của test vòng đời chạy trên `ai-decisions`; dữ liệu còn nguyên được kiểm trên
+`content-environments` (một environment thật, đọc qua route thật).
 
 **Xong khi:** `pnpm docs:i18n:detect` báo cặp up-to-date; toàn bộ `pnpm test` + `pnpm typecheck`
 xanh; báo cáo cuối liệt kê lệnh và kết quả thật.
