@@ -10,6 +10,16 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Upgrade notes
+- The skills listed under Changed below, and external-action tools, can be approved only by a signed-in user. An
+  automation that approves them with an API key, an OAuth token or the generic chat webhook gets
+  `403 HUMAN_APPROVAL_REQUIRED`; have a person approve them in Mission Control, or with the Slack button. This also
+  applies to approvals that were already pending when you upgrade.
+- People who reach LumiBase only through a trusted external issuer's JWT must sign in to LumiBase itself to approve those
+  skills or to decide an autonomy promotion (`403 HUMAN_APPROVAL_REQUIRED` otherwise). Everything else they could decide,
+  including deployments, GitOps, ordinary external-action tools and tool secrets, is unchanged.
+- An agent with an L4 grant could run `createIntent` and `createCdcSubscription` by itself. Both now wait for a person.
+- With `contentOs.agentReview` on, the agent reviewer no longer decides those approvals (`403 HUMAN_ONLY`). They wait in
+  the inbox like any other approval.
 - Agents can no longer change `contentOs`, `aiDecisions` or `release.flags` through the `upsertSetting` and
   `deleteSetting` skills, even with an approval (`SETTING_MANAGED`). Studio, `POST /settings`, config import and restore
   are unaffected.
@@ -18,16 +28,32 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - Migration `0095` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
 
 ### Added
+- **Human-only skills.** A skill or external-action tool can declare `humanOnly: true`: it never runs without an
+  approval, at any autonomy level, and only a signed-in user can give that approval. `GET /api/v1/agent/tools` and the
+  SDK's `AgentToolDefinition` carry `humanOnly`.
 - **Switches only a person can loosen** (epic feature-lifecycle). A release flag can be declared `humanOnly`:
   `content-os.agent-review`, `content-os.veto-window` and the new `feature-lifecycle.agent-writes` are. An organization
   cannot set a default for them. `GET /api/v1/release-flags` returns `humanOnly` to site admins.
-
 - **Feature catalog API** (epic feature-lifecycle), for site admins at `/api/v1/system/feature-catalog`: list features
-  with their state, preflight a change, make it, verify, read the history and roll back. The same reads are agent tools: `listFeatures`, `getFeature`,
-  `preflightFeature`, `verifyFeature`, `listFeatureChanges` (stdio: `list_features`, `get_feature`, `preflight_feature`,
-  `verify_feature`, `list_feature_changes`).
+  with their state, preflight a change, make it, verify, read the history and roll back. The same reads
+  are agent tools: `listFeatures`, `getFeature`, `preflightFeature`, `verifyFeature`, `listFeatureChanges` (stdio:
+  `list_features`, `get_feature`, `preflight_feature`, `verify_feature`, `list_feature_changes`).
 
 ### Changed
+- **Security:** the skills that cannot be undone or that extend the system's own privileges are human-only:
+  `deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `revokeApiKey`, `removeUser`,
+  `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`,
+  `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`,
+  `updateUser`, `createCdcSubscription` and `createIntent`. API keys, OAuth tokens, the agent reviewer and the generic chat webhook cannot approve them. Rejecting
+  is unchanged, except that the agent reviewer cannot reject them either.
+- **Security:** a session acting as another user (a token with an `act` claim) no longer counts as a person where one is
+  required: human-only approvals, autonomy promotions, deployment and GitOps approvals, external-action tools and their
+  secrets.
+- **Security:** `POST /api/v1/agent/autonomy/promotions/:id/decide` requires a user signed in to LumiBase and answers
+  `403 HUMAN_APPROVAL_REQUIRED` to anyone else.
+- `POST /api/v1/agent/approvals/:id/decide` answers `403 HUMAN_APPROVAL_REQUIRED` for such a refusal instead of
+  `409 EXECUTION_FAILED`. `POST /api/v1/ai/approvals/:id/decide` still answers `403`, now with the specific code (for
+  example `HUMAN_APPROVAL_REQUIRED` or `APPROVAL_PROVENANCE_MISSING`) instead of always `FORBIDDEN`.
 - `PUT /api/v1/release-flags/site` records each change in the feature history and publishes a `settings.update` event.
   An API key or a connector token can no longer switch on a flag that is `humanOnly` (`403 HUMAN_REQUIRED`); switching
   one off still works.

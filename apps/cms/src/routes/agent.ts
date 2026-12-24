@@ -28,6 +28,7 @@ import {
   QUESTION_REFUSAL_STATUS,
 } from '../services/agent-question-service';
 import { parseApprovalRequester } from '../services/approval-requester';
+import { isLocalHumanDecider } from '../services/external-action-audit';
 import {
   approvalDeciderFromAuth,
   principalRefFromAuth,
@@ -395,6 +396,17 @@ agentRouter.post('/autonomy/promotions/:id/decide', async (c) => {
   if (!(await hasGovernanceCapability(c, 'agents:freeze'))) {
     return c.json(
       { errors: [{ code: 'FORBIDDEN', message: 'Promotion decisions require an admin.' }] },
+      403,
+    );
+  }
+  if (!isLocalHumanDecider(approvalDeciderFromAuth(c.get('auth')))) {
+    return c.json(
+      {
+        errors: [{
+          code: 'HUMAN_APPROVAL_REQUIRED',
+          message: 'Promotion decisions require a user signed in to LumiBase directly.',
+        }],
+      },
       403,
     );
   }
@@ -1122,6 +1134,11 @@ async function canDecideApprovals(c: Context<AppEnv>): Promise<boolean> {
   return grant.controlPlaneAdmin || grant.capabilities.includes('approvals:decide');
 }
 
+/** Harness refusals this route reports under their own code; the rest stay `EXECUTION_FAILED`. */
+const DECIDE_REFUSAL_STATUS: Readonly<Record<string, 403>> = {
+  HUMAN_APPROVAL_REQUIRED: 403,
+};
+
 /**
  * Human approval decision (#453 / G1).
  *
@@ -1219,6 +1236,10 @@ agentRouter.post('/approvals/:id/decide', async (c) => {
     );
 
     if (result.status !== 'executed') {
+      const refusal = result.code ? DECIDE_REFUSAL_STATUS[result.code] : undefined;
+      if (refusal) {
+        return c.json({ errors: [{ code: result.code, message: result.message ?? 'Refused' }] }, refusal);
+      }
       // Kill switch, cancellation, expiry, a lost race, or a genuine failure.
       // The harness has already released its claim, so the approval is pending
       // again and an operator can retry or reject it.

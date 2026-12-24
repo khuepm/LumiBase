@@ -1,11 +1,11 @@
 ---
-version: 9
-lastUpdated: 2026-12-17T11:36:25.141Z
+version: 11
+lastUpdated: 2026-12-24T21:19:05.841Z
 sourceLang: en
-contentHash: 639adcba964bbd5a
-codeVerified: 2026-12-17T11:36:25.141Z
-codeVerifiedHash: 639adcba964bbd5a
-codeVerifiedClaims: 10
+contentHash: 8b19e276ff99b46a
+codeVerified: 2026-12-24T21:19:05.841Z
+codeVerifiedHash: 8b19e276ff99b46a
+codeVerifiedClaims: 12
 ---
 
 # AI Skills Documentation for LumiBase Development
@@ -77,7 +77,16 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 
 **Risk classification.** A skill is dangerous (HITL/autonomy-gated) when it (a) sets the `dangerous` flag, (b) requires a mutating `schema:*` capability, or (c) is named `delete*`. Item CRUD stays non-dangerous. Irreversible skills (`deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `revokeApiKey`, `removeUser`) are hard-capped at autonomy **L2** and never run on autopilot.
 
-**Never autonomous (#991).** Skills that extend the system's own privileges or code share the same L2 ceiling and are always treated as dangerous, so they park for a human at every level (or are refused at L0): `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`, `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`, `updateUser` (`NEVER_AUTONOMOUS_SKILLS` in `ai-harness.ts`). Earned autonomy covers content operations, not these.
+**Never autonomous (#991).** Skills that extend the system's own privileges or code share the same L2 ceiling and are always treated as dangerous, so they park for a human at every level (or are refused at L0): `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`, `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`, `updateUser` (`NEVER_AUTONOMOUS_SKILLS` in `approval-human-only.ts`). Earned autonomy covers content operations, not these.
+
+**Human-only skills.** The irreversible and never-autonomous skills above, `createIntent` and `createCdcSubscription`, and any skill a module declares with `humanOnly: true` on its `SkillDefinition`, can be approved only by a user signed in to LumiBase. `isHumanOnlySkill` in `approval-human-only.ts` is the one place that decides it, and no setting, flag or site override of `agent_tools` changes the answer. A declaration can add a skill; `humanOnly: false` cannot remove one of the names above. Such a skill:
+
+- never runs without an approval, at any autonomy level (L0 refuses it, L1–L4 park it, and it never enters the veto window);
+- parks with `approvalPolicy: "human_required"`;
+- is refused with `403 HUMAN_APPROVAL_REQUIRED` when an API key, an OAuth token, the generic chat webhook, a session acting as another user or a session from a trusted external issuer's JWT tries to approve it, and with `403 HUMAN_ONLY` for the agent reviewer. The approval stays `pending`. The Slack button counts as the person who clicked it;
+- can still be rejected by anyone who may decide approvals, except the agent reviewer.
+
+`GET /api/v1/agent/tools` returns `humanOnly` for every tool, so an agent can read the list instead of copying it.
 
 **Publishing at L4 (#991).** A publication an agent makes on its own — `createItem` with `status: 'published'`, a status change, or a patch on a live item — must also pass the active tenant constitution (its blocking evaluators, run against the resulting content) and stay within the role's hourly publish budget: `budget.maxPublishesPerHour` on the intent, default 30. The budget holds under concurrency: each publish reserves its slot under a per-site, per-role database lock before it runs, so parallel runs on any number of workers cannot exceed it, and a publish that fails gives its slot back. Either failing parks the call for approval with `riskReason` `constitution_blocked` or `publish_budget_exceeded` instead of executing. Agent-authored content that the content-integrity monitor flags records a `content_integrity` incident, which demotes the role (see [Content integrity](./security/content-integrity.md)).
 
