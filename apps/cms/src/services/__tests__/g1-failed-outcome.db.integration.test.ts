@@ -118,7 +118,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 failed/unknown outcome — DB integrat
     // Threw from inside the service: the mutation may be half-applied.
     const deleteCollection = vi.fn().mockRejectedValue(new Error('connection reset mid-delete'));
 
-    const result = await harnessWith(deleteCollection).executeApproved(legacyId, ADMIN, ['*']);
+    const result = await harnessWith(deleteCollection).executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
 
     expect(result.status).toBe('denied');
     expect(deleteCollection).toHaveBeenCalledTimes(1);
@@ -135,7 +135,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 failed/unknown outcome — DB integrat
     // before any service call, so nothing can have happened.
     const harness = new AISecureHarness({ db, siteId: SITE, enableAgentHarnessAudit: true, keys: {} as never });
 
-    const result = await harness.executeApproved(legacyId, ADMIN, ['*']);
+    const result = await harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
 
     expect(result.status).toBe('denied');
     const row = await statusOf(approvalId);
@@ -147,11 +147,11 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 failed/unknown outcome — DB integrat
     const deleteCollection = vi.fn().mockRejectedValue(new Error('boom'));
     const harness = harnessWith(deleteCollection);
 
-    await harness.executeApproved(legacyId, ADMIN, ['*']);
+    await harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
     expect((await statusOf(approvalId)).status).toBe('failed');
 
     // The safety property: no second execution without a human reopening it.
-    const second = await harness.executeApproved(legacyId, ADMIN, ['*']);
+    const second = await harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
     expect(second.status).toBe('denied');
     expect(deleteCollection).toHaveBeenCalledTimes(1);
   });
@@ -159,7 +159,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 failed/unknown outcome — DB integrat
   it('the claim sweeper never revives a failed approval', async () => {
     const { legacyId, approvalId } = await seedPending();
     await harnessWith(vi.fn().mockRejectedValue(new Error('boom')))
-      .executeApproved(legacyId, ADMIN, ['*']);
+      .executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
 
     const { sweepStaleApprovalClaims } = await import('../approval-claim-sweeper');
     const released = await sweepStaleApprovalClaims({ db }, new Date(), 0);
@@ -190,7 +190,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 failed/unknown outcome — DB integrat
     expect((await statusOf(approvalId)).status).toBe('failed');
 
     // And the ordinary decision path refuses it.
-    const decided = await harnessWith(deleteCollection).executeApproved(legacyId, ADMIN, ['*']);
+    const decided = await harnessWith(deleteCollection).executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
     expect(decided.status).toBe('denied');
     expect(deleteCollection).toHaveBeenCalledTimes(1);
   });
@@ -223,7 +223,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 failed/unknown outcome — DB integrat
       return { deleted: true };
     });
 
-    await expect(harness.executeApproved(legacyId, ADMIN, ['*'])).rejects.toThrow(
+    await expect(harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN })).rejects.toThrow(
       /connection lost/,
     );
     (db as unknown as { update: unknown }).update = realUpdate;
@@ -238,7 +238,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 failed/unknown outcome — DB integrat
     const deleteCollection = vi.fn().mockRejectedValueOnce(new Error('boom'));
     const harness = harnessWith(deleteCollection);
 
-    await harness.executeApproved(legacyId, ADMIN, ['*']);
+    await harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
     expect((await statusOf(approvalId)).status).toBe('failed');
 
     // What the reopen endpoint does: failed → pending after a human check.
@@ -247,7 +247,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 failed/unknown outcome — DB integrat
       .where(eq(agentApprovals.id, approvalId));
 
     deleteCollection.mockResolvedValue({ deleted: true });
-    const retry = await harness.executeApproved(legacyId, ADMIN, ['*']);
+    const retry = await harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
 
     expect(retry.status).toBe('executed');
     expect(deleteCollection).toHaveBeenCalledTimes(2);

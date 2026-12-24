@@ -104,6 +104,8 @@ export interface AgentToolResource {
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   riskPolicy: { level: AgentRiskLevel; approvalPolicy?: string };
+  /** Only a signed-in person may approve this tool. Absent on servers before v2.7.0. */
+  humanOnly?: boolean;
   rateLimit: { maxCallsPerMinute?: number; maxCallsPerRun?: number };
   enabled: boolean;
   owner: string;

@@ -852,7 +852,7 @@ aiRouter.post('/approvals/:id/decide', async (c) => {
         {
           errors: [
             {
-              code: 'FORBIDDEN',
+              code: result.code ?? 'FORBIDDEN',
               message: result.message ?? 'Approval not found or already processed',
             },
           ],

@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-23T13:13:47.980Z
+version: 12
+lastUpdated: 2026-12-24T21:19:18.955Z
 sourceLang: en
 translatedFrom: en
-sourceHash: dbb60ce72d1094e0
+sourceHash: 1d67aa058996b005
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T13:13:47.980Z
-codeVerifiedHash: dbb60ce72d1094e0
+codeVerified: 2026-12-24T21:19:18.955Z
+codeVerifiedHash: 1d67aa058996b005
 codeVerifiedClaims: 31
 ---
 
@@ -138,6 +138,12 @@ vì một cách mà bản làm đơn giản sẽ sai:
 - **Execute.** Claim được giữ trong đúng một lần thực thi skill. Mọi đường không
   hoàn tất đều tự nhả claim — skill lỗi, kill switch, cancel, hay một exception.
 - **Finalize.** Chỉ một lần thực thi hoàn tất mới ghi `approved`.
+
+Approval của [kỹ năng chỉ người duyệt](../ai-skills.md) (`createApiKey`,
+`upsertSetting`, `deleteCollection`…) chỉ một người dùng đã đăng nhập mới duyệt
+được: agent reviewer nhận `403 HUMAN_ONLY` cho cả duyệt lẫn từ chối, các bên không
+phải người khác nhận `403 HUMAN_APPROVAL_REQUIRED`, và approval vẫn ở `pending`.
+Quyết định đề xuất thăng cấp tự trị cũng cần admin đăng nhập vào LumiBase.
 
 Một lỗi mà process **sống sót qua được** sẽ không quay về `pending`. Nếu skill đã
 chạm tới một service trước khi lỗi thì side effect có thể đã tồn tại, và đưa nó

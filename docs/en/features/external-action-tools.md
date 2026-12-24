@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-11-15T12:16:36.578Z
+version: 4
+lastUpdated: 2026-12-24T21:19:20.778Z
 sourceLang: en
-contentHash: f546435ef3f2214a
-codeVerified: 2026-11-15T12:16:36.578Z
-codeVerifiedHash: f546435ef3f2214a
+contentHash: 5c4fb264d26fe507
+codeVerified: 2026-12-24T21:19:20.778Z
+codeVerifiedHash: 5c4fb264d26fe507
 codeVerifiedClaims: 24
 ---
 
@@ -62,6 +62,7 @@ externalActionTools.register({
 | `blastRadius` | `none`, `single`, `bounded` (with `maxAffected`), `broad` | How many external parties one call can reach |
 | `secrets` | names matching `^[A-Z][A-Z0-9_]{1,63}$` | The secrets the handler needs, by reference |
 | `inputSchema` | JSON Schema, `type: "object"` | The arguments; enforced before a run or an approval exists |
+| `humanOnly` | optional boolean | `true`: every call waits for an approval, whatever the risk and autonomy level, also for a `read_only` tool, and a session from a trusted external issuer's JWT cannot approve it |
 | `policy` | optional, see [Pre-execution policy](#pre-execution-policy) | Whether the site's constitution is evaluated before the tool runs |
 
 Registration refuses a declaration that contradicts itself: a `read_only` tool
@@ -114,6 +115,7 @@ capabilities:
 - the agent reviewer (`POST /api/v1/agent/approvals/:id/agent-decide`), also when
   `contentOs.agentReview` is on;
 - a frontend end-user session;
+- the generic chat webhook, and a session acting as another user;
 - a caller that does not state who it is.
 
 The rule is checked against both the tool's current declaration and the policy

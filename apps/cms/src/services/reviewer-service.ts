@@ -1,3 +1,4 @@
+import { isHumanOnlySkillName } from './approval-human-only';
 import { HUMAN_REQUIRED_APPROVAL_POLICY } from './external-action-tools';
 import { activity, agentApprovals, agentGoals, agentRuns, agentToolCalls, settings } from '@lumibase/database';
 import type { Database } from '@lumibase/database';
@@ -144,9 +145,18 @@ export class ReviewerService {
       // The veto window exists precisely to give HUMANS the last word.
       throw new ReviewerError('HUMAN_ONLY', 'Veto-window approvals require a human.', 403);
     }
-    if (approval.approvalPolicy === HUMAN_REQUIRED_APPROVAL_POLICY) {
-      // External-action tools: the approval is a person's to give. Refused
-      // here, before anything is recorded, and again inside `executeApproved`.
+    const toolName =
+      approval.subjectType === 'tool_call'
+        ? await this.toolNameOf(approval.subjectId)
+        : undefined;
+    if (
+      approval.approvalPolicy === HUMAN_REQUIRED_APPROVAL_POLICY ||
+      (toolName !== undefined && isHumanOnlySkillName(toolName))
+    ) {
+      // External-action tools and human-only skills: the approval is a person's
+      // to give. Refused here, before anything is recorded, and again inside
+      // `executeApproved`. The name check covers rows parked before the policy
+      // was stamped on them.
       throw new ReviewerError('HUMAN_ONLY', 'This approval can only be decided by a signed-in user.', 403);
     }
     if (approval.kind === 'question') {
@@ -156,10 +166,6 @@ export class ReviewerService {
     }
 
     // Capability: review:<domain> (Req 11.2).
-    const toolName =
-      approval.subjectType === 'tool_call'
-        ? await this.toolNameOf(approval.subjectId)
-        : undefined;
     const domain = reviewDomainFor(approval.subjectType, toolName);
     const required = `review:${domain}`;
     // `satisfiesCapability` rather than a local `includes` pair (#481 R3.4). This

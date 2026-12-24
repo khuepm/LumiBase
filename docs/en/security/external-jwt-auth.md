@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-04T06:12:31.759Z
+version: 4
+lastUpdated: 2026-12-24T21:19:22.537Z
 sourceLang: en
-contentHash: 6d985795f635a81d
-codeVerified: 2026-12-04T06:12:31.759Z
-codeVerifiedHash: 6d985795f635a81d
+contentHash: bf36450f9af0cde0
+codeVerified: 2026-12-24T21:19:22.537Z
+codeVerifiedHash: bf36450f9af0cde0
 codeVerifiedClaims: 6
 ---
 
@@ -78,6 +78,7 @@ with `mfa` / `mfaVerified`. A `tfaVerified` claim from an IdP is ignored.
 | Information leak | Raw tokens are never logged; outward errors use generic codes (`UNAUTHENTICATED`/`FORBIDDEN`); the specific reason goes only to the server log |
 | Issuer asserting LumiBase-internal markers (`dev`, `isBootstrap`, `tfaVerified`) | Those claims are dropped from the principal; MFA comes from `amr`/`acr`/`mfa` |
 | Token pass-through to MCP / MCP token replayed on REST | MCP requires its own resource URI in `aud`; an MCP-only token is refused on every other path |
+| A machine token of the issuer passing for a person | An interactive SSO session and a machine token look the same, so these sessions cannot approve a [human-only skill](../ai-skills.md) or decide an autonomy promotion (`403 HUMAN_APPROVAL_REQUIRED`); sign in to LumiBase for those |
 
 ## Configuring an issuer
 
