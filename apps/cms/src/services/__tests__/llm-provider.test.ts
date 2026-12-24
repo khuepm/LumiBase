@@ -9,6 +9,7 @@ import {
   WorkersAIProvider,
   chatToolSkills,
   createLLMProvider,
+  publicLLMFailure,
 } from '../llm-provider';
 import { CORE_SKILLS as CORE_SKILL_DEFINITIONS } from '@lumibase/ai-skills';
 import { CORE_SKILLS as HARNESS_SKILLS } from '../ai-harness';
@@ -23,10 +24,31 @@ describe('createLLMProvider', () => {
     expect(createLLMProvider({})).toBeInstanceOf(EchoProvider);
   });
 
-  it('falls back to echo when a provider key is missing', () => {
-    expect(createLLMProvider({ LLM_PROVIDER: 'openai' })).toBeInstanceOf(EchoProvider);
-    expect(createLLMProvider({ LLM_PROVIDER: 'anthropic' })).toBeInstanceOf(EchoProvider);
-    expect(createLLMProvider({ LLM_PROVIDER: 'gemini' })).toBeInstanceOf(EchoProvider);
+  it.each([undefined, '', '  ', 'echo'])('LLM_PROVIDER=%j is the offline stub', async (LLM_PROVIDER) => {
+    const provider = createLLMProvider({ LLM_PROVIDER });
+    expect(provider).toBeInstanceOf(EchoProvider);
+    await expect(provider.chat([{ role: 'user', content: 'hello' }])).resolves.toBeTruthy();
+  });
+
+  // It used to answer with the stub, so a deployment without its secret looked alive.
+  it.each([
+    ['openai', 'OPENAI_API_KEY', {}],
+    ['anthropic', 'ANTHROPIC_API_KEY', {}],
+    ['claude', 'ANTHROPIC_API_KEY', {}],
+    ['gemini', 'GEMINI_API_KEY', {}],
+    ['nvidia', 'NVIDIA_API_KEY', {}],
+    ['vertex', 'VERTEX_ACCESS_TOKEN and VERTEX_PROJECT_ID', { VERTEX_ACCESS_TOKEN: 'secret-value' }],
+    ['vertex', 'VERTEX_ACCESS_TOKEN and VERTEX_PROJECT_ID', { VERTEX_PROJECT_ID: 'my-project' }],
+    ['workers-ai', 'WORKERS_AI_ACCOUNT_ID and WORKERS_AI_API_TOKEN', { WORKERS_AI_API_TOKEN: 'secret-value' }],
+    ['opnai', 'not a known provider (openai, anthropic, claude, gemini, nvidia, vertex, workers-ai, echo)', { OPENAI_API_KEY: 'secret-value' }],
+  ])('LLM_PROVIDER=%s without its credentials refuses each call and names what is missing', async (LLM_PROVIDER, names, env) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // An unknown model must not hide the cause behind the context-window error.
+    const provider = createLLMProvider({ LLM_PROVIDER, LLM_MODEL: 'unknown-model', ...env });
+    const error = await provider.chat([{ role: 'user', content: 'hello' }]).catch((err: unknown) => err);
+    expect(error).toMatchObject({ code: 'LLM_NOT_CONFIGURED', message: expect.stringContaining(names) });
+    expect(publicLLMFailure(error)).toMatchObject({ code: 'LLM_NOT_CONFIGURED', status: 503 });
+    expect(`${(error as Error).message} ${JSON.stringify(warn.mock.calls)}`).not.toContain('secret-value');
   });
 
   it('supports Claude as an alias for Anthropic', () => {
@@ -57,10 +79,6 @@ describe('createLLMProvider', () => {
     expect(provider).toBeInstanceOf(OpenAIProvider);
   });
 
-  it('falls back to echo when the NVIDIA key is missing', () => {
-    expect(createLLMProvider({ LLM_PROVIDER: 'nvidia' })).toBeInstanceOf(EchoProvider);
-  });
-
   it('creates a Vertex provider when token and project are configured', () => {
     expect(
       createLLMProvider({
@@ -69,15 +87,6 @@ describe('createLLMProvider', () => {
         VERTEX_PROJECT_ID: 'my-project',
       }),
     ).toBeInstanceOf(VertexProvider);
-  });
-
-  it('falls back to echo when Vertex is missing token or project', () => {
-    expect(
-      createLLMProvider({ LLM_PROVIDER: 'vertex', VERTEX_ACCESS_TOKEN: 'ya29.token' }),
-    ).toBeInstanceOf(EchoProvider);
-    expect(
-      createLLMProvider({ LLM_PROVIDER: 'vertex', VERTEX_PROJECT_ID: 'my-project' }),
-    ).toBeInstanceOf(EchoProvider);
   });
 });
 
