@@ -1,10 +1,10 @@
 ---
-version: 55
-lastUpdated: 2026-12-20T06:22:36.786Z
+version: 56
+lastUpdated: 2026-12-24T22:09:33.524Z
 sourceLang: en
-contentHash: fed7dc3c145a4ce2
-codeVerified: 2026-12-20T06:22:36.786Z
-codeVerifiedHash: fed7dc3c145a4ce2
+contentHash: 14cf165693d0345d
+codeVerified: 2026-12-24T22:09:33.524Z
+codeVerifiedHash: 14cf165693d0345d
 codeVerifiedClaims: 22
 ---
 
@@ -308,6 +308,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 ### `api_keys`
 - `scope` is `site` (default) or `organization`. CHECK requires exactly one matching target: site scope has `siteId` and no `organizationId`; organization scope has `organizationId` and no `siteId`. Both targets are foreign keys with delete CASCADE.
 - `prefix`, `tokenHash`, name/expiry/revocation/rotation metadata; plaintext is not stored in this table. Site keys retain their role/policy links. Organization keys have fixed admin authority on their organization, and inherit administrator on its sites.
+- `agentScope` (migration `0096`, nullable): the external agent the key belongs to, `^[a-z][a-z0-9_-]{2,47}$`, set only at creation. CHECK `api_keys_agent_scope_shape` allows it only on a secret site key. See [agent run contract](./features/agent-run-contract.md).
 
 ## 4. Files & Assets (`platform.ts`)
 
@@ -515,6 +516,8 @@ Content OS columns on existing tables:
 - `revisions`: `authorType`, `createdByRunId`, `model`, `constitutionHash`, `sources`, `confidence`, `staged`, `autoCommitAt` (provenance + veto staging).
 - `items`: `pinnedFields` (Law Zero — fields a human edit locked against agent writes).
 - `agent_goals`: `parentGoalId` (goal tree), `origin` (`user/reconciler/planner/flow`), `intentId`, `driftFingerprint`, `agentRole`.
+- `agent_goals` (migration `0096`): `ownerAgent` (scope of the agent-scoped key that submitted the goal; null for everyone else) and `dispatchKey` (idempotency key, unique per `(siteId, ownerAgent)`, goals without an owner sharing one namespace).
+- `agent_runs` (migration `0096`): `principalAgentScope`, the agent scope the run executed under; it decides which outputs a scoped key may read. Index `(siteId, createdAt, id)`.
 - `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. A `question` row (`askUser`, #710) uses the existing columns: `subject_id` is the `askUser` tool call (whose `input` holds the question, options and context), `status` is `pending`/`answered`/`expired`/`cancelled`, `expires_at` is the deadline, and `decision_reason`/`decided_by`/`decided_at` record the answer and who gave it.
 
 ### Directus-inspired tables (`cms.ts`)

@@ -1,13 +1,13 @@
 ---
-version: 55
-lastUpdated: 2026-12-20T06:22:36.786Z
+version: 56
+lastUpdated: 2026-12-24T22:09:33.524Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fed7dc3c145a4ce2
+sourceHash: 14cf165693d0345d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T06:22:36.786Z
-codeVerifiedHash: fed7dc3c145a4ce2
+codeVerified: 2026-12-24T22:09:33.524Z
+codeVerifiedHash: 14cf165693d0345d
 codeVerifiedClaims: 22
 ---
 
@@ -312,6 +312,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 ### `api_keys`
 - `scope` là `site` (mặc định) hoặc `organization`. CHECK yêu cầu đúng một đích tương ứng: phạm vi site có `siteId` và không có `organizationId`; phạm vi organization có `organizationId` và không có `siteId`. Cả hai đích là khóa ngoại xóa CASCADE.
 - `prefix`, `tokenHash`, metadata tên/hết hạn/thu hồi/xoay; token rõ không được lưu trong bảng này. Site key giữ liên kết role/policy. Organization key có quyền admin cố định tại organization và kế thừa administrator trên các site của nó.
+- `agentScope` (migration `0096`, cho phép null): agent bên ngoài mà key thuộc về, `^[a-z][a-z0-9_-]{2,47}$`, chỉ đặt lúc tạo. CHECK `api_keys_agent_scope_shape` chỉ cho phép nó trên site key bí mật. Xem [hợp đồng agent run](./features/agent-run-contract.md).
 
 ## 4. Files & Assets (`platform.ts`)
 
@@ -518,6 +519,8 @@ Các cột Content OS thêm vào bảng có sẵn:
 - `revisions`: `authorType`, `createdByRunId`, `model`, `constitutionHash`, `sources`, `confidence`, `staged`, `autoCommitAt` (provenance + staging cho veto).
 - `items`: `pinnedFields` (Law Zero — các field mà một lần sửa của con người đã khoá lại, chặn agent ghi).
 - `agent_goals`: `parentGoalId` (cây goal), `origin` (`user/reconciler/planner/flow`), `intentId`, `driftFingerprint`, `agentRole`.
+- `agent_goals` (migration `0096`): `ownerAgent` (scope của key theo agent đã gửi goal; null với mọi bên khác) và `dispatchKey` (khoá chống trùng, duy nhất theo `(siteId, ownerAgent)`, các goal không có owner dùng chung một không gian tên).
+- `agent_runs` (migration `0096`): `principalAgentScope`, agent scope mà run đã thực thi dưới quyền; nó quyết định key theo agent được đọc output nào. Index `(siteId, createdAt, id)`.
 - `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. Dòng `question` (`askUser`, #710) dùng các cột sẵn có: `subject_id` là tool call `askUser` (`input` của nó chứa câu hỏi, options và context), `status` là `pending`/`answered`/`expired`/`cancelled`, `expires_at` là hạn chót, còn `decision_reason`/`decided_by`/`decided_at` ghi câu trả lời và người trả lời.
 
 ### Các bảng lấy cảm hứng từ Directus (`cms.ts`)

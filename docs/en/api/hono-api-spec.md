@@ -1,11 +1,11 @@
 ---
-version: 110
-lastUpdated: 2026-12-24T21:19:12.152Z
+version: 111
+lastUpdated: 2026-12-24T22:09:27.486Z
 sourceLang: en
-contentHash: a9ff94642c9ffe89
-codeVerified: 2026-12-24T21:19:12.152Z
-codeVerifiedHash: a9ff94642c9ffe89
-codeVerifiedClaims: 958
+contentHash: 122fbb4178a6e54b
+codeVerified: 2026-12-24T22:09:27.486Z
+codeVerifiedHash: 122fbb4178a6e54b
+codeVerifiedClaims: 964
 ---
 
 # Hono API Specification — LumiBase
@@ -713,6 +713,9 @@ HS*/`none` algorithm), `ISSUER_ALREADY_EXISTS` (409), `NOT_FOUND` (404).
 > (default 90); send `"expiresAt": null` for a key that never expires (#994).
 > `GET /api/v1/api-keys/unused?days=90` lists live keys not used for that many
 > days, or never — the ones to review and revoke.
+> `agentScope` binds a new key to one external agent, which can submit agent goals
+> and read only its own runs, while `agent-runs.scoped-credentials` is on (`400
+> VALIDATION` otherwise). See [agent run contract](../features/agent-run-contract.md).
 
 ---
 
@@ -1763,9 +1766,13 @@ All routes mount under the authenticated chain; the token's roles are the capabi
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET/POST` | `/api/v1/agent/goals` | List / create goals (`execution: 'async'` enqueues a queued run) |
+| `GET/POST` | `/api/v1/agent/goals` | List / create goals (`execution: 'async'` enqueues a queued run). `dispatchKey` makes a submission idempotent: a repeat answers `200` with `replayed: true`, a different request under the same key `409 DISPATCH_KEY_CONFLICT`. `GET` takes `?dispatchKey&status&limit&cursor`; `GET :id` answers one goal |
 | `POST` | `/api/v1/agent/goals/:id/decompose` | Planner: create role-scoped sub-goals inheriting remaining budget |
 | `POST` | `/api/v1/agent/goals/:id/settle` | Settle a parent goal from its children's terminal states |
+| `GET` | `/api/v1/agent/run-contract` | Contract versions, limits, prerequisites (`checks[]`) and who the caller is (`principal`). Read-only. See [agent run contract](../features/agent-run-contract.md) |
+| `GET` | `/api/v1/agent/runs[/:id]` | Runs, newest first: `?goalId&status&stopReason&limit` (default 50, at most 200) `&cursor`, `meta: { nextCursor, limit }`; one run adds `terminal`, `stopReason` and `counts`. `400 INVALID_CURSOR`; `404` unknown, other-tenant or another agent's run |
+| `GET` | `/api/v1/agent/runs/:id/result` | Versioned result document (`?schemaVersion=1`): run, goal, tool calls, approvals, questions, artifacts, usage; secrets masked, values over 64 KB truncated. `400 UNSUPPORTED_SCHEMA_VERSION` |
+| `POST` | `/api/v1/agent/runs/:id/cancel` | Cancel an unfinished run, body `{ reason? }`. `409 NOT_CANCELLABLE` |
 | `POST` | `/api/v1/agent/runs/:id/retry` | Re-execute a `failed`/`cancelled` run as a new `queued` run (`retryOfRunId` → the original), enqueued on `agent-runs` under the requester's re-resolved rights. Only the goal's latest attempt, only while nothing on the goal is in flight — at most one new execution per request. `201` `{ goalId, runId, agentName, status, retryOfRunId }`; `404` unknown or other-tenant run; `409` not retryable, in flight, effect already recorded (`RUN_EFFECT_RECORDED`), superseded, goal closed or busy, intent not active, or task unrecoverable; `423` frozen; `400` no queue adapter; `503` enqueue failed. See [agent harness](../features/agent-harness-layer.md) |
 | `GET/POST/PATCH/DELETE` | `/api/v1/agent/roles[/:name]` | Agent role library CRUD (admin) — seeded with Planner, Writer, … |
 | `GET` | `/api/v1/agent/autonomy` | Trust ledger: grants + open incidents |

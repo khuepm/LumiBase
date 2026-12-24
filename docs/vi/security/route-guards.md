@@ -1,14 +1,14 @@
 ---
-version: 9
-lastUpdated: 2026-12-03T22:14:53.461Z
+version: 10
+lastUpdated: 2026-12-24T22:09:34.089Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 016155f8d8fe25ba
+sourceHash: f9360ed0cfdb53f2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T22:14:53.461Z
-codeVerifiedHash: 016155f8d8fe25ba
-codeVerifiedClaims: 32
+codeVerified: 2026-12-24T22:09:34.089Z
+codeVerifiedHash: f9360ed0cfdb53f2
+codeVerifiedClaims: 34
 ---
 
 # Route guards — the `/api/v1` security chain
@@ -55,6 +55,13 @@ Mỗi lớp trả lời một câu hỏi, theo thứ tự:
 4. **Các bề mặt điều phối động (extensions, agent harness, flows) là
    control-plane.** Bất cứ thứ gì nạp và thực thi mã đã lưu hoặc thay đổi
    trạng thái agent đòi hỏi một principal admin trước khi handler chạy.
+   Một ngoại lệ đóng (#1116): API key theo agent qua được cả hai guard ngoài với
+   các route trong `AGENT_SCOPED_ROUTES`
+   (`services/agent-scoped-credential.ts`), khớp theo method và toàn bộ đường
+   dẫn, khi flag của nó đang bật. `agentRouter` hỏi lại đúng câu đó một lần nữa.
+   Route mới dưới `/api/v1/agent` phải được liệt kê ở đó là mở, hoặc trong
+   `AGENT_SCOPE_DENIED_ROUTES` là đóng; nếu không `agent-scoped-route-matrix` sẽ
+   đỏ. Xem [hợp đồng agent run](../features/agent-run-contract.md).
 5. **Thay đổi admin-plane được audit theo tiền tố (#988).** Mọi POST / PUT /
    PATCH / DELETE thành công dưới một tiền tố trong `ADMIN_CHANGE_AUDIT_PREFIXES`
    (`middleware/admin-change-audit.ts`) ghi một dòng audit `admin_change`:

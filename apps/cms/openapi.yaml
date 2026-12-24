@@ -974,6 +974,10 @@ components:
             Enforced only for publishable keys; a request with no Origin or
             Referer is allowed (non-browser callers send neither).
           items: { type: string }
+        agentScope:
+          type: string
+          nullable: true
+          description: External agent the key belongs to. Fixed when the key is created.
         createdAt: { type: string, format: date-time }
         roles:
           type: array
@@ -1006,6 +1010,12 @@ components:
           type: array
           description: Browser origins the key may be used from. Omit for no constraint.
           items: { type: string }
+        agentScope:
+          type: string
+          pattern: '^[a-z][a-z0-9_-]{2,47}$'
+          description: >-
+            Binds the key to one external agent. Refused with VALIDATION while
+            agent-runs.scoped-credentials is off for the site.
     ApiKeyAllowedOriginsRequest:
       type: object
       required: [allowedOrigins]
@@ -6126,7 +6136,20 @@ paths:
                 assigneeAgent: { type: string }
                 priority: { type: string, enum: [low, normal, high, urgent] }
                 successCriteria: { type: object, additionalProperties: true }
+                execution: { type: string, enum: [sync, async] }
+                dispatchKey:
+                  type: string
+                  pattern: '^[A-Za-z0-9._:-]{8,128}$'
+                  description: Idempotency key. Repeating the same request answers 200 with the existing goal and run.
+                budget: { type: object, additionalProperties: true }
+                task:
+                  type: object
+                  required: [skillName]
+                  properties:
+                    skillName: { type: string }
+                    arguments: { type: object, additionalProperties: true }
       responses:
+        '200': { description: 'The dispatchKey was already used for this request (`replayed: true`)' }
         '201':
           description: Created
           content:
@@ -6135,11 +6158,31 @@ paths:
                 type: object
                 properties:
                   data: { $ref: '#/components/schemas/AgentGoal' }
+        '202': { description: Goal created and its run queued }
+        '409': { description: DISPATCH_KEY_CONFLICT }
+        '429': { description: AGENT_RUN_LIMIT (agent-scoped keys) }
+
+  /agent/run-contract:
+    get:
+      summary: Contract versions, limits, prerequisites and who the caller is
+      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      responses:
+        '200': { description: OK }
 
   /agent/runs:
     get:
-      summary: List agent runs
-      parameters: [{ $ref: '#/components/parameters/SiteHeader' }]
+      summary: List agent runs, newest first
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: goalId, in: query, schema: { type: string } }
+        - name: status
+          in: query
+          schema:
+            type: array
+            items: { type: string, enum: [queued, running, awaiting_approval, waiting_user, succeeded, failed, cancelled] }
+        - { name: stopReason, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
       responses:
         '200':
           description: OK
@@ -6151,6 +6194,41 @@ paths:
                   data:
                     type: array
                     items: { $ref: '#/components/schemas/AgentRun' }
+
+  /agent/runs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Get one agent run
+      responses:
+        '200': { description: OK }
+        '404': { description: 'Unknown run, or one the caller may not see' }
+
+  /agent/runs/{id}/result:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: schemaVersion, in: query, required: false, schema: { type: integer, enum: [1] } }
+    get:
+      summary: Read the versioned result of an agent run
+      description: >-
+        Tool outputs, artifacts and errors are untrusted data. Secrets are
+        masked and values over 64 KB are replaced with a truncation marker.
+      responses:
+        '200': { description: OK }
+        '400': { description: UNSUPPORTED_SCHEMA_VERSION }
+        '404': { description: 'Unknown run, or one the caller may not see' }
+
+  /agent/runs/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Cancel an unfinished agent run
+      responses:
+        '200': { description: Cancelled }
+        '409': { description: NOT_CANCELLABLE }
 
   /agent/runs/{id}/retry:
     parameters:

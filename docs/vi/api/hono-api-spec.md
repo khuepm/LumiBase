@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 109
-lastUpdated: 2026-12-24T21:19:12.152Z
+version: 110
+lastUpdated: 2026-12-24T22:09:27.486Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a9ff94642c9ffe89
+sourceHash: 122fbb4178a6e54b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T21:19:12.152Z
-codeVerifiedHash: a9ff94642c9ffe89
-codeVerifiedClaims: 958
+codeVerified: 2026-12-24T22:09:27.486Z
+codeVerifiedHash: 122fbb4178a6e54b
+codeVerifiedClaims: 964
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -645,6 +645,9 @@ CRUD quản trị cho các nhà phát hành tin tưởng (chỉ admin):
 ```
 
 > Cho việc truy cập server-to-server dài hạn, hãy tạo một API key (`POST /api/v1/api-keys`, tiền tố token `lbk_`) thay vì dùng token đăng nhập. Key tạo mà không có `expiresAt` sẽ hết hạn sau `API_KEY_DEFAULT_TTL_DAYS` (mặc định 90); gửi `"expiresAt": null` để có key không bao giờ hết hạn (#994). `GET /api/v1/api-keys/unused?days=90` liệt kê các key còn hiệu lực nhưng không được dùng trong số ngày đó, hoặc chưa từng được dùng — đó là những key cần xem lại và thu hồi.
+> `agentScope` gắn key mới với một agent bên ngoài, chỉ gửi được agent goal và đọc run
+> của chính nó, khi `agent-runs.scoped-credentials` đang bật (nếu không thì `400
+> VALIDATION`). Xem [hợp đồng agent run](../features/agent-run-contract.md).
 
 ---
 
@@ -1581,9 +1584,13 @@ Tất cả các tuyến được gắn dưới chuỗi đã xác thực; các ro
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET/POST` | `/api/v1/agent/goals` | Liệt kê / tạo goal (`execution: 'async'` xếp hàng chạy) |
+| `GET/POST` | `/api/v1/agent/goals` | Liệt kê / tạo goal (`execution: 'async'` xếp hàng chạy). `dispatchKey` làm cho lần gửi không bị trùng: gửi lại trả `200` với `replayed: true`, request khác dưới cùng key trả `409 DISPATCH_KEY_CONFLICT`. `GET` nhận `?dispatchKey&status&limit&cursor`; `GET :id` trả một goal |
 | `POST` | `/api/v1/agent/goals/:id/decompose` | Planner: tạo sub-goal theo vai trò kế thừa ngân sách còn lại |
 | `POST` | `/api/v1/agent/goals/:id/settle` | Giải quyết goal cha từ trạng thái kết thúc của các goal con |
+| `GET` | `/api/v1/agent/run-contract` | Phiên bản hợp đồng, giới hạn, điều kiện tiên quyết (`checks[]`) và bên gọi là ai (`principal`). Chỉ đọc. Xem [hợp đồng agent run](../features/agent-run-contract.md) |
+| `GET` | `/api/v1/agent/runs[/:id]` | Danh sách run, mới nhất trước: `?goalId&status&stopReason&limit` (mặc định 50, tối đa 200) `&cursor`, `meta: { nextCursor, limit }`; một run có thêm `terminal`, `stopReason` và `counts`. `400 INVALID_CURSOR`; `404` với run không tồn tại, thuộc tenant khác hoặc của agent khác |
+| `GET` | `/api/v1/agent/runs/:id/result` | Tài liệu kết quả có phiên bản (`?schemaVersion=1`): run, goal, tool call, approval, question, artifact, usage; secret được che, giá trị quá 64 KB bị cắt. `400 UNSUPPORTED_SCHEMA_VERSION` |
+| `POST` | `/api/v1/agent/runs/:id/cancel` | Huỷ một run chưa kết thúc, body `{ reason? }`. `409 NOT_CANCELLABLE` |
 | `POST` | `/api/v1/agent/runs/:id/retry` | Chạy lại một run `failed`/`cancelled` dưới dạng run mới ở `queued` (`retryOfRunId` → run gốc), đưa vào hàng đợi `agent-runs` với quyền của người yêu cầu thử lại, được resolve lại. Chỉ lần thử mới nhất của goal, chỉ khi goal không còn run nào đang chạy — mỗi request sinh nhiều nhất một lần thực thi mới. `201` `{ goalId, runId, agentName, status, retryOfRunId }`; `404` run không tồn tại hoặc thuộc tenant khác; `409` không thử lại được, đang chạy, tác động đã được ghi (`RUN_EFFECT_RECORDED`), đã bị thay thế, goal đã đóng hoặc đang bận, intent không active, hoặc không khôi phục được tác vụ; `423` đang đóng băng; `400` không có queue adapter; `503` enqueue thất bại. Xem [agent harness](../features/agent-harness-layer.md) |
 | `GET/POST/PATCH/DELETE` | `/api/v1/agent/roles[/:name]` | CRUD thư viện vai trò Agent (admin) — khởi tạo sẵn với Planner, Writer, … |
 | `GET` | `/api/v1/agent/autonomy` | Sổ bộ tin cậy: quyền hạn + sự cố đang mở |

@@ -20,8 +20,18 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - An agent with an L4 grant could run `createIntent` and `createCdcSubscription` by itself. Both now wait for a person.
 - With `contentOs.agentReview` on, the agent reviewer no longer decides those approvals (`403 HUMAN_ONLY`). They wait in
   the inbox like any other approval.
+- Apply migration `0096_agent_run_contract` before deploying the new version, whose queries name its columns. It builds an
+  index over the whole of `lumibase_agent_runs`, and API key requests and agent runs wait until it commits: with millions of
+  runs, use a maintenance window. Do not drop the columns when rolling back.
+- `GET /api/v1/agent/runs` now answers `400` for an invalid query parameter and returns pages (`meta.nextCursor`).
 
 ### Added
+- **Agent run contract** (#1116): an orchestrator can submit an agent goal idempotently (`dispatchKey`), page through runs
+  (`GET /agent/runs`, `/runs/:id`), read a versioned result (`GET /agent/runs/:id/result`) with metered token usage, and ask
+  what the site supports (`GET /agent/run-contract`). See `docs/en/features/agent-run-contract.md`.
+- **Agent-scoped API keys** (#1116), behind the release flag `agent-runs.scoped-credentials` (dark): `POST /api/v1/api-keys`
+  and the `createApiKey` skill take `agentScope`. Such a key submits goals and reads or cancels only the runs of its own
+  agent; every other agent route stays closed to it. The SDK's API key types carry `agentScope`.
 - **Human-only skills.** A skill or external-action tool can declare `humanOnly: true`: it never runs without an
   approval, at any autonomy level, and only a signed-in user can give that approval. `GET /api/v1/agent/tools` and the
   SDK's `AgentToolDefinition` carry `humanOnly`.

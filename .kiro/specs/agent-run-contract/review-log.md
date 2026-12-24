@@ -130,8 +130,17 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 
 ## Đo và số liệu
 
-- **S8: 51 route trong `routes/agent.ts`** = 48 có trước + 3 route đọc mới; 7 mở, 44 đóng. (`GET /run-contract` vào ở S9 ⇒ 52, 8 mở.)
+- **S8: 52 route (S9 thêm `GET /run-contract`; 8 mở, 44 đóng). Tại S8: 51 route trong `routes/agent.ts`** = 48 có trước + 3 route đọc mới; 7 mở, 44 đóng. (`GET /run-contract` vào ở S9 ⇒ 52, 8 mở.)
 - **Tắt Flag cho một site có hiệu lực ngay ở request kế tiếp** với mọi tiến trình dùng chung cache: `PUT /release-flags/site`
   ghi xuyên cache (test "admits it on a listed route once…" tắt rồi gọi lại, không chờ). Tiến trình không dùng chung cache,
   hoặc khi lần ghi cache lỗi: tối đa 60 giây (`SITE_CACHE_TTL_SECONDS`). Con số 60 giây đọc từ code, không đo.
 
+## Ghi chú tích hợp
+
+- **Cho E01.** Flag `agent-runs.scoped-credentials` phải nằm trong danh sách "chỉ người đổi" (D4, design T16): bật nó là mở lối vào
+  control plane cho API key. `PUT /release-flags/site` hôm nay chỉ đòi quyền
+  site admin (`requireSiteAdmin`), không đòi người: API key có quyền admin cũng đổi được. E03 không sửa việc này; E01 phải thêm. Mục catalog `agent-runs` nên đọc
+  `GET /api/v1/agent/run-contract` (`checks[]`, `scopedCredentials.enabled`), không tự suy lại điều kiện.
+- **Tắt flag không dừng run đã xếp hàng.** Worker resolve lại quyền của key (thu hồi key ⇒ run bị từ chối) nhưng không đọc flag.
+  Docs nói rõ: muốn dừng thì cancel hoặc revoke. Muốn worker cũng đọc flag thì reviewer/điều phối quyết.
+- **NATIVE_HOST_CONTRACT (DoD §2d):** không ảnh hưởng. Không đụng auth phiên, base URL, build Studio; SPA không gọi endpoint mới.
