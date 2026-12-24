@@ -131,7 +131,7 @@ flowsRouter.post('/:id/trigger', async (c) => {
   const result = await executeFlowGraph(db, siteId, id, input, c.get('runtime').keys, run!.id, undefined, {
     processEnv: c.env as unknown as Record<string, string | undefined>,
     cache: c.get('runtime').cache,
-    email: EmailService.fromEnv(c.env),
+    email: EmailService.fromEnv(c.env ?? {}),
   });
 
   await persistRunOutcome(db, run!.id, siteId, result);
@@ -279,7 +279,7 @@ flowsRouter.post('/:id/run', async (c) => {
     input,
     runtime.keys,
     c.env as unknown as Record<string, string | undefined>,
-    { principal, cache: runtime.cache, email: EmailService.fromEnv(c.env) },
+    { principal, cache: runtime.cache, email: EmailService.fromEnv(c.env ?? {}) },
   );
   return c.json({ data: { runId: run.id, ...result } });
 });
