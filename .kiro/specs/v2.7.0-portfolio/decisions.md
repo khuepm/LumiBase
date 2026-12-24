@@ -1,0 +1,27 @@
+# Quyết định điều phối v2.7.0
+
+Người điều phối chốt để công việc không đứng lại. Owner đảo được mọi mục trước khi merge.
+
+| # | Quyết định | Lý do |
+|---|---|---|
+| D1 | Năm epic: E01 `feature-lifecycle`, E02 `approval-integrity`, E03 `agent-run-contract`, E06 `flows-reliability`, E07 `forms-landing`. Dự phòng: E11 | `portfolio.md` §3 |
+| D2 | Approval mới hết hạn sau 7 ngày, chỉnh được theo site. Approval pending cũ **không** hết hạn hồi tố | Không huỷ việc đang chờ của người dùng khi nâng cấp |
+| D3 | Reviewer agent không được duyệt skill thuộc `NEVER_AUTONOMOUS_SKILLS` hoặc không đảo ngược được | Siết gate; cần ghi CHANGELOG và upgrade note vì đổi hành vi khi `agentReview` bật |
+| D4 | `content-os.agent-review`, `content-os.veto-window` và flag cho agent ghi: chỉ người đổi, agent không đề xuất được | Agent không tự nới cổng của chính nó |
+| D5 | Credential phạm vi agent (E03) ship sau flag, mặc định tắt, fail closed | Principal mới trên control plane |
+| D6 | Forms ship `dark`. Phiên research của E07 làm security review đối kháng sau khi merge `main`; việc owner merge PR là chữ ký cuối theo ADR-870 | ADR yêu cầu review, không nêu người ký |
+| D7 | Đổi hành vi đang chạy (nhánh NO của Condition, node `mail`) phải có đường nâng cấp và upgrade note | Flow cũ không được đổi nghĩa trong im lặng |
+
+## Số đặt chỗ
+
+| Epic | Nhánh | Migration | Setup Impact row | Backlog id |
+|---|---|---|---|---|
+| E07 forms-landing | `claude/v270-forms-landing` | 0094 | 560–569 | B300–B309 |
+| E01 feature-lifecycle | `claude/v270-feature-lifecycle` | 0095 | 570–579 | B310–B319 |
+| E03 agent-run-contract | `claude/v270-agent-run-contract` | 0096 | 580–589 | B320–B329 |
+| E02 approval-integrity | `claude/v270-approval-integrity` | 0097 | 590–599 | B330–B339 |
+| E06 flows-reliability | `claude/v270-flows-reliability` | 0098 | 600–609 | B340–B349 |
+
+Chủ sở hữu file dùng chung: `portfolio.md` §3.4. Số không dùng thì bỏ; điều phối dồn số journal khi tích hợp.
+
+Thứ tự tích hợp: E02 slice 1 (`humanOnly`) → E06 → E02 → E03 → E07 → E01.
