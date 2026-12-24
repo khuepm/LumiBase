@@ -82,7 +82,7 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 - [ ] 4.1 `meterLLM` theo design §6.
 - [ ] 4.2 Worker ghi `metrics.usage` trong `finally`; lỗi ghi ⇒ `console.warn`, không ném.
-- [ ] 4.3 `cancelRun` merge `metrics` bằng `||` thay vì ghi đè (C8). Test: đọc(cancel) → `recordMeteredUsage` → ghi(cancel) (chèn bằng hook) ⇒ `usage` còn.
+- [ ] 4.3 (C8 rút lại) `cancelRun` giữ nguyên; meter ghi sau mỗi lời gọi model và lần cuối trong `finally` (design §6). Test cho đúng cuộc đua cancel/usage.
 
 **Tests:**
 - Unit `services/__tests__/agent-run-usage-meter.test.ts`: hai lời gọi có usage + một không ⇒ `{modelCalls:3, inputTokens, outputTokens, unreportedCalls:1}`; lời gọi ném ⇒ không đếm; `llm=null` ⇒ số không.

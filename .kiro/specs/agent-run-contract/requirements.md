@@ -142,7 +142,7 @@ Spec này thêm: đọc một run, danh sách có lọc và phân trang cursor, 
 
 #### Acceptance Criteria
 
-1. Scoped key SHALL nhận `input` và `output` của tool call **chỉ** với own-executed run (`principal_agent_scope` bằng scope của key đang gọi).
+1. Scoped key SHALL nhận `input` và `output` của tool call **chỉ** với own-executed run; nội dung đó SHALL không rộng hơn thứ chính key nhận được khi gọi cùng skill qua MCP hoặc content API (`principal_agent_scope` bằng scope của key đang gọi).
 2. WHEN owned run đã thực thi dưới principal khác (ví dụ admin retry) THEN THE payload SHALL trả tool call với `output: null`, `input: null`, `outputWithheld: 'executed_by_other_principal'`; trạng thái, tên tool, thời gian và usage vẫn được trả.
 3. Output trả cho scoped key SHALL luôn qua `maskSecrets` lúc đọc và giới hạn kích thước của Req 3.4.
 4. `content` của artifact SHALL tuân cùng quy tắc với output (Req 9.1–9.2).
@@ -155,7 +155,7 @@ Spec này thêm: đọc một run, danh sách có lọc và phân trang cursor, 
 
 #### Acceptance Criteria
 
-1. WHEN số owned run đang in-flight của một scope đạt 20 THEN `POST /goals` của scoped key đó SHALL trả `429 AGENT_RUN_LIMIT` và không ghi gì. Đây là giới hạn mềm (đếm rồi ghi); design §7.4 nêu sai số chấp nhận.
+1. WHEN số owned run đang in-flight của một scope đạt 20 THEN `POST /goals` của scoped key đó SHALL trả `429 AGENT_RUN_LIMIT` và không ghi gì; giới hạn giữ đúng cả khi các request đua nhau.
 2. Site bị kill switch đóng băng SHALL từ chối goal mới của scoped key bằng `423 FROZEN` như với mọi principal (`routes/agent.ts:109-117`).
 
 ### Requirement 11: Run `stale_unverified` (B82)

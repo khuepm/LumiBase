@@ -242,7 +242,7 @@ POST /api/v1/agent/goals
 
 Dấu vân tay: SHA-256 của JSON chuẩn hoá (khoá sắp xếp) của **toàn bộ thân đã parse trừ `dispatchKey`**, sau khi ép `assigneeAgent`/`source` cho scoped key (C2). Lưu ở `goal.metadata.dispatchFingerprint`. Giá trị lấy **trước** `maskSecrets` để hai yêu cầu chỉ khác ở một giá trị bí mật không bị coi là trùng; chỉ hash được lưu. Vì hash tính trên giá trị chưa mask, nó cho phép đoán offline một bí mật ngắn ⇒ `dispatchFingerprint` bị gỡ khỏi `metadata` trong **mọi** response, kể cả cho admin.
 
-Luồng: (1) tra `(site, owner, dispatchKey)`; có ⇒ so vân tay ⇒ replay hoặc 409. (2) không có ⇒ đi luồng tạo hiện tại (`routes/agent.ts:156-175`, trong `quotaGateFor(...).admit`). **`admit` không bảo đảm transaction:** không có resolver thì `NO_QUOTA.admit` gọi `write(null)` (`platform/quota.ts:105`) và goal, run được ghi rời nhau. Vì vậy khi `tx` là null route tự mở `db.transaction` bọc `insertGoal` + `ensureRun` (C1). (3) unique violation khi insert (đua) ⇒ transaction rollback cả goal lẫn run ⇒ tra lại như (1); request thua bị unique index giữ chờ tới khi request thắng commit, nên lần tra lại luôn thấy cả goal lẫn run. `isUniqueViolation` đã có (`agent-run-service.ts:197`) — xuất nó ra dùng chung. Phải phân biệt vi phạm index dispatch key với `agent_runs_one_active_per_goal_idx` bằng tên constraint.
+Luồng: (1) tra `(site, owner, dispatchKey)`; có ⇒ so vân tay ⇒ replay hoặc 409. (2) không có ⇒ đi luồng tạo hiện tại (`routes/agent.ts:156-175`, trong `quotaGateFor(...).admit`). **`admit` không bảo đảm transaction:** không có resolver thì `NO_QUOTA.admit` gọi `write(null)` (`platform/quota.ts:105`) và goal, run được ghi rời nhau. Vì vậy khi `tx` là null route tự mở `db.transaction` bọc `insertGoal` + `ensureRun` (C1). (3) lỗi khi ghi (đua: unique violation, hoặc giới hạn mà request thắng vừa làm đầy) ⇒ transaction rollback cả goal lẫn run ⇒ tra lại như (1), không thấy thì ném lại lỗi gốc — không phân loại lỗi theo tên constraint. Transaction riêng chỉ mở khi có dispatch key hoặc người gọi là scoped key; đường cũ của admin giữ nguyên; request thua bị unique index giữ chờ tới khi request thắng commit, nên lần tra lại luôn thấy cả goal lẫn run. `isUniqueViolation` đã có (`agent-run-service.ts:197`) — xuất nó ra dùng chung. Phải phân biệt vi phạm index dispatch key với `agent_runs_one_active_per_goal_idx` bằng tên constraint.
 
 `runId` khi replay = run mới nhất của goal theo `(created_at desc, id desc)`, kèm `status` và `stopReason` của run đó. Replay một goal mà lần enqueue đầu hỏng trả run `failed` / `stopReason: 'enqueue_failed'` (C4): run đó chắc chắn chưa thực thi (claim cần `queued`), scoped key không retry được, nên message và docs bảo nộp lại với dispatch key mới.
 
@@ -364,6 +364,8 @@ export async function runAccessFor(c): Promise<RunAccess | null> {
 }
 ```
 
+Khi xây: bốn route có trước (`GET/POST /goals`, `GET /runs`, `POST /runs/:id/cancel`) không giải lại quyền admin cho principal không có scope mà để hai guard ngoài quyết định như trước (một test có sẵn ghim điều đó); chỉ principal mang `agent_scope` được quyết định trong handler. Ba route đọc mới dùng `runAccessFor` đầy đủ. Admission cũng từ chối khi `access` chưa được dựng, không chỉ khi `access.admin`. Chấp nhận cả hai.
+
 Mọi handler mới và ba handler cũ được mở cho scoped key (`POST /goals`, `GET /goals`, `GET /runs`, `POST /runs/:id/cancel`) bắt đầu bằng `runAccessFor(c)`; `null` ⇒ `403 FORBIDDEN`. Một API key có cột `agent_scope` **không bao giờ** được coi là admin ở đây, kể cả key tổ chức (CHECK đã cấm, đây là lớp thứ hai).
 
 Với MCP (`/api/v1/mcp` không phải control plane), `matchAgentScopedRoute` không khớp path ⇒ `admitsAgentScopedRequest` sai. Vì vậy skill dùng biến thể `runAccessForTransport(c)` = cùng logic nhưng bỏ phép khớp route (vẫn giữ `agentScopeOf`, không admin bundle, Flag bật). Hai hàm chia sẻ một hàm lõi `agentScopeAdmission(c, { requireRoute })`.
@@ -442,7 +444,9 @@ WHERE site_id = $1 AND id = $2
 - Không chạm `status`, không chạm `updated_at` có điều kiện: ghi được cả khi run đã `awaiting_approval` (phần đã tiêu trước khi park vẫn được ghi).
 - `LLMResponse.usage` là thứ provider adapter đọc từ response HTTP (`services/llm-provider.ts:228-231`), không qua skill. Skill chỉ nhận `ConfiguredLLM`, không có đường ghi vào closure của meter ⇒ Req 4.3.
 - Lời gọi ném lỗi không được đếm (không có số để đếm). Ghi trong docs như giới hạn đã biết.
-- `cancelRun` hôm nay ghi đè nguyên `metrics` bằng bản đọc trước đó (`agent-run-service.ts:821-829`). Thứ tự đọc(cancel) → ghi(meter) → ghi(cancel) làm mất `usage` (C8; bản đầu của mục này kết luận sai). Sửa `cancelRun` sang merge `coalesce(metrics,'{}') || {"stopReason": …}` như `closeRun`/`failRun`.
+- `cancelRun` ghi đè nguyên `metrics` bằng bản đọc trước đó (`agent-run-service.ts:821-829`), nên thứ tự đọc(cancel) → ghi(meter) → ghi(cancel) làm mất lần ghi ở giữa (bản đầu của mục này kết luận sai). Cách xử lý đã chốt khi xây (C8 rút lại: đổi `cancelRun` sang merge làm đỏ ba test có sẵn dùng DB giả): meter **ghi tổng sau mỗi lời gọi model** và ghi lại lần cuối trong `finally`, nên một lệnh huỷ chỉ có thể ghi đè bằng một tổng nó vừa đọc. Cửa sổ còn lại (lệnh huỷ đọc trước lời gọi model cuối và ghi sau `finally`, trên một run vẫn in-flight) chỉ có với run đã park và một lệnh huỷ kéo dài qua cả phần thực thi còn lại; chấp nhận.
+- Ghi số không ngay trước khi thực thi: `metered` khác null nghĩa là "đã đo", kể cả khi không gọi model, và một lần poll không thể thấy `complete: true` kèm `metered: null`.
+- `meterLLM` nằm trong `services/llm-provider.ts` (tripwire `generation-quota.wiring.test.ts` ghim danh sách file được gọi model), không phải file riêng như bảng §2 ghi lúc đầu.
 
 Ghi nhận từ vòng 1: scoped key gọi `/api/v1/mcp` chạy dưới tên `lumibase-copilot` như mọi API key, nên đóng băng role `ext:<scope>` không dừng đường đó — runbook ghi: muốn dừng mọi đường thì thu hồi key.
 
@@ -472,7 +476,7 @@ AND EXISTS (SELECT 1 FROM lumibase_agent_goals g
             WHERE g.id = lumibase_agent_runs.goal_id AND g.site_id = $site AND g.owner_agent = $scope)
 ```
 
-Điều kiện nằm trong câu ghi, không chỉ ở lần đọc trước: đúng bài học #584 F1 đã ghi tại `:818-821`. Lý do huỷ: `cancelled_by_agent` (thêm vào `metricReason`? Không — để nó rơi vào `other`; tránh sửa `agent-metrics.ts`).
+Khi xây, điều kiện owner chỉ đặt trong `UPDATE` (ở lần đọc nó không đổi hành vi quan sát được nào); chấp nhận. Điều kiện nằm trong câu ghi, không chỉ ở lần đọc trước: đúng bài học #584 F1 đã ghi tại `:818-821`. Lý do huỷ: `cancelled_by_agent` (thêm vào `metricReason`? Không — để nó rơi vào `other`; tránh sửa `agent-metrics.ts`).
 
 Cancel của scoped key đóng question đang mở của run (`closeOpenQuestionsForRun`, `:849-850`) như cancel của admin: đó là question của chính run đó.
 
@@ -488,6 +492,8 @@ Cửa sổ nó đóng: role hoặc policy đã gắn vào key bị **sửa thàn
 
 ### 7.4 Giới hạn in-flight
 
+> Khi xây: vì goal + run đã nằm trong một transaction (C1), phép đếm chạy dưới `pg_advisory_xact_lock` theo `(site, scope)` và giới hạn là **chính xác**, không còn "mềm". Đoạn dưới mô tả bản đầu.
+
 `SELECT count(*) FROM agent_runs r JOIN agent_goals g … WHERE r.site_id AND g.owner_agent = $scope AND r.status IN (in-flight)`; ≥ 20 ⇒ 429. Đếm rồi ghi, không khoá: N request đồng thời có thể vượt tối đa N−1. Chấp nhận vì (a) đây là phanh chống ngập, không phải hạn ngạch tính tiền; (b) hạn ngạch thật `agent.runs` vẫn được `quotaGateFor(...).admit` kiểm dưới khoá (`routes/agent.ts:160-175`); (c) rate limit theo request vẫn chạy trước (`withRateLimit`, `index.ts:364`).
 
 ### 7.5 Đọc trong lúc run đang chạy
@@ -501,6 +507,8 @@ Xoá key (`ON DELETE` của `api_keys`) không xoá goal/run: `owner_agent` là 
 ## 8. Scoped key đọc được gì — quyết định che dữ liệu
 
 **Quy tắc:** scoped key nhận `input`/`output`/`artifact.content` của một tool call **khi và chỉ khi** run đó có `principal_agent_scope = scope` của key. Mọi trường hợp khác: `null` + `outputWithheld`.
+
+**Phát biểu chính xác (sửa sau khi xây S7):** output của một run own-executed là thứ **chính key đó nhận được khi gọi cùng skill qua MCP hoặc cùng thao tác qua content API**. Payload không rộng hơn các đường đó, và cũng không hẹp hơn: nó không áp thêm một lớp read mask nào của riêng mình lên giá trị mà skill trả về. Các câu "output ⊆ thứ key đọc được" bên dưới phải đọc theo nghĩa này.
 
 **Lập luận.** Một run own-executed chạy với `ItemService` ràng vào permission context của chính key (`agent-run-worker.ts`: `itemServiceForPrincipal(itemDeps, capabilities.permissionContext)`, và từ chối chạy nếu thiếu context — mã `PERMISSION_CONTEXT_MISSING`). Row rule và field mask đã áp lúc tạo ra output, nên output ⊆ thứ key tự đọc được bằng content API tại thời điểm thực thi. Trả lại nó không nới quyền.
 
