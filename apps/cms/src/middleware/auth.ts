@@ -80,6 +80,7 @@ function apiKeySnapshot(row: typeof apiKeys.$inferSelect): Record<string, unknow
     rotatedAt: row.rotatedAt?.toISOString() ?? null,
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     metadata: row.metadata,
+    agentScope: row.agentScope ?? null,
   };
 }
 

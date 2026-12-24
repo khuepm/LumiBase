@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { isControlPlanePath } from '../middleware/control-plane-access-guard';
 import { isStudioAccessPath } from '../middleware/studio-access';
+import { AGENT_SCOPED_ROUTES } from '../services/agent-scoped-credential';
 
 /**
  * Security-guard wiring tripwires.
@@ -264,5 +265,41 @@ describe('security guard wiring — git integration surface', () => {
     expect(publicIdx).toBeGreaterThan(-1);
     expect(apiMountIdx).toBeGreaterThan(-1);
     expect(publicIdx).toBeLessThan(apiMountIdx);
+  });
+});
+
+describe('security guard wiring — agent-scoped API keys (#1116)', () => {
+  const ADMIT = 'if (await admitsAgentScopedRequest(c)) return next();';
+  const calls = (source: string) => source.split('admitsAgentScopedRequest(c)').length - 1;
+
+  it('asks the one admission decision once in each outer guard', () => {
+    for (const rel of ['middleware/studio-access.ts', 'middleware/control-plane-access-guard.ts']) {
+      const source = read(rel);
+      expect(calls(source), rel).toBe(1);
+      expect(source, rel).toContain(ADMIT);
+      // Nothing else in a guard may look at the scope and decide for itself.
+      expect(source, rel).not.toContain('agentScope');
+    }
+    const studio = read('middleware/studio-access.ts');
+    expect(studio.indexOf('isFrontendAudience(auth?.raw?.aud)')).toBeLessThan(studio.indexOf(ADMIT));
+    expect(studio.indexOf(ADMIT)).toBeLessThan(studio.indexOf('if (!auth?.userId) {'));
+    const control = read('middleware/control-plane-access-guard.ts');
+    expect(control.indexOf('resolveSiteAdminAccess(c)')).toBeLessThan(control.indexOf(ADMIT));
+    expect(control.indexOf(ADMIT)).toBeLessThan(control.indexOf('await auditSecurityGuardDenied('));
+  });
+
+  it('gates the agent router before its first route', () => {
+    const source = read('routes/agent.ts');
+    const gate = source.indexOf("agentRouter.use('*'");
+    expect(gate).toBeGreaterThan(-1);
+    expect(source.slice(gate, gate + 400)).toContain('AGENT_SCOPE_FORBIDDEN');
+    expect(gate).toBeLessThan(source.search(/agentRouter\.(get|post|put|patch|delete|all)\(/));
+  });
+
+  it('lists agent routes only, each anchored at both ends', () => {
+    for (const { pattern } of AGENT_SCOPED_ROUTES) {
+      expect(pattern.source).toMatch(/^\^\\\/api\\\/v1\\\/agent\\\/.*\$$/);
+      expect(pattern.flags).toBe('');
+    }
   });
 });

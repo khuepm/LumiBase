@@ -90,6 +90,16 @@ const DEFINITIONS = [
     owner: '#854',
     removeBy: '2027-12-31',
   },
+  {
+    key: 'agent-runs.scoped-credentials',
+    description:
+      'API keys bound to one external agent: they submit agent goals and read or cancel only the goals and runs they own.',
+    stage: 'dark',
+    siteToggle: true,
+    siteDefault: false,
+    owner: '#1116',
+    removeBy: '2027-12-31',
+  },
   // ── Switches that predate the registry (#896) ──────────────────────────────
   // Each keeps its existing storage and its OFF site default; declaring it
   // `ga` keeps every existing site's behaviour while letting a manifest or

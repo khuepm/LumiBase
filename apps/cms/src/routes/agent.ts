@@ -20,6 +20,7 @@ import {
   type AgentRunRow,
   type RunAccess,
 } from '../services/agent-run-read-service';
+import { admitsAgentScopedRequest } from '../services/agent-scoped-credential';
 import { AgentArtifactService } from '../services/agent-artifact-service';
 import { AgentEvaluationService } from '../services/agent-evaluation-service';
 import { AgentMemoryService } from '../services/agent-memory-service';
@@ -44,6 +45,20 @@ import { ToolRegistryService } from '../services/tool-registry-service';
 import { quotaGateFor } from '../platform/quota';
 
 export const agentRouter = new Hono<AppEnv>();
+
+/**
+ * Second gate for agent-scoped API keys (#1116), behind the two guards in front
+ * of `/api/v1/agent`. It asks only whether the key row has an agent scope, so a
+ * malformed scope, an administrator grant or a switched-off flag stops here even
+ * if an outer guard is ever loosened. Stays before every route.
+ */
+agentRouter.use('*', async (c, next) => {
+  if (c.get('auth')?.apiKey?.agentScope == null || (await admitsAgentScopedRequest(c))) return next();
+  return c.json(
+    { errors: [{ code: 'AGENT_SCOPE_FORBIDDEN', message: 'This agent-scoped API key may not use this endpoint.' }] },
+    403,
+  );
+});
 
 const createGoalSchema = z.object({
   title: z.string().min(1).max(200),

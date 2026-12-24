@@ -45,6 +45,12 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 
 ## Lệch so với design khi xây
 
+- **S5, một file test có sẵn đỏ, chờ quyết định.** `modules/release-flags/__tests__/organization-defaults.db.integration.test.ts`
+  ghim nguyên danh sách flag mà tổ chức đặt mặc định được (`toEqual(['co-editing', FLAG])`, `toHaveLength(2)`), nên thêm
+  bất kỳ flag `dark` có `siteToggle` nào cũng làm đỏ hai ca. Tôi chưa sửa. Đề nghị: thêm khoá mới vào danh sách và đổi 2 thành 3.
+- **S5, chuẩn hoá path.** Hono giải mã `%74` thành `t` **trước** cả guard lẫn router, nên hai bên luôn thấy cùng một path;
+  `%2F`, `//`, `/` cuối và `%00` bị từ chối. Có test cho từng dạng.
+- **S5, `access` vắng ⇒ từ chối.** Design chỉ từ chối khi `access.admin === true`; bản này đòi `access` đã được dựng.
 - **S4, thời điểm ghi usage.** Design §6 ghi một lần trong `finally`. Khi đó run đã kết thúc, nên một lần poll rơi vào giữa
   nhận `complete: true` với `metered: null` và orchestrator dừng poll. Bản này ghi số không ngay trước khi thực thi, rồi ghi
   sau **mỗi** lời gọi model, trước khi skill nhận được trả lời: usage luôn có trước khi run kết thúc, và còn lại cả khi
@@ -71,6 +77,19 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 | S4 | Cho số trong `data.meta` của skill vào `metrics.usage` | đỏ: "is not moved by what a skill says…" |
 | S4 | Lần ghi usage cuối trong `finally` | đỏ: "does not lose usage to a cancel…" |
 | S4 | `site_id` khi ghi usage | đỏ: "does not touch another site…" |
+| S5 | `agentScopeOf`: từng điều kiện (type, apiKeyId, userId, scope site, có prefix, publishable, mẫu tên) | đỏ cả bảy, mỗi điều kiện một ca riêng |
+| S5 | Đọc scope từ `metadata` | đỏ ở unit và ở DB: "ignores a scope that is only in the metadata" |
+| S5 | Khớp route trong admission | đỏ: "keeps every unlisted route closed…" |
+| S5 | `access.admin`; thiếu `access` | đỏ: "refuses a scoped key that holds an administrator role"; "refuses no compiled access…" |
+| S5 | Flag; lỗi khi đọc Flag | đỏ: "treats a scoped key exactly like any other site key…"; "refuses a flag that cannot be read…" |
+| S5 | Scoped key sai dạng rơi vào nhánh admin của `runAccessFor` | lần đầu **xanh** (test chưa có người gọi là admin); đã sửa test, nay đỏ: "refuses a malformed scope…" |
+| S5 | Cổng 2 trong router | đỏ: "stops in the router…" |
+| S5 | `agentScope` trong `apiKeySnapshot` | đỏ: "admits it on a listed route…" |
+| S5 | Dòng admit ở `studio-access`, ở `control-plane-access-guard` | đỏ cả hai: `security-guards.wiring` |
 
 ## Đo và số liệu
+
+- **Tắt Flag cho một site có hiệu lực ngay ở request kế tiếp** với mọi tiến trình dùng chung cache: `PUT /release-flags/site`
+  ghi xuyên cache (test "admits it on a listed route once…" tắt rồi gọi lại, không chờ). Tiến trình không dùng chung cache,
+  hoặc khi lần ghi cache lỗi: tối đa 60 giây (`SITE_CACHE_TTL_SECONDS`). Con số 60 giây đọc từ code, không đo.
 

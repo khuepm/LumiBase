@@ -1,7 +1,19 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Hono } from 'hono';
 import { SignJWT } from 'jose';
 import { eq, inArray } from 'drizzle-orm';
-import { agentGoals, agentRuns, organizations, sites, userSites, users, type Database } from '@lumibase/database';
+import {
+  agentGoals,
+  agentRuns,
+  apiKeyRoles,
+  apiKeys,
+  organizations,
+  sites,
+  userSites,
+  users,
+  type Database,
+} from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import type { AppEnv } from '../../env';
 import { withAuth } from '../../middleware/auth';
@@ -9,7 +21,9 @@ import { withControlPlaneAccessGuard } from '../../middleware/control-plane-acce
 import { withSiteMembership } from '../../middleware/site-membership';
 import { withStudioAccess } from '../../middleware/studio-access';
 import { withTenant } from '../../middleware/tenant';
+import { releaseFlagsRouter } from '../../modules/release-flags';
 import { agentRouter } from '../../routes/agent';
+import { AGENT_SCOPED_CREDENTIALS_FLAG } from '../../services/agent-scoped-credential';
 import { provisionSite } from '../../services/site-provisioning';
 
 /**
@@ -40,6 +54,12 @@ export interface ContractFixture {
   /** The administrator's session on a site. */
   admin(siteId?: string): Promise<Caller>;
   request(caller: Caller, method: string, path: string, body?: unknown): Promise<ContractResponse>;
+  /** A site API key; with `agentScope`, an agent-scoped one. */
+  key(values?: Partial<typeof apiKeys.$inferInsert> & { roleId?: string }): Promise<Caller & { id: string }>;
+  /** The role an administrator holds on a site. */
+  administratorRole(siteId?: string): string;
+  /** Switches the scoped-credential flag for a site the way an administrator does. */
+  setFlag(enabled: boolean, siteId?: string): Promise<void>;
   goal(values?: Partial<typeof agentGoals.$inferInsert>): Promise<string>;
   run(goalId: string, values?: Partial<typeof agentRuns.$inferInsert>): Promise<string>;
   reset(): Promise<void>;
@@ -51,8 +71,11 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
   const siteA = `site_${prefix}_a`;
   const siteB = `site_${prefix}_b`;
   const adminId = `usr_${prefix}_admin`;
-  const env = { JWT_SECRET: SECRET } as unknown as AppEnv['Bindings'];
+  // Released on the deployment; each site still has to switch it on.
+  const env = { JWT_SECRET: SECRET, LUMIBASE_RELEASE_FLAGS: `${AGENT_SCOPED_CREDENTIALS_FLAG}=on` } as unknown as AppEnv['Bindings'];
   let cache = new MemoryCacheProvider();
+  const administratorRoles = new Map<string, string>();
+  let keys = 0;
 
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
@@ -63,6 +86,7 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
   });
   app.use('*', withTenant(), withAuth(), withSiteMembership(), withStudioAccess(), withControlPlaneAccessGuard());
   app.route('/api/v1/agent', agentRouter);
+  app.route('/api/v1/release-flags', releaseFlagsRouter);
 
   const clean = async () => {
     await db.delete(sites).where(inArray(sites.id, [siteA, siteB]));
@@ -70,7 +94,7 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
     await db.delete(users).where(eq(users.id, adminId));
   };
 
-  return {
+  const fixture: ContractFixture = {
     siteA,
     siteB,
     adminId,
@@ -98,6 +122,26 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
       const text = await res.text();
       return { status: res.status, body: text ? JSON.parse(text) : null };
     },
+    async key({ roleId, ...values } = {}) {
+      keys += 1;
+      const siteId = values.siteId ?? siteA;
+      const prefix = values.prefix ?? 'lbk_';
+      const token = `${prefix}${prefix}_${keys}_${crypto.randomUUID()}`;
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+      const [row] = await db
+        .insert(apiKeys)
+        .values({ siteId, name: `key ${keys}`, prefix, tokenHash: Buffer.from(digest).toString('hex'), ...values })
+        .returning({ id: apiKeys.id });
+      if (roleId) await db.insert(apiKeyRoles).values({ siteId, apiKeyId: row!.id, roleId });
+      return { token, siteId, id: row!.id };
+    },
+    administratorRole: (siteId = siteA) => administratorRoles.get(siteId)!,
+    async setFlag(enabled, siteId = siteA) {
+      const res = await fixture.request(await fixture.admin(siteId), 'PUT', '/api/v1/release-flags/site', {
+        flags: { [AGENT_SCOPED_CREDENTIALS_FLAG]: enabled },
+      });
+      if (res.status !== 200) throw new Error(`could not switch the flag: ${JSON.stringify(res)}`);
+    },
     async goal(values = {}) {
       const [row] = await db.insert(agentGoals).values({ siteId: siteA, title: 'g', ...values }).returning({ id: agentGoals.id });
       return row!.id;
@@ -116,9 +160,19 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
       await db.insert(users).values({ id: adminId, email: `${adminId}@example.test`, status: 'active' });
       for (const id of [siteA, siteB]) {
         const site = await provisionSite(db, { id, name: id, organizationId: org });
+        administratorRoles.set(id, site.administratorRoleId);
         await db.insert(userSites).values({ userId: adminId, siteId: id, roleId: site.administratorRoleId });
       }
     },
     clean,
-  };
+  };  return fixture;
+}
+
+/** Every route `routes/agent.ts` declares, read from its source, with `x` for each parameter. */
+export function agentRoutes(source = readFileSync(resolve(__dirname, '../../routes/agent.ts'), 'utf8')) {
+  return [...source.matchAll(/agentRouter\.(get|post|put|patch|delete|all)\(\s*'([^']+)'/g)].map((match) => ({
+    method: match[1] === 'all' ? 'GET' : match[1]!.toUpperCase(),
+    route: match[2]!,
+    path: `/api/v1/agent${match[2]!.replace(/:[A-Za-z]+/g, 'x')}`,
+  }));
 }
