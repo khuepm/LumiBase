@@ -17,8 +17,9 @@
  *   VERTEX_ACCESS_TOKEN  — required when LLM_PROVIDER = 'vertex' (+ VERTEX_PROJECT_ID)
  *   WORKERS_AI_GATEWAY   — optional Workers AI gateway URL
  *
- * The `echo` provider is a no-LLM fallback that uses the legacy keyword
- * matcher (backward compat with the mock parser).
+ * The `echo` provider calls no model and uses the legacy keyword matcher. It
+ * runs only when asked for or when `LLM_PROVIDER` is unset; a provider that is
+ * unknown or lacks its credentials refuses each call instead.
  */
 
 import { USAGE_KINDS } from '@lumibase/contracts/platform';
@@ -1101,7 +1102,7 @@ export function createLLMProvider(env: LLMProviderEnv): LLMProvider {
  */
 function withModelUsageReporting(provider: LLMProvider, env: LLMProviderEnv): LLMProvider {
   if (!usageEnabled() || provider instanceof EchoProvider) return provider;
-  const name = env.LLM_PROVIDER ?? 'echo';
+  const name = providerName(env);
   const model = env.LLM_MODEL ?? PROVIDER_DEFAULT_MODELS[name] ?? 'default';
   return {
     chat: async (messages, options) => {
@@ -1250,8 +1251,7 @@ export interface ConfiguredLLM {
  * provider that refuses because it is not configured.
  */
 export function hasConfiguredLLMProvider(env: LLMProviderEnv): boolean {
-  const name = env.LLM_PROVIDER;
-  if (!name || name === 'echo') return false;
+  const name = providerName(env);
   return (
     (name === 'openai' && Boolean(env.OPENAI_API_KEY)) ||
     ((name === 'anthropic' || name === 'claude') && Boolean(env.ANTHROPIC_API_KEY)) ||
@@ -1269,8 +1269,8 @@ export function hasConfiguredLLMProvider(env: LLMProviderEnv): boolean {
  * instead of silently returning stub output.
  */
 export function createConfiguredLLMProvider(env: LLMProviderEnv): ConfiguredLLM | null {
-  const name = env.LLM_PROVIDER;
-  if (!name || !hasConfiguredLLMProvider(env)) return null;
+  if (!hasConfiguredLLMProvider(env)) return null;
+  const name = providerName(env);
 
   const inputPrice = Number(env.LLM_PRICE_INPUT_PER_MTOK);
   const outputPrice = Number(env.LLM_PRICE_OUTPUT_PER_MTOK);

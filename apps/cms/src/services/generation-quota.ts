@@ -25,7 +25,7 @@
  * Accounting that is unavailable FAILS CLOSED: the call is refused with
  * `503 AI_GENERATION_QUOTA_UNAVAILABLE` and the provider is not called.
  *
- * No provider configured (the `EchoProvider` fallback) is free: no charge and
+ * No provider configured (the `EchoProvider` stub, or a refusal) is free: no charge and
  * no refusal. Background work with no principal (reconciler agent runs) is
  * charged to the site dimensions only.
  */

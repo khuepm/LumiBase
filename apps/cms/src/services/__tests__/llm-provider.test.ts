@@ -9,6 +9,8 @@ import {
   WorkersAIProvider,
   chatToolSkills,
   createLLMProvider,
+  hasConfiguredLLMProvider,
+  createConfiguredLLMProvider,
   publicLLMFailure,
 } from '../llm-provider';
 import { CORE_SKILLS as CORE_SKILL_DEFINITIONS } from '@lumibase/ai-skills';
@@ -28,6 +30,15 @@ describe('createLLMProvider', () => {
     const provider = createLLMProvider({ LLM_PROVIDER });
     expect(provider).toBeInstanceOf(EchoProvider);
     await expect(provider.chat([{ role: 'user', content: 'hello' }])).resolves.toBeTruthy();
+  });
+
+  // The quota wrapper asks `hasConfiguredLLMProvider`; disagreeing with what
+  // `createLLMProvider` builds would let a paid call through uncharged.
+  it('a padded name is the same provider for the quota check', () => {
+    const env = { LLM_PROVIDER: ' openai ', OPENAI_API_KEY: 'sk-test' };
+    expect(createLLMProvider(env)).toBeInstanceOf(OpenAIProvider);
+    expect(hasConfiguredLLMProvider(env)).toBe(true);
+    expect(createConfiguredLLMProvider(env)).toMatchObject({ name: 'openai' });
   });
 
   // It used to answer with the stub, so a deployment without its secret looked alive.
