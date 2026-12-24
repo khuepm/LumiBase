@@ -25,6 +25,9 @@ const pageLimit = (page: { defaultLimit: number; maxLimit: number }) =>
 /** Decoded separately: a cursor the caller may not use answers `INVALID_CURSOR`, not `VALIDATION`. */
 const cursor = z.string().optional();
 
+/** Identity of an external agent, as stored on its API key. Same shape as the database check. */
+export const AGENT_SCOPE_PATTERN = /^[a-z][a-z0-9_-]{2,47}$/;
+
 export const DISPATCH_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 export const dispatchKeySchema = z.string().regex(DISPATCH_KEY_PATTERN, 'dispatchKey must be 8-128 characters of A-Z a-z 0-9 . _ : -');
 
@@ -181,3 +184,35 @@ export const runResultV1Schema = z.object({
   truncated: z.object({ toolCalls: z.boolean(), artifacts: z.boolean() }),
 });
 export type RunResultV1 = z.infer<typeof runResultV1Schema>;
+
+/**
+ * `GET /agent/run-contract`: what this deployment and site support, and who the
+ * caller is to it. Read before enabling the feature, and after to verify it.
+ */
+export const RUN_CONTRACT_VERSION = 1 as const;
+
+const runContractCheckSchema = z.object({
+  id: z.enum(['migration', 'queue', 'scoped-credentials-flag']),
+  ok: z.boolean(),
+  code: z.enum(['MIGRATION_PENDING', 'ASYNC_UNAVAILABLE', 'FLAG_DISABLED']).optional(),
+});
+
+export const runContractSchema = z.object({
+  contractVersion: z.literal(RUN_CONTRACT_VERSION),
+  resultSchemaVersions: z.array(z.number().int()),
+  limits: z.object({
+    pageDefault: z.number().int(),
+    pageMax: z.number().int(),
+    outputMaxBytes: z.number().int(),
+    resultToolCalls: z.number().int(),
+    resultArtifacts: z.number().int(),
+    scopedMaxActiveRuns: z.number().int(),
+  }),
+  scopedCredentials: z.object({ flag: z.string(), enabled: z.boolean() }),
+  principal: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('admin') }),
+    z.object({ kind: z.literal('agent'), agentScope: z.string(), agentName: z.string() }),
+  ]),
+  checks: z.array(runContractCheckSchema),
+});
+export type RunContract = z.infer<typeof runContractSchema>;

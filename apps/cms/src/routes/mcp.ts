@@ -1,3 +1,4 @@
+import { agentScopesEnabled } from '../services/agent-scoped-credential';
 import { eq } from 'drizzle-orm';
 import { emitSettingEvent } from '../modules/cdc/change-feed/settings-events';
 import { noteRequestMembers } from '../modules/account-filter/service';
@@ -182,6 +183,7 @@ async function handleMcp(c: Context<AppEnv>) {
     accessService: new AccessService({
       db, systemDb: systemDbFor(c), siteId, userId: auth.userId ?? null, cache: runtime.cache,
       onMember: (userId) => noteRequestMembers(c, [userId]),
+      agentScopesEnabled: () => agentScopesEnabled(c),
     }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
     configService: new ConfigService({

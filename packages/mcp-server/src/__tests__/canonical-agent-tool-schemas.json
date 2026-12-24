@@ -103,6 +103,7 @@
   },
   "createApiKey": {
     "properties": [
+      "agentScope",
       "description",
       "expiresAt",
       "metadata",

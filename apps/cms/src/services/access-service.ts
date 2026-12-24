@@ -1,3 +1,4 @@
+import { screenAgentScope } from './agent-scoped-credential';
 import {
   apiKeys,
   policies,
@@ -47,6 +48,8 @@ export interface AccessServiceDeps {
    * site's permission-cache version (high-load-cache-readiness Req 2).
    */
   cache?: CacheProvider;
+  /** Whether the site may issue agent-scoped keys (#1116). Without it `agentScope` is refused. */
+  agentScopesEnabled?: () => Promise<boolean>;
 }
 
 export interface RoleInput {
@@ -136,7 +139,14 @@ export class AccessService {
     return rows.map(publicApiKey);
   }
 
-  async createApiKey(input: { name: string; description?: string; expiresAt?: string | null; metadata?: Record<string, unknown> }) {
+  async createApiKey(input: {
+    name: string;
+    description?: string;
+    expiresAt?: string | null;
+    metadata?: Record<string, unknown>;
+    agentScope?: string;
+  }) {
+    const agentScope = await screenAgentScope(input, this.deps.agentScopesEnabled ?? (async () => false));
     const token = await createPlaintextToken();
     const [row] = await this.deps.db
       .insert(apiKeys)
@@ -150,6 +160,7 @@ export class AccessService {
         // Omitted → default lifetime; explicit null → never expires (#994).
         expiresAt: apiKeyExpiry(input.expiresAt === '' ? undefined : input.expiresAt),
         metadata: input.metadata ?? {},
+        agentScope,
       })
       .returning();
     // The plaintext token is returned exactly once, mirroring the REST route.

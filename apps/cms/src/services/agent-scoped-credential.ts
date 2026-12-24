@@ -1,3 +1,4 @@
+import { AGENT_SCOPE_PATTERN } from '@lumibase/contracts';
 import type { Context } from 'hono';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { isReleaseFlagEnabled } from '../modules/release-flags/middleware';
@@ -15,9 +16,6 @@ import { resolveRequestCapabilities } from './governed-capabilities';
  */
 
 export const AGENT_SCOPED_CREDENTIALS_FLAG = 'agent-runs.scoped-credentials';
-
-/** Same shape as the `api_keys_agent_scope_shape` check of migration 0096. */
-export const AGENT_SCOPE_PATTERN = /^[a-z][a-z0-9_-]{2,47}$/;
 
 /**
  * The agent name a scoped key's runs carry. Autonomy grants and the kill switch
@@ -42,6 +40,7 @@ export const AGENT_SCOPED_ROUTES: readonly AgentScopedRoute[] = [
   { method: 'GET', pattern: /^\/api\/v1\/agent\/runs\/[A-Za-z0-9_-]{1,64}$/, op: 'run.read' },
   { method: 'GET', pattern: /^\/api\/v1\/agent\/runs\/[A-Za-z0-9_-]{1,64}\/result$/, op: 'run.result' },
   { method: 'POST', pattern: /^\/api\/v1\/agent\/runs\/[A-Za-z0-9_-]{1,64}\/cancel$/, op: 'run.cancel' },
+  { method: 'GET', pattern: /^\/api\/v1\/agent\/run-contract$/, op: 'contract.read' },
 ];
 
 /**
@@ -129,11 +128,7 @@ async function admittedScope(c: Context<AppEnv>, options: { requireRoute: boolea
   if (options.requireRoute && !matchAgentScopedRoute(c.req.method, c.req.path)) return null;
   const access = c.get('access');
   if (!access || access.admin) return null;
-  try {
-    return (await isReleaseFlagEnabled(c, AGENT_SCOPED_CREDENTIALS_FLAG)) ? scope : null;
-  } catch {
-    return null;
-  }
+  return (await agentScopesEnabled(c)) ? scope : null;
 }
 
 /** Whether both outer guards and the agent router let this request through as an agent-scoped key. */
@@ -156,3 +151,46 @@ export const runAccessFor = (c: Context<AppEnv>) => resolveRunAccess(c, { requir
 
 /** {@link runAccessFor} for a transport whose path is not an agent route (MCP). */
 export const runAccessForTransport = (c: Context<AppEnv>) => resolveRunAccess(c, { requireRoute: false });
+
+/** Whether the site may issue and use agent-scoped keys. A flag that cannot be read counts as off. */
+export async function agentScopesEnabled(c: Context<AppEnv>): Promise<boolean> {
+  try {
+    return await isReleaseFlagEnabled(c, AGENT_SCOPED_CREDENTIALS_FLAG);
+  } catch {
+    return false;
+  }
+}
+
+/** Refusal of an `agentScope` given to a new API key. `code` leads the message where only a string travels. */
+export class AgentScopeInputError extends Error {
+  constructor(
+    readonly code: 'VALIDATION' | 'AGENT_SCOPE_INVALID',
+    readonly detail: string,
+  ) {
+    super(`${code}: ${detail}`);
+    this.name = 'AgentScopeInputError';
+  }
+}
+
+/**
+ * The one check both ways of creating an API key run on `agentScope`; returns
+ * the value to store. While the feature is off the field does not exist, and a
+ * request that sends it is refused rather than answered with an ordinary key.
+ */
+export async function screenAgentScope(
+  input: { agentScope?: unknown; publishable?: boolean },
+  enabled: () => Promise<boolean>,
+): Promise<string | null> {
+  if (input.agentScope === undefined || input.agentScope === null) return null;
+  if (!(await enabled())) throw new AgentScopeInputError('VALIDATION', 'Unrecognized key: "agentScope"');
+  if (typeof input.agentScope !== 'string' || !AGENT_SCOPE_PATTERN.test(input.agentScope)) {
+    throw new AgentScopeInputError(
+      'AGENT_SCOPE_INVALID',
+      'agentScope must be 3-48 characters: a-z, 0-9, "_" or "-", starting with a letter.',
+    );
+  }
+  if (input.publishable) {
+    throw new AgentScopeInputError('AGENT_SCOPE_INVALID', 'A publishable key cannot have an agentScope.');
+  }
+  return input.agentScope;
+}

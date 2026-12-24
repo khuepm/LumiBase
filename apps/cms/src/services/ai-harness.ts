@@ -2099,6 +2099,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
           description: args['description'] as string | undefined,
           expiresAt: (args['expiresAt'] as string | null | undefined) ?? undefined,
           metadata: args['metadata'] as Record<string, unknown> | undefined,
+          agentScope: args['agentScope'] as string | undefined,
         });
       },
     },

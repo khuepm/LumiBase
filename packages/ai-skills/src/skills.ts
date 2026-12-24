@@ -773,6 +773,10 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
         description: { type: 'string' },
         expiresAt: { type: 'string', description: 'ISO datetime or null.' },
         metadata: { type: 'object' },
+        agentScope: {
+          type: 'string',
+          description: 'Binds the key to one external agent: it can submit agent goals and read only its own. Needs agent-runs.scoped-credentials.',
+        },
       },
       required: ['name'],
     },

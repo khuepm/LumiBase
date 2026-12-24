@@ -6,8 +6,20 @@ import {
   agentRuns,
   type Database,
 } from '@lumibase/database';
-import { ASK_USER_LIMITS, dispatchKeySchema, goalListQuerySchema, RUN_RESULT_SCHEMA_VERSIONS, runListQuerySchema } from '@lumibase/contracts';
-import { and, desc, eq, ne } from 'drizzle-orm';
+import {
+  ASK_USER_LIMITS,
+  dispatchKeySchema,
+  goalListQuerySchema,
+  RUN_CONTRACT_VERSION,
+  RUN_OUTPUT_MAX_BYTES,
+  RUN_PAGE,
+  RUN_RESULT_MAX_ARTIFACTS,
+  RUN_RESULT_MAX_TOOL_CALLS,
+  RUN_RESULT_SCHEMA_VERSIONS,
+  runListQuerySchema,
+  type RunContract,
+} from '@lumibase/contracts';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
@@ -24,6 +36,7 @@ import {
 } from '../services/agent-run-read-service';
 import {
   AGENT_SCOPE_BUDGET_KEYS,
+  AGENT_SCOPE_MAX_IN_FLIGHT,
   AgentGoalDispatch,
   AgentRunLimitError,
   dispatchFingerprint,
@@ -31,7 +44,13 @@ import {
   fingerprintOf,
   goalForCaller,
 } from '../services/agent-goal-dispatch';
-import { admitsAgentScopedRequest, agentNameForScope, runAccessFor } from '../services/agent-scoped-credential';
+import {
+  admitsAgentScopedRequest,
+  AGENT_SCOPED_CREDENTIALS_FLAG,
+  agentNameForScope,
+  agentScopesEnabled,
+  runAccessFor,
+} from '../services/agent-scoped-credential';
 import { AgentArtifactService } from '../services/agent-artifact-service';
 import { AgentEvaluationService } from '../services/agent-evaluation-service';
 import { AgentMemoryService } from '../services/agent-memory-service';
@@ -816,6 +835,53 @@ agentRouter.post('/runs/:id/cancel', async (c) => {
   }
   if (access.kind === 'admin') return c.json({ data: cancelled });
   return c.json({ data: await runForCaller(access, new AgentRunReadService(c.get('db'), c.get('siteId')), cancelled) });
+});
+
+const TABLES_OF_0096 = [
+  ['lumibase_api_keys', 'agent_scope'],
+  ['lumibase_agent_goals', 'owner_agent'],
+  ['lumibase_agent_goals', 'dispatch_key'],
+  ['lumibase_agent_runs', 'principal_agent_scope'],
+] as const;
+
+/** What this site supports of the run contract, and who the caller is to it. Reads only. */
+agentRouter.get('/run-contract', async (c) => {
+  const access = await runAccessFor(c);
+  if (!access) return runAccessDenied(c);
+  const queue = c.get('runtime').queue;
+  const enabled = await agentScopesEnabled(c);
+  const result = await c.get('db').execute<{ name: string }>(
+    sql`SELECT table_name || '.' || column_name AS name FROM information_schema.columns
+        WHERE table_schema = current_schema() AND column_name IN ('agent_scope', 'owner_agent', 'dispatch_key', 'principal_agent_scope')`,
+  );
+  // The driver returns the rows themselves, or an object that holds them.
+  const columns = (result as unknown as { rows?: { name: string }[] }).rows ?? [...result];
+  const present = new Set(columns.map((row) => row.name));
+  const migrated = TABLES_OF_0096.every(([table, column]) => present.has(`${table}.${column}`));
+  const queued = Boolean(queue) && queue!.supportsQueue?.(AGENT_RUNS_QUEUE) !== false;
+  const contract: RunContract = {
+    contractVersion: RUN_CONTRACT_VERSION,
+    resultSchemaVersions: [...RUN_RESULT_SCHEMA_VERSIONS],
+    limits: {
+      pageDefault: RUN_PAGE.defaultLimit,
+      pageMax: RUN_PAGE.maxLimit,
+      outputMaxBytes: RUN_OUTPUT_MAX_BYTES,
+      resultToolCalls: RUN_RESULT_MAX_TOOL_CALLS,
+      resultArtifacts: RUN_RESULT_MAX_ARTIFACTS,
+      scopedMaxActiveRuns: AGENT_SCOPE_MAX_IN_FLIGHT,
+    },
+    scopedCredentials: { flag: AGENT_SCOPED_CREDENTIALS_FLAG, enabled },
+    principal:
+      access.kind === 'agent'
+        ? { kind: 'agent', agentScope: access.scope, agentName: agentNameForScope(access.scope) }
+        : { kind: 'admin' },
+    checks: [
+      { id: 'migration', ok: migrated, ...(migrated ? {} : { code: 'MIGRATION_PENDING' as const }) },
+      { id: 'queue', ok: queued, ...(queued ? {} : { code: 'ASYNC_UNAVAILABLE' as const }) },
+      { id: 'scoped-credentials-flag', ok: enabled, ...(enabled ? {} : { code: 'FLAG_DISABLED' as const }) },
+    ],
+  };
+  return c.json({ data: contract });
 });
 
 agentRouter.get('/runs', async (c) => {

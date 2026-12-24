@@ -1,3 +1,4 @@
+import { AGENT_SCOPE_PATTERN } from '../agent-runs';
 import { z } from 'zod';
 import { CdcOperationSchema, CdcSubscriptionKindSchema } from '../schemas/cdc-feed';
 import { DeploymentStatusSchema } from '../schemas/deployment';
@@ -392,6 +393,8 @@ export const AgentToolSchemas = {
       description: z.string().max(512).optional(),
       expiresAt: z.string().nullable().optional(),
       metadata: record.optional(),
+      /** Binds the key to one external agent (#1116). Accepted while the site has that feature on. */
+      agentScope: z.string().regex(AGENT_SCOPE_PATTERN).optional(),
     })
     .strict(),
   rotateApiKey: z.object({ id, expiresAt: z.string().nullable().optional() }).strict(),

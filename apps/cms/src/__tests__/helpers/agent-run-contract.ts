@@ -70,6 +70,8 @@ export interface ContractFixture {
   jobs: AgentRunJobPayload[];
   /** Makes the next enqueue fail. */
   breakQueue(): void;
+  /** Whether the deployment has the agent-runs queue. */
+  setQueue(available: boolean): void;
   /** Orphans the site's compiled permissions, as the routes that change them do. */
   permissionsChanged(siteId?: string): Promise<void>;
   /** Runs every queued job with the real worker. */
@@ -98,8 +100,9 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
   let cache = new MemoryCacheProvider();
   const jobs: AgentRunJobPayload[] = [];
   let queueBroken = false;
+  let queueAvailable = true;
   const queue = {
-    supportsQueue: () => true,
+    supportsQueue: () => queueAvailable,
     enqueue: async (_queue: string, _name: string, payload: AgentRunJobPayload) => {
       if (queueBroken) {
         queueBroken = false;
@@ -173,6 +176,9 @@ export function contractFixture(db: Database, prefix: string): ContractFixture {
     jobs,
     breakQueue: () => {
       queueBroken = true;
+    },
+    setQueue: (available) => {
+      queueAvailable = available;
     },
     permissionsChanged: (siteId = siteA) => PermissionService.bumpVersion(cache, siteId),
     async work() {

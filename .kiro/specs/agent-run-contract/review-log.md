@@ -45,6 +45,11 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 
 ## Lệch so với design khi xây
 
+- **S9, key tổ chức + `agentScope` trả `400 VALIDATION`**, không phải `AGENT_SCOPE_INVALID` (Req 6.3): `OrgKeyCreateSchema` là
+  `strictObject` nên đã từ chối field lạ từ trước; CHECK trong DB là lớp thứ hai. Không sửa `routes/orgs.ts`.
+- **S9, hai fixture hợp đồng tool đổi có chủ ý**: `canonical-agent-tool-schemas.json` và `http-tools-list.json` thêm đúng một field
+  tuỳ chọn `agentScope` của `createApiKey`.
+- **S9, đã merge slice 1 của E02** (`63be66b2b`): không xung đột.
 - **S7, điều kiện owner của cancel chỉ nằm trong `UPDATE`.** Design §7.2 đòi thêm ở lần đọc; bỏ nó ở lần đọc không đổi hành vi
   nào quan sát được (mutation tương đương), nên không viết.
 - **S7, bốn route có trước không giải lại quyền admin.** `GET /goals`, `POST /goals`, `GET /runs`, `POST /runs/:id/cancel` vẫn
@@ -119,6 +124,9 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 | S7 | Coi scoped key là admin trong route cũ | đỏ: tám test |
 | S8 | Thêm route chưa phân loại; allow-list khớp tiền tố; cancel nới sang `/retry` | đỏ cả ba, mỗi cái ba test |
 | S8 | Bỏ `$` ở `GET /goals` | ma trận **xanh** (không có route GET đóng nào nằm dưới `/goals/`), nhưng `security-guards.wiring` đỏ: "lists agent routes only, each anchored at both ends" |
+| S9 | Flag tắt; publishable; mẫu tên; dep vắng (C11) | đỏ cả bốn |
+| S9 | Từ chối gắn role / policy admin (C7) | đỏ: "refuses administrator access, as a role and as a policy" |
+| S9 | Đọc scope từ `metadata`; cho rotate đổi scope; bỏ scope khỏi audit | đỏ cả ba |
 
 ## Đo và số liệu
 
