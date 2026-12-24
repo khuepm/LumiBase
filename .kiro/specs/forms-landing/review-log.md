@@ -184,3 +184,21 @@ database chạy trước, thì không được routing ngay mà chờ lượt qu
 | trừ trần email ở mọi lần thử | đỏ (1) |
 | bỏ trần `GET` | đỏ (1) |
 | bỏ tìm `idempotencyKey` trước khi trừ | đỏ (1) |
+
+## Bổ sung sau khi làm S4
+
+- Cả hai truy vấn của một tick dùng chung một mốc thời gian: row đến hạn giữa hai truy vấn có thể thuộc
+  site tắt mà chưa được hỏi cờ. Giới hạn còn lại: cờ tắt **trong lúc** một tick đang chạy thì các row đã
+  đọc của tick đó (≤ 100, ≤ 50 giây) vẫn đi.
+- `systemDb` phải truyền riêng (câu **[Giả định]** của design §4.3): `perDatabase` thay `db` bằng database
+  của site, còn manifest và mặc định của organization nằm ở control plane. `perDatabase` của Worker nay đặt
+  `systemDb`.
+- **Test có sẵn phải đổi**: `cloudflare-cron-parity.test.ts` ghim nguyên bộ deps của `sweepFormRouting`;
+  tôi thêm `systemDb`, `rateLimiter`, `notifyHourlyLimit` vào khẳng định (chặt hơn trước).
+
+| Đột biến S4 | Kết quả |
+|---|---|
+| (a) retention hỏi cờ | đỏ (3) |
+| (b) site tắt chỉ bị bỏ sau truy vấn | đỏ (1) |
+| (c) sweep không hỏi cờ | đỏ (1) |
+| (d) không đọc được cờ thì coi là bật | đỏ (1) |

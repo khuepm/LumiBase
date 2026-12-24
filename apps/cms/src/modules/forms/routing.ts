@@ -14,6 +14,7 @@ import { CDC_DISPATCH_QUEUE } from '../cdc/change-feed/dispatcher';
 import { OutboxWriter } from '../cdc/change-feed/outbox-writer';
 import { SuppressionService } from '../email/suppression';
 import { maskAnswers } from './crypto';
+import { formsRoutingEnabled } from './flag';
 import { HOUR_S, notifyHourlyLimit } from './limits';
 import { FormService, type FormDefinition } from './service';
 
@@ -33,6 +34,8 @@ const RETRY_MINUTES = [1, 5, 30, 120];
 
 export interface RoutingDeps {
   db: Database;
+  /** The control-plane database, when `db` serves only some sites (#1110). */
+  systemDb?: Database;
   emailService: EmailService | null;
   queue?: QueueProvider;
   cache?: CacheProvider;
@@ -174,19 +177,43 @@ export async function routeSubmission(deps: RoutingDeps, siteId: string, id: str
   return true;
 }
 
+const FLAG_READS = 10;
+
+/**
+ * Sites with work left whose `forms` flag is off. Their submissions wait
+ * untouched, however long, so every batch has to leave them out: the oldest
+ * rows would otherwise fill it for good.
+ */
+async function pausedSites(deps: RoutingDeps, now: Date): Promise<string[]> {
+  const sites = await deps.db
+    .selectDistinct({ siteId: formSubmissions.siteId })
+    .from(formSubmissions)
+    .where(and(dueWhere(now), siteScopeWhere(formSubmissions.siteId, deps.scope)));
+  const paused: string[] = [];
+  for (let i = 0; i < sites.length; i += FLAG_READS) {
+    const part = sites.slice(i, i + FLAG_READS);
+    const on = await Promise.all(part.map(({ siteId }) => formsRoutingEnabled(deps, siteId)));
+    paused.push(...part.filter((_, n) => !on[n]).map(({ siteId }) => siteId));
+  }
+  return paused;
+}
+
 /** Minute backstop on both runtimes: rows the request did not finish, and due retries. */
 export async function sweepFormRouting(deps: RoutingDeps, opts: { limit?: number; budgetMs?: number } = {}): Promise<number> {
   const started = Date.now();
+  // One instant for both reads: a row that falls due in between belongs to a site nobody asked about.
+  const now = deps.now?.() ?? new Date();
+  const paused = await pausedSites(deps, now);
   // Routing mails staff and starts flows: work on the site's behalf. A site not
   // accepting writes keeps its submissions due, and they are read past so they
   // cannot fill the batch; they are routed on the first pass after it reopens.
-  const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
+  const due = await batchForOpenSites(deps.tenantGate, 'write', (closed) => deps.db
     .select({ id: formSubmissions.id, siteId: formSubmissions.siteId })
     .from(formSubmissions)
     .where(and(
-      dueWhere(deps.now?.() ?? new Date()),
+      dueWhere(now),
       siteScopeWhere(formSubmissions.siteId, deps.scope),
-      excluded.length > 0 ? notInArray(formSubmissions.siteId, [...excluded]) : undefined,
+      paused.length + closed.length > 0 ? notInArray(formSubmissions.siteId, [...paused, ...closed]) : undefined,
     ))
     .orderBy(asc(formSubmissions.routeAfter))
     .limit(opts.limit ?? 100));

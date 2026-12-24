@@ -1025,7 +1025,7 @@ async function main() {
       55_000,
       async () => {
         await perDatabase('form-routing', (pass) =>
-          sweepFormRouting({ tenantGate, db: pass.db, emailService: formEmail, queue: runtime.queue, cache: runtime.cache, rateLimiter: runtime.rateLimiter, notifyHourlyLimit: formNotifyLimit, scope: pass.scope }, { budgetMs: 50_000 }),
+          sweepFormRouting({ tenantGate, db: pass.db, systemDb: rotatorDb, emailService: formEmail, queue: runtime.queue, cache: runtime.cache, rateLimiter: runtime.rateLimiter, notifyHourlyLimit: formNotifyLimit, scope: pass.scope }, { budgetMs: 50_000 }),
         ).catch((err) => {
           console.error('[forms] routing tick failed', formatSafeError(err));
         });

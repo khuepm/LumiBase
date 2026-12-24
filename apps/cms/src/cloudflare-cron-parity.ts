@@ -43,6 +43,8 @@ import type { SiteScope } from './platform/site-scope';
 
 export interface WorkerSweepDeps {
   db: Database;
+  /** The control-plane database. Set by `perDatabase`; differs from `db` in the pass of a routed database (#1110). */
+  systemDb?: Database;
   runtime: RuntimeContext;
   /** Worker bindings; sweeps that read deployment config (scanner URL, video provider) need them. */
   env?: Record<string, unknown>;
@@ -179,12 +181,12 @@ const revisionRetention: Sweep = async ({ db, scope, tenantGate }) => {
  * retries (#922). Docker runs it every minute. Overlap is safe: each row is
  * claimed with a lease.
  */
-const formRouting: Sweep = async ({ db, runtime, env, scope, tenantGate }) => {
+const formRouting: Sweep = async ({ db, systemDb, runtime, env, scope, tenantGate }) => {
   const { sweepFormRouting } = await import('./modules/forms/routing');
   const { EmailService } = await import('./services/email/email-service');
   const emailService = EmailService.fromEnv((env ?? {}) as unknown as Bindings);
   const { notifyHourlyLimit } = await import('./modules/forms/limits');
-  const deps = { tenantGate, db, emailService, queue: runtime.queue, cache: runtime.cache, scope };
+  const deps = { tenantGate, db, systemDb, emailService, queue: runtime.queue, cache: runtime.cache, scope };
   return sweepFormRouting({ ...deps, rateLimiter: runtime.rateLimiter, notifyHourlyLimit: notifyHourlyLimit((env ?? {}) as unknown as Bindings) });
 };
 
@@ -248,5 +250,5 @@ export async function runWorkerSweeps(sweeps: Record<string, Sweep>, deps: Worke
 
 /** One sweep over every database `deps.db` routes to; one plain call without a resolver. */
 export function perDatabase<T>(tag: string, sweep: (deps: WorkerSweepDeps) => Promise<T>, deps: WorkerSweepDeps): Promise<T[]> {
-  return forEachSiteDatabase(deps.db, (pass) => sweep({ ...deps, db: pass.db, scope: pass.scope }), { tag });
+  return forEachSiteDatabase(deps.db, (pass) => sweep({ ...deps, systemDb: deps.systemDb ?? deps.db, db: pass.db, scope: pass.scope }), { tag });
 }
