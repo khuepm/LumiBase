@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import postgres from 'postgres';
 import { createRlsTestDatabase, type RlsTestDatabase } from '../test-utils/rls-roles';
-import { dbIntegrationUrl, hasDbIntegrationUrl } from './helpers/db-harness';
+import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl } from './helpers/db-harness';
 
 /**
  * Migration 0098: `lumibase_flow_revisions` and `lumibase_flow_mail_sends` are
@@ -15,6 +15,7 @@ describe.skipIf(!hasDbIntegrationUrl)('flow history and mail ledger — site iso
   let app: postgres.Sql;
 
   beforeAll(async () => {
+    await connectDbIntegration('flow-tables-rls');
     fx = await createRlsTestDatabase(dbIntegrationUrl!);
     owner = postgres(fx.ownerUrl, { max: 1, prepare: false, onnotice: () => {} });
     app = postgres(fx.appUrl, { max: 1, prepare: false, onnotice: () => {} });
