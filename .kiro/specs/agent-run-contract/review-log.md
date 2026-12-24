@@ -117,9 +117,12 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 | S7 | Hai quy tắc che: `principal_agent_scope`; tool ngoài Core đã duyệt (kể cả tên `toString`) | đỏ cả ba |
 | S7 | Trả dòng thô cho key: run, danh sách, cancel, goal, approval | đỏ cả năm: "keeps bookkeeping about people and rights to administrators" |
 | S7 | Coi scoped key là admin trong route cũ | đỏ: tám test |
+| S8 | Thêm route chưa phân loại; allow-list khớp tiền tố; cancel nới sang `/retry` | đỏ cả ba, mỗi cái ba test |
+| S8 | Bỏ `$` ở `GET /goals` | ma trận **xanh** (không có route GET đóng nào nằm dưới `/goals/`), nhưng `security-guards.wiring` đỏ: "lists agent routes only, each anchored at both ends" |
 
 ## Đo và số liệu
 
+- **S8: 51 route trong `routes/agent.ts`** = 48 có trước + 3 route đọc mới; 7 mở, 44 đóng. (`GET /run-contract` vào ở S9 ⇒ 52, 8 mở.)
 - **Tắt Flag cho một site có hiệu lực ngay ở request kế tiếp** với mọi tiến trình dùng chung cache: `PUT /release-flags/site`
   ghi xuyên cache (test "admits it on a listed route once…" tắt rồi gọi lại, không chờ). Tiến trình không dùng chung cache,
   hoặc khi lần ghi cache lỗi: tối đa 60 giây (`SITE_CACHE_TTL_SECONDS`). Con số 60 giây đọc từ code, không đo.

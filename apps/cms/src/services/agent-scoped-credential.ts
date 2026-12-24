@@ -44,6 +44,59 @@ export const AGENT_SCOPED_ROUTES: readonly AgentScopedRoute[] = [
   { method: 'POST', pattern: /^\/api\/v1\/agent\/runs\/[A-Za-z0-9_-]{1,64}\/cancel$/, op: 'run.cancel' },
 ];
 
+/**
+ * The other routes of `routes/agent.ts`, each reviewed and closed to
+ * agent-scoped keys. Nothing reads this list to decide a request: a route is
+ * refused by being absent above. A test requires every route to be in exactly
+ * one of the two lists, so adding one means deciding which.
+ */
+export const AGENT_SCOPE_DENIED_ROUTES: readonly string[] = [
+  'GET /roles',
+  'POST /roles',
+  'PATCH /roles/:name',
+  'DELETE /roles/:name',
+  'POST /goals/:id/decompose',
+  'POST /goals/:id/settle',
+  'GET /autonomy',
+  'GET /autonomy/promotions',
+  'POST /autonomy/promotions/check',
+  'POST /autonomy/promotions/:id/decide',
+  'GET /constitution',
+  'POST /constitution',
+  'POST /constitution/compile',
+  'POST /constitution/:id/dry-run',
+  'POST /constitution/:id/activate',
+  'GET /kill-switch',
+  'POST /kill-switch',
+  'POST /kill-switch/lift',
+  'GET /staged',
+  'POST /staged/:id/veto',
+  'POST /runs/:id/retry',
+  'GET /receipts',
+  'GET /receipts/export',
+  'GET /receipts/alerts',
+  'PUT /receipts/alerts',
+  'GET /tools',
+  'GET /tool-secrets',
+  'PUT /tool-secrets/:name',
+  'DELETE /tool-secrets/:name',
+  'GET /approvals',
+  'GET /questions',
+  'GET /questions/:id',
+  'POST /questions/:id/answer',
+  'POST /approvals/:id/agent-decide',
+  'POST /approvals/:id/decide',
+  'POST /approvals/:id/reopen',
+  'GET /artifacts',
+  'POST /artifacts',
+  'POST /artifacts/:id/evaluate',
+  'POST /artifacts/:id/publish',
+  'POST /artifacts/:id/rollback',
+  'GET /memory',
+  'POST /memory',
+  'POST /generate-app',
+];
+
 export function matchAgentScopedRoute(
   method: string,
   path: string,
