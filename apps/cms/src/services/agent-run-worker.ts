@@ -17,7 +17,7 @@ import {
 import { itemServiceForPrincipal, itemServiceForSystem } from './item-service-factory';
 import { backgroundAiScope, resolveBudgetedConfiguredLLM } from './ai-provider-resolution';
 import { generationBudgetForJob } from './generation-quota';
-import type { LLMProviderEnv } from './llm-provider';
+import { meterLLM, type LLMProviderEnv } from './llm-provider';
 import { SchemaService } from './schema-service';
 import { recordGoalDeferral } from './goal-deferral';
 import {
@@ -362,20 +362,10 @@ async function executeAgentRunJob(
     env: deps.env as Record<string, unknown> | undefined,
     dataAccess: itemService.extensionDataAccess(),
   });
-  const harness = new AISecureHarness({
-    db: deps.db,
-    siteId: payload.siteId,
-    schemaService,
-    itemService,
-    externalTools,
-    extensionsService: new ExtensionsService({
-      db: deps.db, siteId: payload.siteId, userId: payload.userId,
-      permissionCtx: capabilities.permissionContext, cache: deps.cache,
-      env: { ...deps.env, LUMIBASE_ENV: deps.env?.LUMIBASE_ENV ?? 'production' },
-    }),
-    // Generation skills in a queued run are charged to the site, and to the
-    // principal when one enqueued it; reconciler runs (no principal) to the
-    // site only (F3).
+  // Generation skills in a queued run are charged to the site, and to the
+  // principal when one enqueued it; reconciler runs (no principal) to the
+  // site only (F3).
+  const meter = meterLLM({
     llm: await resolveBudgetedConfiguredLLM(
       backgroundAiScope({
         runtime: { cache: deps.cache }, env: deps.env as Record<string, unknown> | undefined,
@@ -389,6 +379,22 @@ async function executeAgentRunJob(
         env: deps.env,
       }),
     ),
+    save: (usage) => runService.recordMeteredUsage(payload.runId, usage),
+  });
+  // Zero is a measurement too: it tells "called no model" from "not metered".
+  await runService.recordMeteredUsage(payload.runId, meter.read());
+  const harness = new AISecureHarness({
+    db: deps.db,
+    siteId: payload.siteId,
+    schemaService,
+    itemService,
+    externalTools,
+    extensionsService: new ExtensionsService({
+      db: deps.db, siteId: payload.siteId, userId: payload.userId,
+      permissionCtx: capabilities.permissionContext, cache: deps.cache,
+      env: { ...deps.env, LUMIBASE_ENV: deps.env?.LUMIBASE_ENV ?? 'production' },
+    }),
+    llm: meter.llm,
     queue: deps.queue,
     // Deployment skills need the KeyProvider to decrypt target tokens; a
     // queued run must be able to do exactly what the sync path does.
@@ -471,6 +477,9 @@ async function executeAgentRunJob(
     // bound parameters, and this string is returned by `GET /agent/runs` (#584 F4).
     await runService.failRun(payload.runId, runErrorMessage(err), { stopReason: 'worker_error' });
   } finally {
+    // Again, although every model call saved its own total: a cancel writes back
+    // the metrics it had read and can drop usage recorded in between.
+    if (meter.read().modelCalls > 0) await runService.recordMeteredUsage(payload.runId, meter.read());
     // Each send already swallows its own failure.
     if (notifications.length > 0) await Promise.all(notifications);
   }

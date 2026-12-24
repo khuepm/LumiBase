@@ -19,6 +19,7 @@ import {
   agentToolLatency,
   observeAgentCost,
 } from './agent-metrics';
+import type { MeteredUsage } from '@lumibase/contracts';
 import { ENTITLEMENT_DIMENSIONS, USAGE_KINDS, type TenantRef } from '@lumibase/contracts/platform';
 import { recordUsage } from '../platform/usage';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
@@ -849,6 +850,22 @@ export class AgentRunService {
     const { closeOpenQuestionsForRun } = await import('./agent-question-service');
     await closeOpenQuestionsForRun(this.db, this.siteId, runId, reason);
     return updated ?? null;
+  }
+
+  /**
+   * Stores the token usage Core counted for a run (`meterLLM`).
+   * Touches neither the status nor `updated_at`, so it is safe in any run state,
+   * and never throws: accounting must not change what became of the run.
+   */
+  async recordMeteredUsage(runId: string, usage: MeteredUsage): Promise<void> {
+    try {
+      await this.db
+        .update(agentRuns)
+        .set({ metrics: sql`coalesce(${agentRuns.metrics}, '{}'::jsonb) || ${JSON.stringify({ usage })}::jsonb` })
+        .where(and(eq(agentRuns.siteId, this.siteId), eq(agentRuns.id, runId)));
+    } catch (error) {
+      console.warn('[agent-run] could not record metered usage', { runId, err: runErrorMessage(error) });
+    }
   }
 
   /** True when the run was cancelled (checked at tool-call boundaries). */

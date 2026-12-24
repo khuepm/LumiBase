@@ -43,6 +43,19 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 - `withAdminChangeAudit` ghi một dòng cho mỗi `POST` thành công dưới `/api/v1/agent`, kể cả replay. "Không ghi dòng nào" ở Req 5.2 nghĩa là không ghi goal, run hay job.
 - `maskSecrets` che cả `email`, `phone`, `address`; orchestrator nhận `[masked]` ở các field đó. Ghi trong docs.
 
+## Lệch so với design khi xây
+
+- **S4, thời điểm ghi usage.** Design §6 ghi một lần trong `finally`. Khi đó run đã kết thúc, nên một lần poll rơi vào giữa
+  nhận `complete: true` với `metered: null` và orchestrator dừng poll. Bản này ghi số không ngay trước khi thực thi, rồi ghi
+  sau **mỗi** lời gọi model, trước khi skill nhận được trả lời: usage luôn có trước khi run kết thúc, và còn lại cả khi
+  tiến trình chết giữa chừng. Vẫn ghi lần cuối trong `finally` như design. Giá: một `UPDATE` cho mỗi run cộng một cho mỗi lời gọi model.
+- **S4, chỗ đặt meter.** `meterLLM` nằm trong `services/llm-provider.ts`, không phải file riêng: tripwire có sẵn
+  `generation-quota.wiring.test.ts` ghim danh sách file được gọi model, và đây là lớp bọc provider.
+- **S4, rút lại C8.** Đổi `cancelRun` sang phép trộn JSONB làm đỏ ba test có sẵn (DB giả của chúng lưu `metrics` nguyên dạng).
+  Lần ghi cuối trong `finally` đã trả lại usage mà một lệnh huỷ ghi đè, nên `cancelRun` giữ nguyên; có test cho đúng cuộc đua đó.
+- **S4, hành vi có sẵn, không đổi.** Huỷ một run khi skill đang chạy: skill chạy nốt và `closeRun` đổi `cancelled` thành
+  `succeeded`, giữ `stopReason: cancelled_by_user`. Tác dụng đã xảy ra nên trạng thái đó đúng sự thật; docs sẽ nêu rõ.
+
 ## Mutation check
 
 | Slice | Đã gỡ | Kết quả |
@@ -55,6 +68,9 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 | S3 | `maskSecrets` lúc đọc | đỏ: "masks secret-looking keys again…" |
 | S3 | `site_id` ở tool call, tổng usage, approval, artifact (bốn mutation) | đỏ cả bốn: "never mixes in rows of another site" |
 | S3 | Phép so `principal_agent_scope` | đỏ: "shows an agent-scoped caller content only…" |
+| S4 | Cho số trong `data.meta` của skill vào `metrics.usage` | đỏ: "is not moved by what a skill says…" |
+| S4 | Lần ghi usage cuối trong `finally` | đỏ: "does not lose usage to a cancel…" |
+| S4 | `site_id` khi ghi usage | đỏ: "does not touch another site…" |
 
 ## Đo và số liệu
 
