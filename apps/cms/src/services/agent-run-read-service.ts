@@ -1,14 +1,21 @@
-import { agentApprovals, agentGoals, agentRuns, agentToolCalls, type Database } from '@lumibase/database';
+import { agentApprovals, agentArtifacts, agentGoals, agentRuns, agentToolCalls, type Database } from '@lumibase/database';
 import {
   decodeRunCursor,
   encodeRunCursor,
+  meteredUsageSchema,
+  RUN_OUTPUT_MAX_BYTES,
+  RUN_RESULT_MAX_ARTIFACTS,
+  RUN_RESULT_MAX_TOOL_CALLS,
   type GoalListQuery,
   type RunListQuery,
+  type RunResultV1,
   type RunSummary,
+  type WithheldReason,
 } from '@lumibase/contracts';
-import { and, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { QUESTION_KIND } from './agent-question-service';
-import { IN_FLIGHT_RUN_STATES } from './agent-run-service';
+import { jsonNumber, tokensOf } from './agent-receipts-service';
+import { IN_FLIGHT_RUN_STATES, maskSecrets } from './agent-run-service';
 
 /**
  * Who is reading. An agent-scoped key sees the goals with its own
@@ -209,6 +216,131 @@ export class AgentRunReadService {
       },
     }));
   }
+
+  /**
+   * The result payload, or null when the caller has no such run. The run is
+   * read last: a payload that says `complete` never carries tool calls older
+   * than the state it reports.
+   */
+  async runResult(access: RunAccess, runId: string): Promise<RunResultV1 | null> {
+    const visible = await this.getRun(access, runId);
+    if (!visible) return null;
+    const [goal, calls, [reported], decisions, artifacts] = await Promise.all([
+      this.getGoal(access, visible.goalId),
+      this.db
+        .select()
+        .from(agentToolCalls)
+        .where(and(eq(agentToolCalls.siteId, this.siteId), eq(agentToolCalls.runId, runId)))
+        .orderBy(asc(agentToolCalls.createdAt), asc(agentToolCalls.id))
+        .limit(RUN_RESULT_MAX_TOOL_CALLS + 1),
+      this.db
+        .select({
+          tokens: sql<string>`coalesce(sum(${tokensOf}), 0)`,
+          usd: sql<string>`coalesce(sum(${jsonNumber(agentToolCalls.cost, 'usd')}), 0)`,
+        })
+        .from(agentToolCalls)
+        .where(and(eq(agentToolCalls.siteId, this.siteId), eq(agentToolCalls.runId, runId))),
+      this.db
+        .select({
+          id: agentApprovals.id,
+          kind: agentApprovals.kind,
+          status: agentApprovals.status,
+          createdAt: agentApprovals.createdAt,
+          expiresAt: agentApprovals.expiresAt,
+          decidedAt: agentApprovals.decidedAt,
+        })
+        .from(agentApprovals)
+        .where(and(eq(agentApprovals.siteId, this.siteId), eq(agentApprovals.runId, runId)))
+        .orderBy(asc(agentApprovals.createdAt), asc(agentApprovals.id)),
+      this.db
+        .select()
+        .from(agentArtifacts)
+        .where(and(eq(agentArtifacts.siteId, this.siteId), eq(agentArtifacts.runId, runId)))
+        .orderBy(asc(agentArtifacts.createdAt), asc(agentArtifacts.id))
+        .limit(RUN_RESULT_MAX_ARTIFACTS + 1),
+    ]);
+    const run = await this.getRun(access, runId);
+    if (!run || !goal) return null;
+    const [summary] = await this.summarize([run]);
+    const withheld = withheldFrom(access, run);
+    const metered = meteredUsageSchema.safeParse((run.metrics as Record<string, unknown> | null)?.usage);
+    const decision = (row: (typeof decisions)[number]) => ({
+      id: row.id,
+      kind: row.kind,
+      status: row.status,
+      createdAt: iso(row.createdAt),
+      expiresAt: row.expiresAt ? iso(row.expiresAt) : null,
+      decidedAt: row.decidedAt ? iso(row.decidedAt) : null,
+    });
+    return {
+      schemaVersion: 1,
+      complete: summary!.terminal,
+      run: summary!,
+      goal: {
+        id: goal.id,
+        title: goal.title,
+        status: goal.status,
+        dispatchKey: goal.dispatchKey,
+        successCriteria: goal.successCriteria,
+      },
+      toolCalls: calls.slice(0, RUN_RESULT_MAX_TOOL_CALLS).map((call) => ({
+        id: call.id,
+        toolName: call.toolName,
+        status: call.status,
+        risk: call.risk,
+        input: withheld ? null : readable(call.input),
+        output: withheld ? null : readable(call.output),
+        outputWithheld: withheld,
+        error: call.error,
+        approvalId: call.approvalId,
+        latencyMs: call.latencyMs,
+        createdAt: iso(call.createdAt),
+        finishedAt: call.finishedAt ? iso(call.finishedAt) : null,
+      })),
+      approvals: decisions.filter((row) => row.kind !== QUESTION_KIND).map(decision),
+      questions: decisions.filter((row) => row.kind === QUESTION_KIND).map(decision),
+      artifacts: artifacts.slice(0, RUN_RESULT_MAX_ARTIFACTS).map((artifact) => ({
+        id: artifact.id,
+        type: artifact.type,
+        title: artifact.title,
+        status: artifact.status,
+        hash: artifact.hash,
+        version: artifact.version,
+        content: withheld ? null : readable(artifact.content),
+        contentWithheld: withheld,
+      })),
+      usage: {
+        metered: metered.success ? metered.data : null,
+        reported: { source: 'skill_report', tokens: Number(reported?.tokens ?? 0), usd: Number(reported?.usd ?? 0) },
+      },
+      truncated: {
+        toolCalls: calls.length > RUN_RESULT_MAX_TOOL_CALLS,
+        artifacts: artifacts.length > RUN_RESULT_MAX_ARTIFACTS,
+      },
+    };
+  }
+}
+
+/**
+ * Whether tool inputs, outputs and artifact contents are kept from the caller.
+ *
+ * A run holds what its executing principal could read. An agent-scoped key gets
+ * that only for runs executed under its own scope: a goal it owns may have been
+ * retried by an administrator, with an administrator's rights.
+ */
+export function withheldFrom(
+  access: RunAccess,
+  run: Pick<AgentRunRow, 'principalAgentScope'>,
+): WithheldReason | null {
+  if (access.kind === 'admin') return null;
+  return run.principalAgentScope === access.scope ? null : 'executed_by_other_principal';
+}
+
+/** A stored value as the payload returns it: masked again (rows can predate a masking rule) and bounded. */
+function readable(value: unknown): unknown {
+  const masked = maskSecrets(value);
+  const bytes = new TextEncoder().encode(JSON.stringify(masked) ?? '').length;
+  return bytes > RUN_OUTPUT_MAX_BYTES ? { truncated: true, bytes } : masked;
 }
 
 function page<T extends { id: string }>(rows: T[], limit: number): Page<T> {

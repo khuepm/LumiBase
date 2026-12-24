@@ -94,3 +94,90 @@ export function decodeRunCursor(value: string): string | null {
     return null;
   }
 }
+
+// ── Result payload ─────────────────────────────────────────────────────────
+
+/** Versions `?schemaVersion=` accepts, newest last. Adding a field does not add a version. */
+export const RUN_RESULT_SCHEMA_VERSIONS = [1] as const;
+/** Largest tool input, tool output or artifact content returned, in bytes of JSON. */
+export const RUN_OUTPUT_MAX_BYTES = 64 * 1024;
+export const RUN_RESULT_MAX_TOOL_CALLS = 200;
+export const RUN_RESULT_MAX_ARTIFACTS = 100;
+
+/** Token usage counted where Core calls the model provider, never taken from a skill. */
+export const meteredUsageSchema = z.object({
+  source: z.literal('meter'),
+  modelCalls: z.number().int(),
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+  /** Model calls whose response carried no usage. They are counted, not estimated. */
+  unreportedCalls: z.number().int(),
+});
+export type MeteredUsage = z.infer<typeof meteredUsageSchema>;
+
+/** Stands in for a value larger than {@link RUN_OUTPUT_MAX_BYTES}. */
+export const truncatedValueSchema = z.object({ truncated: z.literal(true), bytes: z.number().int() });
+
+/** Why a value is null although the tool call or artifact has one. */
+export const withheldReasonSchema = z.enum(['executed_by_other_principal']);
+export type WithheldReason = z.infer<typeof withheldReasonSchema>;
+
+const runDecisionSchema = z.object({
+  id: z.string(),
+  kind: z.string(),
+  status: z.string(),
+  createdAt: timestamp,
+  expiresAt: timestamp.nullable(),
+  decidedAt: timestamp.nullable(),
+});
+
+export const runResultV1Schema = z.object({
+  schemaVersion: z.literal(1),
+  /** True when the run is terminal. False means: poll again. */
+  complete: z.boolean(),
+  run: runSummarySchema,
+  goal: z.object({
+    id: z.string(),
+    title: z.string(),
+    status: z.string(),
+    dispatchKey: z.string().nullable(),
+    successCriteria: z.unknown(),
+  }),
+  toolCalls: z.array(
+    z.object({
+      id: z.string(),
+      toolName: z.string(),
+      status: z.string(),
+      risk: z.string(),
+      input: z.unknown(),
+      output: z.unknown(),
+      outputWithheld: withheldReasonSchema.nullable(),
+      error: z.string().nullable(),
+      approvalId: z.string().nullable(),
+      latencyMs: z.number().int().nullable(),
+      createdAt: timestamp,
+      finishedAt: timestamp.nullable(),
+    }),
+  ),
+  approvals: z.array(runDecisionSchema),
+  questions: z.array(runDecisionSchema),
+  artifacts: z.array(
+    z.object({
+      id: z.string(),
+      type: z.string(),
+      title: z.string(),
+      status: z.string(),
+      hash: z.string(),
+      version: z.number().int(),
+      content: z.unknown(),
+      contentWithheld: withheldReasonSchema.nullable(),
+    }),
+  ),
+  usage: z.object({
+    metered: meteredUsageSchema.nullable(),
+    /** What the skills reported about themselves. Not verified by Core. */
+    reported: z.object({ source: z.literal('skill_report'), tokens: z.number(), usd: z.number() }),
+  }),
+  truncated: z.object({ toolCalls: z.boolean(), artifacts: z.boolean() }),
+});
+export type RunResultV1 = z.infer<typeof runResultV1Schema>;

@@ -52,6 +52,9 @@ scoped key không retry, `agent_scope` bất biến, sở hữu theo scope: đ�
 | S2 | Keyset chỉ so `created_at` | đỏ: "pages through runs that share a timestamp…" |
 | S2 | Vị trí cursor cắt về mili giây | đỏ: "keeps microseconds apart…" |
 | S2 | `site_id`/owner trong truy vấn cursor (run, goal: hai mutation) | đỏ cả hai: "gives one answer for every cursor…" |
+| S3 | `maskSecrets` lúc đọc | đỏ: "masks secret-looking keys again…" |
+| S3 | `site_id` ở tool call, tổng usage, approval, artifact (bốn mutation) | đỏ cả bốn: "never mixes in rows of another site" |
+| S3 | Phép so `principal_agent_scope` | đỏ: "shows an agent-scoped caller content only…" |
 
 ## Đo và số liệu
 

@@ -6,7 +6,7 @@ import {
   agentRuns,
   type Database,
 } from '@lumibase/database';
-import { ASK_USER_LIMITS, goalListQuerySchema, runListQuerySchema } from '@lumibase/contracts';
+import { ASK_USER_LIMITS, goalListQuerySchema, RUN_RESULT_SCHEMA_VERSIONS, runListQuerySchema } from '@lumibase/contracts';
 import { and, desc, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -698,6 +698,25 @@ agentRouter.get('/runs/:id', async (c) => {
   const reads = new AgentRunReadService(c.get('db'), c.get('siteId'));
   const run = await reads.getRun(access, c.req.param('id'));
   return run ? c.json({ data: await runForCaller(access, reads, run) }) : notFound(c, 'Run');
+});
+
+agentRouter.get('/runs/:id/result', async (c) => {
+  const requested = c.req.query('schemaVersion');
+  if (requested !== undefined && !RUN_RESULT_SCHEMA_VERSIONS.some((version) => String(version) === requested)) {
+    return c.json(
+      {
+        errors: [{
+          code: 'UNSUPPORTED_SCHEMA_VERSION',
+          message: `schemaVersion must be one of ${RUN_RESULT_SCHEMA_VERSIONS.join(', ')}`,
+          supported: RUN_RESULT_SCHEMA_VERSIONS,
+        }],
+      },
+      400,
+    );
+  }
+  const access: RunAccess = { kind: 'admin' };
+  const result = await new AgentRunReadService(c.get('db'), c.get('siteId')).runResult(access, c.req.param('id'));
+  return result ? c.json({ data: result }) : notFound(c, 'Run');
 });
 
 /**
