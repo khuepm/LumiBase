@@ -94,3 +94,19 @@ khi tới điều chúng đo).
 
 `g1-approval-execution.test.ts`, hai ca đổi nội dung: connector token nhận `403 HUMAN_APPROVAL_REQUIRED`
 thay vì 409; ca "approval thường" dùng `createCollection`, vì `deleteCollection` giờ là human-only.
+
+## Vòng 2 — Slice 2–7
+
+Đã đối chiếu và đồng ý: máy trạng thái §5.4, mẫu `expire` của câu hỏi, D2 không hồi tố, điểm móc hai runtime,
+map validator của settings, guard B207. Giả định 2 của §16 **đúng**: dispatcher chặn goal có run cuối
+`failed` (`RUN_FAILED`, `services/goal-dispatch-service.ts:322`) chứ không tự phát lại; ca 9 của S2-T4 sẽ khoá điều này.
+
+| # | Điểm | Bằng chứng | Đề xuất | Chặn build? | Trả lời |
+|---|---|---|---|---|---|
+| C12 | Reopen đặt `expires_at` cho **mọi** `kind` | Route reopen nhận cả dòng `veto` ở `failed` (`routes/agent.ts`, nhánh `VETO_ALREADY_APPLIED`). Dòng veto dùng `auto_commit_at`; cho nó hạn approval thì `/decide` trả `409 EXPIRED` mà không sweeper nào dọn (sweeper chỉ xét `kind='approval'`) | Chỉ đặt hạn khi `kind = 'approval'`; dòng khác giữ `expires_at` như cũ | Không, làm luôn | |
+| C13 | `409/403 EXPIRED` ở `/ai/approvals/:id/decide` với `rejected` không đạt được nếu giữ harness hiện tại | Harness của nhánh reject dựng không có service, nên bỏ qua `agent_approvals` (C11): không thấy hạn, và sweeper sau đó sẽ ghi `expired` cho một đề xuất đã bị từ chối | Nhánh reject dùng `buildAuthorizedHarness`, đóng luôn C11; hết hạn trả `403 EXPIRED` như Req 2.7 | Không, làm luôn | |
+| C14 | Nhãn metric `approval_expired` sẽ thành `other` | Danh sách `stopReason` cho phép ở `services/agent-metrics.ts:229` | Thêm `approval_expired` vào danh sách | Không, làm luôn | |
+| C15 | Khử trùng thông báo chỉ theo `approvalId` làm approval được reopen **không bao giờ** được báo lần nữa | Reopen giữ nguyên id nhưng đặt hạn mới (Req 2.9), còn dòng `approval.expiring` cũ vẫn ở đó | Khử trùng theo cặp (`approvalId`, `expiresAt`) trong payload | Không, làm luôn | |
+| C16 | `LLM_PROVIDER` lạ + `LLM_MODEL` lạ báo sai nguyên nhân | `createWindowedLLMProvider` thay provider bằng lỗi giới hạn ngữ cảnh khi model lạ (`services/llm-provider.ts:1117-1132`), che `LLM_NOT_CONFIGURED` | Provider chưa cấu hình được trả ra trước bước cửa sổ ngữ cảnh | Không, làm luôn | |
+| C17 | Approval hết hạn làm đứt chuỗi thành công của agent | Run `failed` phá `runStatuses` ở `services/trust-ledger-service.ts:75-79`, dù lỗi là không ai duyệt. Câu hỏi hết hạn đã cư xử như vậy, có chú thích là chủ ý; tỉ lệ duyệt thì không bị tính | Giữ như câu hỏi, nêu trong docs | Không | |
+| C18 | Con số "23 skill" ở Req 1.13 và docs lệch khi có `setApprovalTtl` | §5.8 khai nó `humanOnly: true` | Sau slice 2 là 24; docs và CHANGELOG không ghi số cứng nữa | Không, làm luôn | |
