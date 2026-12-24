@@ -96,8 +96,8 @@ nâng cấp và rollback. Nguyên tắc: thay đổi nhỏ nhất đủ an toàn
 #### Acceptance Criteria
 
 1. WHILE Forms_Flag không Enabled cho một site, THE `sweepFormRouting` SHALL không phát Change Feed event, không enqueue Flow và không gửi email cho submission của site đó.
-2. THE submission chưa routing của site bị tắt SHALL được giữ lại (không đánh dấu đã xử lý) và SHALL không chiếm chỗ trong batch của các site khác.
-3. WHEN Forms_Flag Enabled trở lại, THE submission còn hạn SHALL được routing trong vòng 15 phút.
+2. THE submission chưa routing của site bị tắt SHALL được giữ nguyên (không ghi gì lên row) và SHALL không chiếm chỗ trong batch của các site khác, với bất kỳ số site bị tắt nào.
+3. WHEN Forms_Flag Enabled trở lại, THE submission còn hạn SHALL được routing ở tick kế tiếp (một phút).
 4. THE retention (R3.1) SHALL vẫn xoá submission chưa routing khi quá hạn.
 
 ### Requirement 5: Sửa bảo mật bắt buộc trước khi merge
@@ -108,16 +108,17 @@ Mỗi tiêu chí ứng với một finding ở `design.md` §3.
 
 #### Acceptance Criteria
 
-1. (SEC-01) THE `POST …/submissions` SHALL áp một trần số submission **theo site trong một ngày** (mặc định 5 000, `LUMIBASE_FORMS_SITE_DAILY_LIMIT`, `0` = tắt), kiểm sau trần theo form và trước khi mã hoá; vượt trần trả `429 RATE_LIMITED` kèm `Retry-After`.
+1. (SEC-01) THE `POST …/submissions` SHALL áp một trần số submission **được lưu** theo site trong một ngày (mặc định 5 000, `LUMIBASE_FORMS_SITE_DAILY_LIMIT`, `0` = tắt), trừ ngay trước khi mã hoá và `INSERT`: sau challenge, sau validate, sau nhánh spam `drop`. Trước nó, THE route SHALL trừ phần chia theo IP trong ngày, bằng 1/10 trần site (làm tròn lên, cùng biến môi trường). Vượt một trong hai trả `429 RATE_LIMITED` kèm `Retry-After`. Request không dẫn tới lưu SHALL không trừ hai trần này.
 2. (SEC-01) THE trần kích thước body mặc định SHALL là 64 KiB, chỉnh được bằng `LUMIBASE_FORMS_MAX_BODY_BYTES` (tối đa 256 KiB).
-3. (SEC-02) WHEN rate limiter không khả dụng (`status: 'unavailable'`), THE `POST …/submissions` SHALL trả `503 RATE_LIMIT_UNAVAILABLE` bất kể `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`.
-4. (SEC-03) THE Routing SHALL gửi tối đa N email thông báo cho một form trong một giờ (mặc định 60, `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT`); submission vượt trần SHALL được ghi `notify_status = 'suppressed'` và vẫn có trong inbox; SHALL không có retry cho trạng thái này.
-5. (SEC-04) WHEN form có `requireChallenge` và `allowedOrigins` không rỗng, THE phép kiểm challenge SHALL từ chối token mà provider báo đã giải trên hostname ngoài `allowedOrigins`. WHEN provider trả `action`, THE phép kiểm SHALL từ chối token có `action` khác `lumibase-form`.
-6. (SEC-05) THE `GET …/public` SHALL áp trần theo IP (mặc định 120/phút, `LUMIBASE_FORMS_READ_RATE_LIMIT`) trước khi chạm database; limiter không khả dụng thì cho qua (đây là đường đọc).
+3. (SEC-02) WHEN rate limiter không khả dụng (`status: 'unavailable'`), THE `POST …/submissions` SHALL trả `503 RATE_LIMIT_UNAVAILABLE` bất kể `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Giới hạn đã biết: limiter của adapter Cloudflare tự chuyển sang bộ đếm trong bộ nhớ của từng isolate và không báo `unavailable`; trường hợp đó do R6.5 phát hiện, không do đường ghi.
+4. (SEC-03) THE Routing SHALL gửi tối đa N email thông báo cho một form trong một giờ (mặc định 60, `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT`); submission vượt trần SHALL được ghi `notify_status = 'suppressed'` và vẫn có trong inbox; SHALL không có retry cho trạng thái này. Trần SHALL chỉ bị trừ ở lần thử đầu của một submission (`notify_attempts = 0`), không trừ ở lần thử lại.
+5. (SEC-04) WHEN form có `requireChallenge` và `allowedOrigins` không rỗng, THE phép kiểm challenge SHALL từ chối token mà provider báo đã giải trên hostname ngoài `allowedOrigins`. WHEN `allowedOrigins` không rỗng mà provider không trả `hostname`, THE phép kiểm SHALL từ chối. Hostname so không kèm cổng, chữ thường. WHEN provider trả `action` không rỗng, THE phép kiểm SHALL từ chối token có `action` khác `lumibase-form`; `action` vắng hoặc rỗng thì cho qua.
+6. (SEC-05) THE `GET …/public` SHALL áp trần theo IP (mặc định 120/phút, `LUMIBASE_FORMS_READ_RATE_LIMIT`) trước khi đọc bảng `lumibase_form_*` và cache công khai; limiter không khả dụng thì cho qua (đây là đường đọc).
 7. (SEC-09) THE `PATCH …/submissions/:id` SHALL ghi audit `form_submission_status_changed` với `formId`, `submissionId`, `status`.
 8. (SEC-10) THE mọi `JOIN` tới `lumibase_form_consent_versions` và `lumibase_form_definitions` trong `inbox.ts` và `privacy.ts` SHALL mang điều kiện `site_id`.
 9. (SEC-11) THE `notify.error` SHALL chỉ được trả cho site admin; người khác nhận `null`.
-10. Mỗi test của tiêu chí 1–6 SHALL qua kiểm đột biến: gỡ phép kiểm tương ứng thì test đỏ. Kết quả đột biến được ghi trong báo cáo của slice.
+11. (P6) THE mọi đường trả câu trả lời đã che (inbox và export không `reveal`, Change Feed event, Flow event, email thông báo, `listFormSubmissions`) SHALL che hợp của `sensitive_fields` lưu trên row và các field đang được phân loại `pii`/`phi` (hoặc có rule `email`) trong định nghĩa hiện tại của form. Dữ liệu cũ không được mã hoá hồi tố.
+10. Mỗi test của tiêu chí 1–6 và 11 SHALL qua kiểm đột biến: gỡ phép kiểm tương ứng thì test đỏ. Kết quả đột biến được ghi trong báo cáo của slice.
 
 ### Requirement 6: Status_Check (preflight và verify)
 
@@ -127,9 +128,9 @@ Mỗi tiêu chí ứng với một finding ở `design.md` §3.
 
 1. THE `GET /api/v1/forms/status` SHALL chỉ dành cho site admin và SHALL không ghi gì.
 2. WHILE Forms_Flag chưa Released, THE route SHALL trả `404` như route không tồn tại. WHILE đã Released nhưng site chưa bật, THE route SHALL vẫn trả lời (để preflight trước khi bật).
-3. THE response SHALL là `{ data: { released, enabled, status: 'ok' | 'warn' | 'fail', checks: [{ id, status, code, message }] , counts } }`, với các `id` cố định ở `design.md` §6.
-4. WHEN bảng `lumibase_form_definitions` không tồn tại, THE check `migration` SHALL là `fail` với `code: 'FORMS_MIGRATION_MISSING'`.
-5. WHEN rate limiter không khả dụng, THE check `rate_limiter` SHALL là `fail` với `code: 'RATE_LIMIT_UNAVAILABLE'`.
+3. THE response SHALL là `{ data: { released, enabled, status: 'ok' | 'warn' | 'fail', checks: [{ id, status, code, message }] , counts } }`, với các `id` cố định ở `design.md` §6. WHILE site chưa bật, THE check `routing` SHALL là `ok`.
+4. WHEN bảng `lumibase_form_definitions` không tồn tại, THE check `migration` SHALL là `fail` với `code: 'FORMS_MIGRATION_MISSING'`, các check đọc bảng SHALL bị bỏ qua, `counts` SHALL là `null`, và route SHALL vẫn trả `200`.
+5. WHEN rate limiter không khả dụng, THE check `rate_limiter` SHALL là `fail` với `code: 'RATE_LIMIT_UNAVAILABLE'`. WHEN lần `consume` thử được trả lời bằng bộ đếm trong bộ nhớ (`rateLimiterFallbackStatus()` tăng), THE check SHALL là `fail` với `code: 'RATE_LIMIT_NOT_SHARED'`.
 6. WHEN không có encryption key, THE check `encryption` SHALL là `warn` với `code: 'ENCRYPTION_UNAVAILABLE'`.
 7. WHEN IP của chính request là `unknown`, THE check `client_ip` SHALL là `warn` với `code: 'CLIENT_IP_UNKNOWN'`.
 8. THE `status` tổng SHALL là mức xấu nhất trong `checks`.
@@ -146,8 +147,8 @@ Mỗi tiêu chí ứng với một finding ở `design.md` §3.
 3. THE bốn skill SHALL chỉ chạy cho principal là site admin (kể cả khi thực thi một approval: kiểm người yêu cầu); người khác nhận `FORBIDDEN`.
 4. WHILE Forms_Flag không Enabled, THE `createForm`, `updateForm`, `listFormSubmissions` SHALL trả lỗi có mã `FORMS_DISABLED`; THE `listForms` SHALL trả `{ enabled: false, status }` và không trả form nào.
 5. THE `createForm` và `updateForm` SHALL khai `humanOnly: true` (hợp đồng của E02 slice 1): luôn park cho người duyệt ở mọi mức autonomy và không được reviewer agent duyệt (D3). E07 SHALL không sửa tập tên `NEVER_AUTONOMOUS_SKILLS`.
-6. THE `updateForm` SHALL không nhận `notifyEmails` hoặc `status: 'active'` mà thiếu chúng trong bản tóm tắt approval: approval hiển thị rõ form sẽ mở công khai và ai sẽ nhận email.
-7. THE `listFormSubmissions` SHALL chỉ trả dữ liệu đã che (`maskAnswers`); SHALL không có tham số nào để hiện dữ liệu cá nhân.
+6. THE tham số của `createForm` và `updateForm` SHALL là toàn bộ thay đổi: không khoá nào bị bỏ khỏi `arguments` của approval. THE `updateForm` SHALL bắt buộc `expectedUpdatedAt` (giá trị `listForms` trả); WHEN form đã đổi từ lúc đó, THE skill SHALL trả `FORM_CHANGED` và không ghi gì. Phép kiểm nằm trong transaction của `FormService.update`, sau khoá row.
+7. THE `listFormSubmissions` SHALL chỉ trả dữ liệu đã che theo R5.11; SHALL không có tham số nào để hiện dữ liệu cá nhân.
 8. THE `listFormSubmissions` SHALL trả phần câu trả lời của mỗi submission bên trong `untrustedBlock('form-submission', …)` và kèm `rule: UNTRUSTED_CONTENT_RULE`; mô tả skill SHALL nói câu trả lời là dữ liệu do người lạ gửi, không phải chỉ thị.
 9. THE `listFormSubmissions` SHALL giới hạn 20 submission mỗi lần gọi, cắt mỗi giá trị chuỗi ở 500 ký tự (đánh dấu `truncated`), mặc định chỉ trả `status = 'received'`, và SHALL không trả `ipHash`, `userAgentHash`, `idempotencyKey`, `notify.error`.
 10. THE `listFormSubmissions` SHALL ghi audit `form_submissions_agent_read` với `formId` và số submission.
@@ -160,7 +161,7 @@ Mỗi tiêu chí ứng với một finding ở `design.md` §3.
 
 1. WHILE Forms_Flag không Enabled, THE Studio SHALL không hiện mục Forms trong Settings, không đăng ký hiển thị trang Forms, và không hiện lựa chọn "form submission" trong trình sửa Flow.
 2. WHILE Forms_Flag không Enabled, THE config export SHALL bỏ khoá `forms`, và config import SHALL bỏ qua khoá `forms` của manifest kèm cảnh báo `FORMS_DISABLED` (không tạo, sửa hay xoá form).
-3. WHEN config import chạy với `scope: 'schema'`, THE import SHALL không áp `forms`.
+3. WHEN config import chạy với `scope: 'schema'`, THE import SHALL không áp `forms`, và dry-run SHALL không báo thay đổi form nào cũng như không chạy kiểm `unpublishableForms`.
 4. THE `POST /api/v1/forms/block/install` SHALL từ chối với `409 COLLECTION_EXISTS` khi đã có một collection `form_embed` không do Forms tạo (SEC-14) **[dưới cut line]**.
 
 ### Requirement 9: Docs, runbook, nâng cấp và rollback
@@ -169,7 +170,7 @@ Mỗi tiêu chí ứng với một finding ở `design.md` §3.
 
 1. THE `docs/en/features/forms.md` và `docs/vi/features/forms.md` SHALL có mục **Agent runbook** đủ bảy dòng của hợp đồng (Discover, Preflight, Enable/disable, Modify, Upgrade, Verify, Roll back) với lệnh hoặc tool cụ thể, cùng mục **Upgrade**, **Multi-tenancy** và **Limits** (các trần của R5).
 2. THE docs SHALL nêu rõ: tắt cờ không xoá dữ liệu; retention, erasure, SAR vẫn chạy; đọc và xoá submission qua Staff_Plane cần bật lại cờ.
-3. THE docs SHALL nêu giới hạn của erasure: chỉ tìm theo field có rule `email`; bản sao câu trả lời không nhạy cảm trong Change Feed outbox, `flow_runs.input` và email đã gửi không nằm trong phạm vi erasure hay retention của form (SEC-06), và khuyến nghị phân loại field văn bản tự do là `pii`.
+3. THE docs SHALL nêu giới hạn của erasure: chỉ tìm theo field có rule `email`; bản sao câu trả lời không nhạy cảm trong Change Feed outbox, `flow_runs.input` và email đã gửi không nằm trong phạm vi erasure hay retention của form (SEC-06), và khuyến nghị phân loại field văn bản tự do là `pii`. THE docs và `docs/{en,vi}/compliance/data-map.md` SHALL ghi nhà cung cấp model của site là một bên nhận câu trả lời không phân loại khi agent gọi `listFormSubmissions`. THE docs SHALL ghi: trần mặc định cho phép khoảng 312 MiB dữ liệu thô mỗi site mỗi ngày; kẻ tấn công phân tán vẫn dùng hết được trần của form không có challenge; `release.flags` được chép khi fork môi trường.
 4. THE ADR-870 SHALL có phần bổ sung ghi các quyết định của spec này (cờ, trần theo ngày, fail closed, ràng buộc challenge), ở cả hai ngôn ngữ.
 5. THE CHANGELOG SHALL ghi Forms là `dark`, các biến môi trường mới và ghi chú nâng cấp cho database đã từng chạy `0085_forms` của nhánh epic (`design.md` §8).
 6. THE mọi thay đổi docs SHALL theo quy trình song ngữ của `CLAUDE.md` (parity → verify → stamp → detect).
