@@ -1,10 +1,10 @@
 ---
-version: 49
-lastUpdated: 2026-12-17T11:47:39.147Z
+version: 50
+lastUpdated: 2026-12-18T16:01:01.824Z
 sourceLang: en
-contentHash: 9664788313474bcc
-codeVerified: 2026-12-17T11:47:39.147Z
-codeVerifiedHash: 9664788313474bcc
+contentHash: 9bb1651728c1cd2a
+codeVerified: 2026-12-18T16:01:01.824Z
+codeVerifiedHash: 9bb1651728c1cd2a
 codeVerifiedClaims: 22
 ---
 
@@ -40,6 +40,7 @@ Schema files are split by domain:
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
 | `members.ts` | `lumibase_member_settings`, `lumibase_member_tiers`, `lumibase_members`, `lumibase_member_newsletters`, `lumibase_member_login_tokens`, `lumibase_member_segments`, `lumibase_newsletters`, `lumibase_newsletter_sends`, `lumibase_newsletter_deliveries`, `lumibase_email_sequences`, `lumibase_sequence_enrollments`, `lumibase_sending_domains` |
 | `comments.ts` | `lumibase_comment_settings`, `lumibase_comments` |
+| `forms.ts` | `lumibase_form_definitions`, `lumibase_form_consent_versions`, `lumibase_form_submissions` |
 | `activitypub.ts` | `lumibase_ap_settings`, `lumibase_ap_followers`, `lumibase_ap_objects`, `lumibase_ap_activities`, `lumibase_ap_deliveries` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |

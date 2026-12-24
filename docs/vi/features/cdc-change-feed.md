@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-12T20:29:50.651Z
+version: 5
+lastUpdated: 2026-12-15T21:15:46.775Z
 sourceLang: en
 translatedFrom: en
-sourceHash: bf222ad31e963fba
+sourceHash: b1d57a88b246d10f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T20:29:50.651Z
-codeVerifiedHash: bf222ad31e963fba
+codeVerified: 2026-12-15T21:15:46.775Z
+codeVerifiedHash: b1d57a88b246d10f
 codeVerifiedClaims: 10
 ---
 
@@ -62,6 +62,7 @@ ItemService mutation ──(cùng request)──▶ lumibase_cdc_change_events (
 - `payloadMode: 'reference'` (mặc định) bỏ `data` — consumer tự fetch lại `GET /items/:collection/:id` bằng token của chính nó, nên RBAC của nó quyết định nó thấy gì. `snapshot` nhúng thẳng record sau mutation, với các field `pii`/`phi` đã được thay bằng `[masked]` **trước khi** event được lưu.
 - **Các loại resource**: `items.*` là thay đổi ở row nội dung (mặc định). Schema DDL phát ra `collections.*` (với `collection`/`itemId` = tên collection) và `fields.*` (`collection` = collection sở hữu, `itemId` = tên field); `data` của chúng là phần định nghĩa, lưu nguyên văn (metadata schema không mang phân loại pii/phi theo từng field, nên việc mask chỉ áp cho item). Một consumer chỉ muốn thay đổi nội dung thì filter theo tiền tố `items.`. (`settings.*` là bước tiếp theo đã lên kế hoạch — xem `.kiro/specs/cdc-feed-roadmap/`.)
 - **Sự kiện auth** (`auth.user.created`, `auth.user.login`, `auth.session.revoked`, …) có `collection` = `auth:<event>` và `itemId` = id của user; `data` chỉ mang id, không bao giờ có địa chỉ hay token. Chúng phải được chọn rõ: filter `collections` rỗng nghĩa là mọi nội dung và schema, không gồm các sự kiện này. Consumer chỉ nhận khi liệt kê tên, ví dụ `collections: ["auth:user.created"]`. Xem [Sự kiện auth](../architecture/platform-extension-points.md#sự-kiện-auth).
+- **Câu trả lời biểu mẫu** (`form.submission.created`) có `collection` = `form:<key>` và `itemId` = id của lần gửi; dữ liệu cá nhân trong `data` là `[masked]`. Cùng quy tắc với auth event: consumer chỉ nhận khi ghi rõ trong danh sách, ví dụ `collections: ["form:contact"]`. Xem [Biểu mẫu](./forms.md).
 - Versioning: các field thêm vào vẫn giữ `schemaVersion: 1`; việc rename/bỏ sẽ nâng nó lên, và version trước vẫn serialize được trong ít nhất một bản minor release. `EventEnvelopeSchema` trong `@lumibase/contracts/schemas` là source of truth.
 
 ## 3. Pull consumer

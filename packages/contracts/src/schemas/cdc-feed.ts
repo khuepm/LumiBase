@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AUTH_EVENT_COLLECTION_PREFIX } from '../platform/auth-hooks';
+import { FORM_SUBMISSION_EVENT } from './forms';
 
 /**
  * Change Feed Zod schemas + cursor codec
@@ -20,10 +21,13 @@ export const CdcOperationSchema = z.enum(['create', 'update', 'delete']);
  * Resource kind an event describes. `item` is content-row changes (the v1
  * default); `collection`/`field` are schema changes; `setting` is site config.
  * `auth` is an auth event (`collection` = `auth:user.created`): delivered only
- * to a consumer whose collection filter names it.
+ * to a consumer whose collection filter names it. `form` is a public form
+ * submission (`collection` = `form:<key>`), under the same rule.
  * The envelope `type` is `<plural>.<operation>` — see {@link cdcEventType}.
  */
-export const CdcResourceSchema = z.enum(['item', 'collection', 'field', 'setting', 'auth']);
+export const CdcResourceSchema = z.enum(['item', 'collection', 'field', 'setting', 'auth', 'form']);
+/** Resources a consumer receives only by naming their collection: they describe people, not content. */
+export const CDC_NAMED_ONLY_RESOURCES = ['auth', 'form'] as const satisfies ReadonlyArray<z.infer<typeof CdcResourceSchema>>;
 export const CdcActorTypeSchema = z.enum(['user', 'api_key', 'agent', 'system']);
 export const CdcSourceSchema = z.enum(['api', 'agent', 'flow', 'system']);
 export const CdcPayloadModeSchema = z.enum(['reference', 'snapshot']);
@@ -109,6 +113,7 @@ export const CDC_RESOURCE_TYPE_PREFIX = {
   field: 'fields',
   setting: 'settings',
   auth: 'auth',
+  form: 'form',
 } as const satisfies Record<z.infer<typeof CdcResourceSchema>, string>;
 
 /** Builds the envelope `type` string, e.g. `('collection','update') → 'collections.update'`. */
@@ -122,12 +127,13 @@ export function cdcEventType(
   if (resource === 'auth' && collection?.startsWith(AUTH_EVENT_COLLECTION_PREFIX)) {
     return `auth.${collection.slice(AUTH_EVENT_COLLECTION_PREFIX.length)}`;
   }
+  if (resource === 'form') return FORM_SUBMISSION_EVENT;
   return `${CDC_RESOURCE_TYPE_PREFIX[resource]}.${operation}`;
 }
 
 export const EventEnvelopeSchema = z.object({
   id: z.string().min(1),
-  type: z.string().regex(/^((items|collections|fields|settings|auth)\.(create|update|delete)|auth\.(user|session|mfa)\.[a-z_]+)$/),
+  type: z.string().regex(/^((items|collections|fields|settings|auth)\.(create|update|delete)|auth\.(user|session|mfa)\.[a-z_]+|form\.submission\.created)$/),
   schemaVersion: z.number().int().min(1),
   siteId: z.string().min(1),
   collection: z.string().min(1),

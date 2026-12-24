@@ -3,6 +3,9 @@
  *
  *   POST /api/v1/admin/sar/export  body `{ scope:{collection,filter} }`
  *
+ * The reserved collection `forms:submissions` with `{ email }` exports the form
+ * submissions that carry the address (#923).
+ *
  * Admin-only, site-scoped. Collects and decrypts a subject's data, includes
  * revision provenance, and audits sar_exported (+ field-access via ItemService).
  */
@@ -13,7 +16,9 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { ItemServiceError } from '../services/item-service';
 import { itemServiceForRequest } from '../services/item-service-factory';
+import { FORM_SUBMISSIONS_SCOPE } from '@lumibase/contracts/schemas';
 import { AuditLogger } from '../modules/audit/logger';
+import { exportSubmissions, subjectEmail } from '../modules/forms/privacy';
 
 export const adminSarRouter = new Hono<AppEnv>();
 
@@ -22,6 +27,8 @@ const exportSchema = z.object({
     collection: z.string().min(1).max(128),
     filter: z.record(z.string(), z.unknown()),
   }),
+  /** `forms:submissions` only: continue a large export at the `nextCursor` of the last answer. */
+  cursor: z.string().min(1).max(64).optional(),
 });
 
 function requireAdmin(c: Context<AppEnv>) {
@@ -50,10 +57,21 @@ adminSarRouter.post('/export', async (c) => {
   const siteId = c.get('siteId');
   const db = c.get('db');
 
-  const service = itemServiceForRequest(c);
+  const forms = collection === FORM_SUBMISSIONS_SCOPE;
+  const email = forms ? subjectEmail(filter) : null;
+  if (forms && !email) {
+    return c.json({ errors: [{ code: 'INVALID_SCOPE', message: 'Form submissions are found by email: use the filter { "email": "…" }.' }] }, 422);
+  }
+  const keys = c.get('runtime')?.keys;
+  if (forms && !keys) {
+    return c.json({ errors: [{ code: 'ENCRYPTION_UNAVAILABLE', message: 'Submissions cannot be searched without the encryption key.' }] }, 503);
+  }
 
   try {
-    const { records, count } = await service.exportSubject(collection, filter);
+    const { records, count, nextCursor } =
+      email && keys
+        ? await exportSubmissions({ db, siteId, keys }, email, { cursor: parsed.data.cursor }).then((found) => ({ ...found, count: found.records.length }))
+        : { ...(await itemServiceForRequest(c).exportSubject(collection, filter)), nextCursor: undefined };
     await new AuditLogger({ db, siteId }).write({
       event: 'sar_exported',
       actorEmail: typeof auth?.email === 'string' ? auth.email : null,
@@ -66,6 +84,7 @@ adminSarRouter.post('/export', async (c) => {
         exportedAt: new Date().toISOString(),
         recordCount: count,
         records,
+        ...(nextCursor === undefined ? {} : { nextCursor }),
       },
     });
   } catch (err) {

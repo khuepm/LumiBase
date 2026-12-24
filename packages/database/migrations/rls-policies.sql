@@ -150,6 +150,8 @@ DECLARE
     'lumibase_ap_activities', 'lumibase_ap_deliveries',
     -- Reader comments (#725): requests read/write their own site only.
     'lumibase_comment_settings', 'lumibase_comments',
+    -- Forms (#870): definitions, consent texts and submissions of one site.
+    'lumibase_form_definitions', 'lumibase_form_consent_versions', 'lumibase_form_submissions',
     'lumibase_member_settings', 'lumibase_member_tiers', 'lumibase_members',
     'lumibase_member_newsletters', 'lumibase_member_login_tokens',
     'lumibase_member_segments', 'lumibase_newsletters', 'lumibase_newsletter_sends',

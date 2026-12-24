@@ -76,7 +76,7 @@ export interface ValidateItemOptions {
   current?: Record<string, unknown> | null;
 }
 
-interface SchemaContext {
+export interface SchemaContext {
   blockTemplates: BlockTemplateMap;
   depth: number;
 }
@@ -185,7 +185,8 @@ function sanitizeLegacyRichText(value: unknown): unknown {
   return value;
 }
 
-function buildFieldSchema(field: CompiledField, ctx: SchemaContext, skipRequired = false): ZodTypeAny {
+/** Zod schema of one field; also builds the form submission validator (#920). */
+export function buildFieldSchema(field: CompiledField, ctx: SchemaContext, skipRequired = false): ZodTypeAny {
   // A field hidden by a layout condition with skipRequiredWhenHidden (#750)
   // validates as optional; blocks (#748) and zoned datetimes (#747) honour it too.
   if (isBlocksField(field)) return buildBlocksSchema(skipRequired ? { ...field, required: false } : field, ctx);

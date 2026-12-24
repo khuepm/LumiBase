@@ -8,6 +8,9 @@ import {
   type Database,
 } from '@lumibase/database';
 import { AuditLogger } from '../modules/audit/logger';
+import { FORM_SUBMISSIONS_SCOPE } from '@lumibase/contracts/schemas';
+import type { KeyProvider } from '@lumibase/runtime';
+import { eraseSubmissions, subjectEmail } from '../modules/forms/privacy';
 import { itemServiceForSystem } from './item-service-factory';
 import { dispatchRevalidation, parseTargets } from './revalidation';
 
@@ -40,6 +43,8 @@ export interface ErasureServiceDeps {
   siteId: string;
   userId?: string | null;
   actorEmail?: string | null;
+  /** Needed to find form submissions by email (#923). */
+  keys?: KeyProvider;
 }
 
 /** Stable sha256 hex of the subject identifier — never store plaintext (Req 11.3). */
@@ -75,6 +80,9 @@ export class ErasureService {
   async create(scope: ErasureScope, reason?: string) {
     if (!scope?.collection || !scope.filter || Object.keys(scope.filter).length === 0) {
       throw new ErasureError('INVALID_SCOPE', 'Scope requires a collection and a non-empty filter.', 422);
+    }
+    if (scope.collection === FORM_SUBMISSIONS_SCOPE && !subjectEmail(scope.filter)) {
+      throw new ErasureError('INVALID_SCOPE', 'Form submissions are found by email: use the filter { "email": "…" }.', 422);
     }
     const subjectHash = await hashSubject(scope);
     const [row] = await this.deps.db
@@ -134,13 +142,17 @@ export class ErasureService {
     if (req.status !== 'confirmed') {
       throw new ErasureError('INVALID_STATE', `Request must be confirmed before execution (is "${req.status}").`, 409);
     }
+    const scope = req.scope as ErasureScope;
+    if (scope.collection === FORM_SUBMISSIONS_SCOPE && action !== 'hard_delete') {
+      throw new ErasureError('UNSUPPORTED_ACTION', 'Form submissions can only be deleted (hard_delete).', 422);
+    }
     await this.deps.db
       .update(erasureRequests)
       .set({ status: 'executing' })
       .where(eq(erasureRequests.id, id));
 
     try {
-      const scope = req.scope as ErasureScope;
+      if (scope.collection === FORM_SUBMISSIONS_SCOPE) return await this.eraseForms(id, scope, req.subjectHash);
       const [coll] = await this.deps.db
         .select({ id: collections.id, name: collections.name })
         .from(collections)
@@ -199,6 +211,25 @@ export class ErasureService {
         .where(eq(erasureRequests.id, id));
       throw err;
     }
+  }
+
+  /** Submissions carrying the address (#923). The address itself leaves the request with them. */
+  private async eraseForms(id: string, scope: ErasureScope, subjectHash: string | null) {
+    const { db, siteId, keys } = this.deps;
+    if (!keys) throw new ErasureError('ENCRYPTION_UNAVAILABLE', 'Submissions cannot be searched without the encryption key.', 503);
+    const count = await eraseSubmissions({ db, siteId, keys }, subjectEmail(scope.filter)!);
+    await new AuditLogger({ db, siteId }).write({
+      event: 'data_erased',
+      actorEmail: this.deps.actorEmail ?? null,
+      requestId: null,
+      metadata: { siteId, collection: scope.collection, action: 'hard_delete', recordCount: count, subjectHash, requestId: id },
+    });
+    const [row] = await db
+      .update(erasureRequests)
+      .set({ status: 'completed', recordCount: count, completedAt: new Date(), scope: { ...scope, filter: { email: '[erased]' } } })
+      .where(and(scopeSite(erasureRequests.siteId, siteId), eq(erasureRequests.id, id)))
+      .returning();
+    return row;
   }
 
   private async revalidate(collectionName: string): Promise<void> {

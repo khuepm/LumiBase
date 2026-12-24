@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FormConfigSchema, type FormConfig } from './forms';
 
 /**
  * Config Manifest schemas — the declarative, version-controllable representation
@@ -173,6 +174,8 @@ export const ConfigManifestSchema = z
     relations: z.array(RelationConfigSchema).default([]),
     webhooks: z.array(WebhookConfigSchema).default([]),
     settings: z.array(SettingConfigSchema).default([]),
+    /** Forms (#920). Left out = the manifest says nothing about forms, so none is changed or deleted. */
+    forms: z.array(FormConfigSchema).optional(),
     managedScopes: z.array(z.string()).optional(),
   })
   .strip(); // drop unknown top-level keys (forward compat, Req 6.4)
@@ -196,6 +199,7 @@ export const stableKey = {
     `${r.manyCollection}.${r.manyField}`,
   webhook: (w: Pick<WebhookConfig, 'name'>) => w.name,
   setting: (s: Pick<SettingConfig, 'key'>) => s.key,
+  form: (f: Pick<FormConfig, 'key'>) => f.key,
 };
 
 /**

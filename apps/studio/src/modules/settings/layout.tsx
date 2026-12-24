@@ -44,7 +44,10 @@ const NAV_GROUPS: NavGroup[] = [
   {
     id: 'audience',
     label: 'Audience',
-    items: [{ id: 'audience', label: 'Members & newsletters', to: '/settings/audience' }],
+    items: [
+      { id: 'audience', label: 'Members & newsletters', to: '/settings/audience' },
+      { id: 'forms', label: 'Forms', to: '/settings/forms' },
+    ],
   },
   {
     id: 'integrations',

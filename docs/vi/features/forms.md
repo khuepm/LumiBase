@@ -1,0 +1,173 @@
+---
+version: 2
+lastUpdated: 2026-12-15T21:38:15.463Z
+sourceLang: en
+translatedFrom: en
+sourceHash: c7f332a60153e245
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-15T21:38:15.463Z
+codeVerifiedHash: c7f332a60153e245
+codeVerifiedClaims: 24
+---
+
+# Biểu mẫu
+
+Thu câu trả lời từ website của bạn: dựng biểu mẫu trong Studio, đặt lên trang, rồi đọc những gì mọi
+người gửi. Câu trả lời là dữ liệu cá nhân ngay từ bản đầu tiên, nên nó được mã hoá, mặc định bị ẩn và
+được xoá đúng hạn. Thiết kế: [ADR-870](../architecture/decisions/adr-870-forms.md).
+
+## 1. Dựng biểu mẫu
+
+Mở **Settings → Forms** và chọn **Biểu mẫu mới**. Biểu mẫu có tên, khoá (`contact`) và trạng thái:
+
+| Trạng thái | Khách truy cập nhận được |
+|------------|--------------------------|
+| `draft` | `404`, với họ biểu mẫu không tồn tại |
+| `active` | Biểu mẫu, và nó nhận câu trả lời |
+| `closed` | `410 FORM_CLOSED` |
+
+Câu hỏi là một field của collection rút gọn còn những gì biểu mẫu công khai cần: văn bản ngắn hoặc dài,
+email, địa chỉ web, số, có/không, ngày, một lựa chọn hoặc nhiều lựa chọn. Máy chủ kiểm tra câu trả lời
+bằng chính đoạn mã kiểm tra item. Nội dung đồng ý có phiên bản: sửa nội dung sẽ tạo phiên bản mới, còn câu
+trả lời cũ giữ phiên bản mà người đó đã đồng ý.
+
+Một câu hỏi có thể kèm mẫu kiểm tra (biểu thức chính quy). Mẫu chạy trên máy chủ với những gì người lạ gõ
+vào, nên mẫu có thể chạy chậm sẽ bị từ chối: hãy bắt đầu bằng `^`, dùng nhiều nhất hai phép lặp không giới
+hạn (`+`, `*`), và đừng lặp một nhóm mà bên trong đã có phép lặp. Câu trả lời cho câu hỏi đó dài tối đa 200 ký tự.
+
+Phần còn lại do hai quyền quản lý. `lumibase_forms` cho việc dựng biểu mẫu. `lumibase_form_submissions`
+cho việc đọc câu trả lời, và hành động `read_decrypted` của nó cho việc xem dữ liệu cá nhân. Một số thay đổi
+trên biểu mẫu tác động tới câu trả lời nên cần thêm quyền thứ hai: thêm người nhận cần `read`; rút ngắn thời
+hạn lưu giữ và xoá một biểu mẫu đã có câu trả lời cần `delete`. Người dựng biểu mẫu vẫn quyết định câu hỏi
+nào là dữ liệu cá nhân, nên chỉ cấp `lumibase_forms` cho người bạn tin tưởng giao việc đó.
+
+## 2. Hiển thị biểu mẫu trên website
+
+Mọi gói dưới đây dựng cùng một biểu mẫu, có bẫy spam ẩn, bước xác minh là người, thông báo ở từng câu hỏi
+và lời cảm ơn. Không gói nào kèm kiểu dáng: hãy dùng các lớp `lumi-form-*`. Không cần token.
+
+Vue và Nuxt:
+
+```vue
+<script setup lang="ts">
+import { LumiForm } from '@lumibase/vue';
+</script>
+
+<template>
+  <LumiForm form-id="contact" @submitted="() => console.log('sent')" />
+</template>
+```
+
+Svelte:
+
+```svelte
+<script lang="ts">
+  import { lumiForm } from '@lumibase/svelte';
+  import { client } from '$lib/lumibase';
+</script>
+
+<div use:lumiForm={{ client, formId: 'contact' }}></div>
+```
+
+Astro, hoặc bất kỳ trang nào có bundler:
+
+```astro
+<lumi-form form-id="contact" cms="https://cms.example.com" site="site_123"></lumi-form>
+<script>
+  import { defineLumiForm } from '@lumibase/astro/form';
+  defineLumiForm();
+</script>
+```
+
+JavaScript thuần, hoặc giao diện của riêng bạn:
+
+```ts
+import { createLumiClient, formFieldErrors, mountForm, readForm, submitForm } from '@lumibase/sdk';
+
+const client = createLumiClient({ url: 'https://cms.example.com', siteId: 'site_123', token: '' });
+
+// The ready-made form. Call the returned function to remove it.
+const remove = mountForm(document.querySelector('#contact')!, client, 'contact');
+
+// Or only the two calls.
+const form = await client.request(readForm('contact'));
+try {
+  await client.request(submitForm('contact', { name: 'Ada', email: 'ada@example.com' }, {
+    ...(form.consent ? { consent: { version: form.consent.version, accepted: true } } : {}),
+    idempotencyKey: crypto.randomUUID(),
+  }));
+} catch (error) {
+  console.log(formFieldErrors(error)); // { email: 'Invalid email address' }
+}
+```
+
+Origin của website phải nằm trong `CORS_ALLOWED_ORIGINS`, nếu không trình duyệt sẽ từ chối lời gọi. Mỗi
+biểu mẫu có thể thu hẹp thêm bằng danh sách website riêng được phép.
+
+Để biên tập viên đặt được biểu mẫu vào trang, quản trị viên gọi `POST /api/v1/forms/block/install` một
+lần. Lệnh này thêm block `form_embed` với các field `form` (khoá), `heading` và `description`; hãy dựng nó
+bằng một trong các thành phần ở trên.
+
+## 3. Spam
+
+Mỗi câu trả lời đi qua các bước kiểm tra sau, theo thứ tự:
+
+1. Giới hạn theo địa chỉ IP (`LUMIBASE_FORMS_RATE_LIMIT`, 20 mỗi phút) và theo biểu mẫu
+   (`LUMIBASE_FORMS_FORM_RATE_LIMIT`, 300 mỗi phút). Vượt quá thì trả `429` kèm `Retry-After`.
+2. Origin, khi trình duyệt có gửi.
+3. Bước xác minh là người, khi biểu mẫu yêu cầu. Cấu hình Cloudflare Turnstile hoặc hCaptcha bằng
+   `LUMIBASE_FORMS_CHALLENGE_PROVIDER`, `LUMIBASE_FORMS_CHALLENGE_SITE_KEY` và
+   `LUMIBASE_FORMS_CHALLENGE_SECRET`. Thiếu chúng thì không mở được biểu mẫu có yêu cầu bước này.
+4. Một ô ẩn chỉ có script mới điền, và thời gian điền biểu mẫu. Câu trả lời bị bắt vẫn nhận `201`, nên bot
+   không biết gì. Nó được giữ trong mục **Spam** hoặc bỏ đi, tuỳ biểu mẫu.
+
+Client không báo thời gian điền thì không bị đánh dấu spam vì lý do đó.
+
+## 4. Điều gì xảy ra với câu trả lời
+
+Khách truy cập nhận phản hồi trước. Sau đó, một lần cho mỗi câu trả lời không phải spam:
+
+- **Email** tới những người ghi trên biểu mẫu. Chỉ nhân viên sửa được danh sách đó, dữ liệu cá nhân bị ẩn
+  trong thư, và địa chỉ đã từ chối nhận thư được bỏ qua. Mỗi câu trả lời gửi một email riêng. Email lỗi được thử năm lần, và hộp thư hiện lỗi.
+- **Flow** có trigger *Form submission* sẽ chạy. Lần chạy thấy `event.form.key` và `event.data`, với dữ
+  liệu cá nhân là `[masked]`. Sau sự cố, một flow có thể chạy hai lần cho cùng một câu trả lời; dùng
+  `event.submissionId` để nhận ra. Xem [Flows](./flows-automation.md).
+- **Change Feed** nhận một event `form.submission.created`. Webhook hoặc pull consumer chỉ nhận được khi
+  ghi `form:<key>` trong danh sách collection của mình. Xem [Change Feed](./cdc-change-feed.md).
+
+Spam không kích hoạt gì trong số này. Chọn **Không phải spam** trong hộp thư sẽ chạy bù. Câu trả lời trong
+một [môi trường nội dung](./content-environments.md) không khởi động flow hay event nào, và chỉ gửi email
+khi môi trường đó cho phép thông báo.
+
+## 5. Dữ liệu cá nhân
+
+- **Mã hoá.** Câu trả lời đánh dấu cá nhân hoặc sức khoẻ được mã hoá bằng khoá của bản triển khai, gắn với
+  biểu mẫu, câu hỏi và lần gửi. Câu hỏi email luôn là dữ liệu cá nhân. Không có
+  `ENCRYPTION_KEY` thì không mở được biểu mẫu có hỏi dữ liệu cá nhân.
+- **Đọc.** Danh sách, hộp thư và tệp xuất hiện `[masked]`. Xem hoặc xuất giá trị thật cần `read_decrypted`
+  và được ghi vào audit log.
+- **Lưu giữ.** Câu trả lời bị xoá sau thời hạn của biểu mẫu, mặc định 365 ngày, còn spam tối đa 30 ngày.
+- **Yêu cầu xoá và truy cập.** `POST /api/v1/admin/erasure` và `POST /api/v1/admin/sar/export` tìm một người theo
+  địa chỉ email trên mọi biểu mẫu của site; dùng scope `forms:submissions`. Chỉ câu hỏi có kiểm tra địa
+  chỉ email mới được tìm: địa chỉ gõ trong ô văn bản tự do sẽ không được tìm thấy, câu trả lời lưu trước
+  khi câu hỏi có kiểm tra email cũng vậy. Việc xoá sẽ xoá các câu trả lời. Bản sao đã che trong Change Feed
+  (mặc định 7 ngày) và trong các lần chạy flow vẫn có thể chứa văn bản tự do, và hết hạn theo thời hạn riêng.
+  Yêu cầu truy cập lớn kết thúc bằng `nextCursor`; gửi lại giá trị đó trong `cursor` để lấy phần còn lại.
+- **Xoay khoá.** `POST /api/v1/admin/encryption/keys/rewrap` bao gồm cả câu trả lời. Giữ khoá cũ cho tới khi nó chạy xong
+  và báo `unreadable: 0`:
+  việc tìm theo email cần đúng khoá đã lưu câu trả lời.
+
+## 6. Biểu mẫu dưới dạng mã
+
+Manifest `lumibase.config` chứa biểu mẫu trong `forms`, định danh bằng `key`. Danh sách người nhận email
+không được xuất, và khi import thì danh sách đã có ở bên đích được giữ nguyên. Xem
+[Cấu hình hệ thống](./system-config.md).
+
+## 7. Bộ nhớ đệm
+
+`GET /api/v1/forms/:formId/public` có thể được cache dùng chung giữ năm phút khi URL ghi tên site
+(`?site=site_123`, SDK tự thêm), và trình duyệt giữ 30 giây. Sửa, đóng hoặc xoá biểu mẫu sẽ xoá các bản ở
+edge. Phản hồi không bao giờ chứa người nhận, thời hạn lưu giữ hay thiết lập spam.
+
+Endpoint: [đặc tả API](../api/hono-api-spec.md).
