@@ -477,6 +477,7 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
         externalId: ext.externalId,
         email: ext.email,
         roles: ext.roleIds,
+        externalIssuer: String(ext.payload.iss ?? '') || 'unknown',
         // Never the payload verbatim: LumiBase-reserved markers (`dev`,
         // `isBootstrap`, `tfaVerified`, …) are dropped so an external issuer
         // cannot assert them. See `external-auth/principal-raw.ts`.
