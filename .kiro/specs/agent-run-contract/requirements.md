@@ -1,6 +1,6 @@
 # Requirements Document — `agent-run-contract`: hợp đồng run cho orchestrator bên ngoài
 
-> Status: **Draft — chờ phản biện của implementer** (epic E03 v2.7.0, issue #1116).
+> Status: **Draft — đã qua phản biện vòng 1** ([review-log.md](review-log.md)) (epic E03 v2.7.0, issue #1116).
 > Design: [design.md](design.md). Tasks: [tasks.md](tasks.md).
 > Quyết định áp dụng: D5 (`.kiro/specs/v2.7.0-portfolio/decisions.md`) — credential phạm vi agent ship sau flag, mặc định tắt, fail closed.
 
@@ -61,7 +61,7 @@ Spec này thêm: đọc một run, danh sách có lọc và phân trang cursor, 
 1. `GET /api/v1/agent/runs/:id/result` SHALL trả `{ data: RunResult }` có `schemaVersion: 1` (design §4.3) gồm: run, goal rút gọn, tool calls theo thứ tự thời gian, approvals và questions của run, artifacts, `usage`, và `complete` (true khi run ở trạng thái kết thúc).
 2. WHEN run chưa kết thúc THEN THE route SHALL vẫn trả `200` với `complete: false` và những gì đã ghi tới lúc đó.
 3. THE payload SHALL giới hạn 200 tool call và 100 artifact; khi cắt bớt SHALL đặt `truncated.toolCalls` / `truncated.artifacts` là `true`.
-4. Mỗi `output` tool call SHALL đi qua `maskSecrets` lúc đọc và bị thay bằng `{ "truncated": true, "bytes": n }` khi vượt 64 KiB sau khi serialize.
+4. Mỗi `input`, `output` của tool call và `content` của artifact SHALL đi qua `maskSecrets` lúc đọc và bị thay bằng `{ "truncated": true, "bytes": n }` khi vượt 64 KiB sau khi serialize.
 5. Thêm field vào `RunResult` SHALL không đổi `schemaVersion`; đổi nghĩa hoặc bỏ field SHALL tăng `schemaVersion` và bản cũ còn được phục vụ qua `?schemaVersion=` trong ít nhất một minor release.
 6. WHEN `?schemaVersion=` nêu phiên bản không hỗ trợ THEN THE route SHALL trả `400 UNSUPPORTED_SCHEMA_VERSION` kèm danh sách phiên bản hỗ trợ.
 
@@ -84,9 +84,10 @@ Spec này thêm: đọc một run, danh sách có lọc và phân trang cursor, 
 #### Acceptance Criteria
 
 1. `POST /api/v1/agent/goals` SHALL nhận `dispatchKey` tuỳ chọn (8–128 ký tự, `[A-Za-z0-9._:-]`).
-2. WHEN một goal cùng `(site, owner, dispatchKey)` đã tồn tại và yêu cầu trùng dấu vân tay THEN THE route SHALL trả `200` với goal cũ, `runId` của run mới nhất và `replayed: true`, không ghi dòng nào và không enqueue.
+2. WHEN một goal cùng `(site, owner, dispatchKey)` đã tồn tại và yêu cầu trùng dấu vân tay THEN THE route SHALL trả `200` với goal cũ, `runId`, `status` và `stopReason` của run mới nhất và `replayed: true`; không ghi goal, run hay job nào. Phép tra replay SHALL chạy trước phép kiểm freeze, queue và giới hạn in-flight, nên một lần gọi lại luôn nhận lại goal đã được nhận.
 3. WHEN dispatch key đã tồn tại nhưng yêu cầu khác dấu vân tay THEN THE route SHALL trả `409 DISPATCH_KEY_CONFLICT` và không ghi gì.
-4. Hai yêu cầu đồng thời cùng dispatch key SHALL tạo đúng một goal và đúng một run; tính duy nhất do unique index bảo đảm, không do đọc-rồi-ghi.
+4. Hai yêu cầu đồng thời cùng dispatch key SHALL tạo đúng một goal và đúng một run; tính duy nhất do unique index bảo đảm, không do đọc-rồi-ghi. Goal và run đầu tiên của nó SHALL được ghi trong **một** transaction ở mọi cấu hình (kể cả khi không có entitlement resolver): không bao giờ tồn tại goal mang dispatch key mà không có run.
+6. Dấu vân tay SHALL phủ toàn bộ thân yêu cầu trừ `dispatchKey`, và SHALL không xuất hiện trong bất kỳ response nào.
 5. Dispatch key SHALL được đặt tên miền theo owner: hai scoped key khác scope, hoặc một scoped key và một admin, dùng cùng một chuỗi SHALL không thấy và không va vào goal của nhau.
 
 ### Requirement 6: Credential phạm vi agent — cấp phát
@@ -100,7 +101,7 @@ Spec này thêm: đọc một run, danh sách có lọc và phân trang cursor, 
 3. `agentScope` SHALL bị từ chối `400 AGENT_SCOPE_INVALID` khi đi cùng `publishable: true` hoặc key phạm vi tổ chức.
 4. `agent_scope` SHALL bất biến sau khi tạo: rotate giữ nguyên, không route hay skill nào sửa hoặc xoá nó.
 5. `metadata` do người tạo gửi lên SHALL không bao giờ được đọc như nguồn của agent scope.
-6. Gắn role có quyền admin vào scoped key (`POST /api-keys/:id/roles`) SHALL bị từ chối `409 AGENT_SCOPE_ADMIN_ROLE`.
+6. Gắn role **hoặc policy** có quyền admin vào scoped key (`POST /api-keys/:id/roles`, `POST /api-keys/:id/policies`) SHALL bị từ chối `409 AGENT_SCOPE_ADMIN_ROLE`.
 7. Tạo scoped key SHALL ghi audit `api_key_created` có `agentScope`; `createApiKey` vẫn thuộc `NEVER_AUTONOMOUS_SKILLS` (`ai-harness.ts:423-438`), nên agent chỉ đề xuất, người duyệt.
 8. THE response tạo và liệt kê key SHALL trả `agentScope`.
 
@@ -133,6 +134,7 @@ Spec này thêm: đọc một run, danh sách có lọc và phân trang cursor, 
 6. Approval và question SHALL chỉ tới scoped key dưới dạng bản tóm tắt trong result payload của owned run (id, kind, status, các mốc thời gian); không có `decisionReason`, không có `requestedByPrincipal`, không có nội dung câu trả lời.
 7. Hai site A và B: scoped key của A dùng id run/goal của B SHALL nhận `404`; token của A gửi kèm header site B SHALL bị `withAuth` từ chối như hôm nay (`middleware/auth.ts:357-363`).
 8. Key bị thu hồi hoặc hết hạn SHALL bị từ chối `401` ở mọi route của hợp đồng; run đang xếp hàng của nó SHALL thất bại `capabilities_denied` khi worker nhận (hành vi sẵn có, `agent-run-worker.ts`, #472).
+9. `budget` do scoped key gửi SHALL chỉ chứa `maxToolCalls`, `maxWritesPerMinute`, `timeoutMs`; khoá khác SHALL bị từ chối `400 VALIDATION` và không ghi gì (scoped key không tự nới trần publish hay cửa sổ veto của mình).
 
 ### Requirement 9: Scoped key được đọc gì trong kết quả
 
@@ -140,19 +142,20 @@ Spec này thêm: đọc một run, danh sách có lọc và phân trang cursor, 
 
 #### Acceptance Criteria
 
-1. Scoped key SHALL nhận `input` và `output` của tool call **chỉ** với own-executed run (`principal_agent_scope` bằng scope của key đang gọi).
+1. Scoped key SHALL nhận `input` và `output` của tool call **chỉ** với own-executed run; nội dung đó SHALL không rộng hơn thứ chính key nhận được khi gọi cùng skill qua MCP hoặc content API (`principal_agent_scope` bằng scope của key đang gọi).
 2. WHEN owned run đã thực thi dưới principal khác (ví dụ admin retry) THEN THE payload SHALL trả tool call với `output: null`, `input: null`, `outputWithheld: 'executed_by_other_principal'`; trạng thái, tên tool, thời gian và usage vẫn được trả.
 3. Output trả cho scoped key SHALL luôn qua `maskSecrets` lúc đọc và giới hạn kích thước của Req 3.4.
 4. `content` của artifact SHALL tuân cùng quy tắc với output (Req 9.1–9.2).
 5. Admin SHALL nhận output đã mask của mọi run trong site.
-6. THE worker SHALL từ chối thực thi (`capabilities_denied`, mã `AGENT_SCOPE_ADMIN_FORBIDDEN`) một run có `principal_agent_scope` khác null khi capability giải ra là admin/không giới hạn.
+6. Phép giải capability cho một API key có `agent_scope` SHALL từ chối (`AGENT_SCOPE_ADMIN_FORBIDDEN`) khi bundle của key là admin, ở **mọi** đường dùng chung resolver (worker, thực thi sau duyệt, MCP, chat); run đang chờ của key đó SHALL thất bại `capabilities_denied` thay vì thực thi.
 7. `run.error` và `toolCall.error` SHALL được trả như đã lưu (đã qua `runErrorMessage`, `agent-run-service.ts:159`).
+8. Với scoped key, tool call **đã qua duyệt** (`approval_id` khác null) SHALL chỉ trả `input`/`output` khi `toolName` thuộc danh sách core skill; mọi tên khác SHALL bị withheld (`outputWithheld: 'approved_non_core_tool'`).
 
 ### Requirement 10: Giới hạn cho scoped key
 
 #### Acceptance Criteria
 
-1. WHEN số owned run đang in-flight của một scope đạt 20 THEN `POST /goals` của scoped key đó SHALL trả `429 AGENT_RUN_LIMIT` và không ghi gì. Đây là giới hạn mềm (đếm rồi ghi); design §7.4 nêu sai số chấp nhận.
+1. WHEN số owned run đang in-flight của một scope đạt 20 THEN `POST /goals` của scoped key đó SHALL trả `429 AGENT_RUN_LIMIT` và không ghi gì; giới hạn giữ đúng cả khi các request đua nhau.
 2. Site bị kill switch đóng băng SHALL từ chối goal mới của scoped key bằng `423 FROZEN` như với mọi principal (`routes/agent.ts:109-117`).
 
 ### Requirement 11: Run `stale_unverified` (B82)
@@ -175,7 +178,7 @@ Spec này thêm: đọc một run, danh sách có lọc và phân trang cursor, 
 1. THE Flag SHALL được khai trong `release-flags/registry.ts` với `stage: 'dark'`, `siteToggle: true`, `siteDefault: false`, `owner: '#1116'`, `removeBy` hợp lệ; `GET /api/v1/release-flags` trả nó.
 2. `GET /api/v1/agent/run-contract` SHALL trả tài liệu máy đọc được (design §4.5): phiên bản payload hỗ trợ, giới hạn phân trang, trạng thái Flag, loại principal đang gọi, và danh sách `checks` (migration đã áp, queue khả dụng) mỗi cái có `ok` và mã lỗi.
 3. *(Dưới vạch cắt, tasks S10.)* Skill đọc `getAgentRun` và `listAgentRuns` SHALL gọi chung service với route REST và áp cùng phạm vi sở hữu; khi transport không cung cấp ngữ cảnh SHALL trả `NOT_CONFIGURED`.
-4. Migration SHALL chỉ thêm cột nullable và index; code N-1 chạy trên schema mới và code mới chạy khi Flag tắt SHALL không đổi hành vi hiện có.
+4. Migration SHALL chỉ thêm cột nullable và index; code N-1 chạy trên schema mới và code mới chạy khi Flag tắt SHALL không đổi hành vi hiện có. Thứ tự nâng cấp là migration trước, code sau: code mới trên schema cũ không xác thực được API key nào (`middleware/auth.ts:346` đọc mọi cột) — SHALL ghi trong upgrade note.
 5. Test SHALL chứng minh: bật → nộp goal → tắt → scoped key bị từ chối, admin vẫn đọc được run → bật lại → scoped key đọc lại được đúng dữ liệu cũ.
 6. Docs `docs/{en,vi}/features/agent-run-contract.md` SHALL có mục "Agent runbook" đủ bảy dòng Discover / Preflight / Enable / Modify / Upgrade / Verify / Roll back với lệnh cụ thể, và mục Multi-tenancy.
 
@@ -200,7 +203,7 @@ Spec này thêm: đọc một run, danh sách có lọc và phân trang cursor, 
 | `AGENT_SCOPE_ADMIN_ROLE` | 409 | Req 6.6 |
 | `AGENT_SCOPE_ASYNC_ONLY` | 400 | Req 8.1 |
 | `AGENT_SCOPE_FORBIDDEN` | 403 | Cổng trong router (Req 7.5) |
-| `AGENT_SCOPE_ADMIN_FORBIDDEN` | — (`metrics.code` của run) | Req 9.6 |
+| `AGENT_SCOPE_ADMIN_FORBIDDEN` | — (mã từ chối của resolver; `metrics.code` của run) | Req 9.6 |
 | `AGENT_RUN_LIMIT` | 429 | Req 10.1 |
 | `NOT_CANCELLABLE` | 409 | Sẵn có; cũng dùng cho run không thuộc scoped key (Req 8.4) |
 | `HUMAN_REQUIRED` | 403 | Req 11.3 |
