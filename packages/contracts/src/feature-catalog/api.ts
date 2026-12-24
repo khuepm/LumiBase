@@ -115,3 +115,29 @@ export interface FeatureVerifyResult {
   readonly findings: readonly FeatureFinding[];
   readonly checkedAt: string;
 }
+
+/** One switch or config field of a change. An absent `before`/`after` means nothing was stored. */
+export type FeatureChangeTargetView =
+  | { readonly type: 'flag'; readonly key: string; readonly before: boolean | null; readonly after: boolean | null }
+  | {
+      readonly type: 'config';
+      readonly id: string;
+      readonly settingsKey: string;
+      readonly field: string;
+      readonly before?: JsonValue;
+      readonly after?: JsonValue;
+    };
+
+/** A row of the history, as `GET …/changes` returns it. */
+export interface FeatureChangeView {
+  readonly id: string;
+  readonly featureKey: string;
+  readonly kind: 'change' | 'rollback';
+  readonly source: 'agent_approval' | 'rest_catalog' | 'rest_flags' | 'settings_api';
+  readonly targets: readonly FeatureChangeTargetView[];
+  readonly reason: string | null;
+  readonly actorType: 'user' | 'api_key';
+  readonly requestedByAgent: string | null;
+  readonly revertsChangeId: string | null;
+  readonly createdAt: string;
+}

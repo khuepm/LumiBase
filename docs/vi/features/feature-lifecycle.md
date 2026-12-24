@@ -1,13 +1,13 @@
 ---
 sourceLang: en
 translatedFrom: en
-version: 1
-lastUpdated: 2026-12-24T22:10:53.563Z
-sourceHash: 5de1f487cdc255da
+version: 2
+lastUpdated: 2026-12-24T22:19:14.495Z
+sourceHash: a34529b99ae56d34
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:10:53.563Z
-codeVerifiedHash: 5de1f487cdc255da
+codeVerified: 2026-12-24T22:19:14.495Z
+codeVerifiedHash: a34529b99ae56d34
 codeVerifiedClaims: 20
 ---
 
@@ -75,6 +75,15 @@ Một thay đổi đặt được bất kỳ mục nào dưới đây, tất c�
 - `expectedFingerprint` là tuỳ chọn. Khi có, thay đổi bị từ chối với
   `409 STALE_PROPOSAL` nếu một trong các giá trị liên quan đã đổi từ lúc
   preflight.
+
+## Studio
+
+**Settings → System → Features** hiện cùng catalog này: từng tính năng với các
+công tắc, cấu hình và việc tắt nó gây ra điều gì, nút **Kiểm tra ngay**, và lịch
+sử kèm nút **Hoàn tác**. Mỗi lần bật tắt hay hoàn tác đều mở một hộp thoại cho
+thấy giá trị trước và sau, và hỏi lý do. Công tắc mà deployment chưa phát hành
+thì bị khoá, kèm lý do bên cạnh. Trường cấu hình được hiện ở đây, còn thay đổi
+thì qua API hoặc ở màn hình cài đặt riêng của tính năng.
 
 ## Finding
 

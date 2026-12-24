@@ -445,13 +445,19 @@ key của bootstrap admin → `FORBIDDEN`; worker → `NOT_CONFIGURED`; không c
 
 ## Slice 14 — Studio: trang Features (Req 11; §14)
 
-- [ ] `apps/studio/src/modules/settings/features-page.tsx`, `features-api.ts`.
-- [ ] `apps/studio/src/router.tsx`: route ở **cả hai** cây (`:936`, `:1154`).
-- [ ] `apps/studio/src/modules/settings/layout.tsx:85`: mục nav.
-- [ ] `apps/studio/src/locales/*`: mọi locale.
-- [ ] Test component: danh mục rỗng/đủ; Gate_Switch có nhãn; flag chưa phát hành bị khoá kèm lý
+- [x] `apps/studio/src/modules/settings/features-page.tsx`, `features-api.ts`.
+- [x] `apps/studio/src/router.tsx`: route ở **cả hai** cây (`:936`, `:1154`).
+- [x] `apps/studio/src/modules/settings/layout.tsx:85`: mục nav.
+- [x] `apps/studio/src/locales/*`: mọi locale.
+- [x] Test component: danh mục rỗng/đủ; Gate_Switch có nhãn; flag chưa phát hành bị khoá kèm lý
       do; rollback đòi `reason`; không select nào rỗng; route tồn tại ở cả hai cây.
-- [ ] DoD §2d: đối chiếu bảng "Contracts future work must not break".
+- [x] DoD §2d: đối chiếu bảng "Contracts future work must not break".
+
+**Kết quả:** chạy CMS thật (PostgreSQL, Redis) và Studio qua Vite bằng Chromium: bật
+`content-os.agent-review`, hoàn tác, kiểm tra, trang ở `/settings/features` và ở đường dẫn admin
+riêng (tiếng Việt). Trường cấu hình chỉ hiện, không sửa ở trang này (Req 11 không yêu cầu). DoD
+§2d: gọi qua `getApiClient()`, không API trình duyệt mới, không đổi auth, cổng hay `base`.
+Ngân sách gói: `check-studio-bundle-budget` đạt.
 
 **Xong khi:** chạy app (`pnpm dev`), chụp màn hình trang ở cả hai đường dẫn, đính vào báo cáo.
 

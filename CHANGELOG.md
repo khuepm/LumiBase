@@ -40,6 +40,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   with their state, preflight a change, make it, verify, read the history and roll back. The same reads
   are agent tools: `listFeatures`, `getFeature`, `preflightFeature`, `verifyFeature`, `listFeatureChanges` (stdio:
   `list_features`, `get_feature`, `preflight_feature`, `verify_feature`, `list_feature_changes`).
+- **Studio: Settings → System → Features** (epic feature-lifecycle): every feature with its switches, a check, and the
+  history with undo. Site admins only.
 - **Agents can propose feature changes** (epic feature-lifecycle): `proposeFeatureChange` and `rollbackFeatureChange`
   (stdio: `propose_feature_change`, `rollback_feature_change`). Each one waits for a signed-in site admin, and is refused
   before anybody is asked when its preflight fails or it names a switch only a person may change. Off by default: the

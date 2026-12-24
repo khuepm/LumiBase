@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-24T22:10:53.563Z
-contentHash: 5de1f487cdc255da
-codeVerified: 2026-12-24T22:10:53.563Z
-codeVerifiedHash: 5de1f487cdc255da
+version: 2
+lastUpdated: 2026-12-24T22:19:14.495Z
+contentHash: a34529b99ae56d34
+codeVerified: 2026-12-24T22:19:14.495Z
+codeVerifiedHash: a34529b99ae56d34
 codeVerifiedClaims: 20
 ---
 
@@ -72,6 +72,15 @@ A change sets any of these, all in one transaction:
 - `expectedFingerprint` is optional. With it, the change is refused with
   `409 STALE_PROPOSAL` if one of the values it is about has changed since the
   preflight.
+
+## Studio
+
+**Settings → System → Features** shows the same catalog: each feature with its
+switches, configuration and what switching it off does, a **Check now** button,
+and the history with **Undo**. Every switch and every undo opens a dialog that
+shows the values before and after and asks for a reason. A switch the deployment
+has not released is locked, with the reason next to it. Config fields are shown
+here and changed over the API or on the feature's own settings screen.
 
 ## Findings
 
