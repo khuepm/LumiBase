@@ -1,0 +1,67 @@
+{
+  "warnings": {
+    "UNREACHABLE_NODE": "This step is not connected to the start and never runs.",
+    "BRANCH_MISSING": "One branch is missing. A run that takes it ends as an error.",
+    "CONDITION_UNBRANCHED": "True and false continue the same way.",
+    "CONDITION_LEGACY_NO_EDGE": "When the condition is false the run continues to the same step as when it is true. The red edge is taken only when the step fails.",
+    "MAIL_BODY_MISSING": "This mail has no template and no text, so it cannot be sent."
+  },
+  "condition": {
+    "legacyTitle": "This condition was made before branches existed",
+    "today": "Today: true → {{onTrue}}, false → {{onFalse}}, failure → {{onThrow}}.",
+    "end": "end of run",
+    "pathInvalid": "The context path is not valid, so this step fails on every run. Fix the path first to give false its own branch.",
+    "choose": "Choose what it should do. Nothing changes until you choose and save.",
+    "actions": {
+      "no-branch": "False goes where the red edge points",
+      "error-edge": "Keep exactly what it does today",
+      "end-on-false": "End the run when false"
+    },
+    "connectBlocked": "Choose what this condition should do in its settings before connecting YES or NO."
+  },
+  "mail": {
+    "to": "Recipients",
+    "toHint": "Separate with commas. Users of this site or allowed addresses; a reference such as {{example}} must stand alone.",
+    "source": "Content",
+    "sourceTemplate": "Email template",
+    "sourceInline": "Written here",
+    "template": "Template",
+    "templateChoose": "Choose a template…",
+    "templateMissing": "{{key}} (not found)",
+    "templateDisabled": "{{key}} (disabled)",
+    "templateNone": "No templates yet",
+    "templateNoneHelp": "This site has no email templates.",
+    "templateLoading": "Loading templates…",
+    "templateError": "Could not load the templates.",
+    "templateCreate": "Create one in Settings → Email",
+    "subject": "Subject",
+    "text": "Text",
+    "html": "HTML (optional)",
+    "variables": "Variables (JSON)",
+    "variablesHint": "Name → value, or { \"path\": \"input.…\" } to read run data. Use a variable as {{example}}; run data is always escaped.",
+    "off": "Sending is off for this site, so this step is skipped. A site admin can switch on flows.mail in Settings → Release flags.",
+    "offOperator": "Sending is not released on this deployment, so this step is skipped."
+  },
+  "save": {
+    "conflict": "Someone changed this flow after you opened it. Your changes are not saved.",
+    "reload": "Reload and drop my changes"
+  },
+  "revisions": {
+    "tab": "History",
+    "title": "Earlier versions",
+    "loading": "Loading earlier versions…",
+    "error": "Could not load the earlier versions.",
+    "empty": "No earlier versions yet. One is kept each time the flow is saved.",
+    "help": "Each entry is the flow as it was before that change. The webhook token is not part of it and stays as it is now.",
+    "before": {
+      "update": "Before an edit",
+      "upgrade": "Before a condition upgrade",
+      "revert": "Before a revert"
+    },
+    "author": { "human": "by a person", "agent": "by an agent, approved" },
+    "revert": "Go back to this",
+    "reverting": "Going back…",
+    "confirm": "Go back to this version? Unsaved changes on the canvas are lost. The current version is kept, so you can undo this."
+  },
+  "runs": { "skipped": "Skipped steps", "skippedHelp": "The run went on without them." }
+}

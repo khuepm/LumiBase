@@ -15,9 +15,12 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
+  analyzeFlowUpgrade,
+  applyConditionUpgrade,
   feToCanonical,
   canonicalToFe,
   validateGraph,
+  type ConditionUpgradeAction,
   type FlowGraph,
   type FeGraph,
   type GraphError,
@@ -32,6 +35,7 @@ import {
   Plus,
   GitBranch,
   RefreshCw,
+  RotateCcw,
   Globe,
   Mail,
   Terminal,
@@ -44,8 +48,12 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { AUTH_EVENT_TYPES } from '@lumibase/contracts/platform';
-import { studioFetch } from '@/lib/api';
+import { LegacyConditionNotice } from './flow-condition-panel';
+import { FlowMailForm } from './flow-mail-form';
 import { flowNodeTypes } from './flow-node-types';
+import { FlowRevisionsPanel } from './flow-revisions-panel';
+import { flowsApi, FlowsApiError } from './flows-api';
+import { useFlowsT } from './flows-i18n';
 import { RunHistoryPanel, type FlowRunDetail } from './run-history-panel';
 
 /**
@@ -68,6 +76,8 @@ interface FlowDetail {
   triggerType: 'webhook' | 'event' | 'schedule' | 'manual';
   triggerOptions: Record<string, unknown> | null;
   graph: Record<string, unknown> | null;
+  /** The version a save is based on (E06). */
+  updatedAt?: string;
 }
 
 interface OperationInfo {
@@ -91,25 +101,18 @@ const OP_PRESENTATION: Record<string, { label: string; icon: typeof Globe; color
   'ai:decision': { label: 'AI Decision', icon: Sparkles, color: 'text-fuchsia-500 bg-fuchsia-500/10' },
 };
 
-function flowsApi(path: string, init?: RequestInit) {
-  return studioFetch(`/api/v1/flows${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-  }).then(async (r) => {
-    if (!r.ok) {
-      const body = (await r.json().catch(() => ({}))) as { errors?: { message?: string }[] };
-      throw new Error(body.errors?.[0]?.message ?? `Flows API error: ${r.status}`);
-    }
-    return r.json();
-  });
-}
-
 /** Op key → ReactFlow node type: dedicated component when one exists, else generic. */
 function rfTypeFor(key: string): string {
   return key in flowNodeTypes && key !== 'genericOp' ? key : 'genericOp';
+}
+
+/** Both outcomes of a condition; one without an edge ends the run. */
+const CONDITION_BRANCHES = ['true', 'false'];
+
+/** Handle an edge without a branch leaves from. A condition has no default handle. */
+function plainHandle(sourceKey: string, branch: string | undefined): string | undefined {
+  if (sourceKey !== 'condition') return undefined;
+  return branch === 'onError' ? 'onError' : 'true';
 }
 
 /** Canonical (or legacy ReactFlow-shaped) stored graph → canvas state. */
@@ -121,9 +124,16 @@ export function graphToCanvas(graph: Record<string, unknown>): { nodes: Node[]; 
       type: rfTypeFor(String(n.type ?? '')),
       data: { key: n.type, options: { ...(n.data as Record<string, unknown>) } },
     }));
-    return { nodes: legacyNodes, edges: graph.edges as Edge[] };
+    const keyOf = new Map(legacyNodes.map((n) => [n.id, String(n.data.key ?? '')]));
+    const legacyEdges = (graph.edges as Edge[]).map((e) => {
+      const handle = plainHandle(keyOf.get(e.source) ?? '', (e.data as { branch?: string } | undefined)?.branch);
+      return handle ? { ...e, sourceHandle: handle } : e;
+    });
+    return { nodes: legacyNodes, edges: legacyEdges };
   }
   const fe = canonicalToFe(graph as unknown as FlowGraph);
+  const branched = new Set((graph as unknown as FlowGraph).nodes.filter((n) => Object.keys(n.branches ?? {}).length > 0).map((n) => n.id));
+  const keyOf = new Map(fe.nodes.map((n) => [n.id, String(n.data?.key ?? '')]));
   const nodes: Node[] = fe.nodes.map((n) => ({
     id: n.id,
     type: rfTypeFor(String(n.data?.key ?? '')),
@@ -133,6 +143,9 @@ export function graphToCanvas(graph: Record<string, unknown>): { nodes: Node[]; 
       options: n.data?.options ?? {},
       // Branches mapped to "end of run" have no edge to draw; keep them on the node.
       ...(n.data?.endBranches ? { endBranches: n.data.endBranches } : {}),
+      // A branched condition keeps both, so deleting an edge ends the run there
+      // instead of leaving a branch the runner cannot follow.
+      ...(n.data?.key === 'condition' && branched.has(n.id) ? { endBranches: CONDITION_BRANCHES } : {}),
     },
   }));
   const edges: Edge[] = fe.edges.map((e, i) =>
@@ -142,6 +155,7 @@ export function graphToCanvas(graph: Record<string, unknown>): { nodes: Node[]; 
         id: `edge_${e.source}_${e.target}_${i}`,
         source: e.source,
         target: e.target,
+        sourceHandle: plainHandle(keyOf.get(e.source) ?? '', e.type),
         type: 'smoothstep',
         data: { branch: e.type ?? 'next' },
         style: e.type === 'onError' ? { stroke: '#ef4444', strokeDasharray: '5,5' } : { stroke: '#6366f1' },
@@ -198,15 +212,17 @@ export function canvasToCanonical(nodes: Node[], edges: Edge[]): FlowGraph {
 }
 
 /**
- * Edge for a new connection. From an `ai:decision` node the handle names the
- * branch; elsewhere the existing next/onError mapping applies.
+ * Edge for a new connection. From an `ai:decision` or `condition` node the
+ * handle names the branch; `onError` is the error edge; the rest is `next`.
  */
 export function edgeForConnection(params: Connection, sourceKey: string, now = Date.now()): Edge {
   const id = `edge_${params.source}_${params.target}_${now}`;
-  if (sourceKey === 'ai:decision' && params.sourceHandle) {
+  // A decision may have a choice of that very name, so only a condition's `onError` is the error edge.
+  const isErrorHandle = params.sourceHandle === 'onError' && sourceKey !== 'ai:decision';
+  if (BRANCH_HANDLE_OPERATIONS.has(sourceKey) && params.sourceHandle && !isErrorHandle) {
     return branchEdge(id, params.source, params.target, params.sourceHandle);
   }
-  const branch = params.sourceHandle === 'no' ? 'onError' : 'next';
+  const branch = isErrorHandle ? 'onError' : 'next';
   return {
     ...params,
     id,
@@ -216,11 +232,21 @@ export function edgeForConnection(params: Connection, sourceKey: string, now = D
   };
 }
 
+/** Operations whose handles are named after the branches they return. */
+const BRANCH_HANDLE_OPERATIONS = new Set(['ai:decision', 'condition']);
+
+/** A condition stored before branches: its edges mean something else than YES / NO. */
+export function isUnbranchedCondition(node: Node | undefined): boolean {
+  const data = node?.data as { key?: string; endBranches?: string[] } | undefined;
+  return data?.key === 'condition' && !data.endBranches?.length;
+}
+
 /** Operations that only make sense through explicit branches; the server enforces the same list. */
 export const BRANCHING_OPERATIONS = ['ai:decision'];
 
 export function FlowEditor() {
   const { id } = useParams({ strict: false });
+  const t = useFlowsT();
   const isNew = !id || id === 'new';
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -231,7 +257,9 @@ export function FlowEditor() {
   const [triggerType, setTriggerType] = useState<'webhook' | 'event' | 'schedule' | 'manual'>('manual');
   const [triggerOptions, setTriggerOptions] = useState<Record<string, unknown>>({});
   const [graphErrors, setGraphErrors] = useState<GraphError[]>([]);
-  const [sidebarTab, setSidebarTab] = useState<'config' | 'runs'>('config');
+  const [sidebarTab, setSidebarTab] = useState<'config' | 'runs' | 'revisions'>('config');
+  const [baseUpdatedAt, setBaseUpdatedAt] = useState<string>();
+  const [connectBlocked, setConnectBlocked] = useState(false);
   const [selectedRun, setSelectedRun] = useState<FlowRunDetail | null>(null);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
@@ -259,21 +287,25 @@ export function FlowEditor() {
     enabled: !isNew,
   });
 
-  useEffect(() => {
-    if (flowQuery.data) {
-      const flow = flowQuery.data;
+  const applyFlow = useCallback(
+    (flow: FlowDetail) => {
       setName(flow.name);
       setDescription(flow.description ?? '');
       setStatus(flow.status);
       setTriggerType(flow.triggerType);
       setTriggerOptions(flow.triggerOptions ?? {});
+      setBaseUpdatedAt(flow.updatedAt);
       if (flow.graph) {
         const canvas = graphToCanvas(flow.graph);
         setNodes(canvas.nodes);
         setEdges(canvas.edges);
       }
-    }
-  }, [flowQuery.data, setNodes, setEdges]);
+    },
+    [setNodes, setEdges],
+  );
+  useEffect(() => {
+    if (flowQuery.data) applyFlow(flowQuery.data);
+  }, [flowQuery.data, applyFlow]);
 
   // Validate on save; inline errors mark the offending nodes (Req 5.3).
   const validate = useCallback((): GraphError[] => {
@@ -282,6 +314,30 @@ export function FlowEditor() {
     setGraphErrors(result.errors);
     return result.errors;
   }, [nodes, edges, knownKeys]);
+
+  const canonical = useMemo(() => canvasToCanonical(nodes, edges), [nodes, edges]);
+  // Live, unlike errors: a warning never blocks a save (Req 7).
+  const warnings = useMemo(
+    () => (nodes.length > 0 ? validateGraph(canonical, [], { branchingKeys: BRANCHING_OPERATIONS }).warnings : []),
+    [canonical, nodes.length],
+  );
+
+  const chooseConditionMeaning = (nodeId: string, action: ConditionUpgradeAction) => {
+    const upgraded = applyConditionUpgrade(canonical, [{ nodeId, action }]);
+    if (!upgraded.graph) return;
+    const canvas = graphToCanvas(upgraded.graph as unknown as Record<string, unknown>);
+    setNodes(canvas.nodes);
+    setEdges(canvas.edges);
+    setConnectBlocked(false);
+  };
+
+  /** Take the stored flow again, dropping what is on the canvas. */
+  const reload = () => {
+    saveMutation.reset();
+    void flowQuery.refetch().then(({ data }) => {
+      if (data) applyFlow(data);
+    });
+  };
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -301,11 +357,14 @@ export function FlowEditor() {
       };
       const resp = isNew
         ? await flowsApi('', { method: 'POST', body: JSON.stringify(body) })
-        : await flowsApi(`/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+        : await flowsApi(`/${id}`, { method: 'PATCH', body: JSON.stringify({ ...body, ...(baseUpdatedAt ? { baseUpdatedAt } : {}) }) });
       return resp.data as FlowDetail;
     },
     onSuccess: (data) => {
+      // Before the refetch, so a second quick save is based on this one.
+      if (data?.updatedAt) setBaseUpdatedAt(data.updatedAt);
       qc.invalidateQueries({ queryKey: ['flows'] });
+      qc.invalidateQueries({ queryKey: ['flow-revisions', id] });
       qc.invalidateQueries({ queryKey: ['flow-detail', id] });
       if (isNew && data?.id) {
         navigate({ to: `/automation/flows/${data.id}` });
@@ -329,7 +388,8 @@ export function FlowEditor() {
         id: newId,
         type: rfTypeFor(key),
         position: { x: Math.random() * 200 + 100, y: Math.random() * 200 + 100 },
-        data: { key, options: {} },
+        // A new condition is branched from the start: YES and NO end the run until connected.
+        data: { key, options: {}, ...(key === 'condition' ? { endBranches: CONDITION_BRANCHES } : {}) },
       };
       setNodes((nds) => nds.concat(newNode));
       setSelectedNodeId(newId);
@@ -341,12 +401,21 @@ export function FlowEditor() {
     (params: Connection) => {
       const source = nodes.find((n) => n.id === params.source);
       const sourceKey = String((source?.data as { key?: string } | undefined)?.key ?? '');
+      // Branches on a condition that still has its old edges would switch those
+      // edges off without a word; its owner chooses first (E06, D7).
+      const blocked = isUnbranchedCondition(source) && params.sourceHandle !== 'onError';
+      setConnectBlocked(blocked);
+      if (blocked) {
+        setSelectedNodeId(source!.id);
+        setSidebarTab('config');
+        return;
+      }
       const edge = edgeForConnection(params, sourceKey);
       // One edge per branch: a new connection from the same handle replaces the old one.
       setEdges((eds) =>
         addEdge(
           edge,
-          (edge.data as { branch?: string }).branch === 'branch'
+          edge.sourceHandle
             ? eds.filter((e) => !(e.source === params.source && e.sourceHandle === params.sourceHandle))
             : eds,
         ),
@@ -368,8 +437,8 @@ export function FlowEditor() {
   const selectedKey = selectedNode ? String((selectedNode.data as { key?: string }).key ?? '') : '';
   const selectedOptions = (selectedNode?.data as { options?: Record<string, unknown> } | undefined)?.options ?? {};
 
-  const updateOption = useCallback(
-    (field: string, val: unknown) => {
+  const updateOptions = useCallback(
+    (patch: Record<string, unknown>) => {
       if (!selectedNodeId) return;
       setNodes((nds) =>
         nds.map((n) =>
@@ -378,7 +447,7 @@ export function FlowEditor() {
               ...n,
               data: {
                 ...n.data,
-                options: { ...((n.data as { options?: Record<string, unknown> }).options ?? {}), [field]: val },
+                options: { ...((n.data as { options?: Record<string, unknown> }).options ?? {}), ...patch },
               },
             }
             : n,
@@ -387,6 +456,7 @@ export function FlowEditor() {
     },
     [selectedNodeId, setNodes],
   );
+  const updateOption = (field: string, val: unknown) => updateOptions({ [field]: val });
 
   const setTriggerOption = (field: string, val: unknown) =>
     setTriggerOptions((prev) => ({ ...prev, [field]: val }));
@@ -396,6 +466,7 @@ export function FlowEditor() {
   // (last one red when the run failed) and untouched nodes dim.
   const decoratedNodes = useMemo(() => {
     const errorNodeIds = new Set(graphErrors.map((e) => e.nodeId).filter(Boolean));
+    const warnedNodeIds = new Set(warnings.map((w) => w.nodeId).filter(Boolean));
     const stepIds = selectedRun ? Object.keys(selectedRun.steps ?? {}) : [];
     const lastStepId = stepIds[stepIds.length - 1];
     return nodes.map((n) => {
@@ -410,10 +481,14 @@ export function FlowEditor() {
         } else {
           className = 'opacity-40';
         }
-      }
+      } else if (warnedNodeIds.has(n.id)) className = 'rounded-xl ring-2 ring-amber-500';
       return className ? { ...n, className } : n;
     });
-  }, [nodes, graphErrors, selectedRun]);
+  }, [nodes, graphErrors, selectedRun, warnings]);
+
+  const versionConflict = saveMutation.error instanceof FlowsApiError && saveMutation.error.code === 'FLOW_VERSION_CONFLICT';
+  const selectedWarnings = warnings.filter((w) => w.nodeId === selectedNodeId);
+  const legacyFinding = selectedKey === 'condition' ? analyzeFlowUpgrade(canonical).find((f) => f.nodeId === selectedNodeId) : undefined;
 
   const OPTION_FIELD_HINTS = useMemo(
     () => operations.find((o) => o.key === selectedKey)?.options ?? null,
@@ -484,8 +559,15 @@ export function FlowEditor() {
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <div className="space-y-0.5">
             {saveMutation.isError && (
-              <p className="font-medium">
-                {saveMutation.error instanceof Error ? saveMutation.error.message : 'Save failed.'}
+              <p className="font-medium" role="alert">
+                {versionConflict
+                  ? t('save.conflict')
+                  : saveMutation.error instanceof Error ? saveMutation.error.message : 'Save failed.'}
+                {versionConflict && (
+                  <button type="button" onClick={reload} className="ms-2 underline">
+                    {t('save.reload')}
+                  </button>
+                )}
               </p>
             )}
             {graphErrors.map((e, i) => (
@@ -690,10 +772,22 @@ export function FlowEditor() {
                 <History className="h-3.5 w-3.5" /> Runs
               </button>
             )}
+            {!isNew && (
+              <button
+                type="button"
+                onClick={() => setSidebarTab('revisions')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${sidebarTab === 'revisions' ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50'
+                  }`}
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> {t('revisions.tab')}
+              </button>
+            )}
           </div>
 
           {sidebarTab === 'runs' && !isNew ? (
             <RunHistoryPanel flowId={String(id)} onRunSelected={setSelectedRun} />
+          ) : sidebarTab === 'revisions' && !isNew ? (
+            <FlowRevisionsPanel flowId={String(id)} baseUpdatedAt={baseUpdatedAt} onReverted={reload} />
           ) : selectedNode ? (
             <div className="space-y-4">
               <div className="flex items-center justify-between border-b pb-2">
@@ -710,9 +804,23 @@ export function FlowEditor() {
                 </button>
               </div>
 
+              {selectedWarnings.length > 0 && (
+                <ul className="space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs" data-testid="node-warnings">
+                  {selectedWarnings.map((w) => (
+                    <li key={w.code}>{t(`warnings.${w.code}`)}</li>
+                  ))}
+                </ul>
+              )}
+
               <div className="space-y-3">
                 {selectedKey === 'condition' && (
                   <>
+                    {connectBlocked && legacyFinding && (
+                      <p role="alert" className="text-xs font-medium text-destructive">{t('condition.connectBlocked')}</p>
+                    )}
+                    {legacyFinding && (
+                      <LegacyConditionNotice finding={legacyFinding} onChoose={(action) => chooseConditionMeaning(selectedNode.id, action)} />
+                    )}
                     <OptionInput label="Context path" hint="e.g. input.event.action" value={selectedOptions.path} onChange={(v) => updateOption('path', v)} mono />
                     <div>
                       <label className="text-xs font-medium text-muted-foreground block mb-1">Operator</label>
@@ -756,10 +864,7 @@ export function FlowEditor() {
                 )}
 
                 {selectedKey === 'mail' && (
-                  <>
-                    <OptionInput label="Recipient (to)" value={selectedOptions.to} onChange={(v) => updateOption('to', v)} />
-                    <OptionInput label="Subject" value={selectedOptions.subject} onChange={(v) => updateOption('subject', v)} />
-                  </>
+                  <FlowMailForm key={selectedNode.id} options={selectedOptions} onChange={updateOptions} />
                 )}
 
                 {selectedKey === 'log' && (
