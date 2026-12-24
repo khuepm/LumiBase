@@ -183,6 +183,8 @@ export function validateExternalActionTool(tool: ExternalActionToolDefinition): 
     fail('inputSchema must be a JSON Schema of type "object"');
   }
   if (typeof tool.handler !== 'function') fail('handler must be a function');
+  // A truthy non-boolean would read as declared and be ignored by the gate.
+  if (tool.humanOnly !== undefined && typeof tool.humanOnly !== 'boolean') fail('humanOnly must be a boolean');
   if (tool.policy !== undefined) validatePolicy(tool.policy, fail);
 }
 

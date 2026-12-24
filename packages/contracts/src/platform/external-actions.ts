@@ -138,6 +138,11 @@ export interface ExternalActionToolDefinition {
   inputSchema: Record<string, unknown>;
   /** Who maintains the tool; shown in the registry. */
   owner?: string;
+  /**
+   * Never run without an approval, whatever `risk`, `reversibility` and the
+   * autonomy level say. Approvals of external tools are always a person's.
+   */
+  humanOnly?: boolean;
   /** Constitution evaluation before execution. Absent: not evaluated. */
   policy?: ExternalActionPolicy;
   handler: (args: Record<string, unknown>, context: ExternalActionContext) => Promise<unknown>;

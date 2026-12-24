@@ -123,7 +123,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 approval concurrency — DB integratio
 
     // Five genuinely concurrent approvals of the same parked action.
     const results = await Promise.all(
-      Array.from({ length: 5 }, () => harness.executeApproved(legacyId, ADMIN, ['*'])),
+      Array.from({ length: 5 }, () => harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN })),
     );
 
     const executed = results.filter((r) => r.status === 'executed');
@@ -147,7 +147,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 approval concurrency — DB integratio
     const harness = harnessWithSpy(deleteCollection);
 
     await Promise.all([
-      harness.executeApproved(legacyId, ADMIN, ['*']),
+      harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN }),
       harness.rejectApproval(legacyId, ADMIN),
     ]);
 
@@ -168,7 +168,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 approval concurrency — DB integratio
     const { legacyId, approvalId } = await seedPendingApproval();
 
     const deleteCollection = vi.fn().mockRejectedValue(new Error('SCHEMA_BOOM'));
-    const result = await harnessWithSpy(deleteCollection).executeApproved(legacyId, ADMIN, ['*']);
+    const result = await harnessWithSpy(deleteCollection).executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
 
     expect(result.status).toBe('denied');
 
@@ -192,7 +192,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 approval concurrency — DB integratio
 
     // Reject first, then a late approve must find nothing to claim.
     expect(await harness.rejectApproval(legacyId, ADMIN)).toBe(true);
-    const late = await harness.executeApproved(legacyId, ADMIN, ['*']);
+    const late = await harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
 
     expect(late.status).toBe('denied');
     expect(deleteCollection).not.toHaveBeenCalled();
@@ -212,8 +212,8 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 approval concurrency — DB integratio
     const deleteCollection = vi.fn().mockResolvedValue({ deleted: true });
     const harness = harnessWithSpy(deleteCollection);
 
-    await harness.executeApproved(legacyId, ADMIN, ['*']);
-    const second = await harness.executeApproved(legacyId, ADMIN, ['*']);
+    await harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
+    const second = await harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
 
     expect(second.status).toBe('denied');
     expect(deleteCollection).toHaveBeenCalledTimes(1);

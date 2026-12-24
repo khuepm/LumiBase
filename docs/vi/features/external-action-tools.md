@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-11-15T12:16:36.578Z
+version: 4
+lastUpdated: 2026-12-24T21:19:20.778Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f546435ef3f2214a
+sourceHash: 5c4fb264d26fe507
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T12:16:36.578Z
-codeVerifiedHash: f546435ef3f2214a
+codeVerified: 2026-12-24T21:19:20.778Z
+codeVerifiedHash: 5c4fb264d26fe507
 codeVerifiedClaims: 24
 ---
 
@@ -65,6 +65,7 @@ externalActionTools.register({
 | `blastRadius` | `none`, `single`, `bounded` (kèm `maxAffected`), `broad` | Một lời gọi chạm tới bao nhiêu bên ngoài |
 | `secrets` | tên khớp `^[A-Z][A-Z0-9_]{1,63}$` | Các bí mật handler cần, khai theo tham chiếu |
 | `inputSchema` | JSON Schema, `type: "object"` | Tham số; được kiểm trước khi có run hay approval |
+| `humanOnly` | boolean tuỳ chọn | `true`: mọi lời gọi đều chờ duyệt, bất kể rủi ro và mức autonomy, kể cả với tool `read_only`, và phiên từ JWT của external issuer tin cậy không duyệt được |
 | `policy` | tuỳ chọn, xem [Policy trước khi thực thi](#policy-trước-khi-thực-thi) | Constitution của site có được đánh giá trước khi tool chạy hay không |
 
 Việc đăng ký từ chối một bản khai tự mâu thuẫn: tool `read_only` phải khai
@@ -116,6 +117,7 @@ kể capability:
 - agent reviewer (`POST /api/v1/agent/approvals/:id/agent-decide`), cả khi
   `contentOs.agentReview` đang bật;
 - phiên của end-user phía frontend;
+- webhook chat chung, và một phiên đang đóng vai người khác;
 - bên gọi không nêu mình là ai.
 
 Quy tắc được kiểm trên cả bản khai hiện tại của tool lẫn policy lưu trên
