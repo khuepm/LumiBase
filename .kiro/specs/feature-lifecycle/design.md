@@ -1075,3 +1075,16 @@ backlog B310–B319. Quy trình i18n theo `CLAUDE.md` "Docs i18n — mandatory w
 | OD-4 | Hợp đồng §1 đòi "OFF thì route trả 404". E01 không có route nào sau flag (chỉ hai skill ghi). Chấp nhận "OFF → skill bị từ chối `FEATURE_DISABLED`, REST không đổi" là đủ? | Có; gate REST của người bằng flag "agent ghi" là sai nghĩa |
 | OD-5 | Slice 0 (kiểu + `defineFeature`) được đưa vào nhánh tích hợp sớm, trước E06/E03/E07? | Có; chỉ gồm file mới |
 | OD-6 | `PUT /release-flags/site` bắt đầu phát event `settings.update` ra Change Feed | Có, ghi CHANGELOG |
+
+### 16.1 Điều phối đã chốt (2026-12-24)
+
+| # | Kết quả |
+|---|---|
+| OD-1 | **E01 tự thêm** hook `precheck` vào `ai-harness.ts`, đặt trên E02 slice 1; contract commit của E02 không chờ. Làm ở slice 9 |
+| OD-2 | Chấp nhận: principal không phải người không nới được Gate_Switch qua REST (`403 HUMAN_REQUIRED`); CHANGELOG + upgrade note |
+| OD-3 | `feature-lifecycle.agent-writes` ở `stage: 'dark'` |
+| OD-4 | Chấp nhận: OFF → hai skill ghi bị từ chối `FEATURE_DISABLED`; REST của người không gắn flag |
+| OD-5 | Slice 0 được làm trước và đưa vào nền tích hợp sớm |
+| OD-6 | `PUT /release-flags/site` phát `settings.update`; ghi CHANGELOG |
+
+Phương án lùi ở §6.3 (không có `precheck`) vì thế không còn áp dụng.
