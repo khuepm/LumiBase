@@ -9,6 +9,7 @@
  * be registered via `registerHandler()` (used by extensions).
  */
 
+import { isConditionPathValid, resolveFlowDataPath } from '@lumibase/contracts/schemas';
 import type { CacheProvider, KeyProvider } from '@lumibase/runtime';
 import { guardedFetch, OutboundBlockedError, type HostnameResolver } from './ssrf-guard';
 import { readCappedText } from './read-capped-body';
@@ -188,19 +189,11 @@ registerHandler('condition', async (ctx, options) => {
 
   // Graph authors may inspect data, never trusted runtime dependencies (env).
   // Resolve against a separate data view, and never traverse prototypes.
-  const segments = path.split('.');
-  if (
-    !['input', 'steps'].includes(segments[0] ?? '') ||
-    segments.some((key) => !key || ['__proto__', 'constructor', 'prototype'].includes(key))
-  ) {
+  // The rule is shared with the upgrade report, which must know when this throws.
+  if (!isConditionPathValid(path)) {
     throw new Error('Condition path must reference input or steps without prototype access');
   }
-  const actual = segments.reduce<unknown>(
-    (acc, key) => (acc && typeof acc === 'object' && Object.prototype.hasOwnProperty.call(acc, key)
-      ? (acc as Record<string, unknown>)[key]
-      : undefined),
-    { input: ctx.input, steps: ctx.steps },
-  );
+  const actual = resolveFlowDataPath({ input: ctx.input, steps: ctx.steps }, path);
 
   let pass = false;
   switch (op) {
