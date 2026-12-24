@@ -29,7 +29,7 @@
  * unit-tests directly.
  */
 
-import { UNLIMITED_CAPABILITY_TOKENS } from './effective-capability-service';
+import { isAdminMarker, satisfiesCapability } from './effective-capability-service';
 
 /** Base path of the MCP endpoint (resource identified by the request host). */
 export const MCP_BASE_PATH = '/api/v1/mcp';
@@ -218,15 +218,15 @@ export function narrowCapabilitiesByScopes(
   universe: readonly string[],
 ): string[] {
   const granted = new Set(scopes);
-  const unlimited = capabilities.some((cap) => UNLIMITED_CAPABILITY_TOKENS.includes(cap));
+  const unlimited = capabilities.some(isAdminMarker);
   if (unlimited && MCP_SCOPES_SUPPORTED.every((s) => granted.has(s))) {
     return [...capabilities];
   }
   const base = unlimited
-    ? [...new Set([...universe, ...capabilities.filter((cap) => !UNLIMITED_CAPABILITY_TOKENS.includes(cap))])]
+    ? [...new Set([...universe.filter((cap) => satisfiesCapability(capabilities, cap)), ...capabilities])]
     : [...capabilities];
   return base
-    .filter((cap) => !UNLIMITED_CAPABILITY_TOKENS.includes(cap))
+    .filter((cap) => !isAdminMarker(cap))
     .filter((cap) => granted.has(cap) || granted.has(scopeForCapability(cap)))
     .sort();
 }
