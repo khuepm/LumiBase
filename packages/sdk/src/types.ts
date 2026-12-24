@@ -1335,6 +1335,12 @@ export interface ItemTranslationResource {
   skipped: Array<{ field: string; reason: "not_translatable" | "empty" | "not_text" | "unknown_field" }>;
   provider: string;
   texts: { memory: number; provider: number };
+  /** Of the provider texts, how many were a free repeat of a paid translation (exact-match cache). */
+  cached?: number;
+  /** Texts the provider could not translate; they keep their source text. */
+  failed?: number;
+  /** `limited`: the translation-memory work bound skipped candidates, so a memory match may have been missed. */
+  memory?: { limited: boolean };
 }
 
 /** Workflow status of one translated value (#1164). `missing` and `draft` are derived, never stored. */

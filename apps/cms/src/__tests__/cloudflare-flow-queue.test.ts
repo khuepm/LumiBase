@@ -33,7 +33,8 @@ vi.mock('@lumibase/runtime', async (importOriginal) => {
     // The queue provider is the REAL Cloudflare one built from the Worker env;
     // the other providers are markers so the test can check they are passed on.
     createCloudflareRuntime: vi.fn((workerEnv: Record<string, unknown>) => ({
-      cache: { marker: 'cache' },
+      // A working counter (the flow run cap needs one), still identifiable.
+      cache: Object.assign(new actual.MemoryCacheProvider(), { marker: 'cache' }),
       search: { marker: 'search' },
       storage: { marker: 'storage' },
       keys: { marker: 'keys' },
@@ -59,7 +60,11 @@ function fakeDb(): Database {
     insert: () => ({
       values: (v: Record<string, unknown>) => {
         fake.inserted.push(v);
-        return { returning: async () => [{ id: `run_${fake.inserted.length}`, ...v }] };
+        return {
+          returning: async () => [{ id: `run_${fake.inserted.length}`, ...v }],
+          // The aggregated skipped-run upsert: first id of the hour, a plain insert here.
+          onConflictDoUpdate: async () => undefined,
+        };
       },
     }),
     update: () => ({
@@ -69,7 +74,8 @@ function fakeDb(): Database {
           throw new Error('db down');
         }
         fake.updates.push(set);
-        return { where: async () => undefined };
+        // `.returning()` for the aggregated skipped-run upsert: no row matches.
+        return { where: () => Object.assign(Promise.resolve(undefined), { returning: async () => [] }) };
       },
     }),
   } as unknown as Database;
@@ -83,8 +89,8 @@ const env: Bindings = {
   FLOW_RUNS_QUEUE: { send: vi.fn(), sendBatch: vi.fn() } as unknown as Queue,
 } as Bindings;
 
-function message(body: unknown, id = 'msg_1') {
-  return { id, timestamp: new Date(), attempts: 1, ack: vi.fn(), retry: vi.fn(), body } as unknown as Message<unknown> & {
+function message(body: unknown, id = 'msg_1', attempts = 1) {
+  return { id, timestamp: new Date(), attempts, ack: vi.fn(), retry: vi.fn(), body } as unknown as Message<unknown> & {
     ack: ReturnType<typeof vi.fn>;
     retry: ReturnType<typeof vi.fn>;
   };
@@ -265,6 +271,26 @@ describe('flow-events on Workers (B118)', () => {
     expect(m.ack).toHaveBeenCalledOnce();
   });
 
+  it('a rate-limited run is re-enqueued with a delay and its deferral count survives the envelope schema', async () => {
+    const send = vi.fn(async () => undefined);
+    const capped = { ...env, FLOW_RUNS_PER_MINUTE: '1', FLOW_EVENTS_QUEUE: { send, sendBatch: vi.fn() } as unknown as Queue } as Bindings;
+    const event = { collection: 'posts', action: 'create', itemId: 'itm_1', payload: {} };
+    const first = message({ id: 'env_1', jobName: 'flow:event', data: { siteId: SITE, flowId: 'flw_1', event } }, 'm1');
+    const second = message({ id: 'env_2', jobName: 'flow:event', data: { siteId: SITE, flowId: 'flw_1', event } }, 'm2');
+    // Already at the deferral bound (10): recorded in run history, not re-sent.
+    const exhausted = message({ id: 'env_3', jobName: 'flow:event', data: { siteId: SITE, flowId: 'flw_1', event, deferrals: 10 } }, 'm3');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await processCloudflareFlowEventsQueue(batch(EVENTS, [first, second, exhausted]), capped);
+    warn.mockRestore();
+    expect(fake.inserted.filter((r) => r['status'] === 'running')).toHaveLength(1);
+    expect(send).toHaveBeenCalledOnce();
+    const [body, opts] = send.mock.calls[0] as unknown as [{ jobName: string; data: Record<string, unknown> }, { delaySeconds: number }];
+    expect(body).toMatchObject({ jobName: 'flow:event', data: { flowId: 'flw_1', deferrals: 1 } });
+    expect(opts.delaySeconds).toBeGreaterThan(0);
+    expect(fake.inserted.filter((r) => r['status'] === 'skipped')).toHaveLength(1);
+    for (const m of [first, second, exhausted]) expect(m.ack).toHaveBeenCalledOnce();
+  });
+
   it('retries an envelope meant for another queue', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const m = message(flowRun(SITE, 'run_wrong'));
@@ -272,5 +298,36 @@ describe('flow-events on Workers (B118)', () => {
     expect(seen).toHaveLength(0);
     expect(m.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
     log.mockRestore();
+  });
+
+  it('accounting still unavailable on the last delivery (max_retries = 2) is recorded as skipped and acked', async () => {
+    const { MemoryCacheProvider } = await vi.importActual<typeof import('@lumibase/runtime')>('@lumibase/runtime');
+    vi.spyOn(MemoryCacheProvider.prototype, 'increment').mockRejectedValue(new Error('cache down'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const event = { collection: 'posts', action: 'create', itemId: 'itm_1', payload: {} };
+    const body = { id: 'env_u', jobName: 'flow:event', data: { siteId: SITE, flowId: 'flw_1', event } };
+    const early = message(body, 'u1', 2);
+    const last = message(body, 'u3', 3);
+    await processCloudflareFlowEventsQueue(batch(EVENTS, [early, last]), env);
+    log.mockRestore();
+    warn.mockRestore();
+    vi.mocked(MemoryCacheProvider.prototype.increment).mockRestore();
+    expect(early.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
+    expect(early.ack).not.toHaveBeenCalled();
+    expect(last.ack).toHaveBeenCalledOnce();
+    expect(last.retry).not.toHaveBeenCalled();
+    expect(fake.inserted).toEqual([
+      expect.objectContaining({ status: 'skipped', output: expect.objectContaining({ code: 'FLOW_RUN_QUOTA_UNAVAILABLE' }) }),
+    ]);
+  });
+
+  it('the delivery count it assumes matches every flow-events consumer in wrangler.toml', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { FLOW_EVENTS_MAX_DELIVERIES } = await import('../cloudflare-flow-queue');
+    const toml = readFileSync(new URL('../../wrangler.toml', import.meta.url), 'utf8');
+    const consumers = [...toml.matchAll(/\[\[queues\.consumers\]\]\s*\nqueue = "lumibase-flow-events-[^"]+"[\s\S]*?max_retries = (\d+)/g)];
+    expect(consumers.length).toBeGreaterThan(0);
+    for (const m of consumers) expect(Number(m[1]) + 1).toBe(FLOW_EVENTS_MAX_DELIVERIES);
   });
 });

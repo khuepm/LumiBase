@@ -1,12 +1,12 @@
 ---
-version: 30
-lastUpdated: 2026-12-18T22:25:54.726Z
+version: 31
+lastUpdated: 2026-12-23T18:59:34.755Z
 sourceLang: en
-codeVerified: 2026-12-18T22:25:54.726Z
-codeVerifiedHash: 7ced558c1278830f
-codeVerifiedClaims: 54
+codeVerified: 2026-12-23T18:59:34.755Z
+codeVerifiedHash: 36f598951a837e0b
+codeVerifiedClaims: 58
 translatedFrom: en
-sourceHash: 7ced558c1278830f
+sourceHash: 36f598951a837e0b
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -36,7 +36,7 @@ Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/
 
   **Câu chuyện Workers — luồng theo từng request đọc trạng thái trong database, không dùng realtime hub.** Mỗi luồng đang mở đọc lại fingerprint của registry và các run đã thay đổi của người gọi mỗi 5 giây rồi phát những gì đã đổi (`apps/cms/src/services/mcp-stream.ts`). Cách này được chọn thay cho Durable Object `SiteRoom` vì đẩy từ hub cần một cài đặt SSE thứ hai cho mỗi runtime, cần fan-out đa node trên Docker (hub in-process chưa có, nên luồng ở node này sẽ bỏ lỡ thay đổi đi qua node khác) và cần một event log riêng cho MCP để phát lại. Đọc trạng thái thì chạy như nhau trên Workers và trên bao nhiêu node Docker cũng được, thấy thay đổi đến từ bất kỳ đường nào, và không thêm bảng nào.
 
-  **Nối lại.** Mọi sự kiện có `id`, và lúc yên lặng luồng gửi một comment kèm dòng `id` trần; id chính là con trỏ mà luồng đã tới (fingerprint của registry + fingerprint của danh sách prompt + mốc cao nhất của run; id được cấp trước khi danh sách prompt được theo dõi vẫn nối lại được, và lấy danh sách prompt hiện tại làm mốc). Kết nối lại với `Last-Event-ID` sẽ tiếp tục từ đó: thay đổi registry hay lần đổi trạng thái run xảy ra lúc mất kết nối được báo khi nối lại. Các trạng thái trung gian không được phát lại — hai lần đổi registry báo một lần, một run báo trạng thái hiện tại — và không mất gì, vì cả hai notification đều có nghĩa "hãy đọc lại". Id bị thiếu, sai định dạng, ở tương lai hoặc cũ hơn 24 giờ sẽ bắt đầu một luồng mới. Id là đầu vào không tin cậy: nó chỉ chọn notification nào của chính người gọi được gửi lại.
+  **Nối lại.** Mọi sự kiện có `id`, và luồng chưa có gì để báo sẽ mở đầu bằng một sự kiện `cursor` có `id` và `data` rỗng (client mất kết nối trước notification đầu tiên vẫn nối lại được); lúc yên lặng sau đó chỉ gửi comment giữ kết nối. Id chính là con trỏ mà luồng đã tới (fingerprint của registry + fingerprint của danh sách prompt + mốc cao nhất của run; id được cấp trước khi danh sách prompt được theo dõi vẫn nối lại được, và lấy danh sách prompt hiện tại làm mốc). Kết nối lại với `Last-Event-ID` sẽ tiếp tục từ đó: thay đổi registry hay lần đổi trạng thái run xảy ra lúc mất kết nối được báo khi nối lại. Các trạng thái trung gian không được phát lại — hai lần đổi registry báo một lần, một run báo trạng thái hiện tại — và không mất gì, vì cả hai notification đều có nghĩa "hãy đọc lại". Id bị thiếu, sai định dạng, ở tương lai hoặc cũ hơn 24 giờ sẽ bắt đầu một luồng mới. Id là đầu vào không tin cậy: nó chỉ chọn notification nào của chính người gọi được gửi lại.
 
   **Giới hạn.** Độ trễ là chu kỳ poll 5 giây. Luồng tự đóng sau 5 phút và client nối lại bằng `Last-Event-ID` (`retry:` cho biết khi nào); đó cũng là thời gian dài nhất một luồng còn sống sau khi token bị thu hồi. Mỗi luồng đang mở tốn ba lượt đọc nhỏ mỗi chu kỳ. Mỗi lần poll gửi tối đa 100 lần đổi trạng thái run. Thay đổi nội dung không được đẩy (dùng `cdc_events_read`), resources không thông báo thay đổi, và không request nào được gửi tới client. Thiếu `Accept: text/event-stream` thì trả `406 NOT_ACCEPTABLE`; organization key nhận `405 METHOD_NOT_ALLOWED` (plane organization không có luồng và giữ `listChanged: false`). Server stdio không dùng luồng này.
 - **Protocol versions — dual-era:** endpoint nói revision hiện hành **`2026-07-28`** và các revision legacy `2025-06-18` (mặc định của `initialize`) và `2025-03-26`, trên cùng một URL (`apps/cms/src/services/mcp-protocol.ts`).
@@ -93,6 +93,7 @@ Nguồn: [`packages/mcp-server/`](https://github.com/khuepm/lumibase/tree/main/p
 - **Entry:** `packages/mcp-server/src/index.ts` — `new McpServer({ name: 'lumibase', ... })`, đăng ký collection/field/item tools, `connect(StdioServerTransport)`.
 - **Client:** `LumiBaseClient` — HTTP tới `/api/v1` với Bearer token + site header.
 - **Config:** [`docs/en/agent-setup/mcp-config.json`](https://docs.lumibase.dev/en/agent-setup/mcp-config.json) — env `LUMIBASE_URL`, `LUMIBASE_SITE_ID`, `LUMIBASE_TOKEN`.
+- **Thông tin xác thực nào dùng được tool nào:** API key (`lbk_`) tới được nội dung, tệp, tìm kiếm và các route phân phối khác mà policy của nó cho phép, nhưng không tới được các route quản trị của Studio (`STUDIO_ACCESS_PATH_PREFIXES` trong `apps/cms/src/middleware/studio-access.ts`). Các tool dựa trên những route đó (collection và field, relation, role và policy, setting, preset, webhook, extension) trả `403 APP_ACCESS_DENIED` cho key của site, bất kể role. Với các tool này, đặt `LUMIBASE_TOKEN` là token phiên của một người dùng có role được vào Studio, hoặc dùng endpoint HTTP ở mục 1, nơi các tool schema có quản trị (`listCollections`, `getCollection`, `listRelations`, …) chấp nhận key của site.
 - **Studio:** trang *Data model → Set up MCP for your IDE* (`/data-model/mcp-setup`) tạo API key riêng gắn role, sinh config cho Cursor/Claude Desktop/VS Code, và có mục **Try these prompts** — prompt mẫu copy được, chia nhóm Explore/Content/Schema/Operations, gắn nhãn `Read-only`/`Writes data`/`Admin role`, có bản tiếng Anh và tiếng Việt (nút chuyển ngôn ngữ, mặc định theo ngôn ngữ giao diện Studio). Danh sách ở [`apps/studio/src/modules/data-model/mcp-prompts.ts`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/data-model/mcp-prompts.ts); mỗi prompt khai các tool nó dùng và test đối chiếu với tool mà server thật sự đăng ký.
 
 ### Thông tin xác thực organization (ADR-013)

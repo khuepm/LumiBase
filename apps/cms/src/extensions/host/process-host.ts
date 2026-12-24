@@ -33,11 +33,15 @@
  * never pulls in `node:child_process`.
  */
 import type { ChildMessage, Invocation, ModuleShape, ParentMessage, SerializedResponse } from './protocol';
+import { readCappedBytes } from '../../services/read-capped-body';
+import { currentInvocationSignal, runWithInvocationSignal, withInvocationSignal } from '../invocation-signal';
 
 export type ExtensionRuntimeKind = 'in-process' | 'process';
 export const EXTENSION_RUNTIME_ENV = 'EXTENSION_RUNTIME';
 const DEFAULT_INVOKE_TIMEOUT_MS = 10_000;
 const MAX_FETCH_BODY_BYTES = 5 * 1024 * 1024;
+/** Deadline of one `ctx.fetch` the parent makes for a child, body read included. */
+export const PROCESS_HOST_FETCH_TIMEOUT_MS = 30_000;
 
 /** True when running on Cloudflare Workers. */
 function isWorkersRuntime(): boolean {
@@ -133,9 +137,13 @@ export function ctxDispatcher(ctx: {
     const [group, method] = path.split('.') as [string, string | undefined];
     if (group === 'fetch') {
       const [url, init] = args as [string, RequestInit | undefined];
-      const res = await ctx.fetch(url, init);
-      const buf = new Uint8Array(await res.arrayBuffer());
-      if (buf.byteLength > MAX_FETCH_BODY_BYTES) throw new Error('Response body is too large for an out-of-process extension.');
+      // A deadline for the request and its body, and the calling invocation's
+      // signal (an MCP tool timeout aborts it). The body is capped while
+      // streaming: past 5 MB the stream is cancelled, never buffered whole.
+      const signal = withInvocationSignal(AbortSignal.timeout(PROCESS_HOST_FETCH_TIMEOUT_MS));
+      const res = await ctx.fetch(url, { ...init, ...(signal ? { signal } : {}) });
+      const buf = await readCappedBytes(res.body, MAX_FETCH_BODY_BYTES);
+      if (!buf) throw new Error('Response body is too large for an out-of-process extension.');
       const out: SerializedResponse = { status: res.status, headers: Object.fromEntries(res.headers.entries()), body: buf };
       return out;
     }
@@ -157,7 +165,7 @@ interface ChildProcessLike {
 }
 
 export class ExtensionProcess {
-  private readonly pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; dispatch: CtxDispatch }>();
+  private readonly pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; dispatch: CtxDispatch; signal?: AbortSignal }>();
   private seq = 0;
   private loadDispatch: CtxDispatch | null = null;
   private exited = false;
@@ -230,10 +238,14 @@ export class ExtensionProcess {
         this.kill();
         reject(new Error(`Extension call timed out after ${timeoutMs}ms`));
       }, timeoutMs);
+      // The caller's signal (an MCP tool deadline) follows this invocation's
+      // ctx calls, which arrive later on the message listener's own context.
+      const signal = currentInvocationSignal();
       this.pending.set(id, {
         resolve: (v) => { clearTimeout(timer); resolve(v); },
         reject: (e) => { clearTimeout(timer); reject(e); },
         dispatch,
+        ...(signal ? { signal } : {}),
       });
       this.child.send({ t: 'invoke', id, ...invocation } as ParentMessage);
     });
@@ -253,13 +265,15 @@ export class ExtensionProcess {
       return;
     }
     if (m.t === 'ctx') {
-      const dispatch = m.invocation === 'load' ? this.loadDispatch : this.pending.get(m.invocation)?.dispatch;
+      const entry = m.invocation === 'load' ? null : this.pending.get(m.invocation);
+      const dispatch = m.invocation === 'load' ? this.loadDispatch : entry?.dispatch;
       const reply = (msg: ParentMessage) => { if (this.alive) this.child.send(msg); };
       if (!dispatch) {
         reply({ t: 'ctx-result', id: m.id, ok: false, error: 'No active invocation for this ctx call.' });
         return;
       }
-      dispatch(m.path, m.args).then(
+      const call = () => dispatch(m.path, m.args);
+      (entry?.signal ? runWithInvocationSignal(entry.signal, call) : call()).then(
         (value) => reply({ t: 'ctx-result', id: m.id, ok: true, value }),
         (err: unknown) => reply({ t: 'ctx-result', id: m.id, ok: false, error: err instanceof Error ? err.message : String(err) }),
       );

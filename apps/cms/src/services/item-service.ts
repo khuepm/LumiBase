@@ -122,7 +122,7 @@ import { AuditLogger } from '../modules/audit/logger';
 import { writeFieldAccessLog as enqueueFieldAccessLog } from '../modules/audit/field-access';
 import { FirebaseSyncService } from '../modules/lumibase-firebase-sync';
 import { WriteCoalescer } from './load-guard-service';
-import type { CompiledField, PrimaryKeyType, StorageMode } from './schema-service';
+import type { CompiledCollection, CompiledField, PrimaryKeyType, StorageMode } from './schema-service';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import {
   RealtimePermissionGroupStore,
@@ -346,6 +346,12 @@ const UNSAFE_ALIASES = new Set(['__proto__', 'constructor', 'prototype']);
 interface CryptoRecordOpts {
   dekWrapped?: string | null;
   wrappedDek?: string | null;
+  /**
+   * The collection's compiled schema, when the caller already holds it. A
+   * caller that runs `processCrypto` once per row of a page passes it so the
+   * schema is read once per page instead of once per row.
+   */
+  compiled?: CompiledCollection | null;
 }
 
 /** One problem of a refused write, addressed to a field and, for a translatable field, a language. */
@@ -1334,7 +1340,8 @@ export class ItemService {
   async list(collectionName: string, params: ListItemsParams = {}) {
     const coll = await this.resolveCollection(collectionName);
     const perm = await this.perm(collectionName, 'read');
-    const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const knownFields = compiled?.fields.map((f) => f.name) ?? [];
     // Readable-field guard (#738): a filter / sort may only name fields the
     // caller can read. Checked before any query runs, from the permission and
     // the query alone, so the refusal cannot depend on (or leak) stored data.
@@ -1439,7 +1446,7 @@ export class ItemService {
         false,
         degraded,
         undefined,
-        { dekWrapped: (r as Record<string, unknown>).dekWrapped as string | null },
+        { dekWrapped: (r as Record<string, unknown>).dekWrapped as string | null, compiled },
       );
       decrypted.push(r as ItemRow);
     }
@@ -3500,16 +3507,21 @@ export class ItemService {
     fields: string[],
     read: LocaleRead | null = null,
   ): Promise<Map<string, Record<string, unknown>>> {
-    const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
-    const byId = new Map<string, Record<string, unknown>>();
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const knownFields = compiled?.fields.map((f) => f.name) ?? [];
+    const readable: ItemRow[] = [];
     for (const row of rows) {
       const masked = perm && this.permissions
         ? this.permissions.maskItem(perm, row, knownFields)
         : row;
-      masked.data = await this.processCrypto(collectionName, masked.data as Record<string, unknown>, 'decrypt', masked.id, false, false, undefined, { dekWrapped: (masked as unknown as Record<string, unknown>).dekWrapped as string | null });
-      if (read) await this.flattenRows(collectionName, [masked], read);
-      byId.set(masked.id, projectRelatedRow(masked, fields));
+      masked.data = await this.processCrypto(collectionName, masked.data as Record<string, unknown>, 'decrypt', masked.id, false, false, undefined, { dekWrapped: (masked as unknown as Record<string, unknown>).dekWrapped as string | null, compiled });
+      readable.push(masked);
     }
+    // One pass for the whole page, after masking and decryption, rather than
+    // one schema read per related row.
+    if (read) await this.flattenRows(collectionName, readable, read);
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const row of readable) byId.set(row.id, projectRelatedRow(row, fields));
     return byId;
   }
 
@@ -3871,7 +3883,7 @@ export class ItemService {
   ): Promise<Record<string, unknown>> {
     if (!this.cryptoService || !this.keyProvider) return data;
     if (!data) return data;
-    const compiled = await this.schemaService.getCompiled(collectionName);
+    const compiled = opts?.compiled ?? (await this.schemaService.getCompiled(collectionName));
     if (!compiled) return data;
 
     const encryptedFields = compiled.fields.filter((f) => f.encrypted).map((f) => f.name);

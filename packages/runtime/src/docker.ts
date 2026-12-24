@@ -29,6 +29,8 @@ export {
   ImgproxyMediaProcessor,
   NodeClamdClient,
   clamdFromEnv,
+  createNodePinnedTransport,
+  pinnedFetch,
 } from './adapters/docker';
 export type {
   RealtimeEnvelope,

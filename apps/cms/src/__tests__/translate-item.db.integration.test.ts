@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { and, eq, sql } from 'drizzle-orm';
-import { collections, fields, glossary, items, settings, sites, translationMemory, type Database } from '@lumibase/database';
+import { collections, fields, glossary, items, permissions as permissionsTable, policies, rolePolicies, roles, settings, sites, translationMemory, type Database } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { connectDbIntegration, hasDbIntegrationUrl } from './helpers/db-harness';
@@ -14,6 +14,8 @@ import type { MtProvider } from '../services/translation-memory';
 
 const SITE = 'lm11_site';
 const KEY = 'lm11-test-deepl-key';
+/** `/tm` needs a real grant since the review hardening; the suite's member holds it through this role. */
+const TRANSLATOR_ROLE = 'lm11_translator';
 
 describe.skipIf(!hasDbIntegrationUrl)('POST /api/v1/tm/translate-item (real PostgreSQL, mocked provider HTTP)', () => {
   let db: Database;
@@ -25,7 +27,7 @@ describe.skipIf(!hasDbIntegrationUrl)('POST /api/v1/tm/translate-item (real Post
       c.set('db', db as never);
       c.set('siteId', SITE);
       c.set('runtime', { cache } as unknown as AppEnv['Variables']['runtime']);
-      c.set('auth', { userId: 'u_lm11', siteId: SITE, kind: 'user' } as never);
+      c.set('auth', { userId: 'u_lm11', siteId: SITE, kind: 'user', roleId: TRANSLATOR_ROLE } as never);
       await next();
     });
     a.route('/api/v1/tm', tmRouter);
@@ -58,6 +60,13 @@ describe.skipIf(!hasDbIntegrationUrl)('POST /api/v1/tm/translate-item (real Post
       name: SITE,
       defaultLanguage: 'en',
     });
+    await db.insert(roles).values({ id: TRANSLATOR_ROLE, siteId: SITE, name: 'Translator', adminAccess: false, appAccess: true });
+    const [policy] = await db.insert(policies).values({ siteId: SITE, name: 'Translator', adminAccess: false, appAccess: true }).returning();
+    await db.insert(permissionsTable).values([
+      { siteId: SITE, policyId: policy!.id, collection: 'lumibase_translation_memory', action: 'read', fields: ['*'] },
+      { siteId: SITE, policyId: policy!.id, collection: 'lumibase_machine_translation', action: 'create', fields: ['*'] },
+    ]);
+    await db.insert(rolePolicies).values({ roleId: TRANSLATOR_ROLE, policyId: policy!.id, priority: 0 });
     const [col] = await db.insert(collections).values({ siteId: SITE, name: 'posts' }).returning();
     const field = (name: string, extra: Record<string, unknown> = {}) => ({
       siteId: SITE,
@@ -141,7 +150,8 @@ describe.skipIf(!hasDbIntegrationUrl)('POST /api/v1/tm/translate-item (real Post
     expect(seen.every((call) => call.auth === `DeepL-Auth-Key ${KEY}` && call.url === 'https://api.deepl.com/v2/translate')).toBe(true);
     // The glossary reaches the provider.
     expect(seen[0]!.body.context).toContain('LumiBase');
-    // Nothing was saved: the endpoint only returns values.
+    // The item is not saved: the endpoint only returns values (provider
+    // translations are remembered in translation memory, so a retry is free).
     expect(JSON.stringify(body)).not.toContain(KEY);
   });
 

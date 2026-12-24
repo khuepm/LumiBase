@@ -76,6 +76,12 @@ function buildApp(opts: FakeDbOptions): Hono<AppEnv> {
   app.use('*', async (c, next) => {
     c.set('db', fakeDb(opts));
     c.set('siteId', '__default__');
+    // The real chain always authenticates first (withAuth). Every route now
+    // asks the permission service, which needs a real database; this suite
+    // fakes the database to test the handlers, so its principal is a site
+    // admin (dev admin token), which the permission check lets through without
+    // a query. The grants themselves are tested in `mt-review.db.integration.test.ts`.
+    c.set('auth', { userId: 'u_tm', siteId: '__default__', roles: ['admin'], raw: { dev: true } } as never);
     await next();
   });
   app.route('/api/v1/tm', tmRouter);

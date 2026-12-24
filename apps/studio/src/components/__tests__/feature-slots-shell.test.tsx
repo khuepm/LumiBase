@@ -122,6 +122,8 @@ async function renderShell() {
     </QueryClientProvider>,
   );
   await screen.findByRole('heading', { name: 'Content' });
+  // Loaded lazily by the shell: absent from a document read too early.
+  await waitFor(() => expect(document.querySelector('[data-text-direction-picker]')).not.toBeNull(), { timeout: 10_000 });
   await waitFor(() => expect(queryClient.isFetching()).toBe(0));
   return view;
 }

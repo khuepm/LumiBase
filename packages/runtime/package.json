@@ -1,6 +1,6 @@
 {
   "name": "@lumibase/runtime",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "description": "LumiBase runtime abstraction layer — adapters for Cloudflare Workers and Docker/Node.js environments.",
   "type": "module",
@@ -24,7 +24,8 @@
     "ioredis": "^6.1.1",
     "meilisearch": "^0.64.0",
     "postgres": "^4.3.0",
-    "prom-client": "^15.1.0"
+    "prom-client": "^15.1.0",
+    "undici": "^7.30.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

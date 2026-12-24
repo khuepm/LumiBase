@@ -36,7 +36,7 @@ import {
   type SaveOutcome,
 } from './save-conflict';
 import { TranslationMode } from './translation-mode';
-import { translatableFields, tmLearnEntries } from './translatable-fields';
+import { learnTmFailureNotice, translatableFields, tmLearnEntries } from './translatable-fields';
 import { useSiteLocalesState } from './use-site-locales';
 import { useTranslation } from 'react-i18next';
 import {
@@ -255,6 +255,12 @@ function ItemEditor({
     },
   });
   const learnTmEnabled = (learnTmQuery.data?.value?.enabled as boolean | undefined) ?? true;
+  // Learning writes translation memory: only with `lumibase_translation_memory:create` (round 2).
+  const mayLearnTm = perms.can('lumibase_translation_memory', 'create');
+  /** Why the last save's translations were not all learned into translation memory, if they were not. */
+  const [learnTmNotice, setLearnTmNotice] = useState<string | null>(null);
+  // Without the grant, the editor is told once per open editor, not on every save (round 3).
+  const learnTmPermissionTold = useRef(false);
 
   const itemQuery = useQuery({
     queryKey: ['item', collection, id],
@@ -455,9 +461,15 @@ function ItemEditor({
         targetLocale: targetLocale ?? '',
       });
       if (toLearn.length > 0) {
-        await Promise.allSettled(
-          toLearn.map((entry) => client.tm.upsert({ ...entry, source: 'human', quality: 100 })),
-        );
+        if (mayLearnTm) {
+          const results = await Promise.allSettled(
+            toLearn.map((entry) => client.tm.upsert({ ...entry, source: 'human', quality: 100 })),
+          );
+          setLearnTmNotice(learnTmFailureNotice(results));
+        } else if (!learnTmPermissionTold.current) {
+          learnTmPermissionTold.current = true;
+          setLearnTmNotice('Your translations were saved but not added to translation memory: you do not have permission to add entries.');
+        }
         setLearnFields(new Set());
       }
       // Co-edited fields are already stored as you type; Save also folds
@@ -532,24 +544,31 @@ function ItemEditor({
     [id, refetchItem],
   );
   useRealtimeSubscription(collection, onItemEvent);
-  // A co-editing checkpoint (ours or a collaborator's) bumps the item version
-  // while only co-edited fields changed: follow it silently, it is not a
-  // conflict for this form (#854).
-  useEffect(() => {
-    const latest = itemQuery.data;
-    if (!coEdit.fields.size || !latest || baseVersion === undefined || typeof latest.version !== 'number') return;
-    if (latest.version <= baseVersion || saveMutation.isPending) return;
-    const latestData = (latest.data ?? {}) as Record<string, unknown>;
-    if (!jsonEqual(withoutCoEdited(latestData), withoutCoEdited(baseData))) return;
-    if ((latest.publishAt ?? null) !== baseSchedule.publishAt || (latest.unpublishAt ?? null) !== baseSchedule.unpublishAt) return;
-    setBaseVersion(latest.version);
-    setBaseData({ ...latestData });
-  }, [itemQuery.data, baseVersion, baseData, baseSchedule, coEdit, withoutCoEdited, saveMutation.isPending]);
-  const newerElsewhere =
+  const newerVersion =
     !saveMutation.isPending &&
     baseVersion !== undefined &&
     typeof itemQuery.data?.version === 'number' &&
     itemQuery.data.version > baseVersion;
+  // A newer version that changed nothing this form holds is followed silently:
+  // it is not a conflict. Publishing or unpublishing (ours included) bumps the
+  // version that way, and so does a co-editing checkpoint, ours or a
+  // collaborator's, that touched only co-edited fields (#854).
+  const sameContent = useMemo(() => {
+    const latest = itemQuery.data;
+    if (!newerVersion || !latest) return false;
+    return (
+      jsonEqual(withoutCoEdited((latest.data ?? {}) as Record<string, unknown>), withoutCoEdited(baseData)) &&
+      (latest.publishAt ?? null) === baseSchedule.publishAt &&
+      (latest.unpublishAt ?? null) === baseSchedule.unpublishAt
+    );
+  }, [newerVersion, itemQuery.data, baseData, baseSchedule, withoutCoEdited]);
+  useEffect(() => {
+    const latest = itemQuery.data;
+    if (!sameContent || !latest) return;
+    setBaseVersion(latest.version);
+    setBaseData({ ...((latest.data ?? {}) as Record<string, unknown>) });
+  }, [sameContent, itemQuery.data]);
+  const newerElsewhere = newerVersion && !sameContent;
 
   /** Fold the latest version into the draft: theirs where only they changed, mine elsewhere. */
   const mergeWithLatest = async () => {
@@ -962,6 +981,14 @@ function ItemEditor({
         </div>
       )}
 
+      {learnTmNotice && (
+        <div role="status" data-testid="learn-tm-notice" className="flex items-start justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
+          <span>{learnTmNotice}</span>
+          <button type="button" onClick={() => setLearnTmNotice(null)} aria-label="Dismiss" className="shrink-0 rounded p-0.5 hover:bg-amber-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {localePlan?.notice && intentLocale && (
         <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
           {localeNoticeMessage(localePlan.notice, intentLocale)}

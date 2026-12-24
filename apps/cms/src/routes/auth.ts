@@ -2085,6 +2085,19 @@ authRouter.post('/login', async (c) => {
     // response (task 9.6). No-op on Node / tests.
     scheduleWorkersDrain(c, dispatcher, c.env);
 
+    // An end user of a site's own pool is answered like a wrong password, as
+    // for a lockout above (#1250 item 9, #1252): 423 here is reached only
+    // after the right password, so it would confirm it. The account's owner
+    // still gets the recovery email.
+    if (pool.poolId !== DEFAULT_IDENTITY_POOL_ID) {
+      emitAuthEvent(c, { type: 'user.login_failed', userId: user.id, reason: 'invalid_credentials' });
+      await stallLoginFailure(policy.loginStallMs);
+      return c.json(
+        { errors: [{ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' }] },
+        401,
+      );
+    }
+
     return c.json(
       {
         errors: [

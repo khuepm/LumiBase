@@ -123,6 +123,16 @@ describe('runDueScheduledFlows (Req 2.1)', () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
+  it('gives the slot back when the enqueue fails, so the schedule is not silently skipped', async () => {
+    const due = new Date('2026-07-06T12:00:00Z');
+    const { db, updates } = makeDb([{ id: 'f1', siteId: 's1', nextRunAt: due, triggerOptions: { cron: '*/5 * * * *' } }]);
+    const queue = { enqueue: vi.fn().mockRejectedValue(new Error('queue down')), process: vi.fn(), getStatus: vi.fn() };
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await runDueScheduledFlows({ db, queue }, NOW)).toBe(0);
+    log.mockRestore();
+    expect(updates.map((u) => (u.nextRunAt as Date).toISOString())).toEqual(['2026-07-06T12:05:00.000Z', due.toISOString()]);
+  });
+
   it('enqueues only the flows this sweep advanced; a concurrent sweep won the rest (B132)', async () => {
     const { db } = makeDb(
       [

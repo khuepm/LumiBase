@@ -27,7 +27,12 @@ import {
   type VerifyResult,
 } from '@lumibase/contracts/extensions';
 import type { Bindings } from '../env';
-import { validateOutboundUrl } from './ssrf-guard';
+import { guardedFetch } from './ssrf-guard';
+import { readCappedBytes } from './read-capped-body';
+
+/** Largest bundle the verifier downloads (the out-of-process host loads at most 5 MiB). */
+export const MAX_VERIFIED_BUNDLE_BYTES = 5 * 1024 * 1024;
+const BUNDLE_FETCH_TIMEOUT_MS = 20_000;
 
 /** Signature metadata as stored on an `extensions` row. */
 export interface ExtensionSignatureMeta {
@@ -103,19 +108,20 @@ export class ExtensionVerifierService {
       return { ...result, isOfficial: false };
     }
 
-    const guard = validateOutboundUrl(meta.bundleUrl);
-    if (!guard.allowed) {
-      const result: VerifyResult = { ok: false, reason: 'bad-signature' };
-      return { ...result, isOfficial: false };
-    }
-
-    let bundleBytes: ArrayBuffer;
+    // The URL is admin-supplied: `guardedFetch` checks it and the addresses
+    // its hostname resolves to, and connects to the checked address on Node
+    // (DNS rebinding). No redirects (a public URL that redirects inward must
+    // not be fetched), a deadline, and a size cap read while streaming so a
+    // huge or endless body is never buffered.
+    let bundleBytes: Uint8Array;
     try {
-      const res = await fetch(meta.bundleUrl);
+      const res = await guardedFetch(meta.bundleUrl, { redirect: 'error', signal: AbortSignal.timeout(BUNDLE_FETCH_TIMEOUT_MS) });
       if (!res.ok) {
         return { ok: false, reason: 'bad-signature', isOfficial: false };
       }
-      bundleBytes = await res.arrayBuffer();
+      const bytes = await readCappedBytes(res.body, MAX_VERIFIED_BUNDLE_BYTES);
+      if (!bytes) return { ok: false, reason: 'bad-signature', isOfficial: false };
+      bundleBytes = bytes;
     } catch {
       return { ok: false, reason: 'bad-signature', isOfficial: false };
     }

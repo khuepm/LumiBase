@@ -185,18 +185,24 @@ function depsOf(c: Context<AppEnv>, siteId: string): SettingEventDeps | null {
 }
 
 /**
- * Publish a settings event for the current request, detached from the
- * response. `change.value` is what was written.
+ * Publish a settings event for the current request. `change.value` is what was
+ * written.
+ *
+ * The publish is kept alive past the response, and also returned: a settings
+ * write awaits it before answering, so two writes one caller makes in a row
+ * reach the feed in that order (#1317). It never rejects.
  */
 export function emitSettingEvent(
   c: Context<AppEnv>,
   change: SettingChange,
   siteId = c.get('siteId'),
   source?: CdcSource,
-): void {
+): Promise<void> {
   const deps = depsOf(c, siteId);
-  if (!deps) return;
-  runDetached(c, publishSettingEvent(source ? { ...deps, source } : deps, change));
+  if (!deps) return Promise.resolve();
+  const published = publishSettingEvent(source ? { ...deps, source } : deps, change);
+  runDetached(c, published);
+  return published;
 }
 
 /**

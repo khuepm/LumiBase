@@ -13,7 +13,7 @@ import { studioFetch } from '@/lib/api';
 
 export interface FlowRunSummary {
   id: string;
-  status: 'pending' | 'running' | 'success' | 'error' | 'cancelled';
+  status: 'pending' | 'running' | 'success' | 'error' | 'cancelled' | 'skipped';
   startedAt: string;
   finishedAt: string | null;
   error: string | null;

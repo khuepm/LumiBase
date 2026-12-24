@@ -128,7 +128,7 @@ describe.skipIf(!hasDbIntegrationUrl)('auth hooks and events (Postgres)', () => 
     const job = jobs.find((j) => j.queue === 'flow-events')!.data;
     expect(job).toMatchObject({ siteId: SITE, flowId: flow!.id, input: { event: { type: 'user.created', method: 'password' } } });
 
-    await processFlowEventJob(db, job);
+    await processFlowEventJob(db, job, undefined, { cache: new MemoryCacheProvider() });
     const runs = await db.select().from(flowRuns).where(eq(flowRuns.flowId, flow!.id));
     expect(runs).toHaveLength(1);
     expect(runs[0]!.status).toBe('success');

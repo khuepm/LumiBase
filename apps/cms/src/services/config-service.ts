@@ -24,14 +24,15 @@ export interface ConfigServiceDeps {
   /**
    * Called after a setting is written or deleted, with the value as written.
    * The caller publishes the Change Feed event; this service stays free of the
-   * feed. Must not throw.
+   * feed. Must not throw. Awaited before the write returns, so consecutive
+   * writes are reported in the order they were made (#1317).
    */
   onSettingChange?: (change: {
     key: string;
     operation: 'create' | 'update' | 'delete';
     value?: Record<string, unknown>;
     scope?: string | null;
-  }) => void;
+  }) => void | Promise<void>;
 }
 
 export class ConfigService {
@@ -66,7 +67,7 @@ export class ConfigService {
         set: { value: input.value, scope: input.scope, updatedAt: new Date() },
       })
       .returning();
-    this.deps.onSettingChange?.({
+    await this.deps.onSettingChange?.({
       key: input.key,
       operation: existing ? 'update' : 'create',
       value: input.value,
@@ -81,7 +82,7 @@ export class ConfigService {
       .delete(settings)
       .where(and(eq(settings.key, key), scopeSite(settings.siteId, this.deps.siteId)))
       .returning({ id: settings.id });
-    if (removed.length > 0) this.deps.onSettingChange?.({ key, operation: 'delete' });
+    if (removed.length > 0) await this.deps.onSettingChange?.({ key, operation: 'delete' });
     return { deleted: true, key };
   }
 

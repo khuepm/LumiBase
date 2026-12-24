@@ -36,9 +36,10 @@ import {
   type ReviewItemAccess,
 } from '../services/locale-generation-service';
 import { requestMtProviders } from './translation-memory';
-import { buildMtProviders } from '../services/machine-translation';
+import { buildMtProviders, llmModelId } from '../services/machine-translation';
 import { backgroundAiScope, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
 import { generationBudgetForJob } from '../services/generation-quota';
+import { mtBudgetForJob } from '../services/mt-quota';
 import type { CacheProvider } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
 
@@ -56,14 +57,20 @@ export function localeJobDeps(db: LocaleJobDeps['db'], env: AppEnv['Bindings'], 
   const envRecord = env as unknown as Record<string, unknown>;
   return {
     db,
-    providers: buildMtProviders({ env: envRecord, llm: null }),
+    // Fallback only (providersForSite is always set): no site, so no DeepL.
+    providers: buildMtProviders({ env: envRecord, llm: null, mtBudget: null }),
     defaultProvider: 'llm',
     providersForSite: async (siteId) => {
       const configured = await resolveBudgetedConfiguredLLM(
         backgroundAiScope({ runtime: { cache }, env: envRecord, siteId, db }),
         generationBudgetForJob({ db, siteId, cache, principal: null, env: envRecord as never }),
       );
-      return buildMtProviders({ env: envRecord, llm: configured?.provider ?? null });
+      return buildMtProviders({
+        env: envRecord,
+        llm: configured?.provider ?? null,
+        llmModel: llmModelId(configured),
+        mtBudget: mtBudgetForJob({ db, siteId, cache, principal: null, env: envRecord }),
+      });
     },
   };
 }
@@ -232,7 +239,7 @@ localeGenerationRouter.post('/suggestions/decide-bulk', async (c) => {
   const failures: Array<{ id: string; code: string; message: string }> = [];
   for (const id of ids) {
     try {
-      const result = await decideSuggestion(db, siteId, id, { decision: input.decision }, reviewer, access);
+      const result = await decideSuggestion(db, siteId, id, { decision: input.decision }, reviewer, access, { bulk: true });
       summary[result.status] += 1;
     } catch (err) {
       summary.failed += 1;

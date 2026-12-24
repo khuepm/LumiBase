@@ -348,7 +348,7 @@ function OrganizationSettings({
               <Field label="Site identifier (optional)">
                 <input
                   name="id"
-                  pattern="[A-Za-z0-9_-]{1,64}"
+                  pattern="[A-Za-z0-9_\-]{1,64}"
                   className={input}
                 />
               </Field>
@@ -850,7 +850,7 @@ function General({
             className={input}
             value={slug}
             required
-            pattern="[a-z0-9][a-z0-9_-]{0,63}"
+            pattern="[a-z0-9][a-z0-9_\-]{0,63}"
             disabled={org.role !== 'owner' || busy}
             onChange={(e) => setSlug(e.target.value)}
           />

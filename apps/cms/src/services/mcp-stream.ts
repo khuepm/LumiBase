@@ -317,13 +317,18 @@ export function sseEvent(event: McpStreamEvent): Uint8Array {
 }
 
 /**
- * A comment keeps intermediaries from timing the connection out; the bare
- * `id` line moves the client's last-event-id forward without dispatching an
- * event, so a reconnect after a quiet period still resumes from here.
+ * Gives the client the cursor when there is nothing to report yet. It is a
+ * real event with empty `data`: SSE parsers, those of the MCP SDKs included,
+ * drop a block without a `data` line together with its `id`, so a client that
+ * lost the connection before its first notification had nothing to resume
+ * from. The event name keeps older SDKs from parsing it as a message.
  */
-export function sseHeartbeat(cursor: ReportedCursor): Uint8Array {
-  return encoder.encode(`: keep-alive\nid: ${encodeCursor(cursor)}\n\n`);
+export function sseCursor(cursor: ReportedCursor): Uint8Array {
+  return encoder.encode(`event: cursor\nid: ${encodeCursor(cursor)}\ndata:\n\n`);
 }
+
+/** A comment keeps intermediaries from timing a quiet connection out. */
+const SSE_KEEP_ALIVE = encoder.encode(': keep-alive\n\n');
 
 export interface McpStreamOptions {
   source: McpStreamSource;
@@ -381,6 +386,8 @@ export function createMcpEventStream(options: McpStreamOptions): ReadableStream<
     async start(controller) {
       const startedAt = now();
       let cursor = initialCursor(options.lastEventId, startedAt);
+      // The cursor moves only with an event, so one that carries it is enough.
+      let cursorSent = false;
       // Tell the client how long to wait before reconnecting after we close.
       controller.enqueue(encoder.encode(`retry: ${pollMs}\n\n`));
       try {
@@ -389,7 +396,8 @@ export function createMcpEventStream(options: McpStreamOptions): ReadableStream<
           if (stop.signal.aborted) break;
           cursor = polled.cursor;
           for (const event of polled.events) controller.enqueue(sseEvent(event));
-          if (polled.events.length === 0) controller.enqueue(sseHeartbeat(polled.cursor));
+          if (polled.events.length === 0) controller.enqueue(cursorSent ? SSE_KEEP_ALIVE : sseCursor(polled.cursor));
+          cursorSent = true;
           if (now() - startedAt >= maxMs) break;
           await sleep(pollMs, stop.signal);
         }

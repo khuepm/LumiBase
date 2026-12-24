@@ -1,11 +1,11 @@
 ---
-version: 30
-lastUpdated: 2026-12-18T22:25:54.726Z
+version: 31
+lastUpdated: 2026-12-23T18:59:34.755Z
 sourceLang: en
-codeVerified: 2026-12-18T22:25:54.726Z
-codeVerifiedHash: 7ced558c1278830f
-codeVerifiedClaims: 54
-contentHash: 7ced558c1278830f
+codeVerified: 2026-12-23T18:59:34.755Z
+codeVerifiedHash: 36f598951a837e0b
+codeVerifiedClaims: 58
+contentHash: 36f598951a837e0b
 ---
 
 # Model Context Protocol (MCP) — LumiBase
@@ -33,7 +33,7 @@ Source: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/m
 
   **The Workers story — a per-request stream over database state, not the realtime hub.** Each open stream re-reads the registry fingerprint and the caller's changed runs every 5 seconds and emits what moved (`apps/cms/src/services/mcp-stream.ts`). It was chosen over the `SiteRoom` Durable Object because a push from the hub needs a second SSE implementation per runtime, multi-node fan-out on Docker (the in-process hub does not have it, so a stream on one node would miss a change made through another) and an MCP-specific event log to replay from. Reading state runs the same on Workers and on any number of Docker nodes, sees a change made by any path, and adds no table.
 
-  **Resumption.** Every event has an `id`, and quiet periods send a comment with a bare `id` line; the id is the cursor the stream reached (registry fingerprint + prompt-list fingerprint + run high-water mark; an id issued before prompts were watched still resumes, and takes the current prompt list as its baseline). A reconnect with `Last-Event-ID` continues from it: a registry change or run transition that happened while disconnected is reported on reconnect. Intermediate states are not replayed — two registry changes report once, a run reports its current status — which loses nothing, since both notifications mean "re-read". An id that is missing, malformed, in the future or more than 24 hours old starts a fresh stream. The id is untrusted input: it only selects which of the caller's own notifications are re-sent.
+  **Resumption.** Every event has an `id`, and a stream with nothing to report yet opens with a `cursor` event that has an `id` and empty `data` (a client that drops before its first notification can still resume); quiet periods after that send only a keep-alive comment. The id is the cursor the stream reached (registry fingerprint + prompt-list fingerprint + run high-water mark; an id issued before prompts were watched still resumes, and takes the current prompt list as its baseline). A reconnect with `Last-Event-ID` continues from it: a registry change or run transition that happened while disconnected is reported on reconnect. Intermediate states are not replayed — two registry changes report once, a run reports its current status — which loses nothing, since both notifications mean "re-read". An id that is missing, malformed, in the future or more than 24 hours old starts a fresh stream. The id is untrusted input: it only selects which of the caller's own notifications are re-sent.
 
   **Limits.** Latency is the 5-second poll interval. A stream closes itself after 5 minutes and the client reconnects with `Last-Event-ID` (`retry:` tells it when); that is also the longest a stream outlives a revoked token. Each open stream costs three small reads per interval. At most 100 run transitions are sent per poll. Content changes are not pushed (use `cdc_events_read`), resources do not announce changes, and no request is ever sent to the client. Without `Accept: text/event-stream` the answer is `406 NOT_ACCEPTABLE`; an organization key gets `405 METHOD_NOT_ALLOWED` (the organization plane has no stream and keeps `listChanged: false`). The stdio server does not consume the stream.
 - **Protocol versions — dual-era:** the endpoint speaks the current revision **`2026-07-28`** and the legacy revisions `2025-06-18` (default of `initialize`) and `2025-03-26`, on the same URL (`apps/cms/src/services/mcp-protocol.ts`).
@@ -89,6 +89,7 @@ Source: [`packages/mcp-server/`](https://github.com/khuepm/lumibase/tree/main/pa
 - **Entry:** `packages/mcp-server/src/index.ts` — `new McpServer({ name: 'lumibase', ... })`, registers the collection/field/item tools, then `connect(StdioServerTransport)`.
 - **Client:** `LumiBaseClient` — HTTP to `/api/v1` with a Bearer token + site header.
 - **Config:** [`docs/en/agent-setup/mcp-config.json`](https://docs.lumibase.dev/en/agent-setup/mcp-config.json) — env `LUMIBASE_URL`, `LUMIBASE_SITE_ID`, `LUMIBASE_TOKEN`.
+- **Which credential reaches which tool:** an API key (`lbk_`) reaches content, files, search and the other delivery routes its policies allow, but not the Studio management routes (`STUDIO_ACCESS_PATH_PREFIXES` in `apps/cms/src/middleware/studio-access.ts`). The tools built on them (collections and fields, relations, roles and policies, settings, presets, webhooks, extensions) answer `403 APP_ACCESS_DENIED` to a site key, whatever its role. For those, set `LUMIBASE_TOKEN` to the session token of a user whose role has Studio access, or use the HTTP endpoint in section 1, whose governed schema tools (`listCollections`, `getCollection`, `listRelations`, …) accept a site key.
 - **Studio:** the *Data model → Set up MCP for your IDE* page (`/data-model/mcp-setup`) creates a dedicated role-scoped API key, generates the Cursor/Claude Desktop/VS Code config, and has a **Try these prompts** section — copy-ready starter prompts grouped as Explore/Content/Schema/Operations and labelled `Read-only`/`Writes data`/`Admin role`, in English and Vietnamese (a language toggle that defaults to the Studio UI language). The list lives in [`apps/studio/src/modules/data-model/mcp-prompts.ts`](https://github.com/khuepm/lumibase/blob/main/apps/studio/src/modules/data-model/mcp-prompts.ts); each prompt declares the tools it uses and a test checks them against the tools the server actually registers.
 
 

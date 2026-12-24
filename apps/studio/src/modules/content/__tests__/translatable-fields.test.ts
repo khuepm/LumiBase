@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldResource } from '@lumibase/sdk';
 import {
+  learnTmFailureNotice,
   completionPct,
   hasTranslation,
   localeValue,
@@ -129,5 +130,24 @@ describe('tmLearnEntries (learn-on-save, Req 6.1)', () => {
         targetLocale: 'en',
       }),
     ).toEqual([]);
+  });
+});
+
+describe('learnTmFailureNotice (round 2: Learn-TM failures are surfaced)', () => {
+  const fail = (status: number, code: string) =>
+    ({ status: 'rejected', reason: Object.assign(new Error(code), { status, body: { errors: [{ code, message: code }] } }) }) as const;
+  const ok = { status: 'fulfilled', value: {} } as const;
+
+  it('is silent when every entry was learned', () => {
+    expect(learnTmFailureNotice([ok, ok])).toBeNull();
+  });
+
+  it('names a full translation memory', () => {
+    expect(learnTmFailureNotice([ok, fail(409, 'TM_FULL')])).toMatch(/1 of 2 .*translation memory is full/);
+  });
+
+  it('names a missing permission, and any other failure', () => {
+    expect(learnTmFailureNotice([fail(403, 'FORBIDDEN')])).toMatch(/permission/);
+    expect(learnTmFailureNotice([fail(500, 'boom')])).toMatch(/could not be added to translation memory: boom/);
   });
 });

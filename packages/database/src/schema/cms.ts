@@ -442,7 +442,12 @@ export const flowRuns = pgTable(
     flowId: text('flow_id').references(() => flows.id, { onDelete: 'cascade' }),
     /** `flow` | `ai_chat` — AI chat async reuses this table (design §10.3). */
     runType: text('run_type').default('flow').notNull(),
-    /** `pending` | `running` | `success` | `error` | `cancelled` */
+    /**
+     * `pending` | `running` | `success` | `error` | `cancelled` | `skipped`.
+     * `skipped`: unattended runs the flow run cap refused, ONE row per flow,
+     * clock hour and refusal code (`output.skipped` counts them), with a
+     * deterministic id upserted by `recordSkippedRun` (flow-dispatch.ts).
+     */
     status: text('status').default('pending').notNull(),
     /** Initial payload (trigger event / webhook body / AI chat context). */
     input: jsonb('input').default({}).notNull(),
