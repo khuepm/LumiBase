@@ -24,7 +24,9 @@ import { queueAccepts } from '../services/queue-routing';
 import { flowSchema, graphErrorsForSave, cronCheckForSave, createFlowRecord, FlowSaveError } from '../services/flow-management';
 import {
   createPendingRun,
+  executeFlowGraph,
   FLOW_RUNS_QUEUE,
+  persistRunOutcome,
   runFlowSyncWithTimeout,
 } from '../services/flow-run-service';
 
@@ -111,17 +113,13 @@ flowsRouter.post('/:id/trigger', async (c) => {
     .values({ siteId, flowId: id, status: 'running', input, startedAt: new Date() })
     .returning();
 
-  const { executeFlowGraph } = await import('../services/flow-run-service');
   // `processEnv`: on Workers the bindings are not in process.env; the run's
   // ai:decision / automation nodes read their configuration from it.
   const result = await executeFlowGraph(db, siteId, id, input, c.get('runtime').keys, run!.id, undefined, {
     processEnv: c.env as unknown as Record<string, string | undefined>,
   });
 
-  await db
-    .update(flowRuns)
-    .set({ status: result.status, steps: result.steps, error: result.error ?? null, finishedAt: new Date() })
-    .where(eq(flowRuns.id, run!.id));
+  await persistRunOutcome(db, run!.id, siteId, result);
 
   return c.json({ data: { runId: run!.id, status: result.status } });
 });

@@ -13,7 +13,7 @@ import { backgroundAiScope, resolveBudgetedConfiguredLLM, resolveBudgetedLLMProv
 import { generationBudgetForJob, GenerationQuotaError } from './generation-quota';
 import { SchemaService } from './schema-service';
 import { resolveCopilotPlaybooks } from './site-skill-service';
-import { markRunRunning, persistAiChatOutcome, type AiChatRunJob } from './flow-run-service';
+import { claimPendingRun, persistAiChatOutcome, type AiChatRunJob } from './flow-run-service';
 
 /**
  * Worker path for `Prefer: respond-async` AI chat (high-load §10.3).
@@ -27,7 +27,8 @@ export async function executeAiChatRun(
   env?: Record<string, string | undefined>,
   cache?: CacheProvider,
 ): Promise<void> {
-  await markRunRunning(db, job.runId, job.siteId);
+  // A redelivered job must not repeat the model call or its skill (B166).
+  if (!(await claimPendingRun(db, job.runId, job.siteId))) return;
   const envRecord = env ?? {};
 
   try {

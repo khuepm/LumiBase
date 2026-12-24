@@ -3,6 +3,7 @@ import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtim
 import type { AuthEvent, AuthEventType } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq, sql } from 'drizzle-orm';
+import { persistRunOutcome } from './flow-run-service';
 import { runFlow, type FlowGraph } from './flow-service';
 import { queueAccepts } from './queue-routing';
 import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
@@ -358,10 +359,7 @@ export async function processFlowEventJob(
     ...(extras.processEnv ? { processEnv: extras.processEnv } : {}),
   });
 
-  await db
-    .update(flowRuns)
-    .set({ status: result.status, steps: result.steps, error: result.error ?? null, finishedAt: new Date() })
-    .where(eq(flowRuns.id, run!.id));
+  await persistRunOutcome(db, run!.id, job.siteId, result);
 }
 
 export interface FlowEventWorkerDeps {

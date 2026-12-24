@@ -74,8 +74,9 @@ function fakeDb(): Database {
           throw new Error('db down');
         }
         fake.updates.push(set);
-        // `.returning()` for the aggregated skipped-run upsert: no row matches.
-        return { where: () => Object.assign(Promise.resolve(undefined), { returning: async () => [] }) };
+        // `.returning()`: the claim of a pending run (`claimPendingRun`) matches its row.
+        const rows = set['status'] === 'running' ? [{ id: 'claimed' }] : [];
+        return { where: () => Object.assign(Promise.resolve(undefined), { returning: async () => rows }) };
       },
     }),
   } as unknown as Database;
@@ -136,7 +137,7 @@ describe('flow-runs on Workers (B118)', () => {
     expect(processEnv).not.toHaveProperty('FLOW_RUNS_QUEUE');
     expect(Object.values(processEnv).every((v) => typeof v === 'string')).toBe(true);
     expect(Object.keys(runEnv['principal'] as object)).not.toContain('capabilities');
-    // markRunRunning → persistRunOutcome, as on Docker.
+    // claimPendingRun → persistRunOutcome, as on Docker.
     expect(fake.updates.map((u) => u['status'])).toEqual(['running', 'success']);
     expect(m.ack).toHaveBeenCalledOnce();
     expect(m.retry).not.toHaveBeenCalled();

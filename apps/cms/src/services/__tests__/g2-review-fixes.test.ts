@@ -223,7 +223,7 @@ vi.mock('../llm-provider', async (importOriginal) => ({
   }),
 }));
 vi.mock('../flow-run-service', () => ({
-  markRunRunning: () => Promise.resolve(undefined),
+  claimPendingRun: () => Promise.resolve(true),
   persistAiChatOutcome: () => Promise.resolve(undefined),
 }));
 

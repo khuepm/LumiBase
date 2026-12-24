@@ -88,13 +88,26 @@ export async function createPendingRun(
   return run!;
 }
 
-export async function markRunRunning(db: Database, runId: string, siteId: string): Promise<void> {
-  await db
+/**
+ * `pending` → `running`, once (B166). `false` means another delivery of the job
+ * already took the run, or it has ended: the caller must not execute it. Nodes
+ * have side effects (http, deploy, mail) and a run has no per-step resume, so a
+ * redelivered job is acked instead of run again.
+ */
+export async function claimPendingRun(db: Database, runId: string, siteId: string): Promise<boolean> {
+  const claimed = await db
     .update(flowRuns)
     .set({ status: 'running', startedAt: new Date() })
-    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId)));
+    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId), eq(flowRuns.status, 'pending')))
+    .returning({ id: flowRuns.id });
+  return claimed.length === 1;
 }
 
+/**
+ * Record how a run ended. Only a `running` run is written: an outcome that
+ * arrives after the run was closed (redelivery, interrupted-run sweep) is
+ * dropped instead of overwriting the recorded one.
+ */
 export async function persistRunOutcome(
   db: Database,
   runId: string,
@@ -110,7 +123,7 @@ export async function persistRunOutcome(
       error: result.error ?? null,
       finishedAt: new Date(),
     })
-    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId)));
+    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId), eq(flowRuns.status, 'running')));
 }
 
 export async function persistAiChatOutcome(
@@ -129,7 +142,7 @@ export async function persistAiChatOutcome(
       error: error ?? null,
       finishedAt: new Date(),
     })
-    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId)));
+    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId), eq(flowRuns.status, 'running')));
 }
 
 export async function executeFlowGraph(
@@ -173,7 +186,9 @@ export async function runFlowSyncWithTimeout(
 ): Promise<FlowRunResult> {
   const timeoutMs = flowSyncTimeoutMs(env);
   const signal = AbortSignal.timeout(timeoutMs);
-  await markRunRunning(db, runId, siteId);
+  if (!(await claimPendingRun(db, runId, siteId))) {
+    return { status: 'error', steps: {}, error: 'Flow run was already started' };
+  }
   try {
     const result = await executeFlowGraph(db, siteId, flowId, input, keys, runId, signal, {
       ...extras,
@@ -207,7 +222,7 @@ export async function processFlowRunJob(
     return;
   }
 
-  await markRunRunning(db, job.runId, job.siteId);
+  if (!(await claimPendingRun(db, job.runId, job.siteId))) return;
   const timeoutMs = flowSyncTimeoutMs(env);
   const signal = AbortSignal.timeout(timeoutMs);
   try {
