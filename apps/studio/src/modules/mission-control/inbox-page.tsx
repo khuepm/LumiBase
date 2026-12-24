@@ -3,8 +3,9 @@ import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { AlertTriangle, CheckCircle, Inbox, MessageCircleQuestion, ShieldAlert, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { missionControlApi } from './api';
-import { ExceptionInbox, invalidateInboxQueries } from './inbox';
+import { Countdown, ExceptionInbox, HumanOnlyBadge, invalidateInboxQueries } from './inbox';
 import { MissionControlLayout, useMissionControlBase } from './layout';
+import { useMissionControlT } from './mission-control-i18n';
 import { QuestionAnswerForm } from './question-answer';
 import { StagedDiff } from './staged-diff';
 import { useInboxData, type InboxEntry } from './use-inbox';
@@ -34,6 +35,7 @@ function useSelectedEntryId(): [string | undefined, (id: string | undefined) => 
 
 function EntryDetail({ entry }: { entry: InboxEntry }) {
   const base = useMissionControlBase();
+  const t = useMissionControlT();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState('');
   const invalidate = () => invalidateInboxQueries(queryClient);
@@ -90,6 +92,7 @@ function EntryDetail({ entry }: { entry: InboxEntry }) {
       <div className="space-y-3">
         <h2 className="inline-flex items-center gap-2 text-sm font-semibold">
           <ShieldAlert className="h-4 w-4 text-sky-600" /> Approval pending
+          <HumanOnlyBadge approval={entry.approval} />
         </h2>
         <dl className="grid grid-cols-[8rem_1fr] gap-y-1 text-sm">
           <dt className="text-muted-foreground">Subject</dt>
@@ -105,6 +108,15 @@ function EntryDetail({ entry }: { entry: InboxEntry }) {
           </dd>
           <dt className="text-muted-foreground">Requested at</dt>
           <dd>{new Date(entry.approval.createdAt).toLocaleString()}</dd>
+          {entry.approval.expiresAt && (
+            <>
+              <dt className="text-muted-foreground">{t('approvals.deadline')}</dt>
+              <dd>
+                {new Date(entry.approval.expiresAt).toLocaleString()}{' '}
+                <Countdown deadline={entry.approval.expiresAt} passed={t('approvals.expired')} />
+              </dd>
+            </>
+          )}
         </dl>
         <div className="flex gap-2 border-t pt-3">
           <button

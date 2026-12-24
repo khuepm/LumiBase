@@ -138,3 +138,14 @@ Kiểm đột biến (bỏ hoặc đổi từng phép kiểm, chạy test, khôi
 | Reopen, `/ai` | bỏ hạn mới; đặt hạn cho mọi `kind`; reject bằng harness không có service |
 | Sweeper | bỏ `kind`; bỏ `status` (ở câu ghi, ở cả hai câu); bỏ hạn; bỏ kiểm approval khác; bỏ khoá run; bỏ kiểm trạng thái run; bỏ `scope` |
 | Policy | bỏ kiểm người ở `PUT`; nhận mọi loại người; bỏ `humanOnly` của `setApprovalTtl`; bỏ lọc site ở số đếm |
+
+### Slice 3 — kết quả build
+
+- Khử trùng theo `approvalId` + `expiresAt` (C15); có test cho approval reopen được báo lại.
+- `agent-harness-page.tsx` gọi `GET /agent/approvals` không kèm `status`, mà route mặc định `pending` (B209). Vì
+  vậy tab Approvals chưa từng hiện approval `failed`, dù có sẵn cảnh báo và nút Reopen cho chúng. Muốn hiện
+  `expired` cũng phải sửa: nay gọi `?status=all`.
+- Thứ tự inbox: hạn chỉ đẩy một approval **lên**. Tính thẳng theo hạn thì TTL trên ~11 ngày sẽ đẩy nó xuống dưới
+  approval không hạn.
+- Test có sẵn đã sửa: `agent-harness-approvals-recovery.test.tsx` — mock khớp đúng URL cũ, đổi sang
+  `/approvals?status=all`; không đổi khẳng định nào.

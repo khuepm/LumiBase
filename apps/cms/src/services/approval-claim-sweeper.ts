@@ -1,6 +1,7 @@
 import { activity, agentApprovals, agentRuns, agentToolCalls, aiApprovals, type Database } from '@lumibase/database';
-import { and, asc, eq, inArray, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, lt, lte, notExists, sql } from 'drizzle-orm';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
+import type { AgentNotificationInput } from '../modules/notifications/agent-notifications';
 import { agentRunsTotal, metricAgent, observeApprovalDecision } from './agent-metrics';
 
 /**
@@ -195,11 +196,14 @@ export interface ExpiredApproval {
  * exactly one of them happens. A claimed (`deciding`) row is never touched: a
  * claim taken in time runs to its end. Nothing here executes an action.
  *
+ * Approvals close to their deadline are announced once first, through `notify`.
+ *
  * Cross-site like the other sweeps, one transaction per approval; one failure
  * does not stop the rest, and the function never throws.
  */
 export async function sweepExpiredApprovals(deps: {
   db: Database;
+  notify?: (siteId: string, input: AgentNotificationInput) => void | Promise<void>;
   now?: () => Date;
   limit?: number;
   /** Sites this pass may touch (#1110); `undefined` = every site. */
@@ -207,6 +211,7 @@ export async function sweepExpiredApprovals(deps: {
 }): Promise<ExpiredApproval[]> {
   const now = deps.now?.() ?? new Date();
   const swept: ExpiredApproval[] = [];
+  await announceExpiringApprovals(deps, now);
   let due: Array<{ id: string; siteId: string }>;
   try {
     due = await deps.db
@@ -238,6 +243,82 @@ export async function sweepExpiredApprovals(deps: {
     }
   }
   return swept;
+}
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * Tells people about approvals in the last 24 hours before their deadline, or
+ * in the last half of a shorter one. The `approval.expiring` row is the record
+ * that a deadline was announced; it names the deadline as well as the approval,
+ * so an approval that was reopened with a new one is announced again.
+ */
+async function announceExpiringApprovals(
+  deps: Pick<Parameters<typeof sweepExpiredApprovals>[0], 'db' | 'notify' | 'limit' | 'scope'>,
+  now: Date,
+): Promise<void> {
+  try {
+    const deadlineText = sql`to_char(${agentApprovals.expiresAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+    const expiring = await deps.db
+      .select({
+        id: agentApprovals.id,
+        siteId: agentApprovals.siteId,
+        agent: agentApprovals.requestedByAgent,
+        expiresAt: agentApprovals.expiresAt,
+      })
+      .from(agentApprovals)
+      .where(
+        and(
+          eq(agentApprovals.kind, 'approval'),
+          eq(agentApprovals.status, 'pending'),
+          gt(agentApprovals.expiresAt, now),
+          lte(agentApprovals.expiresAt, new Date(now.getTime() + 24 * HOUR_MS)),
+          sql`${agentApprovals.expiresAt} - ${now.toISOString()}::timestamptz <= (${agentApprovals.expiresAt} - ${agentApprovals.createdAt}) / 2`,
+          // A notice for this deadline is at most 24 hours old, which bounds the lookup.
+          notExists(
+            deps.db
+              .select({ id: activity.id })
+              .from(activity)
+              .where(
+                and(
+                  eq(activity.siteId, agentApprovals.siteId),
+                  gt(activity.createdAt, new Date(now.getTime() - 25 * HOUR_MS)),
+                  eq(activity.action, 'approval.expiring'),
+                  sql`${activity.payload} ->> 'approvalId' = ${agentApprovals.id}`,
+                  sql`${activity.payload} ->> 'expiresAt' = ${deadlineText}`,
+                ),
+              ),
+          ),
+          siteScopeWhere(agentApprovals.siteId, deps.scope),
+        ),
+      )
+      .orderBy(asc(agentApprovals.expiresAt))
+      .limit(Math.max(1, Math.trunc(deps.limit ?? SWEEP_BATCH_SIZE)));
+    if (expiring.length === 0) return;
+
+    await deps.db.insert(activity).values(
+      expiring.map((row) => ({
+        siteId: row.siteId,
+        action: 'approval.expiring',
+        payload: { approvalId: row.id, expiresAt: row.expiresAt!.toISOString() },
+        createdAt: now,
+      })),
+    );
+    await Promise.allSettled(
+      expiring.map(async (row) =>
+        deps.notify?.(row.siteId, {
+          kind: 'approval',
+          severity: 'warning',
+          title: 'Approval expires soon',
+          body: `A request from ${row.agent} expires at ${row.expiresAt!.toISOString()} if nobody decides it.`,
+          deepLink: `/mission-control/inbox?entry=approval:${row.id}`,
+          entityId: row.id,
+        }),
+      ),
+    );
+  } catch (error) {
+    console.error('[approval-expiry-sweep] notice failed', error instanceof Error ? error.message : String(error));
+  }
 }
 
 /** Expires one approval, or returns null when a decision or another sweep got there first. */

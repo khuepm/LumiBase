@@ -711,13 +711,21 @@ async function main() {
   // for them, so they stop counting as active. Guarded conditional updates; an
   // overdue approval cannot be approved even before this runs.
   const { sweepExpiredApprovals } = await import('./services/approval-claim-sweeper');
+  const { emitAgentNotification } = await import('./modules/notifications/agent-notifications');
   approvalExpiryTask = cron.schedule(
     '*/5 * * * *',
     leaderLockedCallback(
       'approval-expiry-sweep',
       240_000,
       async () => {
-        await perDatabase('approval-expiry-sweep', (pass) => sweepExpiredApprovals({ db: pass.db, scope: pass.scope }))
+        await perDatabase('approval-expiry-sweep', (pass) =>
+          sweepExpiredApprovals({
+            db: pass.db,
+            scope: pass.scope,
+            notify: (siteId, input) =>
+              emitAgentNotification({ db: pass.db, siteId, env: process.env as Record<string, string | undefined> }, input),
+          }),
+        )
           .then((passes) => {
             for (const approval of passes.flat()) {
               console.warn('[approval-expiry-sweep] approval expired', JSON.stringify(approval));

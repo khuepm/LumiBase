@@ -142,6 +142,46 @@ describe.skipIf(!hasDbIntegrationUrl)('approval expiry sweep — DB integration'
     expect(outcomes.approved + outcomes.expired).toBe(50);
   });
 
+  it('announces a deadline once: in its last 24 hours, or the last half of a shorter one', async () => {
+    const minute = 60_000;
+    const seeds: Array<[label: string, createdAt: Date, expiresAt: Date | null, announced: boolean]> = [
+      ['7 days, 23 hours left', ago(145 * HOUR), ahead(23 * HOUR), true],
+      ['7 days, 25 hours left', ago(143 * HOUR), ahead(25 * HOUR), false],
+      ['2 hours, 90 minutes left', ago(30 * minute), ahead(90 * minute), false],
+      ['2 hours, 50 minutes left', ago(70 * minute), ahead(50 * minute), true],
+      ['no deadline', ago(400 * 24 * HOUR), null, false],
+    ];
+    const expected: string[] = [];
+    for (const [, createdAt, expiresAt, announced] of seeds) {
+      const { agentId } = await f.park();
+      await db.update(agentApprovals).set({ createdAt, expiresAt }).where(eq(agentApprovals.id, agentId));
+      if (announced) expected.push(agentId);
+    }
+    const question = await f.park();
+    await db.update(agentApprovals).set({ kind: 'question', createdAt: ago(HOUR), expiresAt: ahead(minute) }).where(eq(agentApprovals.id, question.agentId));
+
+    const notify = vi.fn();
+    expect(await sweep({ notify })).toEqual([]);
+    await sweep({ notify });
+    expect(notify.mock.calls.map(([siteId, input]) => [siteId, input.entityId]).sort()).toEqual(expected.map((id) => [f.SITE, id]).sort());
+    expect(notify.mock.calls[0]![1]).toMatchObject({ kind: 'approval', severity: 'warning', deepLink: expect.stringContaining('entry=approval:') });
+    expect(await f.events('approval.expiring')).toHaveLength(2);
+
+    // Reopened: the same approval with a new deadline is announced again.
+    await f.setDeadline(expected[0]!, ahead(2 * HOUR));
+    await sweep({ notify });
+    expect(notify).toHaveBeenCalledTimes(3);
+  });
+
+  it('a failing notice stops nothing', async () => {
+    const soon = await f.park();
+    await f.setDeadline(soon.agentId, ahead(HOUR));
+    await db.update(agentApprovals).set({ createdAt: ago(5 * HOUR) }).where(eq(agentApprovals.id, soon.agentId));
+    const due = await overdue();
+    const swept = await sweep({ notify: () => { throw new Error('push down'); } });
+    expect(swept.map((e) => e.approvalId)).toEqual([due.agentId]);
+  });
+
   it('stays inside its scope', async () => {
     const other = await overdue({ siteId: f.OTHER });
     expect(await sweep({ scope: { include: [f.SITE] } })).toEqual([]);

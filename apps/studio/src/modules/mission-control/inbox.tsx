@@ -2,7 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle, Clock, MessageCircleQuestion, ShieldAlert, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/cn';
-import { missionControlApi } from './api';
+import { missionControlApi, type AgentApproval } from './api';
+import { useMissionControlT } from './mission-control-i18n';
 import { QuestionAnswerForm } from './question-answer';
 import { useInboxData, type InboxEntry } from './use-inbox';
 
@@ -28,9 +29,9 @@ export function invalidateInboxQueries(queryClient: ReturnType<typeof useQueryCl
   queryClient.invalidateQueries({ queryKey: ['mc-questions'] });
 }
 
-function Countdown({ deadline }: { deadline: string }) {
+export function Countdown({ deadline, passed = 'committing…' }: { deadline: string; passed?: string }) {
   const remaining = new Date(deadline).getTime() - Date.now();
-  if (remaining <= 0) return <span className="text-destructive">committing…</span>;
+  if (remaining <= 0) return <span className="text-destructive">{passed}</span>;
   const minutes = Math.floor(remaining / 60_000);
   const hours = Math.floor(minutes / 60);
   return (
@@ -40,7 +41,15 @@ function Countdown({ deadline }: { deadline: string }) {
   );
 }
 
+/** Marks an approval no agent or API key may give. */
+export function HumanOnlyBadge({ approval }: { approval: AgentApproval }) {
+  const t = useMissionControlT();
+  if (approval.approvalPolicy !== 'human_required') return null;
+  return <span className="ms-2 rounded border px-1.5 py-0.5 text-xs text-muted-foreground">{t('approvals.humanOnly')}</span>;
+}
+
 export function ExceptionInbox({ limit, onOpenEntry }: ExceptionInboxProps) {
+  const t = useMissionControlT();
   const queryClient = useQueryClient();
   const [diffOpen, setDiffOpen] = useState<string | null>(null);
 
@@ -149,6 +158,12 @@ export function ExceptionInbox({ limit, onOpenEntry }: ExceptionInboxProps) {
                 <span className="ms-2 text-xs text-muted-foreground">
                   {new Date(entry.approval.createdAt).toLocaleString()}
                 </span>
+                {entry.approval.expiresAt && (
+                  <span className="ms-2 text-xs">
+                    <Countdown deadline={entry.approval.expiresAt} passed={t('approvals.expired')} />
+                  </span>
+                )}
+                <HumanOnlyBadge approval={entry.approval} />
               </span>
               <span className="flex gap-2">
                 {openButton(entry)}
