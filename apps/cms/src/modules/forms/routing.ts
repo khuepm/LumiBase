@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm';
+import { and, asc, eq, notInArray } from 'drizzle-orm';
 import { formSubmissions, type Database } from '@lumibase/database';
 import type { CacheProvider, QueueProvider, RateLimiterProvider } from '@lumibase/runtime';
 import { FORM_SUBMISSION_EVENT, formEventCollection } from '@lumibase/contracts/schemas';
@@ -14,6 +14,7 @@ import { CDC_DISPATCH_QUEUE } from '../cdc/change-feed/dispatcher';
 import { OutboxWriter } from '../cdc/change-feed/outbox-writer';
 import { SuppressionService } from '../email/suppression';
 import { maskAnswers } from './crypto';
+import { dueWhere } from './due';
 import { formsRoutingEnabled } from './flag';
 import { HOUR_S, notifyHourlyLimit } from './limits';
 import { FormService, type FormDefinition } from './service';
@@ -49,15 +50,6 @@ export interface RoutingDeps {
 }
 
 type Row = typeof formSubmissions.$inferSelect;
-
-/** Rows with work left that nobody holds. */
-function dueWhere(now: Date): SQL {
-  return and(
-    ne(formSubmissions.status, 'spam'),
-    or(isNull(formSubmissions.dispatchedAt), eq(formSubmissions.notifyStatus, 'pending')),
-    lte(formSubmissions.routeAfter, now),
-  )!;
-}
 
 async function claim(deps: RoutingDeps, siteId: string, id: string, now: Date): Promise<Row | null> {
   const [row] = await deps.db

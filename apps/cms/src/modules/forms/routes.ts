@@ -1,6 +1,7 @@
 /**
  * Forms, staff plane (`/api/v1/forms`, epic #870).
  *
+ *   GET    /status          can forms be switched on here, and do they work (site admin)
  *   GET    /                list forms (meta.counts = submissions per status)
  *   POST   /                create
  *   GET    /:id             one form
@@ -26,7 +27,8 @@ import { SchemaService } from '../../services/schema-service';
 import { runDetached } from '../../lib/detached';
 import { EmailService } from '../../services/email/email-service';
 import { AuditLogger } from '../audit/logger';
-import { requireReleaseFlag } from '../release-flags';
+import { extractClientIp } from '../login-guard/ip-extract';
+import { releaseFlagStates, requireReleaseFlag } from '../release-flags';
 import { formRight, requireSettingsRights, requireSubmissionRight } from './access';
 import { formCapabilities } from './capabilities';
 import { FormError, formErrorResponse } from './errors';
@@ -35,6 +37,7 @@ import { notifyHourlyLimit } from './limits';
 import { installFormBlock } from './form-block';
 import { purgeCachedForms } from './public-cache';
 import { routeSubmission } from './routing';
+import { formsStatus, type FormsStatus } from './status';
 import { FormPatchSchema, FormService, type FormDefinition } from './service';
 
 type C = Context<AppEnv>;
@@ -84,7 +87,35 @@ export function startRouting(c: C, submissionId: string): void {
 const body = (c: C) => c.req.json().catch(() => null) as Promise<unknown>;
 const notFound = () => new FormError('NOT_FOUND', 404, 'Form not found.');
 
+export async function formsStatusFor(c: C): Promise<FormsStatus> {
+  const runtime = c.get('runtime');
+  const state = (await releaseFlagStates(c)).get('forms');
+  return formsStatus({
+    db: c.get('db'),
+    siteId: c.get('siteId'),
+    keys: runtime?.keys,
+    rateLimiter: runtime?.rateLimiter,
+    env: c.env,
+    flag: { released: state?.released === true, enabled: state?.enabled === true },
+    clientIp: extractClientIp(c),
+  });
+}
+
 export const formsRouter = new Hono<AppEnv>();
+// The one route a site that has forms switched off still reaches, so an admin
+// can check before switching them on. Unknown until the deployment has them.
+formsRouter.get(
+  '/status',
+  async (c, next) => {
+    if ((await releaseFlagStates(c)).get('forms')?.released === true) return next();
+    return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Route not found.' }] }, 404);
+  },
+  requireSiteAdmin(),
+  async (c) => {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ data: await formsStatusFor(c) });
+  },
+);
 // Dark until released (#870, E07): every staff route answers like an unknown one.
 // Retention, erasure, subject access and key rotation never ask this flag.
 formsRouter.use('*', requireReleaseFlag('forms'));

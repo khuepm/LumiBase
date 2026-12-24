@@ -279,10 +279,12 @@ describe('security guard wiring — forms release flag (#870, E07)', () => {
     expect(read('index.ts')).toContain("import { getPublicForm, postSubmission } from './modules/forms/public-routes';");
   });
 
-  it('the staff router checks the flag before its first route', () => {
+  it('the staff router checks the flag before every route except the status check', () => {
     const gate = staffRoutes.indexOf("formsRouter.use('*', requireReleaseFlag('forms'));");
     expect(gate).toBeGreaterThan(-1);
-    expect(staffRoutes.search(/formsRouter\.(get|post|patch|put|delete)\(/)).toBeGreaterThan(gate);
+    const early = [...staffRoutes.slice(0, gate).matchAll(/formsRouter\.\w+\([^)]*/g)].map((m) => m[0].replace(/\s+/g, ' '));
+    expect(early).toEqual([expect.stringMatching(/^formsRouter\.get\( '\/status', async \(c, next$/)]);
+    expect(staffRoutes.slice(0, gate)).toMatch(/released === true\) return next\(\);[\s\S]*requireSiteAdmin\(\),/);
   });
 
   it('data rights do not depend on the flag (R3.5)', () => {

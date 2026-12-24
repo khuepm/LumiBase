@@ -202,3 +202,18 @@ database chạy trước, thì không được routing ngay mà chờ lượt qu
 | (b) site tắt chỉ bị bỏ sau truy vấn | đỏ (1) |
 | (c) sweep không hỏi cờ | đỏ (1) |
 | (d) không đọc được cờ thì coi là bật | đỏ (1) |
+
+## Bổ sung sau khi làm S5
+
+- Route status đăng ký trước cổng cờ trong cùng router; wiring test ghim nó là route **duy nhất** đứng
+  trước cổng. Thứ tự: chưa Released → `404` cho mọi người, rồi mới tới kiểm admin.
+- Descriptor chỉ biết biến môi trường có hay không, không biết giá trị: `LUMIBASE_MAIL_ENABLED=false`
+  hoặc tên provider sai thì `verifyFeature` không thấy, còn `GET /api/v1/forms/status` thấy.
+- Khi thiếu bảng, `checks` không có `challenge`, `email`, `routing` (R6.4 "bỏ qua").
+
+| Đột biến S5 | Kết quả |
+|---|---|
+| không báo limiter không trả lời | đỏ |
+| không báo limiter đếm trong bộ nhớ | đỏ |
+| bỏ kiểm admin / trả lời khi chưa Released | đỏ / đỏ |
+| `routing` đếm cả site khác / cảnh báo khi site tắt | đỏ / đỏ |
