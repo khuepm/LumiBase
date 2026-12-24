@@ -24,7 +24,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `deleteSetting` skills, even with an approval (`SETTING_MANAGED`). Studio, `POST /settings`, config import and restore
   are unaffected.
 - An API key, an OAuth connector token or a Cloudflare Access session without a LumiBase user can no longer switch on
-  `content-os.agent-review` or `content-os.veto-window` through `PUT /api/v1/release-flags/site`. A signed-in admin can.
+  `content-os.agent-review` or `content-os.veto-window`, through `PUT /api/v1/release-flags/site` or through
+  `POST /api/v1/settings` (`403 HUMAN_REQUIRED`). A signed-in admin can, and anyone who could before can still switch
+  them off.
 - Migration `0095` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
 
 ### Added
@@ -61,6 +63,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - `PUT /api/v1/release-flags/site` records each change in the feature history and publishes a `settings.update` event.
   An API key or a connector token can no longer switch on a flag that is `humanOnly` (`403 HUMAN_REQUIRED`); switching
   one off still works.
+- `POST` and `DELETE /api/v1/settings` record what they change about a feature in the feature history, and follow the
+  same rule for `humanOnly` flags.
 - The agent skills `upsertSetting` and `deleteSetting` refuse settings keys managed by the feature catalog
   (epic feature-lifecycle). The refusal comes before an approval is created.
 

@@ -358,7 +358,7 @@ Lỗi từ chối của handler không tính là "đã chạm dịch vụ", nên
 
 ## Slice 10 — `POST /settings` trên key do catalog quản lý (Req 4.6, 7.3; §7, §9)
 
-- [ ] `cms/routes/settings.ts`: đọc `value` cũ; `humanOnlyLoosenings` → `403 HUMAN_REQUIRED`
+- [x] `cms/routes/settings.ts`: đọc `value` cũ; `humanOnlyLoosenings` → `403 HUMAN_REQUIRED`
       cho principal không phải người; lấy khoá advisory của `apply` khi key do catalog quản lý;
       `recordChange` cùng transaction (`source: 'settings_api'`); `DELETE` ghi lịch sử.
 
@@ -534,3 +534,5 @@ Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → ch�
 | 9 | chạy được không cần approval | đỏ |
 | 9 | nhánh legacy không `precheck`; skill settings không `precheck` | đỏ: 1 ca; 2 ca |
 | 9 | lời từ chối tính là side effect | đỏ: approval không về `pending` |
+| 10 | bỏ `humanOnlyLoosenings` ở `POST /settings` | đỏ |
+| 10 | bỏ ghi lịch sử; `POST` không đi qua service | đỏ: 2 ca; 3 ca |

@@ -15,6 +15,7 @@ import {
   sameValue,
   snapshotOf,
   storedValue,
+  targetsStoredIn,
   withTargets,
   type FeatureChangeInput,
   type FeatureTarget,
@@ -195,6 +196,35 @@ export class FeatureChangeService extends FeatureCatalogService {
     return { plan: { feature, targets, unknown, reverts }, instance: await this.instanceInputs(feature) };
   }
 
+  /**
+   * A whole settings object from `POST`/`DELETE /settings`, for a key the
+   * catalog manages: `write` stores it, with what it changes about features in
+   * the history. No preflight, as that route never had one, but a gate only a
+   * person may loosen is guarded here too. `value` absent → the key goes away.
+   */
+  async writeSettingsObject<T>(
+    key: string,
+    value: unknown,
+    origin: Omit<FeatureChangeOrigin, 'source'>,
+    write: (tx: Database) => Promise<T>,
+  ): Promise<T> {
+    return this.deps.db.transaction(async (transaction) => {
+      const tx = transaction as unknown as Database;
+      await lockFeatureChanges(tx, this.deps.siteId);
+      const before = await this.readSettings(tx, { forUpdate: true });
+      const refused = origin.actor.human ? [] : humanOnlyLoosenings(key, before.get(key), value, this.registry);
+      if (refused.length > 0) throw humanRequired(refused);
+      const result = await write(tx);
+      const after = new Map(before).set(key, value);
+      const entries = [...this.catalog.values()].flatMap((feature) => {
+        const changed = changedTargets(before, targetsStoredIn(feature, key, after, this.registry));
+        return changed.length > 0 ? [{ feature, targets: describeTargets(before, changed) }] : [];
+      });
+      await this.record(tx, entries, { ...origin, source: 'settings_api' });
+      return result;
+    });
+  }
+
   /** History of the site, newest first. `cursor` is the id of the last row already seen. */
   async history(opts: { feature?: string; limit: number; cursor?: string }): Promise<{ changes: FeatureChangeRow[]; nextCursor: string | null }> {
     const rows = await this.deps.db
@@ -334,7 +364,7 @@ export class FeatureChangeService extends FeatureCatalogService {
       ...guarded.filter((t) => t.type === 'config').map((t) => t.id),
     ];
     if (refused.length > 0) {
-      throw new FeatureCatalogError('HUMAN_REQUIRED', 'Only a signed-in person may make this change.', { targets: refused });
+      throw humanRequired(refused);
     }
   }
 
@@ -416,6 +446,9 @@ export class FeatureChangeService extends FeatureCatalogService {
     }
   }
 }
+
+const humanRequired = (targets: string[]) =>
+  new FeatureCatalogError('HUMAN_REQUIRED', 'Only a signed-in person may make this change.', { targets });
 
 const alreadyRolledBack = () => new FeatureCatalogError('ALREADY_ROLLED_BACK', 'This change has already been rolled back.');
 

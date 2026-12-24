@@ -67,6 +67,25 @@ export function changeTargets(
   return { targets, unknown };
 }
 
+/** Everything of a feature that lives in one settings object, with the values `settings` holds. */
+export function targetsStoredIn(
+  feature: CmsFeatureDescriptor,
+  settingsKey: string,
+  settings: StoredSettings,
+  registry: ReadonlyMap<string, ReleaseFlagDefinition>,
+): FeatureTarget[] {
+  const targets: FeatureTarget[] = [
+    ...featureFlagKeys(feature).map((key) => flagTarget(registry.get(key)!, null)),
+    ...feature.config.map((config): FeatureTarget => ({ type: 'config', id: config.id, config, settingsKey: config.settingsKey, field: config.field })),
+  ];
+  return targets
+    .filter((target) => target.settingsKey === settingsKey)
+    .map((target) => {
+      const value = storedValue(settings, target);
+      return value === undefined ? target : { ...target, value };
+    });
+}
+
 function flagTarget(def: ReleaseFlagDefinition, value: boolean | null): FeatureTarget {
   return {
     type: 'flag',
