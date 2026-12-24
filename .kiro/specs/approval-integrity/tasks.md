@@ -517,7 +517,7 @@ Cái gì bị cắt thì giữ dòng backlog ở `open` và ghi vào báo cáo.
 - Lệnh đã chạy và kết quả thật (số test xanh/đỏ); phần chưa chạy ghi "chưa chạy".
 - Bảng đột biến: task · đột biến · test đỏ.
 - Test có sẵn đã sửa: file · ca · vì sao hành vi cũ bị đổi có chủ ý.
-- Bảy giả định ở design §16: từng cái đúng/sai, bằng chứng.
+- Các giả định 1–7 ở design §16: từng cái đúng/sai, bằng chứng.
 - File của epic khác đã đụng (`serve.ts`, `cloudflare.ts`, `routes/agent.ts` ngoài `/approvals/*`
   và `/questions/:id/answer`, `packages/ai-skills/src/skills.ts`, `security-guards.wiring.test.ts`)
   và điều phối đã đồng ý chưa.
