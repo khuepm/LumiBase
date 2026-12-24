@@ -45,7 +45,7 @@ export function Countdown({ deadline, passed = 'committing…' }: { deadline: st
 export function HumanOnlyBadge({ approval }: { approval: AgentApproval }) {
   const t = useMissionControlT();
   if (approval.approvalPolicy !== 'human_required') return null;
-  return <span className="ms-2 rounded border px-1.5 py-0.5 text-xs text-muted-foreground">{t('approvals.humanOnly')}</span>;
+  return <span className="ms-2 whitespace-nowrap rounded border px-1.5 py-0.5 text-xs text-muted-foreground">{t('approvals.humanOnly')}</span>;
 }
 
 export function ExceptionInbox({ limit, onOpenEntry }: ExceptionInboxProps) {
@@ -159,7 +159,7 @@ export function ExceptionInbox({ limit, onOpenEntry }: ExceptionInboxProps) {
                   {new Date(entry.approval.createdAt).toLocaleString()}
                 </span>
                 {entry.approval.expiresAt && (
-                  <span className="ms-2 text-xs">
+                  <span className="ms-2 whitespace-nowrap text-xs">
                     <Countdown deadline={entry.approval.expiresAt} passed={t('approvals.expired')} />
                   </span>
                 )}
