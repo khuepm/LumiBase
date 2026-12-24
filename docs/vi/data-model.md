@@ -1,13 +1,13 @@
 ---
-version: 55
-lastUpdated: 2026-12-20T06:22:36.786Z
+version: 56
+lastUpdated: 2026-12-24T22:14:44.868Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fed7dc3c145a4ce2
+sourceHash: f00103c7bd682b91
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T06:22:36.786Z
-codeVerifiedHash: fed7dc3c145a4ce2
+codeVerified: 2026-12-24T22:14:44.868Z
+codeVerifiedHash: f00103c7bd682b91
 codeVerifiedClaims: 22
 ---
 
@@ -377,6 +377,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 
 ### `settings` (key/value theo site)
 - `id`, `siteId`, `key`, `value jsonb`, `scope` (`site`/`module`), `updatedAt`.
+- Key `agentApprovals`: `{ ttlHours }`, thời gian chờ của một approval bị giữ lại (1–2160 giờ, `null` là không hạn; không đặt là 168). Được kiểm ở mọi đường ghi. Xem [Approval: chỉ người duyệt và hết hạn](./features/agent-harness-layer.md#55-approval-chỉ-người-duyệt-và-hết-hạn).
 
 ### `webhooks`
 - `id`, `siteId`, `name`, `url`, `actions text[]`, `collections text[]`, `headers jsonb`, `status`, `secret`, `createdAt`.
@@ -518,7 +519,7 @@ Các cột Content OS thêm vào bảng có sẵn:
 - `revisions`: `authorType`, `createdByRunId`, `model`, `constitutionHash`, `sources`, `confidence`, `staged`, `autoCommitAt` (provenance + staging cho veto).
 - `items`: `pinnedFields` (Law Zero — các field mà một lần sửa của con người đã khoá lại, chặn agent ghi).
 - `agent_goals`: `parentGoalId` (cây goal), `origin` (`user/reconciler/planner/flow`), `intentId`, `driftFingerprint`, `agentRole`.
-- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. Dòng `question` (`askUser`, #710) dùng các cột sẵn có: `subject_id` là tool call `askUser` (`input` của nó chứa câu hỏi, options và context), `status` là `pending`/`answered`/`expired`/`cancelled`, `expires_at` là hạn chót, còn `decision_reason`/`decided_by`/`decided_at` ghi câu trả lời và người trả lời.
+- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. Dòng `question` (`askUser`, #710) dùng các cột sẵn có: `subject_id` là tool call `askUser` (`input` của nó chứa câu hỏi, options và context), `status` là `pending`/`answered`/`expired`/`cancelled`, `expires_at` là hạn chót, còn `decision_reason`/`decided_by`/`decided_at` ghi câu trả lời và người trả lời. Dòng `approval` nhận `expires_at` khi được giữ lại (null là không hạn, cũng là giá trị của dòng có từ trước v2.7.0) và kết thúc ở `expired` khi không ai quyết định kịp; `approval_policy = 'human_required'` đánh dấu approval chỉ người mới duyệt được; `decided_by` tham chiếu `users` và là null khi agent reviewer không có user đã quyết định. Id approval mới là UUIDv7; id cũ giữ nguyên.
 
 ### Các bảng lấy cảm hứng từ Directus (`cms.ts`)
 

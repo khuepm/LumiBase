@@ -1,6 +1,6 @@
 # Requirements Document — `approval-integrity` (v2.7.0 · E02)
 
-> Status: **Draft — chờ implementer phản biện** (`review-log.md`).
+> Status: **Đã build đủ Slice 1–7 trên `claude/v270-approval-integrity`, chờ verdict của reviewer** (`review-log.md`).
 > Nguồn: `.kiro/specs/v2.7.0-portfolio/portfolio.md` §E02, §3.4, §4 · `decisions.md` D2, D3 ·
 > `agent-operability-contract.md`. Cây nguồn khảo sát: `main` tại `0185dc0b` (v2.6.0).
 > Backlog đóng: B171, B183, B186, B197, B207. Số đặt chỗ: migration `0097` (**không dùng**, xem

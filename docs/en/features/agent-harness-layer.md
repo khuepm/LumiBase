@@ -1,11 +1,11 @@
 ---
-version: 12
-lastUpdated: 2026-12-24T21:19:18.955Z
+version: 13
+lastUpdated: 2026-12-24T22:14:30.969Z
 sourceLang: en
-contentHash: 1d67aa058996b005
-codeVerified: 2026-12-24T21:19:18.955Z
-codeVerifiedHash: 1d67aa058996b005
-codeVerifiedClaims: 31
+contentHash: 5af00e73592d9025
+codeVerified: 2026-12-24T22:14:30.969Z
+codeVerifiedHash: 5af00e73592d9025
+codeVerifiedClaims: 45
 ---
 
 # Agent Harness Layer
@@ -139,10 +139,10 @@ Autonomy levels are **earned**, and the asymmetry is deliberate: trust rises slo
 
 ### Constitution: versioned publish-gate evaluators (Module D)
 
-A constitution is a versioned set of evaluators (`constitutions` table, at most one `active` per site) managed at `/api/v1/agent/constitution` (versions list, draft, `:id/dry-run`, `:id/activate` — admin or `constitution:write`). Two evaluator types: a deterministic **rule DSL** (`required`, `equals`, `max_length`, `min_length`, `regex`, `contains`, `not_contains` over content fields) and **`llm_judge`** prompts that fail loudly with `LLM_NOT_CONFIGURED` when no provider exists. Identity is `sha256` of the canonicalized evaluator list.
+A constitution is a versioned set of evaluators (`constitutions` table, at most one `active` per site) managed at `/api/v1/agent/constitution` (versions list, draft, `:id/dry-run`, `:id/activate` — admin or `constitution:write`). Two evaluator types: a deterministic **rule DSL** (`required`, `equals`, `max_length`, `min_length`, `regex`, `contains`, `not_contains` over content fields) and **`llm_judge`** prompts that fail loudly with `LLM_NOT_CONFIGURED` when no provider exists. A judge reads the whole content, up to 48,000 characters of JSON; longer content is refused with `LLM_JUDGE_CONTENT_TOO_LARGE`, never judged in part. Identity is `sha256` of the canonicalized evaluator list.
 
 - **Pinning (Property 12)** — the active hash is pinned to a run once (first-write-wins into run metrics); veto stagings carry it into revision provenance and artifact evaluations record it, so results stay reproducible even when a new version activates mid-run.
-- **Publish gate** — `publishArtifact` evaluates the active constitution against the artifact content: a blocking evaluator failure blocks publish; overriding requires an explicit reason and is recorded (`constitutionOverridden`) in the artifact metadata.
+- **Publish gate** — `publishArtifact` evaluates the active constitution against the artifact content: a blocking evaluator failure blocks publish, and an `llm_judge` that cannot answer counts as a failure. Publishing through `POST /api/v1/agent/artifacts/:id/publish` calls the site's model once per `llm_judge` and is charged to its generation quota; overriding requires an explicit reason and is recorded (`constitutionOverridden`) in the artifact metadata.
 - **Dry-run + diff audit** — drafts can be evaluated against real content samples before activation; activating archives the previous version and writes a `constitution.activated` activity entry with the added/removed evaluator ids and both hashes.
 
 ### Deciding an approval: claim, execute, quarantine
@@ -196,6 +196,59 @@ transition.
 
 Only `failed` reopens. A decided approval must not be revived, and a `deciding`
 row belongs to a live execution or to the sweeper.
+
+### Approvals: human-only and expiry
+
+**Who decides.** A decision names the person who made it. A caller without a user id, which means every API key, gets
+`403 HUMAN_APPROVAL_REQUIRED` on `POST /api/v1/agent/approvals/:id/decide` and `POST /api/v1/ai/approvals/:id/decide`,
+for `approved` and `rejected` alike. The approvals of [human-only skills](../ai-skills.md) additionally need a user
+signed in to LumiBase itself. The agent reviewer keeps its own route; a decision it makes behind an API key is recorded
+with `approverType='agent'`, its `approverRunId`, and no `decidedBy`.
+
+An external-action tool that was declared `humanOnly` when its call was parked, and is registered again without the
+flag, still needs a person for that approval, but then accepts a session from a trusted external issuer too, as every
+external-action tool does.
+
+**Deadline.** Every approval parked by the harness gets `expires_at`: 168 hours by default, or the site's own value
+(1 to 2160 hours, or `null` for no deadline). Veto windows and promotions keep their own rules and never expire this way.
+
+- A decision after the deadline is refused with `EXPIRED` (`409` on `/agent/approvals/:id/decide`, `403` on
+  `/ai/approvals/:id/decide`), whether or not the sweep has run. The deadline is part of the claim, so an approve that
+  races it cannot run an expired action. One claimed in time runs to its end.
+- The sweep (`sweepExpiredApprovals`, every 5 minutes on Docker and on the Cloudflare cron) marks overdue approvals
+  `expired` and fails their run with `stopReason: approval_expired`, unless another approval of that run still waits.
+  A dispatched goal is then blocked with `RUN_FAILED`; it is not proposed again on its own. Retry the run to ask again.
+- `expired` is final: it cannot be reopened. Reopening a `failed` approval gives it a new deadline.
+- An expired approval breaks the agent's streak of succeeded runs, as an expired question does. It does not count as a
+  rejection.
+- Before the deadline (24 hours, or half of a shorter one) the site gets one `approval` notification with a link to the
+  inbox. The inbox shows the time left and moves approvals that are about to expire up.
+
+Changing the value affects approvals parked from then on. People change it in the Rollout panel of Mission Control or with
+`PUT /api/v1/agent/approvals/policy`; agents propose it with `setApprovalTtl`, which is human-only. The site setting
+behind it is `agentApprovals` (`{ "ttlHours": 168 }`); the settings API takes it from any
+administrator credential, an admin API key included, and refuses a value outside the range with `APPROVAL_TTL_INVALID`.
+
+#### Upgrade notes
+
+- No migration. Approvals that were pending before the upgrade have no deadline and never expire;
+  `pendingWithoutExpiry` in the policy counts them. Decide or reject them by hand.
+- New approvals expire after 168 hours. Set `ttlHours` to `null` to keep the earlier behaviour.
+- During a rolling upgrade, instances on the earlier version still park approvals without a deadline and still let the
+  agent reviewer decide human-only skills, until the last one is replaced.
+- After a rollback the earlier version refuses overdue approvals but does not sweep them: they stay `pending`.
+
+#### Agent runbook
+
+| Step | What the agent does |
+|---|---|
+| Discover | `getApprovalPolicy` returns the deadline, the counts of pending and expired approvals and `humanOnlySkills`; `GET /api/v1/agent/tools` has `humanOnly` per tool |
+| Preflight | Read `findings`. `APPROVAL_SWEEP_OVERDUE` means the sweep is not running, `APPROVAL_TTL_STORED_INVALID` that the stored value is ignored. `setApprovalTtl` refuses a bad value with `VALIDATION` before anything is parked |
+| Enable / disable | Expiry is on by default. To turn it off, propose `setApprovalTtl` with `{ "ttlHours": null, "reason": "…" }`. Human-only cannot be turned off |
+| Modify | `setApprovalTtl` with `{ "ttlHours": 72, "reason": "…" }` parks; a person approves it in Mission Control |
+| Upgrade | Nothing to run. Read the upgrade notes above and `pendingWithoutExpiry` |
+| Verify | `getApprovalPolicy` returns the approved `ttlHours`, `source: "site"` and no `findings` |
+| Roll back | `setApprovalTtl` with the `before` value from the `approval.policy_updated` activity entry. Parked approvals keep their deadline |
 
 ### Kill switch (the human "stop" right)
 
@@ -277,10 +330,13 @@ otherwise pass as an approver with no human in the audit trail). Among users:
 - the run's requester, when that requester is a **user** who still resolves on
   the site.
 
-Today only site administrators reach this route: the control-plane guard in
-front of `/api/v1/agent` admits nobody else, and an administrator already
-counts as an approver. The requester rule is therefore not reachable yet; it
-takes effect once backlog B207 moves the answer route out of the control plane.
+The requester does not have to be an administrator. The control-plane guard in
+front of `/api/v1/agent` lets a signed-in Studio user through to exactly two
+routes, `GET /questions/:id` and `POST /questions/:id/answer`, and the handlers
+then check that the question is theirs: anyone else gets `404` on the read and
+`403` on the answer. API keys, OAuth tokens, frontend sessions and a session
+acting as another user stop at the guard. Studio itself has no answer screen for
+non-administrators yet.
 
 The answer is 1–2000 characters, trimmed; with `allowFreeText: false` it must be
 one of the options (`400 ANSWER_NOT_AN_OPTION`). The claim of the `pending` row
@@ -424,7 +480,7 @@ Item CRUD is additionally classified by impact (#578): `createItem` with `status
 
 Skills can be overridden per-site via the `agent_tools` database table without redeploying.
 
-Generation skills resolve the LLM through `createConfiguredLLMProvider`. When `LLM_PROVIDER` (plus credentials) is not configured they fail with an explicit `LLM_NOT_CONFIGURED` error — there is no silent stub fallback in production routes. Provider failures surface as `LLM_PROVIDER_ERROR`, malformed model output as `LLM_INVALID_JSON`. Successful LLM-backed runs record `{ llm: { provider, model, estimatedTokens } }` in `agent_runs.metrics`.
+Generation skills resolve the LLM through `createConfiguredLLMProvider`. When `LLM_PROVIDER` (plus credentials) is not configured they fail with an explicit `LLM_NOT_CONFIGURED` error — there is no silent stub fallback. The Copilot chat answers `503 LLM_NOT_CONFIGURED` when `LLM_PROVIDER` names an unknown provider or one without its credentials; the `echo` stub runs only when `LLM_PROVIDER` is unset or `echo`. Provider failures surface as `LLM_PROVIDER_ERROR`, malformed model output as `LLM_INVALID_JSON`. Successful LLM-backed runs record `{ llm: { provider, model, estimatedTokens } }` in `agent_runs.metrics`.
 
 ## App generation MVP
 

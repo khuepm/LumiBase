@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 59
-lastUpdated: 2026-12-23T18:59:40.616Z
+version: 60
+lastUpdated: 2026-12-24T22:14:46.463Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9296241fad161b6c
+sourceHash: a476685578f95790
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T18:59:40.616Z
-codeVerifiedHash: 9296241fad161b6c
+codeVerified: 2026-12-24T22:14:46.463Z
+codeVerifiedHash: a476685578f95790
 codeVerifiedClaims: 180
 ---
 
@@ -202,7 +202,7 @@ bucket.
 
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
-| `LLM_PROVIDER` | ✗ | Provider LLM: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (mặc định: `echo`) |
+| `LLM_PROVIDER` | ✗ | Provider LLM: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (mặc định: `echo`, stub không gọi model nào). Tên lạ, hoặc provider thiếu credential, khiến mỗi lần gọi model lỗi `503 LLM_NOT_CONFIGURED` và nêu rõ thiếu gì |
 | `OPENAI_API_KEY` | Nếu provider `openai` | API key OpenAI |
 | `ANTHROPIC_API_KEY` | Nếu provider `anthropic` / `claude` | API key Anthropic |
 | `GEMINI_API_KEY` | Nếu provider `gemini` | API key Google Gemini |

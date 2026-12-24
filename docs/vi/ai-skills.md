@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-24T21:19:05.841Z
+version: 12
+lastUpdated: 2026-12-24T22:14:43.436Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8b19e276ff99b46a
+sourceHash: 3765d9c480c8a0da
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T21:19:05.841Z
-codeVerifiedHash: 8b19e276ff99b46a
+codeVerified: 2026-12-24T22:14:43.436Z
+codeVerifiedHash: 3765d9c480c8a0da
 codeVerifiedClaims: 12
 ---
 
@@ -82,12 +82,14 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 
 **Không bao giờ tự trị (#991).** Các kỹ năng mở rộng chính quyền hạn hoặc mã của hệ thống dùng chung trần L2 đó và luôn bị coi là nguy hiểm, nên chúng luôn chờ người duyệt ở mọi mức (hoặc bị từ chối ở L0): `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`, `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`, `updateUser` (`NEVER_AUTONOMOUS_SKILLS` trong `approval-human-only.ts`). Tự trị "kiếm được" chỉ áp dụng cho thao tác nội dung, không cho những kỹ năng này.
 
-**Kỹ năng chỉ người duyệt.** Các kỹ năng không thể đảo ngược và không bao giờ tự trị ở trên, `createIntent` và `createCdcSubscription`, cùng mọi kỹ năng mà một module khai `humanOnly: true` trên `SkillDefinition`, chỉ một người dùng đã đăng nhập vào LumiBase mới duyệt được. `isHumanOnlySkill` trong `approval-human-only.ts` là nơi duy nhất quyết định điều này; không setting, cờ hay override `agent_tools` nào của site đổi được kết quả. Bản khai có thể thêm một kỹ năng; `humanOnly: false` không gỡ được các tên ở trên. Một kỹ năng như vậy:
+**Kỹ năng chỉ người duyệt.** Các kỹ năng không thể đảo ngược và không bao giờ tự trị ở trên, `createIntent`, `createCdcSubscription` và `setApprovalTtl`, cùng mọi kỹ năng mà một module khai `humanOnly: true` trên `SkillDefinition`, chỉ một người dùng đã đăng nhập vào LumiBase mới duyệt được. `isHumanOnlySkill` trong `approval-human-only.ts` là nơi duy nhất quyết định điều này; không setting, cờ hay override `agent_tools` nào của site đổi được kết quả. Bản khai có thể thêm một kỹ năng; `humanOnly: false` không gỡ được các tên ở trên. Một kỹ năng như vậy:
 
 - không bao giờ chạy khi chưa được duyệt, ở mọi mức tự trị (L0 từ chối, L1–L4 giữ lại chờ duyệt, và không bao giờ vào cửa sổ phủ quyết);
 - được giữ lại với `approvalPolicy: "human_required"`;
 - bị từ chối với `403 HUMAN_APPROVAL_REQUIRED` khi API key, OAuth token, webhook chat chung, một phiên đang đóng vai người khác hoặc một phiên từ JWT của external issuer tin cậy tìm cách duyệt, và với `403 HUMAN_ONLY` đối với agent reviewer. Approval vẫn ở `pending`. Nút trong Slack được tính là người đã bấm;
-- vẫn bị từ chối (reject) được bởi bất kỳ ai có quyền quyết định approval, trừ agent reviewer.
+- vẫn bị từ chối (reject) được bởi bất kỳ người dùng nào có quyền quyết định approval, nhưng không bởi API key hay agent reviewer.
+
+Approval không ai quyết định sẽ [hết hạn](features/agent-harness-layer.md#55-approval-chỉ-người-duyệt-và-hết-hạn), sau 168 giờ trừ khi site đặt giá trị khác.
 
 `GET /api/v1/agent/tools` trả `humanOnly` cho mọi tool, nên agent đọc được danh sách thay vì chép tay.
 
@@ -119,6 +121,7 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 | `listDeploymentTargets` / `listDeployments` / `getDeploymentStatus` / `triggerDeployment` | `deployments:read` / `deployments:write` | safe / dangerous (`trigger` gated by HITL below autopilot) |
 | `listCdcSubscriptions` / `getCdcSubscriptionStatus` / `createCdcSubscription` / `replayCdcSubscription` / `deleteCdcSubscription` | `cdc:manage` | reads safe; `create`/`replay`/`delete` are control-plane → HITL below autopilot. `create`/`replay` carry an explicit `dangerous` flag, `delete` via the `delete` name prefix — so the agent/MCP path matches the admin-only `/api/v1/cdc` REST surface |
 | `askUser` / `getUserAnswer` | `items:read` | an toàn — `askUser` đỗ run ở `waiting_user` tới khi một người trả lời trong Mission Control (hoặc hết hạn / bị huỷ); `getUserAnswer` chỉ trả câu trả lời cho người đã hỏi, dưới dạng dữ liệu không tin cậy. Không nằm trên thang autonomy: được hỏi ở mọi mức. Không được cung cấp cho Copilot chat, vốn không có run nào để tạm dừng. Xem [agent harness](features/agent-harness-layer.md#54-hỏi-người-dùng-askuser-710) |
+| `getApprovalPolicy` / `setApprovalTtl` | `config:read` / `config:write` | an toàn / nguy hiểm · chỉ người duyệt — đọc thời gian chờ của approval, số đang chờ hoặc đã hết hạn, và tool nào chỉ người mới duyệt được; đề xuất hạn khác (`ttlHours` 1–2160 hoặc `null`, kèm `reason`) |
 | `describeImage` / `extractFieldsFromPdf` | `items:read` | an toàn — chỉ đọc; file được đọc bằng quyền `files::read` của người gọi. `describeImage` trả alt text, `extractFieldsFromPdf` đề xuất giá trị field cho một item mới (việc tạo item là một lời gọi `createItem` riêng). Xem [Ảnh và PDF làm đầu vào](#ảnh-và-pdf-làm-đầu-vào-709) |
 | `proposeSiteSkill` | `config:write` | nguy hiểm — dưới autopilot luôn chờ một người duyệt; đề xuất được duyệt tạo ra một Site Skill **draft** (không bao giờ active, không ghi đè slug đã có), với tên agent và `rationale` trên version trail. Xem [Site Skills](features/site-skills.md#agent-đề-xuất-skill) |
 | `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | chỉ site admin; đọc và soạn catalog là an toàn, `instantiate` là control-plane → luôn chờ duyệt, gắn với plan. Chỉ nối trên `POST /api/v1/mcp` và các route duyệt; không cung cấp cho Copilot chat. Xem [Backend templates](features/backend-templates.md#mcp-và-agent-tool) |

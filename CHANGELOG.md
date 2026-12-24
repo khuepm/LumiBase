@@ -10,6 +10,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Upgrade notes
+- Approvals parked after the upgrade expire after 168 hours, and their run fails with `approval_expired`. Set another
+  value, or `null` for no deadline, in Mission Control or with `PUT /api/v1/agent/approvals/policy`. Approvals that were
+  already pending never expire; `pendingWithoutExpiry` counts them.
+- If `LLM_PROVIDER` names an unknown provider or one without its credentials, the Copilot now answers
+  `503 LLM_NOT_CONFIGURED` instead of the keyword stub. Fix the variable, or set `LLM_PROVIDER=echo` to keep the stub.
+- With an active constitution that has an `llm_judge` evaluator, publishing an artifact now calls the site's model and is
+  charged to its generation quota. Content over 48,000 characters is refused, not judged in part.
 - The skills listed under Changed below, and external-action tools, can be approved only by a signed-in user. An
   automation that approves them with an API key, an OAuth token or the generic chat webhook gets
   `403 HUMAN_APPROVAL_REQUIRED`; have a person approve them in Mission Control, or with the Slack button. This also
@@ -22,6 +29,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   the inbox like any other approval.
 
 ### Added
+- **Approvals expire.** Every approval the harness parks has a deadline: 168 hours, or the site's own value (1 to 2160
+  hours, or `null`). A decision after it is refused with `EXPIRED`, a sweep on Docker and Cloudflare settles the approval
+  and its run, and the site is notified once before that. Read and change it with `GET`/`PUT
+  /api/v1/agent/approvals/policy`, in Mission Control, or through the skills `getApprovalPolicy` and `setApprovalTtl`
+  (human-only). The inbox shows the time left.
+- The person whose agent run asked a question with `askUser` can read and answer it through the API without being an
+  administrator (`GET /api/v1/agent/questions/:id`, `POST .../answer`). Studio has no screen for this yet.
 - **Human-only skills.** A skill or external-action tool can declare `humanOnly: true`: it never runs without an
   approval, at any autonomy level, and only a signed-in user can give that approval. `GET /api/v1/agent/tools` and the
   SDK's `AgentToolDefinition` carry `humanOnly`.
@@ -31,8 +45,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `revokeApiKey`, `removeUser`,
   `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`,
   `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`,
-  `updateUser`, `createCdcSubscription` and `createIntent`. API keys, OAuth tokens, the agent reviewer and the generic chat webhook cannot approve them. Rejecting
-  is unchanged, except that the agent reviewer cannot reject them either.
+  `updateUser`, `createCdcSubscription`, `createIntent` and the new `setApprovalTtl`. API keys, OAuth tokens, the agent
+  reviewer and the generic chat webhook cannot approve them. The agent reviewer cannot reject them either.
+- An API key that decides an approval, `approved` or `rejected`, gets `403 HUMAN_APPROVAL_REQUIRED` instead of a `500`:
+  a decision is recorded under a user. An agent reviewer that calls with an API key no longer fails the same way.
+- A misconfigured `LLM_PROVIDER` is an error (`503 LLM_NOT_CONFIGURED`, naming the missing variable) instead of answers
+  from the `echo` stub. The stub still runs when `LLM_PROVIDER` is unset or `echo`.
+- New approvals have UUIDv7 ids. Existing ids are unchanged.
 - **Security:** a session acting as another user (a token with an `act` claim) no longer counts as a person where one is
   required: human-only approvals, autonomy promotions, deployment and GitOps approvals, external-action tools and their
   secrets.
@@ -41,6 +60,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - `POST /api/v1/agent/approvals/:id/decide` answers `403 HUMAN_APPROVAL_REQUIRED` for such a refusal instead of
   `409 EXECUTION_FAILED`. `POST /api/v1/ai/approvals/:id/decide` still answers `403`, now with the specific code (for
   example `HUMAN_APPROVAL_REQUIRED` or `APPROVAL_PROVENANCE_MISSING`) instead of always `FORBIDDEN`.
+
+### Fixed
+- Publishing an artifact under a constitution with an `llm_judge` evaluator always failed with `LLM_NOT_CONFIGURED`. The
+  judge now runs, on the whole content instead of its first 6,000 characters.
+- Rejecting through `POST /api/v1/ai/approvals/:id/decide`, the Slack button or the chat webhook left the approval
+  pending in the Mission Control inbox.
+- The Approvals tab of the agent harness page never showed interrupted (`failed`) approvals, so their Reopen button was
+  out of reach.
 
 ## [2.6.0] - 2026-12-24
 
