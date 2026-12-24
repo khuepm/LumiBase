@@ -4,15 +4,18 @@ import { admitFlowRun } from '../services/flow-run-quota';
  *
  *   GET    /api/v1/flows           list flows
  *   POST   /api/v1/flows           create flow
+ *   GET    /api/v1/flows/doctor    checks and upgrade report (read-only)
  *   GET    /api/v1/flows/:id       get flow detail
  *   PATCH  /api/v1/flows/:id       update flow (graph/status)
  *   DELETE /api/v1/flows/:id       delete flow
+ *   POST   /api/v1/flows/:id/upgrade                         give conditions branches
  *   GET    /api/v1/flows/:id/revisions                       list before-images
  *   POST   /api/v1/flows/:id/revisions/:revisionId/revert    go back to one
  *   POST   /api/v1/flows/:id/run   trigger a manual run
  *   GET    /api/v1/flows/:id/runs  list runs
  */
 
+import { CONDITION_UPGRADE_ACTIONS } from '@lumibase/contracts';
 import { flows, flowRuns } from '@lumibase/database';
 import { and, desc, eq } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
@@ -20,7 +23,8 @@ import { createMiddleware } from 'hono/factory';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { EmailService } from '../services/email/email-service';
-import { listOperations } from '../services/flow-service';
+import { runFlowDoctor } from '../services/flow-doctor';
+import { FLOW_MAX_NODES, listOperations } from '../services/flow-service';
 import { principalRefFromAuth } from '../services/effective-capability-service';
 import { queueAccepts } from '../services/queue-routing';
 import {
@@ -33,6 +37,7 @@ import {
   listFlowRevisionRecords,
   revertFlowRecord,
   updateFlowRecord,
+  upgradeFlowRecord,
   type FlowAuthor,
 } from '../services/flow-management';
 import {
@@ -141,9 +146,19 @@ flowsRouter.post('/:id/trigger', async (c) => {
 
 flowsRouter.use('*', requireFlowAdmin);
 
-// Registered before `/:id` so "operations" and "runs" are not captured as flow ids.
+// Registered before `/:id` so "operations", "doctor" and "runs" are not captured as flow ids.
 flowsRouter.get('/operations', (c) => {
   return c.json({ data: { operations: listOperations() } });
+});
+
+flowsRouter.get('/doctor', async (c) => {
+  const report = await runFlowDoctor({
+    db: c.get('db'),
+    siteId: c.get('siteId'),
+    env: c.env as unknown as Record<string, unknown>,
+    cache: c.get('runtime')?.cache,
+  });
+  return c.json({ data: report });
 });
 
 // Site-scoped run poll endpoint (high-load §10.3; design §18).
@@ -205,6 +220,28 @@ flowsRouter.patch('/:id', async (c) => {
       author: authorOf(c),
     });
     return c.json({ data: flow, meta: { warnings } });
+  } catch (error) {
+    return saveError(c, error);
+  }
+});
+
+export const flowUpgradeBody = z.object({
+  baseUpdatedAt: flowVersion,
+  choices: z
+    .array(z.object({ nodeId: z.string().min(1), action: z.enum(CONDITION_UPGRADE_ACTIONS) }))
+    .min(1)
+    .max(FLOW_MAX_NODES),
+});
+
+flowsRouter.post('/:id/upgrade', async (c) => {
+  const parsed = flowUpgradeBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return validationErrors(c, parsed.error);
+  try {
+    const { flow, revisionId, warnings } = await upgradeFlowRecord(c.get('db'), c.get('siteId'), c.req.param('id'), {
+      ...parsed.data,
+      author: authorOf(c),
+    });
+    return c.json({ data: { flow, revisionId }, meta: { warnings } });
   } catch (error) {
     return saveError(c, error);
   }

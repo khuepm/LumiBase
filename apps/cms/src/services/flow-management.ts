@@ -306,13 +306,18 @@ export async function revertFlowRecord(
   });
 }
 
+export async function readFlowRecord(db: Database, siteId: string, id: string): Promise<FlowRow> {
+  const [flow] = await db
+    .select()
+    .from(flows)
+    .where(and(eq(flows.id, id), eq(flows.siteId, siteId)));
+  if (!flow) throw new FlowSaveError([{ code: 'NOT_FOUND', message: 'Flow not found' }], 404);
+  return flow;
+}
+
 /** Newest first, metadata only: a snapshot can hold headers and addresses. */
 export async function listFlowRevisionRecords(db: Database, siteId: string, flowId: string, limit = FLOW_REVISIONS_KEPT) {
-  const [flow] = await db
-    .select({ id: flows.id })
-    .from(flows)
-    .where(and(eq(flows.id, flowId), eq(flows.siteId, siteId)));
-  if (!flow) throw new FlowSaveError([{ code: 'NOT_FOUND', message: 'Flow not found' }], 404);
+  await readFlowRecord(db, siteId, flowId);
   return db
     .select({
       id: flowRevisions.id,

@@ -1419,4 +1419,57 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
     },
     requiredCapabilities: ['schema:read'],
   },
+
+  // ── Flow checks, history and changes (E06) ─────────────────────────────────
+  checkFlows: {
+    name: 'checkFlows',
+    description: 'Check the flows of this site: mail readiness, runs that never ended, and steps that need a decision after an upgrade. Changes nothing.',
+    parameters: { type: 'object', properties: {}, required: [] },
+    requiredCapabilities: ['flows:read'],
+  },
+  listFlowRevisions: {
+    name: 'listFlowRevisions',
+    description: 'List the stored earlier states of one flow, newest first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Flow id.' },
+        limit: { type: 'number', description: 'At most 50.' },
+      },
+      required: ['id'],
+    },
+    requiredCapabilities: ['flows:read'],
+  },
+  updateFlow: {
+    name: 'updateFlow',
+    description: 'Change one flow. Always requires approval by a person.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Flow id.' },
+        baseUpdatedAt: { type: 'string', description: 'The updatedAt you read; a newer flow is not overwritten.' },
+        change: {
+          type: 'object',
+          description:
+            '{ patch } with the fields to replace (name, description, status, triggerType, triggerOptions without token, graph), or { conditionUpgrade: [{ nodeId, action }] } with choices from checkFlows.',
+        },
+      },
+      required: ['id', 'baseUpdatedAt', 'change'],
+    },
+    requiredCapabilities: ['flows:write'],
+  },
+  revertFlow: {
+    name: 'revertFlow',
+    description: 'Put one flow back to a stored earlier state. Always requires approval by a person.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Flow id.' },
+        baseUpdatedAt: { type: 'string', description: 'The updatedAt you read; a newer flow is not overwritten.' },
+        revisionId: { type: 'string', description: 'Revision id from listFlowRevisions.' },
+      },
+      required: ['id', 'baseUpdatedAt', 'revisionId'],
+    },
+    requiredCapabilities: ['flows:write'],
+  },
 };

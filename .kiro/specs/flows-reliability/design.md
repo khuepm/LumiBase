@@ -682,3 +682,14 @@ Các mục dưới đây **thay** phần tương ứng ở trên; chỗ nào l�
 | P13 | Cửa sổ ngày tính theo UTC. Upgrade note thêm dòng: graph đọc `steps.<mail>.queued` / `.to` / `.subject` thấy giá trị khác ngay sau nâng cấp. `packages/mcp-server/src/governed.ts:181`: đổi lý do của `update_flow` và hai con số đếm trong test đi kèm; không định tuyến lại tool. Migration `0098` viết tay theo cách repo đang làm, không dùng `pnpm db:generate` | §11, tasks 4.1 |
 
 Trình tự §7.1 sau sửa đổi: `1 flag → 1a environment → 2 options → 3 db/siteId/runId → 4 ctx.env.email → 5 policy → 6 người nhận → 7 suppression → 8 nội dung → 9 claim ledger → 10 ngân sách → 11 gửi → 12 ledger + audit`.
+
+## 16. Sai khác khi thực thi (người thực thi ghi, chờ reviewer)
+
+| # | Khác gì | Vì sao |
+|---|---|---|
+| I1 | `updateFlow` nhận `{ id, baseUpdatedAt, change }`, `change` là `{ patch }` **hoặc** `{ conditionUpgrade }` (thay cho hai trường tuỳ chọn cạnh nhau ở §4.2) | Repo yêu cầu JSON Schema quảng bá khớp đúng với phép kiểm của server (`tool-schema-fidelity.test.ts`). "Đúng một trong hai" không biểu diễn được bằng hai trường tuỳ chọn; union thì được |
+| I2 | `dispatchId` của lịch là `slot:<epoch ms>` thay cho ISO (P9) | Cùng nghĩa; `toISOString()` ném lỗi với giá trị ngày hỏng |
+| I3 | Sweep run gián đoạn chạy mỗi giờ (cron Docker, `HOURLY_SWEEPS` ở Workers), không nằm trong tick mỗi phút | Hạn thuê tính bằng giờ; quét mỗi phút chỉ tốn truy vấn |
+| I4 | Skill mới chạm `ai-harness.ts` ở: import, `flowSkills(...)` trong `Object.assign`, `env` của `SkillServices`, hai tên trong `NEVER_AUTONOMOUS_SKILLS` | Doctor cần biết deployment có transport hay không. Hai tên là phương án OD-2/A1 khi E02 slice 1 chưa có; `humanOnly: true` đã khai trên skill |
+| I5 | `flow_revisions.approval_id` để trống với ghi từ skill | Harness chưa đưa id của approval cho skill; ghi ở B347 |
+| I6 | Lỗi DB trong node `mail` thành `FLOW_MAIL_UNAVAILABLE`, không mang message | Message của driver chứa tham số, tức có thể chứa địa chỉ |

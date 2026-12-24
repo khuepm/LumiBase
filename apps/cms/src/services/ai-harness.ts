@@ -4,6 +4,7 @@ import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '.
 import { validateGroundedContent, type GroundingSource } from './grounded-content';
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
+import { flowSkills } from './flow-agent-tools';
 import { SkillError } from './skill-error';
 import {
   agentApprovals,
@@ -319,6 +320,8 @@ interface SkillServices {
   backendTemplates?: BackendTemplateToolContext;
   /** The approval requester while an approval executes; null on a direct call. */
   requester?: () => MagicContext | null;
+  /** Deployment bindings, for tools that report configuration (never values). */
+  env?: Readonly<Record<string, unknown>>;
 }
 
 // ---------------------------------------------------------------------------
@@ -429,6 +432,8 @@ export const NEVER_AUTONOMOUS_SKILLS: ReadonlySet<string> = new Set([
   'createWebhook',
   'updateWebhook',
   'createFlow',
+  'updateFlow',
+  'revertFlow',
   'upsertSetting',
   'deleteSetting',
   'createRole',
@@ -2781,6 +2786,8 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
   Object.assign(
     skills,
     backendTemplateSkills(services.backendTemplates, services.requester ?? (() => null), () => services.markTouched?.()),
+    // E06: the same admin check of the request serves both tool groups.
+    flowSkills({ db, siteId, cache: services.cache, env: services.env, access: services.backendTemplates }, services.requester ?? (() => null), () => services.markTouched?.()),
   );
 
   // One schema source, two consumers (#454). The canonical Zod contracts in
@@ -3127,6 +3134,7 @@ export class AISecureHarness {
         // Tenant context + KeyProvider enable the deployment skills.
         keys: config.keys,
         cache: config.cache,
+        env: config.env ?? (typeof process !== 'undefined' ? process.env : undefined),
         // Reaches the services this factory builds itself (deployments,
         // cdc-feed, content-versions), which the constructor cannot proxy.
         trackTouch: (service) => this.serviceTouch.wrap(service),
