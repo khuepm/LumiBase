@@ -45,8 +45,10 @@ Slice 1 nằm trên nhánh `claude/v270-approval-integrity`, **tách commit** kh
 
 ### S1-T2 · 🔒 Gate: human-only luôn dangerous, trần L2, không tự chạy
 
-- **File:** `apps/cms/src/services/ai-harness.ts` (`:3646-3651`, `:3665`, `:3688-3694`, `:3848`,
-  `:4152-4154`, `:5388-5394`).
+- **File:** `apps/cms/src/services/ai-harness.ts` (`:2829-2857`, `:3646-3651`, `:3665`,
+  `:3688-3694`, `:3848`, `:4152-4154`, `:5332-5345`, `:5386-5394`);
+  `packages/contracts/src/platform/external-actions.ts` (`:126-144`) và nơi kiểm đăng ký external
+  tool.
 - **Làm:** design §4.2.
 - **Test:** mới `apps/cms/src/services/__tests__/human-only-gate.db.integration.test.ts`, dùng
   một skill thử đăng ký vào harness: `{ name: 'probeHumanOnly', requiredCapabilities:
@@ -64,10 +66,15 @@ Slice 1 nằm trên nhánh `claude/v270-approval-integrity`, **tách commit** kh
   7. External tool thử (`risk: low`, reversible, `minAutonomousLevel` đạt được) khai thêm
      `humanOnly: true`, grant đủ mức: `pending_approval`. Cùng tool **không** `humanOnly`: tự chạy
      như hôm nay (đối chứng, để biết ca 7 đỏ vì đúng lý do).
+  7b. External tool `reversibility: 'read_only'` + `humanOnly: true` ⇒ `pending_approval`, handler
+     không gọi; với `autonomyCap: 0` ⇒ `denied` `AUTONOMY_SHADOW` (review-log C1). Đăng ký external
+     tool với `humanOnly: 'yes'` ⇒ bị từ chối lúc đăng ký (C2).
   8. Đối chứng: cùng skill thử bỏ `humanOnly` ⇒ `executed` ở mọi ca 1–3 (chứng minh test đang đo
      `humanOnly`, không phải thứ khác).
 - **Đột biến:** (a) bỏ `humanOnly` khỏi `isDangerous` ⇒ ca 1 đỏ; (b) để `irreversible: false` ⇒
-  ca 2 đỏ; (c) bỏ nhánh `executeLegacy` ⇒ ca 6 đỏ; (d) bỏ `&& !humanOnly` ở external ⇒ ca 7 đỏ.
+  ca 2 đỏ; (c) bỏ nhánh `executeLegacy` ⇒ ca 6 đỏ; (d) bỏ `&& !humanOnly` ở external ⇒ ca 7 đỏ;
+  (e) bỏ `humanOnly` khỏi điều kiện vào khối external ⇒ ca 7b đỏ. Đột biến (a) chỉ có nghĩa khi
+  `coreTool`/`getTool` không tự nâng `riskPolicy.level` (review-log C4, xem S1-T8).
   Đột biến "bỏ `!humanOnly &&` ở nhánh L3" **không** làm test nào đỏ (trần L2 đã chặn): ghi rõ
   trong báo cáo là phòng thủ thừa có chủ ý, không tính là thiếu test.
 - **Xong khi:** 8 ca xanh; `autonomy-resolver.property.test.ts`,
@@ -150,6 +157,7 @@ Slice 1 nằm trên nhánh `claude/v270-approval-integrity`, **tách commit** kh
 
 - **File:** `apps/cms/src/env.ts` (`AuthPrincipal`, `:505-545`);
   `apps/cms/src/modules/chat-agent/dispatch.ts` (`:36-38`);
+  `apps/cms/src/middleware/auth.ts` (`:474-483`, đặt `delegatedBy: 'external-jwt'`);
   `apps/cms/src/services/governed-capabilities.ts` (`:231-244`).
 - **Làm:** design §4.4 "Kênh chat".
 - **Test:** thêm vào `apps/cms/src/modules/chat-agent/__tests__/chat-agent.db.integration.test.ts`
@@ -161,16 +169,22 @@ Slice 1 nằm trên nhánh `claude/v270-approval-integrity`, **tách commit** kh
   4. đơn vị: `approvalDeciderFromAuth({ type: 'user', userId, delegatedBy: 'x', raw: {} })` ⇒
      `{ kind: 'api_key' }`; không có `delegatedBy` ⇒ `human`;
   5. đơn vị: `chatPrincipal({ userId, channel: 'slack' })` không có `delegatedBy`;
-     `channel: 'webhook'` và một tên kênh lạ đều có.
-- **Đột biến:** bỏ `&& !auth?.delegatedBy` ⇒ ca 1 và 4 đỏ.
-- **Xong khi:** xanh; `g2-governed-capabilities.test.ts`, `signatures.test.ts` xanh. Nếu owner
-  chọn OD-1 phương án (a), ca 3 đảo thành 403 và `chatPrincipal` luôn đặt `delegatedBy`.
+     `channel: 'webhook'` và một tên kênh lạ đều có;
+  6. (K7) admin đăng nhập bằng JWT external issuer duyệt `createApiKey` qua
+     `/agent/approvals/:id/decide` ⇒ `403 HUMAN_APPROVAL_REQUIRED`; cùng người duyệt `updateItem`
+     ⇒ `200`; cùng người đăng nhập LumiBase trực tiếp ⇒ duyệt được `createApiKey`;
+  7. (K7) phiên có claim `act` (impersonation) của một admin ⇒ `403 HUMAN_APPROVAL_REQUIRED` cho
+     `createApiKey`; đơn vị: `approvalDeciderFromAuth` với `raw.act` ⇒ `api_key`.
+- **Đột biến:** bỏ `&& !auth?.delegatedBy` ⇒ ca 1, 4, 6 đỏ; bỏ `&& !isImpersonated(auth)` ⇒ ca 7
+  đỏ; bỏ dòng đặt `delegatedBy` ở `auth.ts` ⇒ ca 6 đỏ.
+- **Xong khi:** xanh; `g2-governed-capabilities.test.ts`, `signatures.test.ts` xanh; test deploy,
+  GitOps, tool secret nào đang dùng phiên external JWT hay impersonation làm người duyệt thì mã
+  hoá hành vi K7 đảo ⇒ sửa và liệt kê.
 
 ### S1-T7 · Promotion dùng chung Human decider
 
-- **File:** `apps/cms/src/routes/agent.ts` (handler `:394-420`). **Vùng dòng này thuộc E03 theo
-  `portfolio.md` §3.4** — báo điều phối trước khi sửa; nếu E03 từ chối, bỏ task (không chặn hợp
-  đồng, Req 1.10 ghi "không có khai thác đã biết").
+- **File:** `apps/cms/src/routes/agent.ts` (handler `:394-420`). Vùng dòng này thuộc E03 theo
+  `portfolio.md` §3.4; **điều phối đã cho phép** sửa đúng một phép kiểm (review-log C8).
 - **Test:** thêm một ca vào test route promotion hiện có (tìm bằng
   `grep -rl "promotions" apps/cms/src/routes/__tests__`): principal `delegatedBy` ⇒
   `403 HUMAN_APPROVAL_REQUIRED`; phiên admin ⇒ như cũ.
@@ -178,8 +192,9 @@ Slice 1 nằm trên nhánh `claude/v270-approval-integrity`, **tách commit** kh
 
 ### S1-T8 · Khám phá: `humanOnly` ở `GET /agent/tools` + kiểu SDK
 
-- **File:** `apps/cms/src/services/tool-registry-service.ts` (`:143-157`, và sau vòng trộn
-  override `:238-260`); `packages/sdk/src/types.ts` (`:106` vùng `AgentToolDefinition`).
+- **File:** `apps/cms/src/services/tool-registry-service.ts` (**chỉ** bước cuối của `listTools`,
+  `:230-265`; `coreTool` và `getTool` không đổi — review-log C4);
+  `packages/sdk/src/types.ts` (`:106` vùng `AgentToolDefinition`).
 - **Làm:** design §4.5.
 - **Test:** thêm vào test của tool registry (tìm bằng `grep -rl "ToolRegistryService"
   apps/cms/src --include=*.test.ts`):
@@ -187,7 +202,11 @@ Slice 1 nằm trên nhánh `claude/v270-approval-integrity`, **tách commit** kh
   2. `listItems` ⇒ `humanOnly: false`;
   3. override của site đặt `riskPolicy.approvalPolicy: 'none'` cho `createApiKey` ⇒ response
      vẫn `humanOnly: true`, `human_required`;
-  4. mọi tool trong response có `humanOnly` kiểu boolean.
+  4. mọi tool trong response có `humanOnly` kiểu boolean;
+  5. override của site đặt `level: 'blocked'` cho `createApiKey` ⇒ response giữ `blocked`,
+     `humanOnly: true` (review-log C5);
+  6. `getTool('probeHumanOnly')` trả `riskPolicy.level` **không** bị nâng (`safe`) — khoá C4;
+  7. `createCdcSubscription`, `createIntent` ⇒ `humanOnly: true`.
 - **Xong khi:** xanh; `pnpm -F @lumibase/sdk build` (hoặc typecheck) xanh.
 
 ### S1-T9 · Docs + CHANGELOG của slice 1 (cùng PR hợp đồng)
@@ -204,7 +223,16 @@ Slice 1 nằm trên nhánh `claude/v270-approval-integrity`, **tách commit** kh
 - **Xong khi:** `pnpm docs:i18n:detect` báo các cặp đã sửa up-to-date; upgrade note nêu rõ mục
   2 của §4.7 (API key không còn duyệt được).
 
-**Điều kiện xong của Slice 1:** S1-T1…T6, T8, T9 xanh (T7 tuỳ E03); bảng đột biến đầy đủ trong
+### S1-T10 · 🔒 `createCdcSubscription`, `createIntent` là human-only (Req 1.13, review-log C7)
+
+- **File:** `apps/cms/src/services/ai-harness.ts` (`:2007`, `:2696`).
+- **Test:** thêm vào `human-only-gate.db.integration.test.ts`: với grant L4 cho `intents:write` /
+  `cdc:manage`, hai skill ⇒ `pending_approval` + `human_required`, handler không gọi; reviewer
+  agent ⇒ `HUMAN_ONLY`; `listIntents` và skill đọc CDC không đổi.
+- **Đột biến:** bỏ `humanOnly: true` trên từng skill ⇒ ca tương ứng đỏ (handler chạy ở L4).
+- **Xong khi:** xanh; test có sẵn nào cho hai skill này tự chạy ở L4 ⇒ sửa và liệt kê.
+
+**Điều kiện xong của Slice 1:** S1-T1…T10 xanh; bảng đột biến đầy đủ trong
 báo cáo; `pnpm -F @lumibase/cms test` và `pnpm typecheck` xanh toàn bộ; E01 khai được
 `humanOnly: true` trên một skill ở file module của mình và nhận đủ bảng bảo đảm mà không sửa
 `ai-harness.ts`.

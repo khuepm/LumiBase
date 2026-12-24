@@ -24,9 +24,12 @@ không phụ thuộc slice nào khác.
   `kind` khác trên cùng bảng và có vòng đời riêng.
 - **Human-only skill**: skill có `humanOnly: true` trong `SkillDefinition`, **hoặc** có tên trong
   `NEVER_AUTONOMOUS_SKILLS` ∪ `IRREVERSIBLE_SKILLS`.
-- **Human decider**: `approvalDeciderFromAuth(auth).kind === 'human'` — phiên đăng nhập của một
-  staff user; không phải API key (mọi scope), OAuth access token, phiên frontend, anonymous, hay
-  agent reviewer (`apps/cms/src/services/governed-capabilities.ts:231-244`).
+- **Human decider**: `approvalDeciderFromAuth(auth).kind === 'human'` — phiên mà một staff user
+  **tự đăng nhập vào LumiBase**. Không phải: API key (mọi scope), OAuth access token, JWT của
+  external issuer (dù là SSO của nhân viên: code không phân biệt được với token máy), phiên
+  impersonation (token có claim `act`), principal do hệ thống khác khai hộ (`delegatedBy`, ví dụ
+  webhook chat), phiên frontend, anonymous, agent reviewer
+  (`apps/cms/src/services/governed-capabilities.ts:231-244`; điều phối chốt ở review-log C3, C6).
 - **Decision path**: bất kỳ đoạn code nào chuyển một Approval ra khỏi `pending`, hoặc chạy
   action đã lưu của nó. Danh sách đầy đủ ở design §3.
 - **TTL**: thời hạn của Approval mới, tính từ lúc park.
@@ -47,8 +50,9 @@ không bao giờ tự mở cổng cho agent.
    thuộc `NEVER_AUTONOMOUS_SKILLS`; tên thuộc `IRREVERSIBLE_SKILLS`. `humanOnly: false` khai
    tường minh SHALL NOT gỡ được một skill khỏi hai tập tên: tập thắng. External-action tool giữ
    nguyên hành vi hiện có (approval của nó chỉ người duyệt; có tự chạy hay không do khai báo
-   `external` của nó quyết định); một external tool khai thêm `humanOnly: true` thì SHALL NOT
-   bao giờ tự chạy, ở mọi mức autonomy.
+   `external` của nó quyết định); một external tool khai thêm `humanOnly: true` (trường mới trên
+   `ExternalActionToolDefinition`) thì SHALL NOT bao giờ tự chạy, ở mọi mức autonomy và với mọi
+   `reversibility` kể cả `read_only`, và ở L0 vẫn bị từ chối.
 3. Phép phân loại SHALL là một hàm thuần duy nhất (`isHumanOnlySkill`) mà harness, reviewer,
    tool registry và test cùng gọi; không nơi nào tự viết lại điều kiện.
 4. WHEN một human-only skill được gọi qua đường governed THEN nó SHALL được xử lý như skill
@@ -67,12 +71,13 @@ không bao giờ tự mở cổng cho agent.
 7. Decider không phải người SHALL nhận, trước khi có bất kỳ ghi nào vào approval, run hay tool
    call:
    - agent reviewer (`POST /api/v1/agent/approvals/:id/agent-decide`): `403 HUMAN_ONLY`;
-   - API key, OAuth token, phiên frontend, decider không khai (`undefined`) qua
+   - API key, OAuth token, JWT của external issuer, phiên impersonation, phiên frontend,
+     decider không khai (`undefined`) qua
      `POST /api/v1/agent/approvals/:id/decide` và `POST /api/v1/ai/approvals/:id/decide`:
      `403 HUMAN_APPROVAL_REQUIRED`;
    - kênh chat **webhook chung** (`POST /api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide`):
      `403 HUMAN_APPROVAL_REQUIRED`, vì danh tính người duyệt ở đó là do bên gọi tự khai dưới một
-     shared secret (design §3, P7).
+     shared secret (design §3, P6).
    Sau lần từ chối, Approval SHALL vẫn `pending` và một người vẫn duyệt được.
 8. `POST /api/v1/agent/approvals/:id/decide` SHALL trả đúng mã lỗi của harness khi có
    (`HUMAN_APPROVAL_REQUIRED` → 403), thay vì gói mọi thất bại thành `409 EXECUTION_FAILED`.
@@ -88,7 +93,11 @@ không bao giờ tự mở cổng cho agent.
     và E01 đọc được danh sách mà không chép tay.
 12. Không có công tắc runtime nào (setting, flag, env, override `agent_tools` của site) tắt được
     human-only. Chỉ đổi bằng code.
-13. Test bảo mật của requirement này SHALL qua kiểm đột biến (tasks §Slice 1): bỏ từng phép kiểm
+13. `createCdcSubscription` (mở kênh đẩy dữ liệu ra ngoài, cùng loại với `createWebhook`) và
+    `createIntent` (đặt được `budget.maxPublishesPerHour`, tức nới ngân sách publish của chính
+    agent) SHALL khai `humanOnly: true` trên skill, không thêm tên vào hai tập (review-log C7,
+    điều phối chốt). Tổng cộng 23 skill core là human-only.
+14. Test bảo mật của requirement này SHALL qua kiểm đột biến (tasks §Slice 1): bỏ từng phép kiểm
     thì ít nhất một test đỏ.
 
 #### Hợp đồng cho epic khác (E01, E03, E06, E07)
