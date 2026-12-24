@@ -188,8 +188,7 @@ const formRouting: Sweep = async ({ db, systemDb, runtime, env, scope, tenantGat
   const { notifyHourlyLimit } = await import('./modules/forms/limits');
   return sweepFormRouting({
     tenantGate, db, systemDb, emailService, queue: runtime.queue, cache: runtime.cache, scope,
-    rateLimiter: runtime.rateLimiter,
-    notifyHourlyLimit: notifyHourlyLimit((env ?? {}) as unknown as Bindings),
+    rateLimiter: runtime.rateLimiter, notifyHourlyLimit: notifyHourlyLimit((env ?? {}) as unknown as Bindings),
   });
 };
 
