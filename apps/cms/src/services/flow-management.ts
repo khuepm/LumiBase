@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { validateGraph, type FlowGraph as SharedFlowGraph } from '@lumibase/contracts';
+import { flowNodePosition, validateGraph, type FlowGraph as SharedFlowGraph } from '@lumibase/contracts';
 import { flows, type Database } from '@lumibase/database';
 import { FLOW_MAX_NODES, listOperations } from './flow-service';
 import { isValidCron, nextCronRun } from './flow-scheduler';
@@ -22,6 +22,8 @@ export const flowSchema = z.object({
           onError: z.string().nullable().optional(),
           // Explicit branches (J10, #517): branch key → node id, null ends the run.
           branches: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), z.string().nullable()).optional(),
+          // Editor coordinates (B116); the runner ignores them.
+          position: flowNodePosition.optional(),
         }),
       )
       .max(FLOW_MAX_NODES)

@@ -39,6 +39,8 @@ const flowNode = z.object({
   // Accepted by REST `flowSchema` and the canonical `createFlow`; missing here,
   // so `update_flow` stripped them (#716 review).
   branches: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), z.string().nullable()).optional(),
+  // Editor coordinates (B116): stripping them moved every node on update.
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
 });
 
 const flowSchema = z.object({

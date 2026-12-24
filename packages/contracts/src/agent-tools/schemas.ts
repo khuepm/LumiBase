@@ -111,6 +111,12 @@ const extensionInput = z.object({
   capabilities: z.array(z.string()).optional(),
 });
 
+/** Editor coordinates of a flow node; the runner ignores them (B116). */
+export const flowNodePosition = z.object({
+  x: z.number().finite().min(-1_000_000).max(1_000_000),
+  y: z.number().finite().min(-1_000_000).max(1_000_000),
+});
+
 /** Canonical flow node, the runtime `FlowNode` shape (`schemas/flow-graph.ts`). */
 const flowNode = z.object({
   id: z.string(),
@@ -122,6 +128,8 @@ const flowNode = z.object({
   // Without the key this object stripped them, so a governed `createFlow`
   // saved a branching node without its branches (#716 review).
   branches: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), z.string().nullable()).optional(),
+  // Editor coordinates (B116): stripped before, so every save moved the nodes.
+  position: flowNodePosition.optional(),
 });
 
 /**
@@ -297,8 +305,9 @@ export const AgentToolSchemas = {
   // ── automation ───────────────────────────────────────────────────────────
   /**
    * The six columns the handler inserts, with the shapes of `flowSchema` in
-   * `routes/flows.ts`. `graph` and its nodes stay non-strict like the route's: the
-   * runtime `FlowNode` carries editor keys such as `position`.
+   * `services/flow-management.ts`. `graph` and its nodes stay non-strict like the
+   * route's: an unknown key is dropped, not refused. The editor's `position` is a
+   * declared key and is kept.
    *
    * The shared flow-management service also validates active graphs and schedule
    * cron, and computes nextRunAt for both REST and governed calls.
