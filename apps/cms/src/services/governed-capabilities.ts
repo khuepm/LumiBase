@@ -253,3 +253,19 @@ export function approvalDeciderFromAuth(
     ...(auth!.externalIssuer ? { viaExternalIssuer: true } : {}),
   };
 }
+
+/**
+ * A decision names the person who made it (`decided_by` references `users`), so
+ * a credential that is nobody, an API key above all, decides nothing.
+ */
+export function deciderNotAUser(c: Context<AppEnv>): Response {
+  return c.json(
+    {
+      errors: [{
+        code: 'HUMAN_APPROVAL_REQUIRED',
+        message: 'An approval is decided by a signed-in user. An API key cannot approve or reject one.',
+      }],
+    },
+    403,
+  );
+}

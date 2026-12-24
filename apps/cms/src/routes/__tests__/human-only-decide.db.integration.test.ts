@@ -116,6 +116,15 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only approval decisions — DB inte
     return { agentId: result.agentApprovalId!, legacyId: result.approvalId!, runId: result.runId! };
   }
   const parkKey = (siteId = SITE) => park('createApiKey', { name: 'minted-by-agent' }, siteId);
+  /** An ordinary approval: an item update from title `a` to `b`. */
+  async function parkUpdate() {
+    const [posts] = await db.insert(collections).values({ siteId: SITE, name: 'posts', label: 'Posts' }).returning();
+    await db.insert(fields).values({ siteId: SITE, collectionId: posts!.id, name: 'title', type: 'string', interface: 'input' });
+    const [item] = await db.insert(items).values({ siteId: SITE, collectionId: posts!.id, status: 'published', data: { title: 'a' } }).returning();
+    const parked = await park('updateItem', { collection: 'posts', id: item!.id, data: { title: 'b' } });
+    const title = async () => ((await db.select().from(items).where(eq(items.id, item!.id)))[0]!.data as { title: string }).title;
+    return { parked, title };
+  }
   const minted = () => db.select().from(apiKeys).where(eq(apiKeys.name, 'minted-by-agent'));
 
   const ROUTES = [
@@ -175,17 +184,30 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only approval decisions — DB inte
       expect(await minted()).toHaveLength(0);
     });
 
+    it.each(['approved', 'rejected'])('an API key decides no approval, ordinary or not: %s', async (decision) => {
+      const { parked, title } = await parkUpdate();
+      for (const target of [parked, await parkKey()]) {
+        const [before] = await db.select().from(agentApprovals).where(eq(agentApprovals.id, target.agentId));
+        expect(await post(orgKey, path(target), { decision })).toMatchObject({
+          status: 403, body: { errors: [{ code: 'HUMAN_APPROVAL_REQUIRED' }] },
+        });
+        expect((await db.select().from(agentApprovals).where(eq(agentApprovals.id, target.agentId)))[0]).toEqual(before);
+        expect((await db.select().from(aiApprovals).where(eq(aiApprovals.id, target.legacyId)))[0]).toMatchObject({ status: 'pending', decidedBy: null });
+        expect((await db.select().from(agentRuns).where(eq(agentRuns.id, target.runId)))[0]!.status).toBe('awaiting_approval');
+        expect(await db.select().from(agentToolCalls).where(eq(agentToolCalls.runId, target.runId))).toHaveLength(1);
+      }
+      expect(await title()).toBe('a');
+      expect(await minted()).toHaveLength(0);
+    });
+
     it.each([
       { label: 'an asserted identity', auth: delegated },
       { label: 'an external issuer session', auth: external },
     ])('control: $label still approves an ordinary action', async ({ auth }) => {
-      const [posts] = await db.insert(collections).values({ siteId: SITE, name: 'posts', label: 'Posts' }).returning();
-      await db.insert(fields).values({ siteId: SITE, collectionId: posts!.id, name: 'title', type: 'string', interface: 'input' });
-      const [item] = await db.insert(items).values({ siteId: SITE, collectionId: posts!.id, status: 'published', data: { title: 'a' } }).returning();
-      const parked = await park('updateItem', { collection: 'posts', id: item!.id, data: { title: 'b' } });
+      const { parked, title } = await parkUpdate();
       const reply = await post(auth, path(parked), { decision: 'approved' });
       expect(reply.status, JSON.stringify(reply.body)).toBe(200);
-      expect((await db.select().from(items).where(eq(items.id, item!.id)))[0]!.data).toMatchObject({ title: 'b' });
+      expect(await title()).toBe('b');
     });
 
     it('another site cannot reach the approval, whoever asks', async () => {
@@ -221,6 +243,24 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only approval decisions — DB inte
 
     expect((await post(admin, path, { decision: 'approved' })).status).toBe(200);
     expect(await grants()).toMatchObject([{ agentRole: 'writer', capability: 'items:write', level: 3 }]);
+  });
+
+  it.each([
+    { label: 'an API key', auth: orgKey, decidedBy: null },
+    { label: 'a user session', auth: admin, decidedBy: ADMIN },
+  ])('an agent reviewer behind $label decides an ordinary approval, recorded as the agent', async ({ auth, decidedBy }) => {
+    await db.insert(settings).values({ siteId: SITE, key: 'contentOs', value: { agentReview: true } });
+    const { parked, title } = await parkUpdate();
+    const reviewer = await new AgentRunService(db, SITE).ensureRun({ title: 'reviewer' });
+    const reply = await post(auth, `/agent/approvals/${parked.agentId}/agent-decide`, {
+      reviewerRunId: reviewer.runId, decision: 'approved', confidence: 1,
+    });
+    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    expect(await title()).toBe('b');
+    expect((await db.select().from(agentApprovals).where(eq(agentApprovals.id, parked.agentId)))[0]).toMatchObject({
+      status: 'approved', decidedBy, approverType: 'agent', approverRunId: reviewer.runId,
+    });
+    expect((await db.select().from(aiApprovals).where(eq(aiApprovals.id, parked.legacyId)))[0]!.decidedBy).toBe(decidedBy);
   });
 
   it('the agent reviewer route answers 403 HUMAN_ONLY', async () => {

@@ -196,3 +196,12 @@ Kiểm đột biến slice 3–6: **18/18 đỏ**.
 | Câu hỏi | bỏ kiểm ở `GET`; bỏ kiểm ở `answer` |
 | Guard | nới thành prefix; nhận mọi method; nhận mọi `userId`; bỏ ngoại lệ |
 | Thông báo | bỏ `expiresAt` khỏi khoá; bỏ kiểm đã báo; bỏ điều kiện nửa thời gian |
+
+### S1-T11 (C10a) — kết quả build
+
+- `deciderNotAUser` (`services/governed-capabilities.ts`) dùng chung cho hai route decide, đặt ngay sau tồn tại +
+  capability; ở `/ai` là sau `checkCapabilities`. Key scope site vẫn dừng ở `FORBIDDEN` trước đó.
+- Reviewer sau một API key trước đây cũng gặp lỗi khoá ngoại (`'agent-reviewer'` không phải user); nay duyệt được và
+  ghi `decided_by = null`, `approver_type = 'agent'`.
+- Đột biến: bỏ kiểm ở `/agent` ⇒ đỏ 2; ở `/ai` ⇒ đỏ 2; khôi phục `'agent-reviewer'` ⇒ đỏ 1.
+- Golden thêm hai tool: `canonical-agent-tool-schemas.json` của mcp-server (ngoài `http-tools-list.json`).

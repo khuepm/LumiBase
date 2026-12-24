@@ -31,6 +31,7 @@ import { parseApprovalRequester } from '../services/approval-requester';
 import { isLocalHumanDecider } from '../services/external-action-audit';
 import {
   approvalDeciderFromAuth,
+  deciderNotAUser,
   principalRefFromAuth,
   resolveRequestCapabilities,
 } from '../services/governed-capabilities';
@@ -1152,7 +1153,7 @@ agentRouter.post('/approvals/:id/agent-decide', async (c) => {
       }
       const result = await (await buildAuthorizedHarness(c)).executeApproved(
         legacyApprovalId,
-        auth.userId ?? auth.externalId ?? 'agent-reviewer',
+        auth.userId ?? null,
         deciderCapabilities,
         // The caller of this route is a reviewing agent, whatever credential
         // it presents.
@@ -1244,6 +1245,7 @@ agentRouter.post('/approvals/:id/decide', async (c) => {
       403,
     );
   }
+  if (!auth.userId) return deciderNotAUser(c);
   if (existing.kind === QUESTION_KIND) {
     // A rejection here would mark the row decided and leave its run parked in
     // `waiting_user` until the timeout; an approval has nothing to execute.
@@ -1286,7 +1288,7 @@ agentRouter.post('/approvals/:id/decide', async (c) => {
     // ran, with the approver's reach.
     const result = await (await buildAuthorizedHarness(c)).executeApproved(
       existing.legacyApprovalId,
-      auth.userId ?? auth.externalId ?? 'unknown',
+      auth.userId,
       (await resolveRequestCapabilities(c)).capabilities,
       approvalDeciderFromAuth(auth),
     );
@@ -1339,7 +1341,7 @@ agentRouter.post('/approvals/:id/decide', async (c) => {
     const harness = await buildAuthorizedHarness(c);
     const rejected = await harness.rejectApproval(
       existing.legacyApprovalId,
-      auth.userId ?? auth.externalId ?? 'unknown',
+      auth.userId,
       approvalDeciderFromAuth(auth),
     );
     if (!rejected) {

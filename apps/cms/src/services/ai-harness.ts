@@ -4318,7 +4318,8 @@ export class AISecureHarness {
    */
   async executeApproved(
     approvalId: string,
-    userId: string,
+    /** `null` when the decider is not a user (an agent reviewer): `decided_by` references `users`. */
+    userId: string | null,
     userCapabilities: string[],
     /**
      * Who is deciding. Required for an approval only a human may decide (every
@@ -4517,7 +4518,7 @@ export class AISecureHarness {
   /** The stored skill, executed with whatever scope is currently bound. */
   private async executeApprovedUnderScope(
     record: typeof aiApprovals.$inferSelect,
-    userId: string,
+    userId: string | null,
   ): Promise<HarnessExecutionResult> {
     if (this.agentHarnessEnabled) {
       return this.executeApprovedWithAudit(record, userId);
@@ -4635,7 +4636,7 @@ export class AISecureHarness {
 
   private async executeApprovedWithAudit(
     record: typeof aiApprovals.$inferSelect,
-    userId: string,
+    userId: string | null,
   ): Promise<HarnessExecutionResult> {
     const [existingAgentApproval] = await this.db
       .select()
@@ -4752,7 +4753,7 @@ export class AISecureHarness {
    */
   private async runClaimedApproval(
     record: typeof aiApprovals.$inferSelect,
-    userId: string,
+    userId: string | null,
     run: { goalId: string; runId: string; agentName: string },
     existingAgentApproval: typeof agentApprovals.$inferSelect | undefined,
   ): Promise<HarnessExecutionResult> {
@@ -5106,7 +5107,7 @@ export class AISecureHarness {
    */
   async rejectApproval(
     approvalId: string,
-    userId: string,
+    userId: string | null,
     decider?: ApprovalDecider,
   ): Promise<boolean> {
     // A reject races the same decision boundary an approve does, so it has to

@@ -16,7 +16,7 @@ import { AccessService } from '../services/access-service';
 import { ConfigService } from '../services/config-service';
 import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
 import { ExtensionsService } from '../services/extensions-service';
-import { approvalDeciderFromAuth, approvalRequesterFromAuth, principalRefFromAuth, resolveRequestCapabilities } from '../services/governed-capabilities';
+import { approvalDeciderFromAuth, deciderNotAUser, approvalRequesterFromAuth, principalRefFromAuth, resolveRequestCapabilities } from '../services/governed-capabilities';
 import { copilotChatRefusal } from '../services/copilot-chat-authorization';
 import { IntentService } from '../services/intent-service';
 import { SchemaService } from '../services/schema-service';
@@ -800,7 +800,7 @@ aiRouter.post('/approvals/:id/decide', async (c) => {
   const siteId = c.get('siteId');
   const auth = c.get('auth');
   const runtime = c.get('runtime');
-  const userId = auth.userId ?? auth.externalId ?? 'unknown';
+  const userId = auth.userId;
   const userCapabilities = await getUserCapabilities(c);
   const harness = new AISecureHarness({ db, siteId, env: c.env as unknown as Record<string, unknown> });
 
@@ -836,6 +836,8 @@ aiRouter.post('/approvals/:id/decide', async (c) => {
       403,
     );
   }
+
+  if (!userId) return deciderNotAUser(c);
 
   if (decision === 'approved') {
     // Wire up real services for skill execution on approval only after authorization.
