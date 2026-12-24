@@ -259,6 +259,7 @@ describe('AI Integration: Full end-to-end flow (Chat → Harness → DB → Appr
       executeResult.approvalId!,
       USER_ID,
       ['*'],
+      { kind: 'human', userId: USER_ID },
     );
 
     // Step 5: Skill executes successfully → record updated to 'approved'
@@ -344,6 +345,7 @@ describe('AI Integration: Full end-to-end flow (Chat → Harness → DB → Appr
       executeResult.approvalId!,
       USER_ID,
       ['*'],
+      { kind: 'human', userId: USER_ID },
     );
 
     // Step 5: Executed successfully
@@ -642,6 +644,7 @@ describe('AI Integration: Multi-tenancy isolation in end-to-end flow', () => {
       createResult.approvalId!,
       'admin-user',
       ['*'],
+      { kind: 'human', userId: 'admin-user' },
     );
 
     // Should be denied — approval belongs to site-A, not site-B

@@ -42,10 +42,12 @@ const AI_APPROVALS = T(aiApprovals);
 
 /** The side effect under test: the skill the approval has stored. */
 const deleteCollection = vi.fn();
+const createCollection = vi.fn(async () => ({ id: 'col_1', name: 'posts' }));
 
 vi.mock('../../services/schema-service', () => ({
   SchemaService: class {
     deleteCollection = deleteCollection;
+    createCollection = createCollection;
   },
 }));
 
@@ -470,8 +472,9 @@ describe('human-only approvals (external-action tools)', () => {
 
     const res = await decide(fake, { decision: 'approved' }, connectorPrincipal);
 
-    expect(res.status).toBe(409);
-    const body = (await res.json()) as { errors: Array<{ message: string }> };
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { errors: Array<{ code: string; message: string }> };
+    expect(body.errors[0]!.code).toBe('HUMAN_APPROVAL_REQUIRED');
     expect(body.errors[0]!.message).toContain('HUMAN_APPROVAL_REQUIRED');
     expect(deleteCollection).not.toHaveBeenCalled();
     expect(fake.tables[AGENT_APPROVALS]!.rows[0]!['status']).toBe('pending');
@@ -479,12 +482,15 @@ describe('human-only approvals (external-action tools)', () => {
   });
 
   it('an ordinary approval is unaffected by who presents the credential', async () => {
-    const fake = seedFakeDb();
+    // `deleteCollection` is human-only by name, so the ordinary case needs a
+    // dangerous schema skill that is not.
+    const fake = seedFakeDb({}, { skillName: 'createCollection', arguments: { name: 'posts' } });
+    fake.tables[T(agentToolCalls)]!.rows[0]!['toolName'] = 'createCollection';
 
     const res = await decide(fake, { decision: 'approved' }, connectorPrincipal);
 
     expect(res.status).toBe(200);
-    expect(deleteCollection).toHaveBeenCalledTimes(1);
+    expect(createCollection).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -516,6 +522,14 @@ describe('tool secrets routes', () => {
         expect(await res.text()).not.toContain(SECRET);
       }
     }
+  });
+
+  it('refuses a session acting as another user, and still serves an external issuer session', async () => {
+    const acting: AuthPrincipal = { ...adminPrincipal, raw: { act: { sub: 'support' } } };
+    const external: AuthPrincipal = { ...adminPrincipal, externalIssuer: 'https://idp.invalid' };
+    expect((await request(seedFakeDb(), acting, 'PUT', '/SOME_TOKEN', { value: SECRET })).status).toBe(403);
+    // 503: past the gate, stopped only by the KeyProvider this fixture lacks.
+    expect((await request(seedFakeDb(), external, 'PUT', '/SOME_TOKEN', { value: SECRET })).status).toBe(503);
   });
 
   it('never echoes a rejected value back in a validation error', async () => {
