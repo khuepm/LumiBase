@@ -25,3 +25,14 @@ Người điều phối chốt để công việc không đứng lại. Owner đ
 Chủ sở hữu file dùng chung: `portfolio.md` §3.4. Số không dùng thì bỏ; điều phối dồn số journal khi tích hợp.
 
 Thứ tự tích hợp: E02 slice 1 (`humanOnly`) → E06 → E02 → E03 → E07 → E01.
+
+## Quyết định sau khi có spec (2026-12-24)
+
+| # | Epic | Quyết định |
+|---|---|---|
+| D8 | E02 | Slack interactions vẫn là người duyệt; webhook chat chung, API key, OAuth token, JWT của external issuer và phiên impersonation thì không, với skill human-only |
+| D9 | E02 | `createCdcSubscription` và `createIntent` thành human-only |
+| D10 | E06 | Cờ `flows.mail` tắt: node `mail` trơ và báo trung thực là không gửi, không ném lỗi |
+| D11 | E06 | Người nhận mặc định: user của site cộng danh sách cho phép do admin đặt |
+| D12 | E03 | Cờ tắt: scoped key nhận cùng `403` như site key thường (lệch có chủ ý với "OFF → 404" của hợp đồng, vì các route này vẫn có cho admin) |
+| D13 | E03 | Scoped key chỉ đọc output của run chạy dưới chính scope đó; không retry; scope bất biến. Bỏ slice events/SSE |
