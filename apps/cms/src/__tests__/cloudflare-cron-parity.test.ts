@@ -33,6 +33,7 @@ vi.mock('../services/goal-dispatch-service', () => ({
 }));
 vi.mock('../services/deployment/status-poller', () => ({ sweepAllSites: vi.fn(async () => ({ checked: 0, errors: 0 })) }));
 vi.mock('../services/files/tus/expiry', () => ({ sweepExpiredUploads: vi.fn(async () => ({ expired: 0 })) }));
+vi.mock('../services/flow-run-service', () => ({ sweepInterruptedFlowRuns: vi.fn(async () => 0) }));
 vi.mock('../services/veto-commit-worker', () => ({ sweepDueVetoCommits: vi.fn(async () => 0) }));
 vi.mock('../services/backend-templates/installer', () => ({
   reconcileBackendTemplateInstallations: vi.fn(async () => ({ scanned: 0, completed: 0 })),
@@ -60,7 +61,7 @@ describe('sweep schedule (B131)', () => {
   it('splits the sweeps by the cadence Docker runs them at', () => {
     expect(Object.keys(MINUTE_SWEEPS).sort()).toEqual(['cdc-dispatch', 'content-scheduler', 'deployment-poll', 'goal-dispatch']);
     expect(Object.keys(FIVE_MINUTE_SWEEPS)).toEqual(['veto-sweep', 'video-sweep', 'malware-scan-sweep', 'backend-template-effects-sweep']);
-    expect(Object.keys(HOURLY_SWEEPS)).toEqual(['retention-sweep', 'revision-retention', 'upload-expiry', 'coedit-retention', 'account-filter']);
+    expect(Object.keys(HOURLY_SWEEPS)).toEqual(['retention-sweep', 'revision-retention', 'upload-expiry', 'coedit-retention', 'account-filter', 'flow-run-sweep']);
   });
 });
 

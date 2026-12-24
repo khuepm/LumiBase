@@ -395,6 +395,7 @@ describe('platform seams — tenant state gate on background work', () => {
     'malware-scan-sweep': 'a security control; pending files are scanned in every mode',
     'upload-expiry': 'releases storage held by abandoned uploads',
     'coedit-retention': 'prunes co-editing update history past its retention; nothing a tenant sees changes',
+    'flow-run-sweep': 'marks runs whose worker died as ended; executes nothing',
     'account-filter': 'rebuilds an instance-level account-existence filter; acts for no site',
   };
 

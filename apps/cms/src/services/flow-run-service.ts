@@ -1,11 +1,12 @@
 import { flows, flowRuns, type Database } from '@lumibase/database';
 import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { AuthenticatedPrincipalRef } from './effective-capability-service';
-import { runFlow, type FlowGraph, type FlowRunResult } from './flow-service';
+import { FLOW_MAX_NODES, flowRunActiveBudgetMs, runFlow, type FlowGraph, type FlowRunResult } from './flow-service';
 import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { jobDbFor } from '../platform/database';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
  * Manual flow runs + AI chat async (high-load-cache-readiness §10.3).
@@ -145,6 +146,47 @@ export async function persistAiChatOutcome(
     .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId), eq(flowRuns.status, 'running')));
 }
 
+/**
+ * Longest a healthy run can stay `running`: its active budget, every node a
+ * 60-second sleep, and ten minutes of slack.
+ */
+export function flowRunLeaseMs(env?: Record<string, string | undefined>): number {
+  return flowRunActiveBudgetMs(env) + FLOW_MAX_NODES * 60_000 + 600_000;
+}
+
+/**
+ * Close runs whose worker died: their job is not run again ({@link
+ * claimPendingRun}), so nothing else would ever end them. Hourly (`serve.ts`,
+ * `cloudflare-cron-parity.ts`). Overlap is safe: both this and a late worker
+ * write only a `running` run. Returns how many it closed.
+ */
+export async function sweepInterruptedFlowRuns(deps: {
+  db: Database;
+  env?: Record<string, string | undefined>;
+  /** Sites this pass may touch (#1110); `undefined` = every site. */
+  scope?: SiteScope;
+  now?: Date;
+}): Promise<number> {
+  const now = deps.now ?? new Date();
+  const cutoff = new Date(now.getTime() - flowRunLeaseMs(deps.env));
+  const closed = await deps.db
+    .update(flowRuns)
+    .set({
+      status: 'error',
+      error: 'FLOW_RUN_INTERRUPTED: the worker stopped before this run ended. It was not run again.',
+      finishedAt: now,
+    })
+    .where(
+      and(
+        eq(flowRuns.status, 'running'),
+        sql`coalesce(${flowRuns.startedAt}, ${flowRuns.createdAt}) < ${cutoff.toISOString()}::timestamp`,
+        siteScopeWhere(flowRuns.siteId, deps.scope),
+      ),
+    )
+    .returning({ id: flowRuns.id });
+  return closed.length;
+}
+
 export async function executeFlowGraph(
   db: Database,
   siteId: string,
@@ -166,6 +208,7 @@ export async function executeFlowGraph(
     db,
     siteId,
     keys,
+    flowId,
     runId,
     _signal: signal,
     principal: extras.principal ?? null,

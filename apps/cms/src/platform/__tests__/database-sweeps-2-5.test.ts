@@ -6,6 +6,7 @@ import { isDatabaseUnavailableError } from '../../middleware/db-routing';
 import { runActivityPubTick } from '../../modules/activitypub/federation';
 import { runMembersTick } from '../../modules/members/tick';
 import { sweepCoEditRetention } from '../../services/coedit-retention';
+import { sweepInterruptedFlowRuns } from '../../services/flow-run-service';
 import { runEnvironmentForkTick } from '../../services/environments/fork';
 import { createRetrievalIndexer } from '../../services/retrieval-indexer';
 import { attachSiteDatabases } from '../database';
@@ -29,6 +30,7 @@ const SWEEPS: Record<string, { queries: number; run: (db: Database, scope?: Site
   },
   activitypub: { queries: 2, run: (db, scope) => runActivityPubTick({ db, budgetMs: 60_000, scope }) },
   environments: { queries: 5, run: (db, scope) => runEnvironmentForkTick({ db }, { budgetMs: 60_000, scope }) },
+  'flow-run-sweep': { queries: 1, run: (db, scope) => sweepInterruptedFlowRuns({ db, scope }) },
   'coedit-retention': { queries: 2, run: (db, scope) => sweepCoEditRetention({ db, scope }) },
 };
 

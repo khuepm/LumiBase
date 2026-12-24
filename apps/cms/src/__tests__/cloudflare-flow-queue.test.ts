@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDb, type Database } from '@lumibase/database';
+import { createDb, flowRuns, type Database } from '@lumibase/database';
 import { createCloudflareRuntime } from '@lumibase/runtime';
 import { processCloudflareFlowEventsQueue, processCloudflareFlowRunsQueue } from '../cloudflare-flow-queue';
 import type { Bindings } from '../env';
@@ -18,6 +18,8 @@ import { decisionHarness, editorRef, PROFILE_KEY, SITE } from './helpers/flow-de
 
 const fake = vi.hoisted(() => ({
   failNextUpdate: false,
+  /** Answer "no such run" to the redelivery lookup of `flow_runs`. */
+  noRuns: false,
   inserted: [] as Record<string, unknown>[],
   updates: [] as Record<string, unknown>[],
 }));
@@ -56,12 +58,14 @@ let flowGraph: { entry: string; nodes: FlowNode[] } = { entry: 'a', nodes: [{ id
 
 function fakeDb(): Database {
   return {
-    select: () => ({ from: () => ({ where: async () => [{ id: 'flw_1', siteId: SITE, status: 'active', graph: flowGraph }] }) }),
+    select: () => ({ from: (table: unknown) => ({ where: async () => table === flowRuns && fake.noRuns ? [] : [{ id: 'flw_1', siteId: SITE, status: 'active', graph: flowGraph }] }) }),
     insert: () => ({
       values: (v: Record<string, unknown>) => {
         fake.inserted.push(v);
+        const returning = async () => [{ id: `run_${fake.inserted.length}`, ...v }];
         return {
-          returning: async () => [{ id: `run_${fake.inserted.length}`, ...v }],
+          returning,
+          onConflictDoNothing: () => ({ returning }),
           // The aggregated skipped-run upsert: first id of the hour, a plain insert here.
           onConflictDoUpdate: async () => undefined,
         };
@@ -117,6 +121,7 @@ beforeEach(() => {
   fake.inserted.length = 0;
   fake.updates.length = 0;
   fake.failNextUpdate = false;
+  fake.noRuns = false;
   flowGraph = { entry: 'a', nodes: [{ id: 'a', key: CAPTURE }] };
 });
 
@@ -290,6 +295,15 @@ describe('flow-events on Workers (B118)', () => {
     expect(opts.delaySeconds).toBeGreaterThan(0);
     expect(fake.inserted.filter((r) => r['status'] === 'skipped')).toHaveLength(1);
     for (const m of [first, second, exhausted]) expect(m.ack).toHaveBeenCalledOnce();
+  });
+
+  it('the dispatch id survives the envelope schema, so a redelivery is recognised (B166)', async () => {
+    const { dispatchedRunId } = await import('../services/flow-dispatch');
+    const m = message({ id: 'env_d', jobName: 'flow:scheduled', data: { siteId: SITE, flowId: 'flw_1', input: {}, dispatchId: 'd1' } });
+    fake.noRuns = true;
+    await processCloudflareFlowEventsQueue(batch(EVENTS, [m]), env);
+    expect(fake.inserted).toEqual([expect.objectContaining({ id: await dispatchedRunId(SITE, 'flw_1', 'd1') })]);
+    expect(m.ack).toHaveBeenCalledOnce();
   });
 
   it('retries an envelope meant for another queue', async () => {
