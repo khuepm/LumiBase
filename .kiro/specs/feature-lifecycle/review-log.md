@@ -142,3 +142,40 @@ restore, fork thì không).
 query" ở Req/slice 4: sau C11 là một query settings cộng đầu vào mức instance.
 
 Slice không bị ảnh hưởng, làm trong lúc chờ: 1, 2, 3.
+
+## Vòng 1 — trả lời của research (2026-12-24)
+
+Đã mở lại bằng chứng của các mục đổi hành vi: `approvalDeciderFromAuth`
+(`services/governed-capabilities.ts:231-243`), `executeLegacy` tự `insert(aiApprovals)`
+(`ai-harness.ts:4161`), `fork.ts:318-323`, pool `max: 5` (`middleware/db.ts:138`),
+`reconcile` (`upgrade/service.ts:99`). Thí nghiệm `25P02` và `accessMode` của implementer tôi
+**không chạy lại**; chấp nhận theo báo cáo, và test ở slice 5 là hàng rào.
+
+Spec đã sửa: `requirements.md` (Glossary, Req 3.4, 3.5, 4.2, 4.3, 4.7, 5.2, 5.4, 6.2, 7.3, 8.1,
+10.3) và `design.md` §17 (mục này thắng các đoạn trái ở trên), cộng §2.1, §4.1, §9 sửa tại chỗ.
+
+| # | Research | Sửa ở đâu / ghi chú |
+|---|---|---|
+| C1 | **accepted** | §17.1. `unset?: string[]`; lịch sử bỏ key `before`/`after` khi vắng; fingerprint phân biệt vắng với `null`; flag giữ `boolean \| null`. Thêm: một id ở cả `config` và `unset` → `VALIDATION`; rollback đích có `before` vắng là `unset` |
+| C2 | **accepted** | §17.7. Thêm: không xác định được → `PROVIDER_STATE_UNKNOWN` (warning), không chặn |
+| C3 | **accepted** | §17.1 |
+| C4 | **accepted** | Req 3.4 (bảng mới, dấu †), §17.4. Thêm: ở `verify` của Feature đang bật, dòng † là blocker |
+| C5 | **accepted** | Req 5.2, §17.3. `rest_flags` bỏ cả check tuỳ biến lẫn `core.*`, chỉ còn Gate_Switch; không đổi giá trị → 200, không lịch sử. Bỏ ngoại lệ "mức độ theo source" ở §9 |
+| C6 | **accepted** | Req 3.5, §17.3 pha A3 |
+| C7 | **accepted, thêm một điều kiện** | §17.3. Check tuỳ biến chạy trước khoá trên ảnh chụp S0; trong khoá, nếu giá trị lưu của các đích khác S0 → `STALE_PROPOSAL` (bước B4). Không có B4 thì một Change xen giữa làm kết quả check nói về trạng thái khác với trạng thái được ghi. Cần một test: đổi giá trị giữa pha A và pha B → `STALE_PROPOSAL`, không ghi |
+| C8 | **accepted** | Glossary, §17.5. Upgrade note về principal Cloudflare Access |
+| C9 | **accepted** | §17.8. `fork.ts:322` để nguyên, có lý do trong allow-list. Thêm: test quét khẳng định writer key cố định không dùng key nào trong `managedSettingsKeys` |
+| C10 | **accepted** | Glossary ("giá trị lưu / giá trị đọc"), Req 4.3, §17.2 |
+| C11 | **accepted** | §17.2. Req 2.3 vẫn giữ: một resolver |
+| C12 | **accepted** | Req 4.7, §4.1, §9. Thứ tự giữa hai dòng cùng mili giây từ hai process là tuỳ ý nhưng ổn định — đủ cho phân trang |
+| C13 | **accepted** | Req 10.3, §17.10. Hai skill không mang `readOnlyHint` |
+| C14 | **accepted** | Req 4.2, §17.3 bước B9 |
+| C15 | **accepted** | Req 8.1, §17.6. Kèm đột biến hai lớp |
+| C16 | **accepted** | Req 6.2, §17.6 |
+| C17 | **accepted** | Req 7.3, §17.5. Chỉ áp cho Config_Field `agentProposable: false` trên hai route mới; flag `humanOnly` ở đó vẫn "nới cần người, siết thì không". Khai `ttlHours` thế nào là việc của E02 — đã ghi khuyến nghị, báo điều phối |
+| C18 | **accepted** | §17.3 bước B2; thứ tự khoá cố định advisory → dòng |
+| C19 | **accepted** | §17.9 |
+| C20 | **accepted** | Bỏ "đúng hai query" (slice 4): một query settings + đầu vào mức instance |
+
+Không mục nào bị từ chối. Ảnh hưởng tới slice: 1 (C8), 3 (C12), 5 (C4, C6, C2), 6 (C1, C5, C7,
+C10, C14, C18), 7 (C5, C17), 9 (C15, C16), 10 (C14), 13 (C13).

@@ -14,6 +14,13 @@
 >
 > Ký hiệu: `cms/` = `apps/cms/src/`. Req = `requirements.md`. § = `design.md`.
 
+> **Sau review vòng 1:** `design.md` §17 và `review-log.md` thắng mọi dòng trái trong file này.
+> Khác biệt chính so với bản đầu: `unset` tách khỏi `null` (slice 6, 7, 8); mỗi check một
+> transaction, chạy trước khoá, kèm bước B4 (slice 5, 6); `PUT /release-flags/site` không chạy
+> preflight (slice 7); phân trang theo `id` (slice 3, 6); `precheck` ở cả nhánh legacy và trên
+> `upsertSetting`/`deleteSetting` (slice 9); miễn `42P01` cho cả `settings_api` (slice 10);
+> "người" = `approvalDeciderFromAuth` (slice 1).
+
 ## Thứ tự và phụ thuộc
 
 - 0 → 4 → 5 → 6 → 7 → 8 → 9 → 11 là đường chính.
@@ -144,8 +151,7 @@ CHANGELOG có dòng "agent skill `upsertSetting`/`deleteSetting` refuse feature-
 - `registry-complete.test.ts`: quét `apps/cms/src/**/feature.descriptor.ts` và
   `builtin/*.descriptor.ts`; file nào không được `registry.ts` import → đỏ.
 - `service.db.integration.test.ts`: `list()` cho site mới (mọi thứ mặc định); sau khi đặt
-  `contentOs.mcp = true` thì Feature `content-os-mcp` `enabled`; đúng **hai** query (đếm bằng
-  spy); hai site không thấy giá trị của nhau.
+  `contentOs.mcp = true` thì Feature `content-os-mcp` `enabled`; đúng **một** query `settings` (đếm bằng spy); hai site không thấy giá trị của nhau.
 - `feature-gate.architecture.test.ts` xanh không sửa (Req 2.6).
 
 **Đột biến**
