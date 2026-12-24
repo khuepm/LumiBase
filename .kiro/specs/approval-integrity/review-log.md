@@ -95,6 +95,14 @@ khi tới điều chúng đo).
 `g1-approval-execution.test.ts`, hai ca đổi nội dung: connector token nhận `403 HUMAN_APPROVAL_REQUIRED`
 thay vì 409; ca "approval thường" dùng `createCollection`, vì `deleteCollection` giờ là human-only.
 
+### Slice 1 — lệnh đã chạy
+
+- `pnpm typecheck` (cả repo): 26/26. `pnpm -F @lumibase/contracts test`: 433 đạt. `pnpm -F @lumibase/sdk test`:
+  324 đạt.
+- Toàn bộ suite CMS với `DATABASE_URL` (3 shard, mỗi shard một database): 11 937 đạt, 32 bỏ qua, 1 đỏ:
+  `golden-path.e2e.test.ts`, vì lượt chạy đó thiếu biến môi trường mà job CI có đặt. Chạy lại riêng file này với
+  biến môi trường của CI: đạt.
+
 ## Vòng 2 — Slice 2–7
 
 Đã đối chiếu và đồng ý: máy trạng thái §5.4, mẫu `expire` của câu hỏi, D2 không hồi tố, điểm móc hai runtime,
