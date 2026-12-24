@@ -238,7 +238,8 @@ export interface FeatureCheckContext {
   readonly proposed: Readonly<Record<string, boolean>>;
   /** Có biến môi trường tên này không. Không bao giờ trả giá trị. */
   readonly hasEnv: (name: string) => boolean;
-  readonly hasProvider: (name: FeatureRuntimeProvider) => boolean;
+  /** "Đã cấu hình", không phải "kết nối được" (review C2). */
+  readonly hasProvider: (name: FeatureRuntimeProvider) => Promise<boolean>;
   readonly now: Date;
 }
 
@@ -400,14 +401,15 @@ Tách `saveSiteReleaseValues` (`service.ts:412-448`) thành hai hàm, hành vi c
 ```ts
 type FeatureChangeTarget =
   | { type: 'flag'; key: string; before: boolean | null; after: boolean | null }
-  | { type: 'config'; id: string; settingsKey: string; field: string; before: JsonValue; after: JsonValue };
-// `null` ở flag = site chưa chọn. `null` ở config = field vắng.
+  | { type: 'config'; id: string; settingsKey: string; field: string; before?: JsonValue; after?: JsonValue };
+// `null` ở flag = site chưa chọn. Ở config: key `before`/`after` VẮNG = field vắng; `null` là
+// một giá trị thật (review C1). Mọi giá trị là giá trị LƯU, không phải giá trị reader (C10).
 ```
 
 Index:
 
-- `feature_changes_site_created_idx` trên `(site_id, created_at DESC, id DESC)` — phân trang.
-- `feature_changes_site_feature_idx` trên `(site_id, feature_key, created_at DESC)` — lọc.
+- `feature_changes_site_id_idx` trên `(site_id, id DESC)` — phân trang theo uuidv7 (review C12).
+- `feature_changes_site_feature_idx` trên `(site_id, feature_key, id DESC)` — lọc.
 - `feature_changes_reverts_unique` UNIQUE trên `(site_id, reverts_change_id)` WHERE
   `reverts_change_id IS NOT NULL` — **một Change chỉ rollback được một lần**, kể cả khi đua.
 - `feature_changes_approval_idx` trên `(site_id, approval_id)` WHERE `approval_id IS NOT NULL`.
@@ -899,8 +901,8 @@ Mount: `api.route('/system/feature-catalog', featureCatalogRouter)`; control-pla
     "message": "The feature changed since this proposal was preflighted. Preflight again." } ] }
 ```
 
-Cursor: base64url của `{ createdAt, id }`; query `(created_at, id) < (…)` theo index
-`feature_changes_site_created_idx`.
+Cursor: chính `id` của dòng cuối; query `id < $cursor` theo `feature_changes_site_id_idx`
+(review C12).
 
 **Change Feed.** `apply` gọi `onSettingChange({ key, operation, value })` cho mỗi settings row đã
 ghi, sau commit; request path nối vào `emitSettingEvent` (`cms/modules/cdc/change-feed/settings-events.ts:195`)
@@ -1088,3 +1090,98 @@ backlog B310–B319. Quy trình i18n theo `CLAUDE.md` "Docs i18n — mandatory w
 | OD-6 | `PUT /release-flags/site` phát `settings.update`; ghi CHANGELOG |
 
 Phương án lùi ở §6.3 (không có `precheck`) vì thế không còn áp dụng.
+
+## 17. Sửa sau review vòng 1 (2026-12-24) — thắng mọi đoạn trái ở trên
+
+Chi tiết và bằng chứng: `review-log.md`. Tất cả C1–C20 được chấp nhận; các đoạn §2–§12 viết
+trước đó mà trái với mục này thì mục này đúng.
+
+**17.1 Vắng ≠ `null` (C1).** `ApplyInput` và body REST/skill thêm `unset?: string[]` (id
+Config_Field). `config[id] = null` chỉ hợp lệ khi schema `.nullable()`. Một id nằm ở cả `config`
+và `unset` → `VALIDATION`. `writeSiteSettingsFields` đã có `cleared[]` cho đúng việc này. Đích
+config trong lịch sử bỏ key `before`/`after` khi field vắng; rollback một đích có `before` vắng
+là `unset`. Fingerprint mã hoá vắng khác `null` (`"c"` vắng so với `"c": null`). Flag giữ
+`boolean | null`. `FeatureConfigField.default` phải qua chính `schema`, và `schema` phải xuất
+được JSON Schema — `defineFeature` kiểm (C3).
+
+**17.2 Giá trị lưu và giá trị đọc (C10, C11).** Catalog đọc `settings` bằng **một** query không
+cache, lọc `site_id`, rồi tự gọi `composeSiteValues` + `resolveReleaseFlag` (vẫn một resolver,
+Req 2.3). Phần nạp đầu vào mức instance (env, manifest, mặc định organization) tách khỏi
+`evaluateReleaseFlags` thành hàm dùng chung. `before`/`after`/Fingerprint/`ROLLBACK_CONFLICT`
+so trên giá trị lưu (field thô của object); `enabled`, Finding và `humanOnlyLoosenings` dùng
+giá trị đọc. Thay §5.1 ("đúng hai lượt đọc") và §5.4.
+
+**17.3 Trình tự `apply` (C5, C6, C7, C18).** Thay §5.3 bước 1–6:
+
+```
+Pha A — không giữ khoá
+  A1  nạp đầu vào mức instance (env, manifest, organization, migration status)
+  A2  đọc settings (không khoá) → ảnh chụp S0 của các đích
+  A3  check tuỳ biến trên trạng thái đề xuất tính từ S0: mỗi check một transaction
+      READ ONLY riêng, `SET LOCAL statement_timeout = 2000`; tuần tự; tổng 10 s
+      (bỏ qua khi skipCustomChecks)
+Pha B — một transaction, chỉ dùng `tx`
+  B1  pg_advisory_xact_lock(site)
+  B2  SELECT … FROM settings WHERE site_id = $1 AND key = ANY($2) FOR UPDATE
+  B3  tính before (giá trị lưu); bỏ đích không đổi; không còn đích → NO_CHANGE
+  B4  ảnh chụp trong khoá ≠ S0 trên các đích của Change → STALE_PROPOSAL
+      (kết quả pha A không còn nói về trạng thái đang ghi; người gọi thử lại)
+  B5  expectedFingerprint (nếu có) ≠ fingerprint của before → STALE_PROPOSAL
+  B6  Gate_Switch (§7, 17.5)
+  B7  core.* trên trạng thái đề xuất, dùng đầu vào A1; có blocker → PREFLIGHT_FAILED
+  B8  writeSiteSettingsFields(tx)
+  B9  INSERT feature_changes (savepoint + miễn 42P01 cho `rest_flags` và `settings_api`, C14)
+Pha C — sau commit: cache, feed, audit (như cũ)
+```
+
+Thứ tự khoá cố định: advisory rồi mới khoá dòng. Writer riêng của epic khác (vd
+`ApprovalPolicyService.setTtl` của E02) chỉ khoá dòng nên không tạo vòng chờ.
+
+`source: 'rest_flags'`: bỏ A3 **và** B7; B3 không còn đích → route trả 200 với trạng thái hiện
+tại, không ghi lịch sử, không audit mới. Không còn "mức độ theo source"; đoạn về
+`FLAG_NOT_RELEASED` là `warning` ở §9 bị bỏ. `rest_flags` vẫn qua B6.
+
+Rollback: như trên với `skipCustomChecks`; B7 vẫn chạy nhưng theo 17.4 một rollback chỉ tắt/xoá
+không bị dòng † chặn.
+
+**17.4 Core check không chặn việc tắt (C4).** Bảng ở Req 3.4 là chuẩn. `verify` của Feature
+đang bật coi dòng † là blocker.
+
+**17.5 Gate_Switch (C8, C17).** `isHumanPrincipal(auth)` =
+`approvalDeciderFromAuth(auth).kind === 'human'`; `deciderIsHumanAdmin()` dùng cùng hàm. Thêm
+vào bảng §7: trên `POST …/features/:key/changes` và `…/changes/:id/rollback`, **mọi** thay đổi
+(đặt hoặc unset, bất kể hướng) vào Config_Field `agentProposable: false` bởi principal không
+phải người → `403 HUMAN_REQUIRED`. Với flag `humanOnly` trên các route đó vẫn là "nới cần
+người, siết thì không" (script tắt khẩn cấp). `POST /settings` giữ nguyên phạm vi boolean
+(B311). Upgrade note: principal Cloudflare Access không có `userId` nội bộ
+(`cms/middleware/site-admin.ts:62`) không nới được Gate_Switch.
+
+Khuyến nghị cho E02 (không ràng buộc E01): khai `ttlHours` với `agentProposable: false` nếu
+route riêng của E02 chỉ dành cho người, để catalog không là đường yếu hơn.
+
+**17.6 `precheck` (C15, C16).** Điểm gọi có ở cả `execute` và `executeLegacy`
+(`ai-harness.ts:4124-4172`, tự park ở `:4161`). `upsertSetting` và `deleteSetting` khai
+`precheck` từ chối key managed (`SETTING_MANAGED`); phép từ chối trong `ConfigService` giữ
+nguyên là lớp thứ hai. Đột biến: bỏ `precheck` → ca "0 approval" đỏ, ca "không ghi" vẫn xanh.
+
+**17.7 `hasProvider` (C2).** Bất đồng bộ, nghĩa "đã cấu hình". Không xác định được → Finding
+`warning` `PROVIDER_STATE_UNKNOWN`, không chặn.
+
+**17.8 Writer của `lumibase_settings` (C9).** Bảng §8.1 thêm các writer key cố định:
+`modules/setup/service.ts`, `services/language-registry.ts`, `services/auth/password-policy.ts`,
+`services/openapi/openapi-config.ts`, `services/crypto/envelope-settings.ts`,
+`services/files/dam-settings.ts`, `services/agent-receipts-service.ts`,
+`services/upload-policy-service.ts`, `routes/preview.ts`,
+`services/environments/environment-service.ts` — không ghi key do catalog quản lý. Riêng
+`services/environments/fork.ts:322` chép settings của site gốc sang site môi trường con, gồm
+cả Gate_Switch: để nguyên (con không rộng hơn gốc; fork không ghi lịch sử), ghi lý do trong
+allow-list của test quét. Test quét còn phải khẳng định các writer key cố định không dùng key
+nào trong `managedSettingsKeys`.
+
+**17.9 Phạm vi lịch sử (C19).** Lịch sử phủ: `apply` (REST catalog, skill), `PUT
+/release-flags/site`, `POST`/`DELETE /settings`. Không phủ: writer riêng của epic khác, config
+import, restore, fork. Docs nêu đúng danh sách này; rollback tự bảo vệ bằng `ROLLBACK_CONFLICT`.
+
+**17.10 Skill upgrade (C13).** `runPreflight` có `UPDATE` chốt yêu cầu đã xong
+(`upgrade/service.ts:99-109`) và đọc release manifest qua mạng. Hai skill không mang
+`readOnlyHint`; mô tả nói rõ hai điều đó. Vẫn ở cuối đường cắt.
