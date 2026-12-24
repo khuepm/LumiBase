@@ -12,7 +12,7 @@
 | K2 | Lưu tính human-only của một approval bằng cột **đã có** `approval_policy = 'human_required'` | Cơ chế này đã chạy cho external tool và đã được cả hai phía kiểm (`ai-harness.ts:4367-4368`, `reviewer-service.ts:147`); không cần migration | Cột mới `human_only boolean`: thêm migration + một nguồn sự thật thứ hai cho cùng một ý. Mất giá trị gốc (`before_execute`) là chấp nhận được: chỉ `agent-receipts-service.ts:592` và một ô hiển thị ở Studio (`agent-harness-page.tsx:301`) đọc nó |
 | K3 | Kiểm ở **quyết định** bằng khai báo hiện tại **hoặc** policy đã lưu | Chống cả hai hướng hạ cấp (sửa dòng, đăng ký lại skill); đồng thời phủ luôn approval pending có từ trước nâng cấp | Chỉ tin policy đã lưu: approval cũ của `createApiKey` vẫn để agent duyệt được sau nâng cấp |
 | K4 | Human-only ⇒ dangerous + trần L2, đặt trong **gate** (`execute`), không dựa vào `dangerous: true` của từng skill | Skill module khai `humanOnly: true` mà quên `dangerous` sẽ rơi vào "Step 4: execute directly" (`ai-harness.ts:3876-3890`) hoặc chạy autopilot khi có grant L4 (`:3759-3803`) | Bắt buộc mọi skill human-only khai `dangerous: true` + test đồng bộ: một phép kiểm lúc test, không phải lúc chạy |
-| K7 | "Người" = tự đăng nhập vào LumiBase. JWT external issuer, phiên impersonation (`act`) và principal `delegatedBy` đều **không** phải Human decider | Điều phối chốt (review-log C3, C6). Fail closed: code không phân biệt được SSO tương tác với token máy (`middleware/auth.ts:470-509` không đặt `auth.oauth` ngoài MCP resource); người đứng sau phiên impersonation không phải người phiên nêu tên | Giữ external JWT là người và sửa Glossary: một token máy do issuer tin cậy cấp duyệt được `createApiKey` |
+| K7 | Hai mức "người". **Human decider** (hàm dùng chung): loại thêm phiên impersonation (`act`) và principal `delegatedBy` — áp ở mọi nơi. **Local human decider**: thêm điều kiện không đến từ JWT external issuer — chỉ áp cho duyệt approval human-only và promotion | Điều phối chốt (review-log C3, C6, rồi thu hẹp C6). Người đứng sau phiên impersonation không phải người phiên nêu tên ⇒ từ chối ở mọi nơi. External JWT: code không phân biệt được SSO tương tác với token máy (`middleware/auth.ts:470-509` không đặt `auth.oauth` ngoài MCP resource) ⇒ fail closed ở hai cổng tự nới quyền; deploy/GitOps/tool secret giữ nguyên để site chỉ dùng SSO không mất việc đang làm | (a) Từ chối external JWT ở mọi nơi dùng chung hàm: phá deploy/GitOps của site SSO. (b) Giữ external JWT là người ở mọi nơi: token máy của issuer duyệt được `createApiKey` |
 | K5 | Kênh chat **webhook chung** không phải Human decider; Slack interactions thì có (OD-1 đã chốt) | Slack ký payload và tự nêu người bấm nút; webhook chung chỉ chứng minh bên gọi giữ shared secret rồi **tự khai** `userId` (`modules/chat-agent/routes.ts:453-466`) — đúng thứ một agent/automation nắm được | (a) Chặn cả Slack: an toàn hơn nhưng làm nút Approve trong Slack vô dụng với nhóm skill này — để ngỏ cho owner (§17 OD-1). (b) Giữ nguyên cả hai: một bot giữ webhook secret duyệt được `createApiKey` dưới tên admin đã link |
 | K6 | Từ chối (`rejected`) không đòi Human decider | Từ chối không chạy gì; đòi người sẽ đổi hành vi của API key đang dọn inbox | Đòi người cho cả reject: không đóng rủi ro nào ngoài "agent từ chối đề xuất của agent khác" (từ chối dịch vụ, fail-safe) |
 
@@ -223,19 +223,52 @@ principal cho mọi kênh. Thêm vào `AuthPrincipal` (`env.ts:505-545`) một t
 ```
 
 `chatPrincipal` đặt `delegatedBy` khi `channel !== 'slack'` (mặc định là **đặt**: kênh mới thêm
-sau này không phải người cho tới khi có người quyết định khác đi). Principal của JWT external
-issuer (`middleware/auth.ts:474-483`) đặt `delegatedBy: 'external-jwt'` (K7) — hôm nay principal
-đó không mang dấu nào phân biệt với phiên LumiBase. `approvalDeciderFromAuth`
+sau này không phải người cho tới khi có người quyết định khác đi). `approvalDeciderFromAuth`
 (`governed-capabilities.ts:231-244`) thêm `&& !auth?.delegatedBy && !isImpersonated(auth)`
 (`middleware/impersonation-guard.ts:84-87`) vào điều kiện `human`. Không đổi capability, quyền
 chat, hay khả năng duyệt approval **thường** của các principal đó.
 
-Hệ quả phụ, có chủ ý và **là đổi hành vi**: `toolSecretAdmin` (`routes/agent.ts:805-808`), store
-deploy (`deployment/release-service.ts:384`) và GitOps (`modules/git-integration/routes.ts:560`)
-dùng cùng hàm, nên phiên external JWT và phiên impersonation cũng không còn quản lý tool secret
-hay duyệt deploy/GitOps được. Kênh chat không tới được các route đó (dispatch chỉ mount
-`aiRouter`, `dispatch.ts:57`). Ghi CHANGELOG + upgrade note: site chỉ dùng SSO qua external
-issuer phải đăng nhập LumiBase trực tiếp để làm các việc này.
+**External JWT (K7, đã thu hẹp).** Principal của JWT external issuer (`middleware/auth.ts:474-483`)
+hôm nay không mang dấu nào phân biệt với phiên LumiBase. Thêm trường riêng, **không** dùng
+`delegatedBy`:
+
+```ts
+// AuthPrincipal
+  /** Set when the session comes from a trusted external issuer's JWT, not a LumiBase login. */
+  externalIssuer?: string;
+// ApprovalDecider (services/external-action-audit.ts:33-40)
+  /** True when `kind` is `human` but the session is an external issuer's JWT. */
+  viaExternalIssuer?: boolean;
+
+/** Human, and signed in to LumiBase itself. Required for human-only approvals and promotions. */
+export function isLocalHumanDecider(decider: ApprovalDecider | null | undefined): boolean {
+  return decider?.kind === 'human' && decider.viaExternalIssuer !== true;
+}
+```
+
+`approvalDeciderFromAuth` vẫn trả `kind: 'human'` cho phiên đó, kèm `viaExternalIssuer: true`.
+Phép kiểm human-only trong `executeApproved` (`:4372`) và phép kiểm promotion đổi từ
+`decider?.kind !== 'human'` sang `!isLocalHumanDecider(decider)`. Riêng external-action tool
+**không** human-only theo §4.1 (chỉ có `skill.external`) giữ phép kiểm cũ `kind !== 'human'`, để
+hành vi hiện có của chúng không đổi. Vì external tool và skill human-only dùng chung giá trị
+`approval_policy = 'human_required'`, policy đã lưu một mình không phân biệt được hai loại; quy
+tắc là:
+
+```ts
+const strict = isHumanOnlySkill(skill, record.skillName)
+  || (agentApproval?.approvalPolicy === HUMAN_REQUIRED_APPROVAL_POLICY && !skill.external);
+const lenient = Boolean(skill.external);                    // hành vi hiện có
+const refused = strict ? !isLocalHumanDecider(decider) : lenient ? decider?.kind !== 'human' : false;
+``` Deploy (`deployment/release-service.ts:384`), GitOps
+(`modules/git-integration/routes.ts:560`) và `toolSecretAdmin` (`routes/agent.ts:805-808`) đọc
+`.kind` nên tiếp tục nhận phiên external JWT.
+
+Hệ quả phụ, có chủ ý và **là đổi hành vi**: `toolSecretAdmin`, store deploy và GitOps dùng chung
+`approvalDeciderFromAuth`, nên **phiên impersonation** cũng không còn quản lý tool secret hay
+duyệt deploy/GitOps được (điều phối: impersonation bị từ chối ở mọi nơi). Phiên external JWT
+**không** mất các việc đó. Kênh chat không tới được các route đó (dispatch chỉ mount `aiRouter`,
+`dispatch.ts:57`). Ghi CHANGELOG + upgrade note: site chỉ dùng SSO qua external issuer phải đăng
+nhập LumiBase trực tiếp để duyệt approval human-only và promotion.
 
 **Promotion (P11).** Trong handler `routes/agent.ts:394-420`, sau phép kiểm capability:
 
@@ -302,8 +335,9 @@ Không mã mới. Kết quả harness khi park không đổi hình dạng (`stat
 5. Promotion dùng chung định nghĩa Human decider; không đổi hành vi với caller hiện có (API key vốn đã bị chặn), chỉ đổi mã lỗi cho principal không phải người thành `HUMAN_APPROVAL_REQUIRED`.
 6. `POST /agent/approvals/:id/decide` trả `403 HUMAN_APPROVAL_REQUIRED` thay vì
    `409 EXECUTION_FAILED` cho trường hợp này.
-7. Phiên JWT external issuer và phiên impersonation không còn là Human decider (K7): không duyệt
-   được approval human-only, không quản lý tool secret, không duyệt deploy/GitOps.
+7. K7: phiên **impersonation** không còn là Human decider ở bất kỳ đâu (approval human-only,
+   promotion, tool secret, deploy, GitOps, và approval của external tool). Phiên **JWT external
+   issuer** chỉ bị từ chối ở approval human-only và promotion.
 8. `POST /ai/approvals/:id/decide` trả `code` thật của harness (`APPROVAL_PROVENANCE_MISSING`,
    `VALIDATION`…) ở nơi trước đây luôn là `FORBIDDEN`; status vẫn 403.
 
@@ -651,7 +685,7 @@ export function isRequesterQuestionRoute(method: string, path: string): boolean 
 
 Trong guard: `if (isStaffUserSession(auth) && isRequesterQuestionRoute(...)) return next();` với
 `isStaffUserSession` = có `userId`, không `apiKeyId`, không `anonymous`, không frontend audience,
-không `delegatedBy` — cùng các điều kiện của `hasSiteAdminAccess` (`:117-124`) trừ `access.admin`.
+không `delegatedBy`, không impersonation (phiên external JWT của một editor **được** tính) — cùng các điều kiện của `hasSiteAdminAccess` (`:117-124`) trừ `access.admin`.
 
 Handler phải tự đứng được vì guard không còn che:
 
@@ -743,8 +777,7 @@ có chủ ý (Req 1.12).
 **Không có release flag** — lệch có chủ ý so với hàng "Discover" của
 `agent-operability-contract.md` §1. Lý do: human-only là bất biến an toàn (một cờ tắt được nó
 chính là lỗ hổng epic này đóng); hết hạn bật mặc định theo D2 và công tắc của nó là TTL `null`.
-Vì vậy "OFF ⇒ route 404" không áp dụng; thay vào đó test chạy cả TTL đặt lẫn TTL `null`. Cần
-điều phối xác nhận (OD-4).
+Vì vậy "OFF ⇒ route 404" không áp dụng; thay vào đó test chạy cả TTL đặt lẫn TTL `null`. Điều phối đã xác nhận (OD-4).
 
 ## 13. Mô hình đe doạ
 
@@ -826,7 +859,7 @@ expiry" + "Agent runbook".
 | # | Câu hỏi | Mặc định trong spec | Phương án khác |
 |---|---|---|---|
 | OD-1 | **Đã chốt: Slack là người.** Nút Approve trong Slack có tính là người với approval human-only không? | Có (Slack xác thực người bấm) | Không: mọi kênh chat đều `delegatedBy`; duyệt nhóm skill này chỉ trong Studio. An toàn hơn nếu coi tài khoản Slack là ranh giới yếu |
-| OD-2 | **Đã chốt: chặn**, gồm cả OAuth token, JWT external issuer và phiên impersonation. API key (kể cả scope organization) mất quyền duyệt skill human-only — vượt chữ của D3 | Chặn | Chỉ chặn reviewer agent: khi đó "human-only" không còn đúng nghĩa và T2 mở |
-| OD-3 | Publish gate gọi model trả tiền cho mỗi `llm_judge` (B183 phương án a), giới hạn 48 000 ký tự | Làm | Phương án (b) của backlog: từ chối kích hoạt constitution có `llm_judge` blocking |
-| OD-4 | Epic không khai release flag (lệch hợp đồng §1 "Discover") | Không flag | Khai flag `approvals.expiry` chỉ cho phần hết hạn; human-only vẫn không flag |
-| OD-5 | Giới hạn TTL `1…2160` giờ và cho phép `null` (không hạn) | Như vậy | Cấm `null` (luôn có hạn) — khi đó rollback bằng cấu hình chỉ còn "đặt 90 ngày" |
+| OD-2 | **Đã chốt: chặn**, gồm cả OAuth token và phiên impersonation; JWT external issuer chỉ bị chặn ở approval human-only và promotion (K7). API key (kể cả scope organization) mất quyền duyệt skill human-only — vượt chữ của D3 | Chặn | Chỉ chặn reviewer agent: khi đó "human-only" không còn đúng nghĩa và T2 mở |
+| OD-3 | **Đã chốt: làm.** Publish gate gọi model trả tiền cho mỗi `llm_judge` (B183 phương án a), giới hạn 48 000 ký tự | Làm | Phương án (b) của backlog: từ chối kích hoạt constitution có `llm_judge` blocking |
+| OD-4 | **Đã chốt: không flag.** Epic không khai release flag (lệch hợp đồng §1 "Discover") | Không flag | Khai flag `approvals.expiry` chỉ cho phần hết hạn; human-only vẫn không flag |
+| OD-5 | **Đã chốt: như mặc định.** Giới hạn TTL `1…2160` giờ và cho phép `null` (không hạn) | Như vậy | Cấm `null` (luôn có hạn) — khi đó rollback bằng cấu hình chỉ còn "đặt 90 ngày" |

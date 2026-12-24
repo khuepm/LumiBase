@@ -8,6 +8,8 @@ vòng, còn lại điều phối quyết. `file:line` tính từ `apps/cms/src/`
 - **OD-1:** nút Approve trong Slack vẫn là Human decider.
 - **OD-2:** API key và OAuth token không duyệt được skill human-only; ghi CHANGELOG và upgrade note.
 
+- **C6 thu hẹp** (2026-12-24, sau vòng 1): JWT external issuer chỉ bị từ chối ở approval human-only của agent và ở promotion; deploy approval, GitOps approval và tool secret tiếp tục nhận. Phiên impersonation bị từ chối ở mọi nơi. Cơ chế: `externalIssuer` trên principal + `viaExternalIssuer` trên decider + `isLocalHumanDecider` (design §4.4), **không** dùng `delegatedBy` như trả lời C6 ban đầu.
+- **OD-3, OD-4, OD-5:** theo mặc định của spec.
 - **C3, C6, C7, C8** (2026-12-24): phiên impersonation và JWT external issuer không phải Human decider; `createCdcSubscription`, `createIntent` là human-only; được sửa phép kiểm promotion.
 
 ## Vòng 1 — Slice 1

@@ -157,8 +157,10 @@ Slice 1 nằm trên nhánh `claude/v270-approval-integrity`, **tách commit** kh
 
 - **File:** `apps/cms/src/env.ts` (`AuthPrincipal`, `:505-545`);
   `apps/cms/src/modules/chat-agent/dispatch.ts` (`:36-38`);
-  `apps/cms/src/middleware/auth.ts` (`:474-483`, đặt `delegatedBy: 'external-jwt'`);
-  `apps/cms/src/services/governed-capabilities.ts` (`:231-244`).
+  `apps/cms/src/middleware/auth.ts` (`:474-483`, đặt `externalIssuer`);
+  `apps/cms/src/services/external-action-audit.ts` (`ApprovalDecider.viaExternalIssuer`);
+  `apps/cms/src/services/governed-capabilities.ts` (`:231-244`, và `isLocalHumanDecider`);
+  `apps/cms/src/services/ai-harness.ts` (`:4372`).
 - **Làm:** design §4.4 "Kênh chat".
 - **Test:** thêm vào `apps/cms/src/modules/chat-agent/__tests__/chat-agent.db.integration.test.ts`
   (hoặc file mới cạnh nó nếu file đó quá dài):
@@ -172,14 +174,21 @@ Slice 1 nằm trên nhánh `claude/v270-approval-integrity`, **tách commit** kh
      `channel: 'webhook'` và một tên kênh lạ đều có;
   6. (K7) admin đăng nhập bằng JWT external issuer duyệt `createApiKey` qua
      `/agent/approvals/:id/decide` ⇒ `403 HUMAN_APPROVAL_REQUIRED`; cùng người duyệt `updateItem`
-     ⇒ `200`; cùng người đăng nhập LumiBase trực tiếp ⇒ duyệt được `createApiKey`;
+     ⇒ `200`; cùng người đăng nhập LumiBase trực tiếp ⇒ duyệt được `createApiKey`; cùng phiên
+     external JWT ⇒ promotion `403 HUMAN_APPROVAL_REQUIRED`;
+  6b. (K7, không hồi quy) cùng phiên external JWT vẫn duyệt được deploy approval, GitOps
+     approval, vẫn quản lý được tool secret, và vẫn duyệt được approval của một external-action
+     tool không `humanOnly` — như trước epic;
   7. (K7) phiên có claim `act` (impersonation) của một admin ⇒ `403 HUMAN_APPROVAL_REQUIRED` cho
-     `createApiKey`; đơn vị: `approvalDeciderFromAuth` với `raw.act` ⇒ `api_key`.
-- **Đột biến:** bỏ `&& !auth?.delegatedBy` ⇒ ca 1, 4, 6 đỏ; bỏ `&& !isImpersonated(auth)` ⇒ ca 7
-  đỏ; bỏ dòng đặt `delegatedBy` ở `auth.ts` ⇒ ca 6 đỏ.
+     `createApiKey`, và bị từ chối ở deploy, GitOps, tool secret; đơn vị: `approvalDeciderFromAuth`
+     với `raw.act` ⇒ `api_key`.
+- **Đột biến:** bỏ `&& !auth?.delegatedBy` ⇒ ca 1, 4 đỏ; bỏ `&& !isImpersonated(auth)` ⇒ ca 7
+  đỏ; đổi `!isLocalHumanDecider(decider)` về `decider?.kind !== 'human'` ở `executeApproved` ⇒
+  ca 6 đỏ; bỏ dòng đặt `externalIssuer` ở `auth.ts` ⇒ ca 6 đỏ; cho `approvalDeciderFromAuth` trả
+  `api_key` với external JWT ⇒ ca 6b đỏ.
 - **Xong khi:** xanh; `g2-governed-capabilities.test.ts`, `signatures.test.ts` xanh; test deploy,
-  GitOps, tool secret nào đang dùng phiên external JWT hay impersonation làm người duyệt thì mã
-  hoá hành vi K7 đảo ⇒ sửa và liệt kê.
+  GitOps, tool secret nào đang dùng phiên **impersonation** làm người duyệt thì mã hoá hành vi
+  K7 đảo ⇒ sửa và liệt kê. Test dùng phiên external JWT ở ba nơi đó phải xanh **không sửa**.
 
 ### S1-T7 · Promotion dùng chung Human decider
 

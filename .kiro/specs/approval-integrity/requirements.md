@@ -24,12 +24,15 @@ không phụ thuộc slice nào khác.
   `kind` khác trên cùng bảng và có vòng đời riêng.
 - **Human-only skill**: skill có `humanOnly: true` trong `SkillDefinition`, **hoặc** có tên trong
   `NEVER_AUTONOMOUS_SKILLS` ∪ `IRREVERSIBLE_SKILLS`.
-- **Human decider**: `approvalDeciderFromAuth(auth).kind === 'human'` — phiên mà một staff user
-  **tự đăng nhập vào LumiBase**. Không phải: API key (mọi scope), OAuth access token, JWT của
-  external issuer (dù là SSO của nhân viên: code không phân biệt được với token máy), phiên
-  impersonation (token có claim `act`), principal do hệ thống khác khai hộ (`delegatedBy`, ví dụ
-  webhook chat), phiên frontend, anonymous, agent reviewer
-  (`apps/cms/src/services/governed-capabilities.ts:231-244`; điều phối chốt ở review-log C3, C6).
+- **Human decider**: `approvalDeciderFromAuth(auth).kind === 'human'` — phiên của một staff
+  user. Không phải: API key (mọi scope), OAuth access token, phiên impersonation (token có claim
+  `act`), principal do hệ thống khác khai hộ (`delegatedBy`, ví dụ webhook chat), phiên frontend,
+  anonymous, agent reviewer (`apps/cms/src/services/governed-capabilities.ts:231-244`).
+- **Local human decider**: Human decider **tự đăng nhập vào LumiBase**, tức không đến từ JWT của
+  external issuer (code không phân biệt được SSO tương tác với token máy do issuer đó cấp). Chỉ
+  hai cổng đòi mức này: duyệt Approval human-only và quyết định promotion. Deploy approval,
+  GitOps approval và tool secret tiếp tục nhận Human decider thường (điều phối chốt, review-log
+  C3, C6 và lần thu hẹp sau đó).
 - **Decision path**: bất kỳ đoạn code nào chuyển một Approval ra khỏi `pending`, hoặc chạy
   action đã lưu của nó. Danh sách đầy đủ ở design §3.
 - **TTL**: thời hạn của Approval mới, tính từ lúc park.
@@ -64,7 +67,7 @@ không bao giờ tự mở cổng cho agent.
 5. WHEN human-only skill được park THEN dòng `agent_approvals` SHALL có
    `approval_policy = 'human_required'`, ghi trong cùng transaction với việc park.
 6. WHEN một Approval được **duyệt** (`approved`) THEN action đã lưu SHALL chỉ chạy nếu decider là
-   Human decider, khi **một** trong hai điều sau đúng: khai báo hiện tại của skill là human-only,
+   Local human decider, khi **một** trong hai điều sau đúng: khai báo hiện tại của skill là human-only,
    hoặc `approval_policy` đã lưu là `human_required`. Kiểm ở cả hai nguồn để sửa dòng DB hay đăng
    ký lại skill với khai báo nhẹ hơn đều không tắt được yêu cầu. Hệ quả có chủ ý: approval
    `pending` có từ trước khi nâng cấp của một skill human-only cũng chỉ người duyệt được.
@@ -85,7 +88,7 @@ không bao giờ tự mở cổng cho agent.
    chối hôm nay (từ chối chỉ thu hẹp, không nới). Agent reviewer vẫn không ghi được quyết định
    nào lên Approval human-only (`403 HUMAN_ONLY` cho cả `approved` lẫn `rejected`).
 10. Quyết định promotion (`POST /api/v1/agent/autonomy/promotions/:id/decide`) — đường duy nhất
-    nâng autonomy grant — SHALL dùng cùng định nghĩa Human decider (`403 HUMAN_APPROVAL_REQUIRED`
+    nâng autonomy grant — SHALL đòi Local human decider (`403 HUMAN_APPROVAL_REQUIRED`
     nếu không), thay cho phép kiểm riêng "`userId` khác rỗng". Hôm nay không có khai thác đã
     biết; mục này để một định nghĩa "người" duy nhất quyết định mọi cổng.
 11. `GET /api/v1/agent/tools` SHALL trả `humanOnly: boolean` (đã tính, không phải giá trị khai)
