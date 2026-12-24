@@ -270,17 +270,17 @@ rollback (dán lệnh và output vào báo cáo).
 
 ## Slice 8 — Skill đọc + nối dây harness/worker (Req 2.5, 2.7, 4.7, 12.2; §6.1, §6.5)
 
-- [ ] `packages/contracts/src/feature-catalog/tools.ts`: `FeatureLifecycleToolSchemas`,
+- [x] `packages/contracts/src/feature-catalog/tools.ts`: `FeatureLifecycleToolSchemas`,
       `HUMAN_ONLY_FLAG_KEYS`; spread vào `AgentToolSchemas` (`schemas.ts:602`).
-- [ ] `cms/modules/feature-catalog/agent-tools.ts`: `featureLifecycleSkills(context, requester, touched)`
+- [x] `cms/modules/feature-catalog/agent-tools.ts`: `featureLifecycleSkills(context, requester, touched)`
       — 5 skill đọc; cổng admin; `SkillError` cùng mã với REST; output có `note` untrusted.
-- [ ] `cms/modules/feature-catalog/tool-context.ts`: `featureLifecycleToolsFor(c)`,
+- [x] `cms/modules/feature-catalog/tool-context.ts`: `featureLifecycleToolsFor(c)`,
       `featureLifecycleToolsForJob(deps)`.
-- [ ] `cms/services/ai-harness.ts`: field + chuyển tiếp + `Object.assign` (ba chỗ, §1.2 mục 3).
-- [ ] `cms/routes/ai.ts`, `cms/routes/mcp.ts`, `cms/services/agent-run-worker.ts`: truyền context.
-- [ ] `packages/ai-skills/src/skills.ts`: metadata 5 skill.
-- [ ] `packages/mcp-server/src/tools/features.ts` + `tools/index.ts`: tool đọc gọi REST.
-- [ ] Golden: `http-tools-list.json`, `canonical-agent-tool-schemas.json` cập nhật bằng `-u`;
+- [x] `cms/services/ai-harness.ts`: field + chuyển tiếp + `Object.assign` (ba chỗ, §1.2 mục 3).
+- [x] `cms/routes/ai.ts`, `cms/routes/mcp.ts`, `cms/services/agent-run-worker.ts`: truyền context.
+- [x] `packages/ai-skills/src/skills.ts`: metadata 5 skill.
+- [x] `packages/mcp-server/src/tools/features.ts` + `tools/index.ts`: tool đọc gọi REST.
+- [x] Golden: `http-tools-list.json`, `canonical-agent-tool-schemas.json` cập nhật bằng `-u`;
       dán diff tóm tắt vào báo cáo.
 
 **Test**
@@ -516,3 +516,7 @@ Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → ch�
 | 7 | bỏ prefix khỏi `CONTROL_PLANE_PATHS` | đỏ: ca mount + wiring |
 | 7 | `actor.human` luôn đúng | đỏ: 3 ca, cả hai đường REST |
 | 7 | `PUT /release-flags/site` ghi thẳng như cũ | đỏ: 3 ca |
+| 8 | bỏ cổng admin của skill | đỏ: 2 ca |
+| 8 | thêm key lạ vào `HUMAN_ONLY_FLAG_KEYS`; bớt một key | đỏ: sync test, cả hai chiều |
+| 8 | run xếp hàng không có principal được coi là admin | đỏ |
+| 8 | tool hiện với member | đỏ |

@@ -1048,6 +1048,10 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
      * đương, nên handler từ chối thay vì fallback.
      */
     const HARNESS_ONLY_2 = ['ask_user', 'get_user_answer'];
+    /** 5 tool đọc của feature catalog (E01 feature-lifecycle); `preflight_feature` là POST chỉ đọc. */
+    const FEATURE_CATALOG_5 = [
+      'list_features', 'get_feature', 'preflight_feature', 'verify_feature', 'list_feature_changes',
+    ];
     const READ_VIA_POST_7 = [
       'check_permission', 'check_access_conflicts', 'dry_run_access_import',
       'diff_schema', 'lookup_tm', 'query_insights', 'run_panel',
@@ -1084,6 +1088,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
       ['READ_VIA_POST_7', READ_VIA_POST_7],
       ['READ_GET_63', READ_GET_63],
       ['HARNESS_ONLY_2', HARNESS_ONLY_2],
+      ['FEATURE_CATALOG_5', FEATURE_CATALOG_5],
     ];
 
     // 1) Kích thước khai báo
@@ -1093,6 +1098,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
     expect(READ_VIA_POST_7).toHaveLength(7);
     expect(READ_GET_63).toHaveLength(63);
     expect(HARNESS_ONLY_2).toHaveLength(2);
+    expect(FEATURE_CATALOG_5).toHaveLength(5);
 
     // 2) Uniqueness trong từng tập + membership trong registry THẬT
     for (const [label, list] of sets) {
@@ -1117,7 +1123,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
     //    Trước đây nhóm 63 được lấy TỪ registry nên không khoá danh tính; giờ nó
     //    là tập khai báo, nên cả 161 tên đều có tập sở hữu.
     const classified = new Set(seen.keys());
-    expect(classified.size).toBe(41 + 48 + 2 + 7 + 63 + 2);
+    expect(classified.size).toBe(41 + 48 + 2 + 7 + 63 + 2 + 5);
 
     // 4a) registry ⊆ các tập: không tool nào của registry bị bỏ rơi.
     const unclassified = registry.filter((n) => !classified.has(n));
@@ -1129,7 +1135,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
     expect(ghosts, 'không tên khai báo nào được vắng mặt trong registry').toEqual([]);
 
     expect(classified.size).toBe(registry.length);
-    expect(registry).toHaveLength(163);
+    expect(registry).toHaveLength(168);
 
     // 5) Nhóm read-GET không được chứa động từ ghi — chốt nó thật là nhóm read.
     const writeVerb = /^(create|update|delete|upsert|remove|revoke|rotate|attach|detach|assign|install|uninstall|publish|apply|restore|approve|reject|submit|register|drop|refresh|pause|resume|scan|replay|run)_/;

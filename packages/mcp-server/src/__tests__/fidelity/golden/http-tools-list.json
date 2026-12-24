@@ -1545,6 +1545,25 @@
       }
     },
     {
+      "name": "getFeature",
+      "description": "Read one feature, with the JSON Schema of each config field, what it requires and which checks it has. Site admins only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "description": "Feature key from listFeatures."
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "getItem",
       "description": "Read one item of a collection by id",
       "inputSchema": {
@@ -1852,6 +1871,42 @@
     {
       "name": "listExtensions",
       "description": "List extensions installed on the current site.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "listFeatureChanges",
+      "description": "Read the history of feature changes on this site, newest first: who changed what, why, and what it replaced. Site admins only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "description": "Feature key from listFeatures."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "description": "Id of the last change you have: continues after it.",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "listFeatures",
+      "description": "List the features of this CMS with their state on this site: switches, config values, dependencies. Site admins only.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -2176,6 +2231,66 @@
         "required": [
           "source",
           "contentTypes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "preflightFeature",
+      "description": "Check a change to a feature without making it: findings with who can fix them, the state after the change, and the fingerprint a change needs. Site admins only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "description": "Feature key from listFeatures."
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "flags": {
+                "description": "Release-flag key to true, false, or null to forget the choice of the site.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "additionalProperties": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "config": {
+                "description": "Config field id to its new value; getFeature returns the schema of each.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^[a-z][A-Za-z0-9]*$"
+                },
+                "additionalProperties": {}
+              },
+              "unset": {
+                "description": "Config field ids to reset to their default.",
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^[a-z][A-Za-z0-9]*$"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "key"
         ],
         "additionalProperties": false
       }
@@ -2907,6 +3022,25 @@
         },
         "required": [
           "document"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "verifyFeature",
+      "description": "Check that a feature works as it is set up now. Call it after a change. Site admins only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "description": "Feature key from listFeatures."
+          }
+        },
+        "required": [
+          "key"
         ],
         "additionalProperties": false
       }

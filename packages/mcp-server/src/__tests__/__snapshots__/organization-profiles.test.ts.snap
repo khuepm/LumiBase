@@ -17,6 +17,7 @@ exports[`credential tool profiles > filters pinned organization writes using ann
   "get_deployment",
   "get_deployment_logs",
   "get_effective_preset",
+  "get_feature",
   "get_flow",
   "get_flow_run",
   "get_health",
@@ -45,6 +46,8 @@ exports[`credential tool profiles > filters pinned organization writes using ann
   "list_deployment_targets",
   "list_deployments",
   "list_extensions",
+  "list_feature_changes",
+  "list_features",
   "list_fields",
   "list_flow_runs",
   "list_flows",
@@ -72,10 +75,12 @@ exports[`credential tool profiles > filters pinned organization writes using ann
   "list_users",
   "list_webhooks",
   "lookup_tm",
+  "preflight_feature",
   "query_insights",
   "query_materialization",
   "run_panel",
   "search",
+  "verify_feature",
 ]
 `;
 
@@ -96,6 +101,7 @@ exports[`credential tool profiles > filters site writes using annotations 1`] = 
   "get_deployment",
   "get_deployment_logs",
   "get_effective_preset",
+  "get_feature",
   "get_flow",
   "get_flow_run",
   "get_health",
@@ -123,6 +129,8 @@ exports[`credential tool profiles > filters site writes using annotations 1`] = 
   "list_deployment_targets",
   "list_deployments",
   "list_extensions",
+  "list_feature_changes",
+  "list_features",
   "list_fields",
   "list_flow_runs",
   "list_flows",
@@ -149,10 +157,12 @@ exports[`credential tool profiles > filters site writes using annotations 1`] = 
   "list_users",
   "list_webhooks",
   "lookup_tm",
+  "preflight_feature",
   "query_insights",
   "query_materialization",
   "run_panel",
   "search",
+  "verify_feature",
 ]
 `;
 
@@ -173,6 +183,7 @@ exports[`credential tool profiles > filters unpinned organization writes using a
   "get_deployment",
   "get_deployment_logs",
   "get_effective_preset",
+  "get_feature",
   "get_flow",
   "get_flow_run",
   "get_health",
@@ -201,6 +212,8 @@ exports[`credential tool profiles > filters unpinned organization writes using a
   "list_deployment_targets",
   "list_deployments",
   "list_extensions",
+  "list_feature_changes",
+  "list_features",
   "list_fields",
   "list_flow_runs",
   "list_flows",
@@ -229,10 +242,12 @@ exports[`credential tool profiles > filters unpinned organization writes using a
   "list_users",
   "list_webhooks",
   "lookup_tm",
+  "preflight_feature",
   "query_insights",
   "query_materialization",
   "run_panel",
   "search",
+  "verify_feature",
 ]
 `;
 
@@ -303,6 +318,7 @@ exports[`credential tool profiles > snapshots pinned organization names against 
   "get_deployment",
   "get_deployment_logs",
   "get_effective_preset",
+  "get_feature",
   "get_flow",
   "get_flow_run",
   "get_health",
@@ -334,6 +350,8 @@ exports[`credential tool profiles > snapshots pinned organization names against 
   "list_deployment_targets",
   "list_deployments",
   "list_extensions",
+  "list_feature_changes",
+  "list_features",
   "list_fields",
   "list_flow_runs",
   "list_flows",
@@ -362,6 +380,7 @@ exports[`credential tool profiles > snapshots pinned organization names against 
   "list_webhooks",
   "lookup_tm",
   "pause_intent",
+  "preflight_feature",
   "publish_extension",
   "publish_release",
   "query_insights",
@@ -403,6 +422,7 @@ exports[`credential tool profiles > snapshots pinned organization names against 
   "upsert_field",
   "upsert_setting",
   "upsert_tm",
+  "verify_feature",
 ]
 `;
 
@@ -473,6 +493,7 @@ exports[`credential tool profiles > snapshots site names against the pre-Phase3 
   "get_deployment",
   "get_deployment_logs",
   "get_effective_preset",
+  "get_feature",
   "get_flow",
   "get_flow_run",
   "get_health",
@@ -503,6 +524,8 @@ exports[`credential tool profiles > snapshots site names against the pre-Phase3 
   "list_deployment_targets",
   "list_deployments",
   "list_extensions",
+  "list_feature_changes",
+  "list_features",
   "list_fields",
   "list_flow_runs",
   "list_flows",
@@ -530,6 +553,7 @@ exports[`credential tool profiles > snapshots site names against the pre-Phase3 
   "list_webhooks",
   "lookup_tm",
   "pause_intent",
+  "preflight_feature",
   "publish_extension",
   "publish_release",
   "query_insights",
@@ -571,6 +595,7 @@ exports[`credential tool profiles > snapshots site names against the pre-Phase3 
   "upsert_field",
   "upsert_setting",
   "upsert_tm",
+  "verify_feature",
 ]
 `;
 
@@ -644,6 +669,7 @@ exports[`credential tool profiles > snapshots unpinned organization names agains
   "get_deployment",
   "get_deployment_logs",
   "get_effective_preset",
+  "get_feature",
   "get_flow",
   "get_flow_run",
   "get_health",
@@ -676,6 +702,8 @@ exports[`credential tool profiles > snapshots unpinned organization names agains
   "list_deployment_targets",
   "list_deployments",
   "list_extensions",
+  "list_feature_changes",
+  "list_features",
   "list_fields",
   "list_flow_runs",
   "list_flows",
@@ -705,6 +733,7 @@ exports[`credential tool profiles > snapshots unpinned organization names agains
   "list_webhooks",
   "lookup_tm",
   "pause_intent",
+  "preflight_feature",
   "publish_extension",
   "publish_release",
   "query_insights",
@@ -747,5 +776,6 @@ exports[`credential tool profiles > snapshots unpinned organization names agains
   "upsert_field",
   "upsert_setting",
   "upsert_tm",
+  "verify_feature",
 ]
 `;

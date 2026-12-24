@@ -23,7 +23,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   cannot set a default for them. `GET /api/v1/release-flags` returns `humanOnly` to site admins.
 
 - **Feature catalog API** (epic feature-lifecycle), for site admins at `/api/v1/system/feature-catalog`: list features
-  with their state, preflight a change, make it, verify, read the history and roll back.
+  with their state, preflight a change, make it, verify, read the history and roll back. The same reads are agent tools: `listFeatures`, `getFeature`,
+  `preflightFeature`, `verifyFeature`, `listFeatureChanges` (stdio: `list_features`, `get_feature`, `preflight_feature`,
+  `verify_feature`, `list_feature_changes`).
 
 ### Changed
 - `PUT /api/v1/release-flags/site` records each change in the feature history and publishes a `settings.update` event.

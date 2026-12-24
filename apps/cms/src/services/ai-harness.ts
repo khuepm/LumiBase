@@ -3,6 +3,7 @@ import type { EntitlementDenialBody } from '@lumibase/contracts/platform';
 import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '../platform/quota';
 import { validateGroundedContent, type GroundingSource } from './grounded-content';
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
+import { featureLifecycleSkills, type FeatureLifecycleToolContext } from '../modules/feature-catalog/agent-tools';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
 import { SkillError } from './skill-error';
 import {
@@ -254,6 +255,8 @@ export interface AISecureHarnessConfig {
    * build version and runtime providers.
    */
   backendTemplates?: BackendTemplateToolContext;
+  /** Feature catalog tools, built per request or per job (`feature-catalog/tool-context.ts`). */
+  featureLifecycle?: FeatureLifecycleToolContext;
 }
 
 // ---------------------------------------------------------------------------
@@ -317,6 +320,8 @@ interface SkillServices {
   llm?: ConfiguredLLM | null;
   /** Backend template tools (#906); absent, they refuse with NOT_CONFIGURED. */
   backendTemplates?: BackendTemplateToolContext;
+  /** Feature catalog tools; absent, they refuse with NOT_CONFIGURED. */
+  featureLifecycle?: FeatureLifecycleToolContext;
   /** The approval requester while an approval executes; null on a direct call. */
   requester?: () => MagicContext | null;
 }
@@ -2781,6 +2786,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
   Object.assign(
     skills,
     backendTemplateSkills(services.backendTemplates, services.requester ?? (() => null), () => services.markTouched?.()),
+    featureLifecycleSkills(services.featureLifecycle, services.requester ?? (() => null), () => services.markTouched?.()),
   );
 
   // One schema source, two consumers (#454). The canonical Zod contracts in
@@ -3104,6 +3110,7 @@ export class AISecureHarness {
         config.configService ||
         config.extensionsService ||
         config.backendTemplates ||
+        config.featureLifecycle ||
         config.keys,
     );
     this.agentHarnessEnabled = config.enableAgentHarnessAudit ?? hasService;
@@ -3134,6 +3141,7 @@ export class AISecureHarness {
         ...(config.attachments ? { attachments: config.attachments } : {}),
         ...(config.retrieval ? { retrieval: config.retrieval } : {}),
         backendTemplates: config.backendTemplates,
+        featureLifecycle: config.featureLifecycle,
         requester: () => this.activeRequester,
         // Preserve the "offline registry" mode when callers never resolved
         // an LLM; forward null/instance when they did (Req 2.1/2.2).

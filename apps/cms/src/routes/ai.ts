@@ -11,6 +11,7 @@ import { buildAgentNotifier } from '../modules/notifications/notify-context';
 import { managedSettingsKeys } from '../modules/feature-catalog/catalog';
 import { FEATURE_CATALOG } from '../modules/feature-catalog/registry';
 import { backendTemplateToolsFor } from './backend-templates';
+import { featureLifecycleToolsFor } from '../modules/feature-catalog/tool-context';
 import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { AISecureHarness } from '../services/ai-harness';
 import { systemDbFor } from '../middleware/db';
@@ -236,6 +237,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     env: c.env as unknown as Record<string, unknown>,
     // An approved `instantiateBackendTemplate` (#906) executes here.
     backendTemplates: backendTemplateToolsFor(c),
+    featureLifecycle: featureLifecycleToolsFor(c),
   });
 }
 

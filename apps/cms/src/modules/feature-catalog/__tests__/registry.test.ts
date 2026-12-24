@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { HUMAN_ONLY_FLAG_KEYS } from '@lumibase/contracts/feature-catalog';
 import { migrationJournal } from '@lumibase/database';
 import { DEFAULT_REVIEW_MIN_CONFIDENCE } from '../../../services/reviewer-service';
 import { RELEASE_FLAGS } from '../../release-flags/registry';
@@ -37,6 +38,11 @@ describe('the feature registry', () => {
     const owned = [...FEATURE_CATALOG.values()].flatMap(featureFlagKeys);
     expect([...owned].sort()).toEqual([...RELEASE_FLAGS.keys()].sort());
     expect(featureOwningFlag(FEATURE_CATALOG, 'content-os.mcp')?.key).toBe('content-os-mcp');
+  });
+
+  it('tells agents about every switch that only a person may change', () => {
+    const humanOnly = [...RELEASE_FLAGS.values()].filter((def) => def.humanOnly).map((def) => def.key);
+    expect([...HUMAN_ONLY_FLAG_KEYS].sort()).toEqual(humanOnly.sort());
   });
 
   it('keeps descriptors free of routers, the agent harness and the registry (no import cycle)', () => {

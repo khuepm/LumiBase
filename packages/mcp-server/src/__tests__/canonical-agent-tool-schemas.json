@@ -516,6 +516,14 @@
       "deploymentId"
     ]
   },
+  "getFeature": {
+    "properties": [
+      "key"
+    ],
+    "required": [
+      "key"
+    ]
+  },
   "getItem": {
     "properties": [
       "collection",
@@ -603,6 +611,18 @@
     "required": []
   },
   "listExtensions": {
+    "properties": [],
+    "required": []
+  },
+  "listFeatureChanges": {
+    "properties": [
+      "cursor",
+      "feature",
+      "limit"
+    ],
+    "required": []
+  },
+  "listFeatures": {
     "properties": [],
     "required": []
   },
@@ -702,6 +722,15 @@
     "required": [
       "contentTypes",
       "source"
+    ]
+  },
+  "preflightFeature": {
+    "properties": [
+      "change",
+      "key"
+    ],
+    "required": [
+      "key"
     ]
   },
   "promoteExperimentWinner": {
@@ -955,6 +984,14 @@
     ],
     "required": [
       "document"
+    ]
+  },
+  "verifyFeature": {
+    "properties": [
+      "key"
+    ],
+    "required": [
+      "key"
     ]
   }
 }
