@@ -1,10 +1,10 @@
 ---
-version: 111
-lastUpdated: 2026-12-24T22:09:27.486Z
+version: 112
+lastUpdated: 2026-12-24T22:12:54.690Z
 sourceLang: en
-contentHash: 122fbb4178a6e54b
-codeVerified: 2026-12-24T22:09:27.486Z
-codeVerifiedHash: 122fbb4178a6e54b
+contentHash: d3b741e2be0c5418
+codeVerified: 2026-12-24T22:12:54.690Z
+codeVerifiedHash: d3b741e2be0c5418
 codeVerifiedClaims: 964
 ---
 
@@ -1013,6 +1013,12 @@ active `siteId`.
 | `DELETE` | `/api/v1/items/:collection/:id/versions/:key` | Delete a version |
 | `GET` | `/api/v1/items/:collection/:id/versions/:key/compare` | Field diff vs main → `{ main, version, changes }` |
 | `POST` | `/api/v1/items/:collection/:id/versions/:key/promote` | Apply version to main (writes a revision); `meta.mainDiverged` |
+
+**What a write returns.** Every write that answers with an item (create, bulk,
+`PATCH`, `PUT`, revert, restore, promote) applies the caller's `read` permission
+to it, like `GET`: masked fields are left out, and `data` is `{}` when the caller
+has no `read` grant or its row rule does not match the written item. The
+structural columns (`id`, `status`, `version`, …) are always present.
 
 **Concurrent edits (`ETag` / `If-Match`).** Every item has a `version` counter
 that each write changing its content increments. `GET /items/:collection/:id`

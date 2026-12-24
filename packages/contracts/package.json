@@ -40,7 +40,8 @@
     "./coedit": "./src/coedit/index.ts",
     "./migrate": "./src/migrate/index.ts",
     "./backend-templates": "./src/backend-templates/index.ts",
-    "./members": "./src/members/index.ts"
+    "./members": "./src/members/index.ts",
+    "./feature-catalog": "./src/feature-catalog/index.ts"
   },
   "publishConfig": {
     "access": "public",
@@ -122,6 +123,11 @@
         "types": "./dist/members/index.d.ts",
         "import": "./dist/members/index.js",
         "require": "./dist/members/index.cjs"
+      },
+      "./feature-catalog": {
+        "types": "./dist/feature-catalog/index.d.ts",
+        "import": "./dist/feature-catalog/index.js",
+        "require": "./dist/feature-catalog/index.cjs"
       }
     }
   },
