@@ -117,8 +117,8 @@ Mỗi tiêu chí ứng với một finding ở `design.md` §3.
 7. (SEC-09) THE `PATCH …/submissions/:id` SHALL ghi audit `form_submission_status_changed` với `formId`, `submissionId`, `status`.
 8. (SEC-10) THE mọi `JOIN` tới `lumibase_form_consent_versions` và `lumibase_form_definitions` trong `inbox.ts` và `privacy.ts` SHALL mang điều kiện `site_id`.
 9. (SEC-11) THE `notify.error` SHALL chỉ được trả cho site admin; người khác nhận `null`.
-11. (P6) THE mọi đường trả câu trả lời đã che (inbox và export không `reveal`, Change Feed event, Flow event, email thông báo, `listFormSubmissions`) SHALL che hợp của `sensitive_fields` lưu trên row và các field đang được phân loại `pii`/`phi` (hoặc có rule `email`) trong định nghĩa hiện tại của form. Dữ liệu cũ không được mã hoá hồi tố.
 10. Mỗi test của tiêu chí 1–6 và 11 SHALL qua kiểm đột biến: gỡ phép kiểm tương ứng thì test đỏ. Kết quả đột biến được ghi trong báo cáo của slice.
+11. (P6) THE mọi đường trả câu trả lời đã che (inbox và export không `reveal`, Change Feed event, Flow event, email thông báo, `listFormSubmissions`) SHALL che hợp của `sensitive_fields` lưu trên row và các field đang được phân loại `pii`/`phi` (hoặc có rule `email`) trong định nghĩa hiện tại của form. Dữ liệu cũ không được mã hoá hồi tố.
 
 ### Requirement 6: Status_Check (preflight và verify)
 
