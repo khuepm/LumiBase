@@ -11,6 +11,27 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 _No unreleased changes yet._
 
+## [1.0.3] - 2026-12-25
+
+### Security
+- **A site API key with the Administrator role no longer reads administration data through agent tools (Medium, CVSS 4.9; affects 1.0.0–1.0.2 on this line, and 2.0.0–2.6.0, fixed there in 2.6.1).**
+  REST already refused such a key on members, roles and policies, API keys, settings, webhooks, translations,
+  extensions, flows, teams and Change Feed subscriptions, but the matching tools on `/api/v1/mcp` and in Copilot chat
+  ran. Webhooks include their signing secret. The key now resolves to a data-plane administrator on every agent
+  transport: content, schema, deployments and AI decisions keep working. A frontend session of an admin account gets
+  the same limit. Keys without the Administrator role were never affected.
+
+### Upgrade notes
+- Security release for installations that stay on 1.0. No new database migrations or environment variables.
+- A site API key with the Administrator role can no longer call these tools over MCP: `listUsers`, `listRoles`,
+  `listPolicies`, `listApiKeys`, `listTeams`, `listSettings`, `listTranslations`, `listWebhooks`, `listExtensions`,
+  `listFlows`, `listCdcSubscriptions` and `getCdcSubscriptionStatus`. An agent that needs them uses the access token
+  of a signed-in site admin.
+- If a site turned on `contentOs.mcp` and gave out a site key with the Administrator role, rotate its webhook secrets
+  and replace the key with one that has only the permissions it needs.
+- The image is published as `1.0.3`, `1.0` and `1`, and the npm packages under the `release-1.0` dist-tag; `latest`
+  stays on the 2.x line.
+
 ## [1.0.2] - 2026-12-23
 
 ### Security
