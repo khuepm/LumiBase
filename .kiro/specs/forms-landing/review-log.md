@@ -273,6 +273,8 @@ database chạy trước, thì không được routing ngay mà chờ lượt qu
 - **Quan sát ngoài phạm vi** (E01): `release.flags` là một setting của site, nên có trong manifest xuất ra và
   import ghi lại nó. Import manifest xuất lúc Forms bật sẽ bật lại Forms. Chỉ site admin import được và cờ
   chưa Released vẫn tắt; tôi báo điều phối, không sửa.
+- Config CLI trước đây bỏ qua `warnings`, nên `config apply` báo thành công mà không nói Forms bị bỏ lại; nay
+  CLI in cảnh báo ở cả `diff` và `apply`. Đã chạy thử với server giả; CLI không có test tự động.
 - **S11**: collection `form_embed` được coi là của Forms khi còn nguyên `note` lúc cài, hoặc có field `form`
   kiểu `string` (field mà block cần). Còn lại → `409 COLLECTION_EXISTS`. Hai `JOIN` thêm `site_id` không có
   đột biến riêng (spec cho phép): FK cùng form khiến kết quả không đổi.
