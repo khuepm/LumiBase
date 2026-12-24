@@ -66,6 +66,22 @@ describe('renderTemplate', () => {
     expect(out.text).toBe('Title\nLine one\nLine two');
   });
 
+  it('inserts a value once: what it contains is text, not template code', () => {
+    const value = '{{{link}}} {{other}} {{content}}';
+    const out = renderTemplate(
+      { subject: '{{name}}', bodyHtml: '<p>{{name}}</p>{{{block}}}', bodyText: '{{name}} {{{block}}}' },
+      { html: '<h1>{{site}}</h1>{{content}}<hr>{{{ content }}}' },
+      { name: value, block: '<b>{{other}}</b>', site: '{{other}}', link: '<i>LINK</i>', other: 'OTHER' },
+    );
+    const body = `<p>${value}</p><b>{{other}}</b>`;
+    expect(out).toEqual({
+      subject: value,
+      html: `<h1>{{other}}</h1>${body}<hr>${body}`,
+      text: `${value} <b>{{other}}</b>`,
+      missing: [],
+    });
+  });
+
   it('uses an explicit bodyText (substituted) when provided', () => {
     const out = renderTemplate(
       { subject: 's', bodyHtml: '<p>{{x}}</p>', bodyText: 'plain {{x}}' },

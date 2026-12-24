@@ -13,6 +13,7 @@ import { backgroundAiScope, resolveBudgetedConfiguredLLM, resolveBudgetedLLMProv
 import { generationBudgetForJob, GenerationQuotaError } from './generation-quota';
 import { SchemaService } from './schema-service';
 import { resolveCopilotPlaybooks } from './site-skill-service';
+import { queuedFlowAccess } from './flow-agent-tools';
 import { claimPendingRun, persistAiChatOutcome, type AiChatRunJob } from './flow-run-service';
 
 /**
@@ -149,6 +150,7 @@ export async function executeAiChatRun(
       llm: await resolveBudgetedConfiguredLLM(aiScope, generationBudget),
       keys,
       cache,
+      flowAccess: queuedFlowAccess(db, capabilities.permissionContext, job.principal?.type === 'dev'),
       // Write ceilings (AGENT_*_WRITES_PER_MINUTE) come from the worker's env;
       // absent, the harness reads process.env.
       env,

@@ -48,14 +48,18 @@ export type TemplateVars = Record<string, string | number | boolean | null | und
 
 /** Raw insertion. Exported so a caller can refuse it for untrusted variables. */
 export const TRIPLE_RE = /\{\{\{\s*([\w.]+)\s*\}\}\}/g;
+/** Either form in one scan, so an inserted value is never read as template code. */
+const PLACEHOLDER_RE = /\{\{\{\s*([\w.]+)\s*\}\}\}|\{\{\s*([\w.]+)\s*\}\}/g;
+/** Where a layout takes the body. */
+const CONTENT_SLOT = /\{\{\{?\s*content\s*\}?\}\}/;
 const DOUBLE_RE = /\{\{\s*([\w.]+)\s*\}\}/g;
 
 /**
  * Render a template (optionally wrapped in a layout) against `vars`.
  *
- * The `content` slot in the layout is filled with the rendered template body
- * *before* the layout itself is substituted, so a layout may also reference
- * shared variables (e.g. `{{siteName}}`) from the same `vars` map.
+ * The layout is filled *around* the rendered body: it may reference shared
+ * variables (e.g. `{{siteName}}`) from the same `vars` map, and the body, which
+ * already contains data, is not scanned for placeholders again.
  */
 export function renderTemplate(
   template: RenderTemplateInput,
@@ -69,11 +73,10 @@ export function renderTemplate(
 
   let html: string;
   if (layout) {
-    // Inject the rendered body into the layout's content slot first, then
-    // substitute the layout's own variables. `{{content}}` is treated as raw
-    // (the body is already escaped/trusted at this point).
-    const composed = layout.html.replace(/\{\{\{?\s*content\s*\}?\}\}/g, () => renderedBody);
-    html = substitute(composed, vars, missing);
+    html = layout.html
+      .split(CONTENT_SLOT)
+      .map((part) => substitute(part, vars, missing))
+      .join(renderedBody);
   } else {
     html = renderedBody;
   }
@@ -86,25 +89,19 @@ export function renderTemplate(
 }
 
 /**
- * Apply triple-brace (raw) then double-brace (escaped) substitution. Records
- * any referenced variable not present in `vars` into `missing`.
+ * Replace every placeholder in one pass: triple braces raw, double braces
+ * escaped. Records any referenced variable not present in `vars` into `missing`.
  */
 function substitute(input: string, vars: TemplateVars, missing: Set<string>): string {
-  const withRaw = input.replace(TRIPLE_RE, (_m, name: string) => {
-    if (name === 'content') return _m; // handled separately by the layout pass
+  return input.replace(PLACEHOLDER_RE, (match, raw: string | undefined, escaped: string | undefined) => {
+    const name = (raw ?? escaped)!;
+    if (name === 'content') return match; // the layout slot
     if (!(name in vars)) {
       missing.add(name);
       return '';
     }
-    return stringify(vars[name]);
-  });
-  return withRaw.replace(DOUBLE_RE, (_m, name: string) => {
-    if (name === 'content') return _m;
-    if (!(name in vars)) {
-      missing.add(name);
-      return '';
-    }
-    return escapeHtml(stringify(vars[name]));
+    const value = stringify(vars[name]);
+    return raw === undefined ? escapeHtml(value) : value;
   });
 }
 

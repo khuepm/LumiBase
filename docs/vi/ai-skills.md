@@ -1,13 +1,13 @@
 ---
-version: 12
-lastUpdated: 2026-12-24T21:45:34.226Z
+version: 13
+lastUpdated: 2026-12-24T21:52:53.545Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1b48bff5df1a7f60
+sourceHash: 8c719541186686d0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T21:45:34.226Z
-codeVerifiedHash: 1b48bff5df1a7f60
+codeVerified: 2026-12-24T21:52:53.545Z
+codeVerifiedHash: 8c719541186686d0
 codeVerifiedClaims: 12
 ---
 
@@ -110,7 +110,7 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 | `createRole` / `createPolicy` | `access:create` | dangerous |
 | `deleteRole` / `deletePolicy` | `access:delete` | dangerous · irreversible |
 | `listIntents` / `createIntent` / `deleteIntent` | `intents:read` / `intents:write` | safe / dangerous |
-| `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous |
+| `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous (tạo, xóa, chạy: site admin) |
 | `checkFlows` / `listFlowRevisions` | `flows:read` | safe (site admin) — xem [Flows](./features/flows-automation.md#agent-runbook) |
 | `updateFlow` / `revertFlow` | `flows:write` | dangerous · chỉ người duyệt (site admin) |
 | `listApiKeys` / `createApiKey` / `rotateApiKey` / `revokeApiKey` | `api-keys:read`/`create`/`write`/`delete` | safe / dangerous (`revoke` irreversible) |

@@ -1,10 +1,10 @@
 ---
-version: 12
-lastUpdated: 2026-12-24T21:45:34.226Z
+version: 13
+lastUpdated: 2026-12-24T21:52:53.545Z
 sourceLang: en
-contentHash: 1b48bff5df1a7f60
-codeVerified: 2026-12-24T21:45:34.226Z
-codeVerifiedHash: 1b48bff5df1a7f60
+contentHash: 8c719541186686d0
+codeVerified: 2026-12-24T21:52:53.545Z
+codeVerifiedHash: 8c719541186686d0
 codeVerifiedClaims: 12
 ---
 
@@ -107,7 +107,7 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 | `createRole` / `createPolicy` | `access:create` | dangerous |
 | `deleteRole` / `deletePolicy` | `access:delete` | dangerous · irreversible |
 | `listIntents` / `createIntent` / `deleteIntent` | `intents:read` / `intents:write` | safe / dangerous |
-| `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous |
+| `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous (create, delete and run: site admin) |
 | `checkFlows` / `listFlowRevisions` | `flows:read` | safe (site admin) — see [Flows](./features/flows-automation.md#agent-runbook) |
 | `updateFlow` / `revertFlow` | `flows:write` | dangerous · human-only (site admin) |
 | `listApiKeys` / `createApiKey` / `rotateApiKey` / `revokeApiKey` | `api-keys:read`/`create`/`write`/`delete` | safe / dangerous (`revoke` irreversible) |

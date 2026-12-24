@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { SignJWT } from 'jose';
 import { and, eq, inArray } from 'drizzle-orm';
-import { agentApprovals, flowRevisions, flows, organizations, settings, sites, userSites, users, type Database } from '@lumibase/database';
+import { agentApprovals, agentRuns, flowRevisions, flowRuns, flows, organizations, settings, sites, userSites, users, type Database } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { insertFlow } from '../../__tests__/helpers/flows-db';
@@ -12,10 +12,12 @@ import { withControlPlaneAccessGuard } from '../../middleware/control-plane-acce
 import { withSiteMembership } from '../../middleware/site-membership';
 import { withStudioAccess } from '../../middleware/studio-access';
 import { withTenant } from '../../middleware/tenant';
+import { AgentRunService } from '../../services/agent-run-service';
+import { processAgentRunJob } from '../../services/agent-run-worker';
 import { AutonomyService } from '../../services/autonomy-service';
 import { AISecureHarness } from '../../services/ai-harness';
 import { CONTENT_OS_SETTINGS_KEY } from '../../services/feature-flags';
-import { flowSkills } from '../../services/flow-agent-tools';
+import { flowSkills, queuedFlowAccess } from '../../services/flow-agent-tools';
 import { updateFlowRecord } from '../../services/flow-management';
 import { provisionSite } from '../../services/site-provisioning';
 import { agentRouter } from '../agent';
@@ -43,6 +45,7 @@ describe.skipIf(!hasDbIntegrationUrl)('flow agent tools — real chain, DB integ
   let db: Database;
   let app: Hono<AppEnv>;
   let memberRole: string;
+  let otherAdminRole: string;
   let flow: typeof flows.$inferSelect;
 
   const request = async (path: string, user: string, body: unknown) => {
@@ -107,7 +110,7 @@ describe.skipIf(!hasDbIntegrationUrl)('flow agent tools — real chain, DB integ
     await db.insert(organizations).values({ id: ORG, slug: ORG, name: ORG });
     await db.insert(users).values([ADMIN, ADMIN2, MEMBER].map((id) => ({ id, email: `${id}@example.test`, status: 'active' })));
     const site = await provisionSite(db, { id: SITE, name: SITE, organizationId: ORG });
-    await provisionSite(db, { id: OTHER, name: OTHER, organizationId: ORG });
+    otherAdminRole = (await provisionSite(db, { id: OTHER, name: OTHER, organizationId: ORG })).administratorRoleId;
     memberRole = site.memberRoleId;
     await db.insert(userSites).values([
       { userId: ADMIN, siteId: SITE, roleId: site.administratorRoleId },
@@ -271,6 +274,94 @@ describe.skipIf(!hasDbIntegrationUrl)('flow agent tools — real chain, DB integ
       const result = await skills({ userId: null, siteId: SITE }).updateFlow!.handler(args);
       expect(result).toMatchObject({ updated: true, flow: { name: 'x', triggerOptions: { token: '***', note: 'a' } } });
       expect(JSON.stringify(result)).not.toContain(TOKEN);
+    });
+
+    // ── The older flow skills follow the same rules (B340, B342) ─────────────
+
+    const OLD_WRITES = ['createFlow', 'deleteFlow', 'runFlow'] as const;
+    const oldArgs = (name: (typeof OLD_WRITES)[number], id = flow.id) =>
+      name === 'createFlow' ? { name: 'New', triggerType: 'webhook', triggerOptions: { token: TOKEN }, graph: { entry: 'x', nodes: [{ id: 'x', key: 'log', options: {} }] } } : { id };
+    const state = async () => [
+      await db.select().from(flows).where(inArray(flows.siteId, [SITE, OTHER])).orderBy(flows.id),
+      await db.select().from(flowRuns).where(inArray(flowRuns.siteId, [SITE, OTHER])),
+    ];
+
+    it.each(OLD_WRITES)('%s needs a site admin: the requester while an approval runs, else the caller', async (name) => {
+      const before = await state();
+      const skill = (requester: unknown, requesterIsAdmin: boolean, callerIsAdmin: boolean) =>
+        flowSkills(
+          { db, siteId: SITE, access: { isAdmin: async () => requesterIsAdmin, callerIsAdmin: async () => callerIsAdmin } },
+          () => requester as never,
+        )[name]!.handler(oldArgs(name));
+      // An admin who approves does not stand in for a requester who is not one.
+      await expect(skill({ userId: MEMBER, siteId: SITE }, false, true)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(skill(null, true, false)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(flowSkills({ db, siteId: SITE }, () => null)[name]!.handler(oldArgs(name))).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+      expect(await state()).toEqual(before);
+      await skill({ userId: ADMIN, siteId: SITE }, true, false);
+      expect(await state()).not.toEqual(before);
+    });
+
+    it.each(['deleteFlow', 'runFlow'] as const)('an L4 grant does not replace the admin check of %s', async (name) => {
+      const capability = name === 'runFlow' ? 'flows:run' : 'flows:write';
+      await new AutonomyService({ db, siteId: SITE }).setGrant('lumibase-copilot', capability, 4);
+      const before = await state();
+      expect(await harness(false).execute(name, oldArgs(name), [capability], 'test')).toMatchObject({ status: 'denied', code: 'FORBIDDEN' });
+      expect(await state()).toEqual(before);
+      expect(await harness(true).execute(name, oldArgs(name), [capability], 'test')).toMatchObject({ status: 'executed' });
+    });
+
+    it('create, delete and run stay inside the site', async () => {
+      const foreign = await insertFlow(db, OTHER, { name: 'Foreign' });
+      const skills = flowSkills({ db, siteId: SITE, access: access(true) }, () => null);
+      await skills.deleteFlow!.handler({ id: foreign.id });
+      expect((await stored(foreign.id)).name).toBe('Foreign');
+      await expect(skills.runFlow!.handler({ id: foreign.id })).rejects.toMatchObject({ code: 'FLOW_NOT_FOUND' });
+      expect(await db.select().from(flowRuns).where(eq(flowRuns.flowId, foreign.id))).toEqual([]);
+      const created = (await skills.createFlow!.handler({ ...oldArgs('createFlow'), siteId: OTHER })) as Json;
+      expect(await stored(created.flow.id)).toMatchObject({ siteId: SITE, triggerOptions: { token: TOKEN } });
+    });
+
+    it('runFlow records the run as REST does', async () => {
+      const skills = flowSkills({ db, siteId: SITE, access: access(true) }, () => null);
+      const result = (await skills.runFlow!.handler({ id: flow.id, input: { ok: true } })) as Json;
+      expect(result).toMatchObject({ status: 'success' });
+      const [run] = await db.select().from(flowRuns).where(eq(flowRuns.id, result.runId));
+      expect(run).toMatchObject({ siteId: SITE, flowId: flow.id, status: 'success', input: { ok: true } });
+      expect(run!.startedAt && run!.finishedAt).toBeInstanceOf(Date);
+    });
+
+    it('listFlows and createFlow show the flow without its token, and only flows of this site', async () => {
+      await insertFlow(db, OTHER, { name: 'Foreign', triggerOptions: { token: 'whk_other' } });
+      const skills = flowSkills({ db, siteId: SITE, access: access(true) }, () => null);
+      const listed = (await skills.listFlows!.handler({})) as Json;
+      expect(listed.flows).toEqual([expect.objectContaining({ id: flow.id, triggerOptions: { token: '***', note: 'a' } })]);
+      const created = (await skills.createFlow!.handler(oldArgs('createFlow'))) as Json;
+      expect(created.flow.triggerOptions).toEqual({ token: '***' });
+      expect(JSON.stringify([listed, created])).not.toContain(TOKEN);
+    });
+
+    it('a queued job is checked as the principal it was enqueued for', async () => {
+      await db.insert(userSites).values({ userId: MEMBER, siteId: OTHER, roleId: otherAdminRole });
+      const ctx = (userId: string) => ({ userId, siteId: SITE, roleId: null, ip: null, headers: {}, apiKey: null }) as never;
+      expect(await queuedFlowAccess(db, ctx(ADMIN)).callerIsAdmin()).toBe(true);
+      expect(await queuedFlowAccess(db, ctx(MEMBER)).callerIsAdmin()).toBe(false); // an admin, but of another site
+      expect(await queuedFlowAccess(db, null).callerIsAdmin()).toBe(false);
+
+      const job = async (principal: unknown) => {
+        const run = await new AgentRunService(db, SITE).ensureRun({ title: 'queued', status: 'queued' });
+        await processAgentRunJob({ db, env: { LLM_PROVIDER: 'echo', LUMIBASE_ENV: 'development' } } as never, {
+          siteId: SITE, goalId: run.goalId, runId: run.runId, skillName: 'runFlow', arguments: { id: flow.id },
+          userId: null, contextMessage: 'queued', principal: principal as never, ...(principal ? {} : { capabilities: ['flows:run'] }),
+        });
+        return (await db.select().from(agentRuns).where(eq(agentRuns.id, run.runId)))[0]!;
+      };
+      await new AutonomyService({ db, siteId: SITE }).setGrant('lumibase-copilot', 'flows:run', 4);
+      expect((await job(null)).status).toBe('failed');
+      expect(await db.select().from(flowRuns).where(eq(flowRuns.siteId, SITE))).toEqual([]);
+      const done = await job({ type: 'user', siteId: SITE, userId: ADMIN });
+      expect(done.status, done.error ?? '').toBe('succeeded');
+      expect(await db.select().from(flowRuns).where(eq(flowRuns.siteId, SITE))).toHaveLength(1);
     });
   });
 });

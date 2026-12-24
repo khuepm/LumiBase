@@ -25,7 +25,7 @@ import { resolveStoredSiteFlags } from '../modules/release-flags/gate';
 import { loadSiteReleaseValues } from '../modules/release-flags/service';
 import { backgroundUsageSource, runWithUsageScope } from '../platform/usage';
 import type { EmailService, OutboundEmail } from './email/email-service';
-import { escapeHtml, htmlToText, renderTemplate, TRIPLE_RE, type TemplateVars } from './email/render';
+import { escapeHtml, renderTemplate, TRIPLE_RE, type TemplateVars } from './email/render';
 import { environmentNotificationsAllowed } from './environments/isolation';
 import { FLOWS_MAIL_FLAG, isPlainEmail, readFlowMailPolicy, type FlowMailPolicy } from './flow-mail-policy';
 import type { FlowNode, FlowRunContext } from './flow-service';
@@ -174,7 +174,6 @@ async function loadSource(db: Database, siteId: string, options: MailOptions): P
   return { subject: template.subject, html: template.bodyHtml, text: template.bodyText, layout: layout?.html ?? null };
 }
 
-const CONTENT_SLOT = /\{\{\{?\s*content\s*\}?\}\}/;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f\u2028\u2029]+/g;
 
@@ -198,16 +197,12 @@ function render(source: MailSource, options: MailOptions, data: { input: unknown
       }
     }
   }
-  const fill = (text: string) => renderTemplate({ subject: text, bodyHtml: '', bodyText: ' ' }, null, vars).subject;
-  const body = fill(source.html);
-  // The layout is filled around the body, not after inserting it: a second pass
-  // over the body would treat `{{{…}}}` inside run data as template code.
-  const html = source.layout === null ? body : source.layout.split(CONTENT_SLOT).map(fill).join(body);
-  return {
-    subject: fill(source.subject).replace(CONTROL, ' ').slice(0, 255),
-    html,
-    text: source.text ? fill(source.text) : htmlToText(html),
-  };
+  const { subject, html, text } = renderTemplate(
+    { subject: source.subject, bodyHtml: source.html, bodyText: source.text },
+    source.layout === null ? null : { html: source.layout },
+    vars,
+  );
+  return { subject: subject.replace(CONTROL, ' ').slice(0, 255), html, text };
 }
 
 // ── The node ────────────────────────────────────────────────────────────────

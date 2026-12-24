@@ -6,12 +6,15 @@
  * `updateFlow` and `revertFlow` never run on their own: they extend what the
  * site does on its own, so a person decides, and they only run from an approval.
  */
-import type { Database } from '@lumibase/database';
-import type { CacheProvider } from '@lumibase/runtime';
+import { flows, type Database } from '@lumibase/database';
+import { and, eq } from 'drizzle-orm';
+import type { CacheProvider, KeyProvider } from '@lumibase/runtime';
 import type { ZodError } from 'zod';
 import type { MagicContext } from './permission-dsl';
+import { EmailService } from './email/email-service';
 import { runFlowDoctor } from './flow-doctor';
 import {
+  createFlowRecord,
   flowPatchSchema,
   FlowSaveError,
   listFlowRevisionRecords,
@@ -24,6 +27,8 @@ import {
   type FlowAuthor,
   type FlowWriteResult,
 } from './flow-management';
+import { createPendingRun, runFlowSyncWithTimeout } from './flow-run-service';
+import { PermissionService } from './permission-service';
 import { SkillError } from './skill-error';
 
 export interface FlowToolContext {
@@ -31,11 +36,26 @@ export interface FlowToolContext {
   siteId?: string;
   cache?: CacheProvider;
   env?: Readonly<Record<string, unknown>>;
-  /** Admin checks of the current request; absent outside MCP and approval decisions. */
-  access?: {
-    callerIsAdmin(): Promise<boolean>;
-    isAdmin(principal: MagicContext): Promise<boolean>;
-  };
+  keys?: KeyProvider;
+  /** Admin checks of the caller. Without them the tools refuse. */
+  access?: FlowToolAccess;
+}
+
+export interface FlowToolAccess {
+  /** Is whoever makes THIS call a site admin? */
+  callerIsAdmin(): Promise<boolean>;
+  /** Is this principal a site admin now? */
+  isAdmin(principal: MagicContext): Promise<boolean>;
+}
+
+/**
+ * The admin checks for a queued job, which has no request: the caller is the
+ * principal the job was enqueued for. A job without one has no admin behind it.
+ */
+export function queuedFlowAccess(db: Database, principal: MagicContext | null | undefined, devAdmin = false): FlowToolAccess {
+  // No cache: a principal demoted a second ago must be refused now.
+  const isAdmin = async (ctx: MagicContext) => (await new PermissionService({ db, ctx }).bundle()).admin === true;
+  return { isAdmin, callerIsAdmin: async () => devAdmin || (principal ? isAdmin(principal) : false) };
 }
 
 /** The skill shape `buildCoreSkills` registers (structural, to avoid an import cycle). */
@@ -66,18 +86,20 @@ const invalid = (error: ZodError) =>
 
 type Options = Record<string, unknown> | null;
 
-/** What an agent sees of a written flow: the webhook token is a credential. */
-function written(result: FlowWriteResult) {
-  const options = (result.flow.triggerOptions ?? {}) as Record<string, unknown>;
+/** What an agent sees of a flow: the webhook token is a credential. */
+function visible(flow: typeof flows.$inferSelect) {
+  const options = (flow.triggerOptions ?? {}) as Record<string, unknown>;
   return {
-    revisionId: result.revisionId,
-    warnings: result.warnings,
-    flow: {
-      ...result.flow,
-      triggerOptions: options['token'] === undefined ? options : { ...options, token: MASKED_FLOW_TOKEN },
-    },
+    ...flow,
+    triggerOptions: options['token'] === undefined ? flow.triggerOptions : { ...options, token: MASKED_FLOW_TOKEN },
   };
 }
+
+const written = (result: FlowWriteResult) => ({
+  revisionId: result.revisionId,
+  warnings: result.warnings,
+  flow: visible(result.flow),
+});
 
 export function flowSkills(
   context: FlowToolContext,
@@ -90,7 +112,7 @@ export function flowSkills(
   const admit = async () => {
     const { db, siteId, access } = context;
     if (!db || !siteId || !access) {
-      throw new SkillError('NOT_CONFIGURED', 'FLOW_TOOLS_NOT_CONFIGURED: flow tools are not available on this execution path (MCP and approval decisions only).');
+      throw new SkillError('NOT_CONFIGURED', 'FLOW_TOOLS_NOT_CONFIGURED: flow tools are not available on this execution path.');
     }
     const principal = requester();
     if (!(principal ? await access.isAdmin(principal) : await access.callerIsAdmin())) {
@@ -107,6 +129,69 @@ export function flowSkills(
     };
 
   return {
+    listFlows: {
+      name: 'listFlows',
+      description: 'List automation flows for the current site.',
+      requiredCapabilities: ['flows:read'],
+      service: 'flows',
+      handler: async () => {
+        const { db, siteId } = context;
+        if (!db || !siteId) return { flows: [] };
+        const rows = await db.select().from(flows).where(eq(flows.siteId, siteId));
+        return { flows: rows.map(visible) };
+      },
+    },
+
+    createFlow: {
+      name: 'createFlow',
+      description: 'Create an automation flow (trigger + operation graph).',
+      requiredCapabilities: ['flows:write'],
+      service: 'flows',
+      dangerous: true,
+      handler: async (args) => {
+        const { db, siteId } = await admit();
+        touched();
+        return { created: true, flow: visible((await createFlowRecord(db, siteId, args).catch(coded))!) };
+      },
+    },
+
+    deleteFlow: {
+      name: 'deleteFlow',
+      description: 'Delete an automation flow by id.',
+      requiredCapabilities: ['flows:write'],
+      service: 'flows',
+      dangerous: true,
+      handler: async (args) => {
+        const { db, siteId } = await admit();
+        touched();
+        await db.delete(flows).where(and(eq(flows.id, String(args['id'])), eq(flows.siteId, siteId)));
+        return { deleted: true, id: args['id'] };
+      },
+    },
+
+    runFlow: {
+      name: 'runFlow',
+      description: 'Trigger a manual run of an automation flow.',
+      requiredCapabilities: ['flows:run'],
+      service: 'flows',
+      dangerous: true,
+      handler: async (args) => {
+        const { db, siteId } = await admit();
+        const flow = await readFlowRecord(db, siteId, String(args['id'])).catch(coded);
+        const input = (args['input'] as Record<string, unknown>) ?? {};
+        // The graph can have any side effect, so a failure from here on is
+        // never classified as safely retryable (#453).
+        touched();
+        const run = await createPendingRun(db, { siteId, flowId: flow.id, input });
+        const env = (context.env ?? {}) as Record<string, string | undefined>;
+        const result = await runFlowSyncWithTimeout(db, siteId, flow.id, run.id, input, context.keys, env, {
+          cache: context.cache,
+          email: EmailService.fromEnv((context.env ?? {}) as unknown as Parameters<typeof EmailService.fromEnv>[0]),
+        });
+        return { runId: run.id, ...result };
+      },
+    },
+
     checkFlows: {
       name: 'checkFlows',
       description: `Check the flows of this site: whether the Send Mail step can send (flag, transport, limits), runs that never ended, and steps that need a decision after an upgrade, with the choices for each. Changes nothing. ${UNTRUSTED}`,

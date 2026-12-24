@@ -63,8 +63,8 @@ B166 chỉ nêu đường đầu. Với event/schedule, job giao lại tạo **m
 ### 1.5 Quyền
 
 - Mọi route flow (trừ webhook trigger) cần role `admin` (`routes/flows.ts:35-46,129`).
-- Skill `createFlow` chỉ cần capability `flows:write` rồi chờ duyệt (`ai-harness.ts:2044-2056`, `:431`); **không kiểm admin**. Tức skill hiện có yếu hơn REST. Skill mới của epic này không được lặp lại điều đó (hợp đồng §2).
-- `listFlows` trả nguyên dòng, gồm `triggerOptions.token` của webhook (`ai-harness.ts:2032-2042`).
+- Các skill flow có sẵn (`createFlow`, `deleteFlow`, `runFlow`) và skill mới dùng chung một phép kiểm site admin, giống REST; `createFlow` luôn chờ người duyệt (slice 9).
+- Mọi skill flow trả flow qua bộ lọc output chung, che token webhook (slice 9).
 
 ### 1.6 Bảng đính chính so với portfolio §E06
 
@@ -326,7 +326,7 @@ export async function claimPendingRun(db, runId, siteId): Promise<boolean> {
 - `markRunRunning` bị thay ở ba chỗ gọi (`flow-run-service.ts:176,210`, `ai-chat-run-worker.ts:30`); `false` → return ngay.
 - `persistRunOutcome` và `persistAiChatOutcome` thêm `eq(flowRuns.status, 'running')` (`flow-run-service.ts:98-133`).
 - `processFlowEventJob` và webhook trigger ghi kết quả qua `persistRunOutcome` thay cho UPDATE riêng (`flow-dispatch.ts:361-364`, `routes/flows.ts:121-124`): có lọc `site_id` và điều kiện trạng thái. Lưu ý `persistRunOutcome` ghi thêm `output` (`flow-run-service.ts:109`), hai đường này trước đây không ghi: thay đổi cộng thêm, vô hại.
-- Skill `runFlow` (`ai-harness.ts:2098-2106`): **không sửa** (file của E02); ghi nhận ở §12.
+- Skill `runFlow`: dùng cùng đường với run thủ công (slice 9).
 
 Event / schedule:
 
@@ -632,10 +632,10 @@ Rủi ro còn lại, chấp nhận: (a) admin site tự thêm `@gmail.com` vào 
 
 Phát hiện ngoài phạm vi, ghi vào `out-of-scope-backlog.md` (số đặt chỗ B340–B349):
 
-- **B340** `createFlow` / `deleteFlow` / `runFlow` không kiểm admin, yếu hơn REST (`ai-harness.ts:2044-2110` so với `routes/flows.ts:35-46`).
+- **B340** `createFlow` / `deleteFlow` / `runFlow` dùng cùng phép kiểm site admin với REST và skill mới (**xong**, slice 9).
 - **B341** gỡ flag `flows.mail` sẽ làm Legacy_Mail_Node ném lỗi: cần upgrade note khi gỡ.
-- **B342** `listFlows` trả `triggerOptions.token` cho mọi agent có `flows:read` (`ai-harness.ts:2032-2042`).
-- **B343** skill `runFlow` ghi kết quả không lọc `site_id` và chạy không có `keys`/`cache`/`processEnv` (`ai-harness.ts:2097-2106`).
+- **B342** kết quả của mọi skill flow đi qua cùng một bộ lọc output (**xong**, slice 9).
+- **B343** skill `runFlow` chạy qua cùng đường với run thủ công (**xong**, slice 9).
 - **B344** `renderTemplate` escape HTML trong subject và text; tra biến bằng `in` (`render.ts:66,94,102`).
 - **B345** `EmailModuleService.render` không kiểm `enabled` (`service.ts:158-165`).
 - **B346** run `pending` không bao giờ được nhận (enqueue lỗi sau khi chèn, `routes/flows.ts:253-268`) không có gì dọn.
@@ -695,3 +695,7 @@ Trình tự §7.1 sau sửa đổi: `1 flag → 1a environment → 2 options →
 | I6 | Lỗi DB trong node `mail` thành `FLOW_MAIL_UNAVAILABLE`, không mang message | Message của driver chứa tham số, tức có thể chứa địa chỉ |
 | I7 | Condition trong Studio có handle thứ ba **ERROR** (`onError`) | Cạnh `onError` của Condition cũ phải được vẽ đúng nghĩa của nó; trước đây nó nằm ở handle NO |
 | I8 | `features/release-flags.md` không đổi | Trang đó không liệt kê từng flag mới; `flows.mail` được mô tả ở `flows-automation.md` |
+| I9 | Slice 9 (điều phối giao thêm): `listFlows`, `createFlow`, `deleteFlow`, `runFlow` chuyển từ `ai-harness.ts` sang `flow-agent-tools.ts`, dùng chung `admit()` và bộ lọc output | Một phép kiểm và một bộ lọc cho mọi skill flow |
+| I10 | Phép kiểm admin có ở mọi đường chạy: request dùng phép kiểm của request, job trong queue dùng `queuedFlowAccess` theo principal của job; job không có principal bị từ chối | REST không có người gọi vô danh; skill cũng vậy |
+| I11 | `listFlows` chỉ lọc output, chưa kiểm site admin | Điều phối chỉ yêu cầu bộ lọc; thêm phép kiểm sẽ đổi quyền đọc hiện có. Chờ reviewer |
+| I12 | `renderTemplate` đọc mỗi placeholder một lần, layout được điền quanh body; `flow-mail.ts` dùng lại đúng hàm này | Áp dụng cho module email và mailer của member; output chỉ đổi khi giá trị của biến chứa placeholder |

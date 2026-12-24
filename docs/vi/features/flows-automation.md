@@ -1,10 +1,10 @@
 ---
-version: 13
-lastUpdated: 2026-12-24T21:45:26.986Z
+version: 14
+lastUpdated: 2026-12-24T21:52:53.293Z
 sourceLang: vi
-contentHash: 3639cacb9eb91397
-codeVerified: 2026-12-24T21:45:26.986Z
-codeVerifiedHash: 3639cacb9eb91397
+contentHash: e6431db9d23a1c5c
+codeVerified: 2026-12-24T21:52:53.293Z
+codeVerifiedHash: e6431db9d23a1c5c
 codeVerifiedClaims: 28
 translatedFrom: en
 sourceHash: a3fe5733ba13b42f
@@ -213,7 +213,7 @@ Không gửi, node thất bại và run đi theo `onError`:
 |---|---|
 | `FLOW_MAIL_BODY_REQUIRED` | Chọn template, hoặc viết `text`/`html` |
 | `FLOW_MAIL_OPTIONS_INVALID` | Sửa option mà message nêu tên |
-| `FLOW_MAIL_NOT_CONFIGURED` | Cấu hình email cho deployment. Skill `runFlow` không gửi được thư và luôn trả mã này |
+| `FLOW_MAIL_NOT_CONFIGURED` | Cấu hình email cho deployment. |
 | `FLOW_MAIL_RECIPIENT_INVALID`, `FLOW_MAIL_RECIPIENT_NOT_ALLOWED` | Sửa địa chỉ, hoặc thêm vào `allowedRecipients` |
 | `FLOW_MAIL_TOO_MANY_RECIPIENTS` | Giảm số người nhận, hoặc nâng `maxRecipientsPerSend` |
 | `FLOW_MAIL_TEMPLATE_NOT_FOUND`, `FLOW_MAIL_TEMPLATE_DISABLED` | Chọn template khác, hoặc bật lại |
@@ -235,7 +235,9 @@ Một job bị giao lại không chạy flow lần thứ hai: run đã bắt đ�
 
 ## Agent runbook
 
-Agent làm việc với Flows qua `/api/v1/mcp`. Mọi thay đổi đều chờ một người đăng nhập LumiBase duyệt; API key và agent khác không duyệt được.
+Agent làm việc với Flows qua `/api/v1/mcp`. Việc tạo hoặc sửa flow chờ một người đăng nhập LumiBase duyệt; API key và agent khác không duyệt được.
+
+`createFlow`, `deleteFlow` và `runFlow` chỉ dùng được cho site admin, giống các route REST. Khi một approval được thực thi, người đã yêu cầu được kiểm tra lại. Job trong hàng đợi được kiểm theo principal đã đưa nó vào; job không có principal không dùng trực tiếp được các skill này. Token webhook hiện là `***` trong kết quả của các skill flow.
 
 | Việc | Lệnh hoặc tool |
 |---|---|

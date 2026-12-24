@@ -1,13 +1,13 @@
 ---
-version: 13
-lastUpdated: 2026-12-24T21:45:26.986Z
+version: 14
+lastUpdated: 2026-12-24T21:52:53.293Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 3639cacb9eb91397
+sourceHash: e6431db9d23a1c5c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T21:45:26.986Z
-codeVerifiedHash: 3639cacb9eb91397
+codeVerified: 2026-12-24T21:52:53.293Z
+codeVerifiedHash: e6431db9d23a1c5c
 codeVerifiedClaims: 28
 contentHash: a3fe5733ba13b42f
 ---
@@ -213,7 +213,7 @@ Not sent, the node fails and the run follows `onError`:
 |---|---|
 | `FLOW_MAIL_BODY_REQUIRED` | Choose a template, or write `text`/`html` |
 | `FLOW_MAIL_OPTIONS_INVALID` | Fix the option the message names |
-| `FLOW_MAIL_NOT_CONFIGURED` | Configure email for the deployment. The `runFlow` skill cannot send mail and always returns this code |
+| `FLOW_MAIL_NOT_CONFIGURED` | Configure email for the deployment. |
 | `FLOW_MAIL_RECIPIENT_INVALID`, `FLOW_MAIL_RECIPIENT_NOT_ALLOWED` | Fix the address, or add it to `allowedRecipients` |
 | `FLOW_MAIL_TOO_MANY_RECIPIENTS` | Use fewer recipients, or raise `maxRecipientsPerSend` |
 | `FLOW_MAIL_TEMPLATE_NOT_FOUND`, `FLOW_MAIL_TEMPLATE_DISABLED` | Choose another template, or enable it again |
@@ -235,7 +235,9 @@ A redelivered job does not run the flow a second time: a run that has started or
 
 ## Agent runbook
 
-Agents work with Flows through `/api/v1/mcp`. Every change waits for approval by a person signed in to LumiBase; an API key or another agent cannot approve it.
+Agents work with Flows through `/api/v1/mcp`. Creating or editing a flow waits for approval by a person signed in to LumiBase; an API key or another agent cannot approve it.
+
+`createFlow`, `deleteFlow` and `runFlow` work only for a site admin, like the REST routes. When an approval runs, the person who asked is checked again. A queued job is checked as the principal it was enqueued for; a job without one cannot use these skills directly. Webhook tokens appear as `***` in what the flow skills return.
 
 | Task | Command or tool |
 |---|---|

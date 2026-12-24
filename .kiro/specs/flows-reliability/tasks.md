@@ -139,6 +139,13 @@ pnpm -F @lumibase/studio test
   - Quy trình i18n của `CLAUDE.md`: `parity` → `verify` → `stamp-pair --verified` → `detect` → bỏ artifact
   - _Requirements: 3.10, 8.5, 8.8, 9.4_
 
+### Slice 9 — Skill flow có sẵn và bộ render email (điều phối giao thêm)
+
+- [x] 9.1 `createFlow`, `deleteFlow`, `runFlow` dùng phép kiểm site admin chung; kiểm lại người yêu cầu khi approval chạy (B340); `runFlow` đi cùng đường với run thủ công (B343)
+- [x] 9.2 `listFlows` và `createFlow` trả flow qua bộ lọc output chung (B342)
+- [x] 9.3 `renderTemplate`: điền layout quanh body, mỗi placeholder đọc một lần
+  - Test: `flow-agent-tools.db.integration.test.ts`, `email/__tests__/render.test.ts`, `modules/email/__tests__/render.db.integration.test.ts`; chín đột biến, gồm cách ly hai site **[M]**
+
 ## Agent runbook (nội dung tối thiểu của docs)
 
 | Năng lực | Lệnh / tool |

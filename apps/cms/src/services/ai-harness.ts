@@ -4,7 +4,7 @@ import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '.
 import { validateGroundedContent, type GroundingSource } from './grounded-content';
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
-import { flowSkills } from './flow-agent-tools';
+import { flowSkills, type FlowToolAccess } from './flow-agent-tools';
 import { SkillError } from './skill-error';
 import {
   agentApprovals,
@@ -13,8 +13,6 @@ import {
   agentToolCalls,
   aiApprovals,
   collections as collectionsTable,
-  flowRuns,
-  flows,
   items as itemsTable,
   sites,
 } from '@lumibase/database';
@@ -29,7 +27,6 @@ import type { AccessService } from './access-service';
 import type { ConfigService } from './config-service';
 import type { ExtensionsService } from './extensions-service';
 import type { IntentService } from './intent-service';
-import { runFlow, type FlowGraph } from './flow-service';
 import { ContentVersionService } from './content-version-service';
 import { GenerationQuotaError } from './generation-quota';
 import { completeWithInstructions, type ConfiguredLLM, type LLMAttachment } from './llm-provider';
@@ -264,6 +261,8 @@ export interface AISecureHarnessConfig {
    * build version and runtime providers.
    */
   backendTemplates?: BackendTemplateToolContext;
+  /** Admin check of the flow tools where no backend template context exists (chat, queue workers). */
+  flowAccess?: FlowToolAccess;
 }
 
 // ---------------------------------------------------------------------------
@@ -327,6 +326,8 @@ interface SkillServices {
   llm?: ConfiguredLLM | null;
   /** Backend template tools (#906); absent, they refuse with NOT_CONFIGURED. */
   backendTemplates?: BackendTemplateToolContext;
+  /** Admin check of the flow tools where no backend template context exists (chat, queue workers). */
+  flowAccess?: FlowToolAccess;
   /** The approval requester while an approval executes; null on a direct call. */
   requester?: () => MagicContext | null;
   /** Deployment bindings, for tools that report configuration (never values). */
@@ -1998,85 +1999,6 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       },
     },
 
-    listFlows: {
-      name: 'listFlows',
-      description: 'List automation flows for the current site.',
-      requiredCapabilities: ['flows:read'],
-      service: 'flows',
-      handler: async () => {
-        if (!db || !siteId) return { flows: [] };
-        const rows = await db.select().from(flows).where(eq(flows.siteId, siteId));
-        return { flows: rows };
-      },
-    },
-
-    createFlow: {
-      name: 'createFlow',
-      description: 'Create an automation flow (trigger + operation graph).',
-      requiredCapabilities: ['flows:write'],
-      service: 'flows',
-      dangerous: true,
-      handler: async (args) => {
-        if (!db || !siteId) throw new Error('FLOW_SERVICE_NOT_CONFIGURED');
-        const { createFlowRecord } = await import('./flow-management');
-        markTouched?.();
-        return { created: true, flow: await createFlowRecord(db, siteId, args) };
-      },
-    },
-
-    deleteFlow: {
-      name: 'deleteFlow',
-      description: 'Delete an automation flow by id.',
-      requiredCapabilities: ['flows:write'],
-      service: 'flows',
-      dangerous: true,
-      handler: async (args) => {
-        if (!db || !siteId) return { deleted: true };
-        await db
-          .delete(flows)
-          .where(and(eq(flows.id, args['id'] as string), eq(flows.siteId, siteId)));
-        return { deleted: true, id: args['id'] };
-      },
-    },
-
-    runFlow: {
-      name: 'runFlow',
-      description: 'Trigger a manual run of an automation flow.',
-      requiredCapabilities: ['flows:run'],
-      service: 'flows',
-      dangerous: true,
-      handler: async (args) => {
-        if (!db || !siteId) return { skipped: true };
-        const id = args['id'] as string;
-        const [flow] = await db
-          .select()
-          .from(flows)
-          .where(and(eq(flows.id, id), eq(flows.siteId, siteId)));
-        if (!flow) throw new Error('FLOW_NOT_FOUND: no flow with that id');
-        const input = (args['input'] as Record<string, unknown>) ?? {};
-        // No service object to proxy: this writes through `db` directly and
-        // then executes an arbitrary flow graph, which is the widest side
-        // effect in the registry. Marked explicitly so a failure here is never
-        // classified as safely retryable (#453).
-        markTouched?.();
-        const [run] = await db
-          .insert(flowRuns)
-          .values({ siteId, flowId: id, status: 'running', input })
-          .returning();
-        const result = await runFlow(flow.graph as FlowGraph, input, { db, siteId });
-        await db
-          .update(flowRuns)
-          .set({
-            status: result.status,
-            steps: result.steps,
-            error: result.error ?? null,
-            finishedAt: new Date(),
-          })
-          .where(eq(flowRuns.id, run!.id));
-        return { runId: run!.id, ...result };
-      },
-    },
-
     // ── Identity & access (api-keys / users / teams) ─────────────────────────
     listApiKeys: {
       name: 'listApiKeys',
@@ -2751,8 +2673,8 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
   Object.assign(
     skills,
     backendTemplateSkills(services.backendTemplates, services.requester ?? (() => null), () => services.markTouched?.()),
-    // E06: the same admin check of the request serves both tool groups.
-    flowSkills({ db, siteId, cache: services.cache, env: services.env, access: services.backendTemplates }, services.requester ?? (() => null), () => services.markTouched?.()),
+    // E06: on a request, the same admin check serves both tool groups.
+    flowSkills({ db, siteId, cache: services.cache, env: services.env, keys: services.keys, access: services.flowAccess ?? services.backendTemplates }, services.requester ?? (() => null), () => services.markTouched?.()),
   );
 
   // One schema source, two consumers (#454). The canonical Zod contracts in
@@ -3108,6 +3030,7 @@ export class AISecureHarness {
         ...(config.attachments ? { attachments: config.attachments } : {}),
         ...(config.retrieval ? { retrieval: config.retrieval } : {}),
         backendTemplates: config.backendTemplates,
+        flowAccess: config.flowAccess,
         requester: () => this.activeRequester,
         // Preserve the "offline registry" mode when callers never resolved
         // an LLM; forward null/instance when they did (Req 2.1/2.2).
