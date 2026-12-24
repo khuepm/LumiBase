@@ -1,3 +1,4 @@
+import { v7 as uuidv7 } from 'uuid';
 import type { RetrievalService } from './retrieval-service';
 import type { EntitlementDenialBody } from '@lumibase/contracts/platform';
 import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '../platform/quota';
@@ -3942,6 +3943,7 @@ export class AISecureHarness {
       const [record] = await tx
         .insert(aiApprovals)
         .values({
+          id: uuidv7(),
           siteId: this.siteId,
           agentName: run.agentName,
           skillName,
@@ -3954,6 +3956,7 @@ export class AISecureHarness {
       const [agentApproval] = await tx
         .insert(agentApprovals)
         .values({
+          id: uuidv7(),
           runId: run.runId,
           siteId: this.siteId,
           legacyApprovalId: record!.id,
@@ -4165,6 +4168,7 @@ export class AISecureHarness {
       const [record] = await this.db
         .insert(aiApprovals)
         .values({
+          id: uuidv7(),
           siteId: this.siteId,
           skillName,
           arguments: args,

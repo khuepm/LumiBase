@@ -149,3 +149,29 @@ Kiểm đột biến (bỏ hoặc đổi từng phép kiểm, chạy test, khôi
   approval không hạn.
 - Test có sẵn đã sửa: `agent-harness-approvals-recovery.test.tsx` — mock khớp đúng URL cũ, đổi sang
   `/approvals?status=all`; không đổi khẳng định nào.
+
+### Slice 4, 5, 6 — kết quả build
+
+- **S4.** `publishGate` chỉ cho lỗi hết quota nổi lên khi **không** có `overrideReason`: override vẫn phải publish
+  được khi hết quota. Các đường khác (publish tự động ở L4, policy của external action) giữ nguyên, fail closed.
+  Test constitution có sẵn không ca nào dựa vào việc cắt 6000 ký tự.
+- **S5.** Ánh xạ lỗi đặt ở `publicLLMFailure`, nơi route chat, worker chat và translation memory cùng đi qua.
+  C16 làm như đề xuất.
+- **S6 / B207.** Điều kiện ở guard dùng lại `approvalDeciderFromAuth(auth).kind === 'human'` thay vì chép danh sách ở
+  §9. Nó phủ đủ danh sách đó và thêm OAuth client, thứ mà một agent có thể đang cầm.
+- **S6 / `GET /questions/:id`.** Theo đúng chữ §9 (chỉ `questionAnswerer`) thì API key tổ chức có quyền admin, hôm
+  nay đọc được, sẽ nhận `404`. Giữ quyền đọc cho control-plane admin; key vẫn không trả lời được.
+- **S6 / B197.** Giả định id **đúng**: vòng park → decide qua `/agent` và `/ai` chạy với id mới; id cũ vẫn dùng được.
+- Test có sẵn đã sửa: `llm-provider.test.ts` — ba ca "thiếu key ⇒ echo" (openai/anthropic/gemini, nvidia, vertex)
+  thay bằng bảng `LLM_NOT_CONFIGURED`; đó là hành vi B186 đổi có chủ ý. `http-tools-list.json` (golden của
+  mcp-server): thêm hai tool mới, không đổi tool nào có sẵn. `security-guards.wiring.test.ts`: chỉ thêm.
+
+Kiểm đột biến slice 3–6: **18/18 đỏ**.
+
+| Chỗ | Đột biến |
+|---|---|
+| Judge | không truyền `llm`; route truyền `null`; bỏ từ chối nội dung dài; chỉ đưa 6000 ký tự; nuốt lỗi quota; quota thắng override |
+| Provider | bị lỗi ngữ cảnh che; tên lạ trả echo; bỏ ánh xạ lỗi |
+| Câu hỏi | bỏ kiểm ở `GET`; bỏ kiểm ở `answer` |
+| Guard | nới thành prefix; nhận mọi method; nhận mọi `userId`; bỏ ngoại lệ |
+| Thông báo | bỏ `expiresAt` khỏi khoá; bỏ kiểm đã báo; bỏ điều kiện nửa thời gian |

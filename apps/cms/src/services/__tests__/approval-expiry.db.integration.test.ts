@@ -8,7 +8,7 @@ import type { AppEnv } from '../../env';
 import { agentRouter } from '../../routes/agent';
 import { aiRouter } from '../../routes/ai';
 import { settingsRouter } from '../../routes/settings';
-import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../test-utils/approval-fixture';
+import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../__tests__/helpers/approval-fixture';
 import { AgentRunService } from '../agent-run-service';
 import { CORE_SKILLS } from '../ai-harness';
 import { ApprovalPolicyService } from '../approval-policy-service';
@@ -219,6 +219,24 @@ describe.skipIf(!hasDbIntegrationUrl)('approval expiry — DB integration', () =
     await db.update(agentApprovals).set({ status: 'expired' }).where(eq(agentApprovals.id, gone.agentId));
     expect((await request('POST', `/agent/approvals/${gone.agentId}/reopen`, { reason: 'x' })).status).toBe(409);
     expect((await f.approval(gone.agentId)).status).toBe('expired');
+  });
+
+  it('new approvals get time-ordered UUIDv7 ids that both decide routes accept; old ids still work', async () => {
+    const v7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    const first = await f.park();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const second = await f.park();
+    for (const id of [first.agentId, first.legacyId, second.agentId, second.legacyId]) expect(id).toMatch(v7);
+    expect(second.agentId > first.agentId).toBe(true);
+    expect(second.legacyId > first.legacyId).toBe(true);
+
+    const viaAgent = await parkItemUpdate();
+    expect((await request('POST', `/agent/approvals/${viaAgent.agentId}/decide`, { decision: 'approved' })).status).toBe(200);
+    expect(await viaAgent.title()).toEqual({ title: 'b' });
+    expect((await request('POST', `/ai/approvals/${first.legacyId}/decide`, { decision: 'rejected' })).status).toBe(200);
+
+    await db.update(agentApprovals).set({ id: 'V1StGXR8_Z5jdHi6B-myT' }).where(eq(agentApprovals.id, second.agentId));
+    expect((await request('POST', '/agent/approvals/V1StGXR8_Z5jdHi6B-myT/decide', { decision: 'rejected' })).status).toBe(200);
   });
 
   it('the generic settings route refuses an unusable value', async () => {
