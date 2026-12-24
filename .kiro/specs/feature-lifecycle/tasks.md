@@ -30,13 +30,13 @@
 
 Chỉ file mới, trừ một dòng `exports`.
 
-- [ ] `packages/contracts/src/feature-catalog/descriptor.ts` — đúng các kiểu ở §2.1, hai hằng
+- [x] `packages/contracts/src/feature-catalog/descriptor.ts` — đúng các kiểu ở §2.1, hai hằng
       pattern, `JsonValue`.
-- [ ] `packages/contracts/src/feature-catalog/index.ts`; thêm subpath export
+- [x] `packages/contracts/src/feature-catalog/index.ts`; thêm subpath export
       `./feature-catalog` trong `packages/contracts/package.json` (theo mẫu `./backend-templates`).
-- [ ] `cms/modules/feature-catalog/types.ts` — `FeatureCheckContext`, `CmsFeatureDescriptor`.
-- [ ] `cms/modules/feature-catalog/define.ts` — `defineFeature` (kiểm tự thân + freeze).
-- [ ] `cms/modules/feature-catalog/README.md` — 30 dòng: cách một epic thêm descriptor (tên
+- [x] `cms/modules/feature-catalog/types.ts` — `FeatureCheckContext`, `CmsFeatureDescriptor`.
+- [x] `cms/modules/feature-catalog/define.ts` — `defineFeature` (kiểm tự thân + freeze).
+- [x] `cms/modules/feature-catalog/README.md` — 30 dòng: cách một epic thêm descriptor (tên
       file, được import gì, ví dụ tối thiểu, lệnh test).
 
 **Test** `cms/modules/feature-catalog/__tests__/define.test.ts`: key sai mẫu, id trùng,
