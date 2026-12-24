@@ -135,6 +135,8 @@ Vòng 1: 15/15 accepted, spec đã sửa trên `claude/v270-agent-run-contract-s
 | S9 | Flag tắt; publishable; mẫu tên; dep vắng (C11) | đỏ cả bốn |
 | S9 | Từ chối gắn role / policy admin (C7) | đỏ: "refuses administrator access, as a role and as a policy" |
 | S9 | Đọc scope từ `metadata`; cho rotate đổi scope; bỏ scope khỏi audit | đỏ cả ba |
+| S9 | Descriptor: bỏ `humanOnly` khỏi flag; schema check luôn đúng | đỏ cả hai |
+| S7 | Trả lời của `updateItem` đã duyệt không lộ field ẩn (khôi phục sau `5e60edb6e`): đặt lại `item-service.ts` trước bản sửa | đỏ: "shows an approved core call to the key that asked for it" |
 
 ## Đo và số liệu
 
@@ -145,10 +147,13 @@ Vòng 1: 15/15 accepted, spec đã sửa trên `claude/v270-agent-run-contract-s
 
 ## Ghi chú tích hợp
 
-- **Cho E01.** Flag `agent-runs.scoped-credentials` phải nằm trong danh sách "chỉ người đổi" (D4, design T16): bật nó là mở lối vào
-  control plane cho API key. `PUT /release-flags/site` hôm nay chỉ đòi quyền
-  site admin (`requireSiteAdmin`), không đòi người: API key có quyền admin cũng đổi được. E03 không sửa việc này; E01 phải thêm. Mục catalog `agent-runs` nên đọc
-  `GET /api/v1/agent/run-contract` (`checks[]`, `scopedCredentials.enabled`), không tự suy lại điều kiện.
+- **Cho E01 (đã làm).** `modules/agent-runs/feature.descriptor.ts` theo hợp đồng slice 0; flag `agent-runs.scoped-credentials` có
+  `humanOnly: true` (từ `f35507978`), nên API key không bật được và tổ chức không đặt mặc định được. Hệ quả: hai ca của
+  `organization-defaults.db.integration.test.ts` xanh lại mà không phải sửa. Còn `human-only.test.ts` ("are the switches that loosen
+  the agent approval gate") ghim nguyên danh sách flag `humanOnly`, nên **đỏ một ca** trên nhánh này; để điều phối cập nhật cùng lúc
+  với các epic khác. E01 cần đăng ký descriptor trong `registry.ts` của catalog.
+- **`dispatchFingerprint` ở chỗ khác.** Planner `decompose` trả các goal con do nó tạo (metadata riêng, không có dấu vân tay);
+  `settle` chỉ trả trạng thái; không skill nào liệt kê dòng goal. Không cần bỏ thêm ở đâu.
 - **Tắt flag không dừng run đã xếp hàng.** Worker resolve lại quyền của key (thu hồi key ⇒ run bị từ chối) nhưng không đọc flag.
   Docs nói rõ: muốn dừng thì cancel hoặc revoke. Muốn worker cũng đọc flag thì reviewer/điều phối quyết.
 - **NATIVE_HOST_CONTRACT (DoD §2d):** không ảnh hưởng. Không đụng auth phiên, base URL, build Studio; SPA không gọi endpoint mới.

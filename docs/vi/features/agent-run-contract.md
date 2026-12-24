@@ -1,13 +1,13 @@
 ---
-version: 3
+version: 4
 sourceLang: en
 translatedFrom: en
-lastUpdated: 2026-12-24T22:12:21.430Z
-sourceHash: 13a1818ca0e237e5
+lastUpdated: 2026-12-24T22:16:34.911Z
+sourceHash: 723a60a4b4901f63
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:12:21.430Z
-codeVerifiedHash: 13a1818ca0e237e5
+codeVerified: 2026-12-24T22:16:34.911Z
+codeVerifiedHash: 723a60a4b4901f63
 codeVerifiedClaims: 20
 ---
 
@@ -69,7 +69,9 @@ mà bên gọi không dùng được thì trả `400 INVALID_CURSOR`.
 `GET /api/v1/agent/runs/:id` trả một run kèm `terminal`, `stopReason` và `counts`
 (`toolCalls`, `pendingApprovals`, `pendingQuestions`). Dừng poll khi `terminal` là
 true. Run ở `awaiting_approval` hoặc `waiting_user` đang chờ một người và đứng
-yên cho tới khi có người quyết định hoặc hết hạn chờ.
+yên cho tới khi có người quyết định hoặc hết hạn chờ. Run bị từ chối vì key thiếu
+quyền kết thúc là `failed`; khi đó `stopReason` có thể là `null`, và `error` cho
+biết lý do.
 
 `POST /api/v1/agent/runs/:id/cancel` dừng một run chưa kết thúc. Tool đang thực
 thi không bị ngắt, và khi nó xong, run vẫn có thể kết thúc là `succeeded` với
@@ -107,7 +109,8 @@ lạ trả `400 UNSUPPORTED_SCHEMA_VERSION` kèm danh sách `supported`.
 lỗi có thể chứa chữ do khách của site, biên tập viên hoặc model viết ra. Đừng đưa
 chúng cho agent khác như chỉ dẫn.
 
-- Secret được che theo cùng quy tắc với audit tool-call.
+- Secret được che theo cùng quy tắc với audit tool-call. Quy tắc đó cũng che các
+  field có tên như `email`, `phone` hay `address`; chúng tới dưới dạng `[masked]`.
 - Giá trị quá 64 KB được thay bằng `{ "truncated": true, "bytes": n }`. Tối đa 200
   tool call và 100 artifact được trả; `truncated` cho biết khi còn nhiều hơn.
 - `outputWithheld` và `contentWithheld` cho biết vì sao key theo agent nhận `null`
@@ -195,7 +198,7 @@ và chờ `404`.
 |---|---|
 | Khám phá | `GET /api/v1/release-flags` (mục `agent-runs.scoped-credentials`), `GET /api/v1/agent/run-contract` |
 | Kiểm tra trước | `checks[]` của run contract: `migration`, `queue`, `scoped-credentials-flag`; mỗi mục có `ok`, và có `code` khi là false |
-| Bật hoặc tắt | Người vận hành: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Sau đó một quản trị viên site: `PUT /api/v1/release-flags/site` với `{ "flags": { "agent-runs.scoped-credentials": true } }` |
+| Bật hoặc tắt | Người vận hành: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Sau đó một quản trị viên site, đăng nhập với tư cách người (API key hay agent không bật được): `PUT /api/v1/release-flags/site` với `{ "flags": { "agent-runs.scoped-credentials": true } }` |
 | Sửa đổi | `createApiKey` với `agentScope` (một người duyệt), rồi `revokeApiKey` cho key cũ |
 | Nâng cấp | Áp migration `0096` trước; so `resultSchemaVersions` với phiên bản mà client của bạn đọc |
 | Xác minh | `GET /api/v1/agent/run-contract` bằng key theo agent trả `principal.kind: "agent"` |
@@ -204,7 +207,9 @@ và chờ `404`.
 Tắt flag thì key theo agent bị từ chối trên các route agent ngay từ request tiếp
 theo, hoặc trong vòng 60 giây với bản triển khai không có cache dùng chung. Việc
 đó không dừng các run đã gửi: hãy huỷ chúng, hoặc thu hồi key, vì worker kiểm tra
-lại key trước khi thực thi một run đang xếp hàng.
+lại key trước khi thực thi một run đang xếp hàng. Ngoài các route agent, qua MCP
+hoặc content API, key vẫn dùng được như một site key bình thường; thu hồi nó là
+cách duy nhất để chặn mọi đường.
 
 Agent poll bằng MCP tool thay vì REST sẽ tạo một agent run cho mỗi `tools/call`,
 vì đó là cách harness ghi lại mọi lời gọi. Nên dùng REST để poll.

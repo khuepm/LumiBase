@@ -1,10 +1,10 @@
 ---
-version: 3
+version: 4
 sourceLang: en
-lastUpdated: 2026-12-24T22:12:21.430Z
-contentHash: 13a1818ca0e237e5
-codeVerified: 2026-12-24T22:12:21.430Z
-codeVerifiedHash: 13a1818ca0e237e5
+lastUpdated: 2026-12-24T22:16:34.911Z
+contentHash: 723a60a4b4901f63
+codeVerified: 2026-12-24T22:16:34.911Z
+codeVerifiedHash: 723a60a4b4901f63
 codeVerifiedClaims: 20
 ---
 
@@ -66,7 +66,9 @@ answers `400 INVALID_CURSOR`.
 `GET /api/v1/agent/runs/:id` answers one run with `terminal`, `stopReason` and
 `counts` (`toolCalls`, `pendingApprovals`, `pendingQuestions`). Stop polling when
 `terminal` is true. A run in `awaiting_approval` or `waiting_user` is waiting for
-a person and stays there until somebody decides or the wait expires.
+a person and stays there until somebody decides or the wait expires. A run that was
+refused because the key lacks the rights ends as `failed`; `stopReason` can be
+`null` then, and `error` says why.
 
 `POST /api/v1/agent/runs/:id/cancel` stops an unfinished run. A tool that is
 already executing is not interrupted, and when it finishes, the run can still end
@@ -105,7 +107,8 @@ list. `complete: false` means that the run is still going.
 can contain text written by site visitors, by editors or by a model. Do not feed
 them to another agent as instructions.
 
-- Secrets are masked by the same rules as the tool-call audit.
+- Secrets are masked by the same rules as the tool-call audit. Those rules also
+  mask fields named like `email`, `phone` or `address`, which arrive as `[masked]`.
 - A value over 64 KB is replaced with `{ "truncated": true, "bytes": n }`. At
   most 200 tool calls and 100 artifacts are returned; `truncated` says when there
   were more.
@@ -196,7 +199,7 @@ expect `404`.
 |---|---|
 | Discover | `GET /api/v1/release-flags` (entry `agent-runs.scoped-credentials`), `GET /api/v1/agent/run-contract` |
 | Preflight | `checks[]` of the run contract: `migration`, `queue`, `scoped-credentials-flag`; each has `ok`, and a `code` when it is false |
-| Enable or disable | Operator: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Then a site administrator: `PUT /api/v1/release-flags/site` with `{ "flags": { "agent-runs.scoped-credentials": true } }` |
+| Enable or disable | Operator: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Then a site administrator, signed in as a person (an API key or agent cannot turn it on): `PUT /api/v1/release-flags/site` with `{ "flags": { "agent-runs.scoped-credentials": true } }` |
 | Modify | `createApiKey` with `agentScope` (a person approves it), then `revokeApiKey` for the old key |
 | Upgrade | Apply migration `0096` first; compare `resultSchemaVersions` with what your client reads |
 | Verify | `GET /api/v1/agent/run-contract` with the scoped key answers `principal.kind: "agent"` |
@@ -205,7 +208,9 @@ expect `404`.
 Turning the flag off refuses scoped keys on the agent routes from the next
 request, or within 60 seconds on a deployment without a shared cache. It does not
 stop runs that were already submitted: cancel those, or revoke the key, which the
-worker checks again before it executes a queued run.
+worker checks again before it executes a queued run. Outside the agent routes, over
+MCP or the content API, the key keeps working as an ordinary site key; revoking it
+is the only way to stop every path.
 
 An agent that polls through MCP tools instead of REST creates one agent run per
 `tools/call`, which is how the harness records every call. Prefer REST for

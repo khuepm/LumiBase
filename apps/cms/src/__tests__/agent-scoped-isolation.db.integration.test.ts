@@ -203,6 +203,8 @@ describe.skipIf(!hasDbIntegrationUrl)('#1116 agent-scoped isolation — DB integ
         ],
       });
       expect(JSON.stringify(data.toolCalls[1].output)).toContain('Second');
+      // Written by the key, answered like a read by the key: hidden fields stay hidden.
+      expect(JSON.stringify(data)).not.toContain('hidden-');
       expect((await db.select().from(items).where(eq(items.id, itemId)))[0]!.data).toMatchObject({ title: 'Second' });
     });
 

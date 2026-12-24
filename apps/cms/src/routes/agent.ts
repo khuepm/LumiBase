@@ -19,7 +19,7 @@ import {
   runListQuerySchema,
   type RunContract,
 } from '@lumibase/contracts';
-import { and, desc, eq, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
@@ -65,6 +65,7 @@ import {
   QUESTION_REFUSAL_STATUS,
 } from '../services/agent-question-service';
 import { parseApprovalRequester } from '../services/approval-requester';
+import { agentRunSchemaReady } from '../modules/agent-runs/schema-check';
 import { isLocalHumanDecider } from '../services/external-action-audit';
 import {
   approvalDeciderFromAuth,
@@ -837,27 +838,13 @@ agentRouter.post('/runs/:id/cancel', async (c) => {
   return c.json({ data: await runForCaller(access, new AgentRunReadService(c.get('db'), c.get('siteId')), cancelled) });
 });
 
-const TABLES_OF_0096 = [
-  ['lumibase_api_keys', 'agent_scope'],
-  ['lumibase_agent_goals', 'owner_agent'],
-  ['lumibase_agent_goals', 'dispatch_key'],
-  ['lumibase_agent_runs', 'principal_agent_scope'],
-] as const;
-
 /** What this site supports of the run contract, and who the caller is to it. Reads only. */
 agentRouter.get('/run-contract', async (c) => {
   const access = await runAccessFor(c);
   if (!access) return runAccessDenied(c);
   const queue = c.get('runtime').queue;
   const enabled = await agentScopesEnabled(c);
-  const result = await c.get('db').execute<{ name: string }>(
-    sql`SELECT table_name || '.' || column_name AS name FROM information_schema.columns
-        WHERE table_schema = current_schema() AND column_name IN ('agent_scope', 'owner_agent', 'dispatch_key', 'principal_agent_scope')`,
-  );
-  // The driver returns the rows themselves, or an object that holds them.
-  const columns = (result as unknown as { rows?: { name: string }[] }).rows ?? [...result];
-  const present = new Set(columns.map((row) => row.name));
-  const migrated = TABLES_OF_0096.every(([table, column]) => present.has(`${table}.${column}`));
+  const migrated = await agentRunSchemaReady(c.get('db'));
   const queued = Boolean(queue) && queue!.supportsQueue?.(AGENT_RUNS_QUEUE) !== false;
   const contract: RunContract = {
     contractVersion: RUN_CONTRACT_VERSION,
