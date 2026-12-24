@@ -240,11 +240,11 @@ POST /api/v1/agent/goals
 → 409 { "errors": [ { "code": "DISPATCH_KEY_CONFLICT", "message": "…" } ] }                        // thân khác
 ```
 
-Dấu vân tay: SHA-256 của JSON chuẩn hoá (khoá sắp xếp) `{ execution, skillName, arguments, title }`, lưu ở `goal.metadata.dispatchFingerprint`. `arguments` lấy **trước** `maskSecrets` để hai yêu cầu chỉ khác ở một giá trị bí mật không bị coi là trùng; chỉ hash được lưu.
+Dấu vân tay: SHA-256 của JSON chuẩn hoá (khoá sắp xếp) của **toàn bộ thân đã parse trừ `dispatchKey`**, sau khi ép `assigneeAgent`/`source` cho scoped key (C2). Lưu ở `goal.metadata.dispatchFingerprint`. Giá trị lấy **trước** `maskSecrets` để hai yêu cầu chỉ khác ở một giá trị bí mật không bị coi là trùng; chỉ hash được lưu. Vì hash tính trên giá trị chưa mask, nó cho phép đoán offline một bí mật ngắn ⇒ `dispatchFingerprint` bị gỡ khỏi `metadata` trong **mọi** response, kể cả cho admin.
 
-Luồng: (1) tra `(site, owner, dispatchKey)`; có ⇒ so vân tay ⇒ replay hoặc 409. (2) không có ⇒ đi luồng tạo hiện tại (`routes/agent.ts:156-175`, trong `quotaGateFor(...).admit`). (3) unique violation khi insert (đua) ⇒ transaction của `admit` rollback cả goal lẫn run ⇒ tra lại như (1). `isUniqueViolation` đã có (`agent-run-service.ts:197`) — xuất nó ra dùng chung. Phải phân biệt vi phạm index dispatch key với `agent_runs_one_active_per_goal_idx` bằng tên constraint.
+Luồng: (1) tra `(site, owner, dispatchKey)`; có ⇒ so vân tay ⇒ replay hoặc 409. (2) không có ⇒ đi luồng tạo hiện tại (`routes/agent.ts:156-175`, trong `quotaGateFor(...).admit`). **`admit` không bảo đảm transaction:** không có resolver thì `NO_QUOTA.admit` gọi `write(null)` (`platform/quota.ts:105`) và goal, run được ghi rời nhau. Vì vậy khi `tx` là null route tự mở `db.transaction` bọc `insertGoal` + `ensureRun` (C1). (3) unique violation khi insert (đua) ⇒ transaction rollback cả goal lẫn run ⇒ tra lại như (1); request thua bị unique index giữ chờ tới khi request thắng commit, nên lần tra lại luôn thấy cả goal lẫn run. `isUniqueViolation` đã có (`agent-run-service.ts:197`) — xuất nó ra dùng chung. Phải phân biệt vi phạm index dispatch key với `agent_runs_one_active_per_goal_idx` bằng tên constraint.
 
-`runId` khi replay = run mới nhất của goal theo `(created_at desc, id desc)`, `status` = status của run đó.
+`runId` khi replay = run mới nhất của goal theo `(created_at desc, id desc)`, kèm `status` và `stopReason` của run đó. Replay một goal mà lần enqueue đầu hỏng trả run `failed` / `stopReason: 'enqueue_failed'` (C4): run đó chắc chắn chưa thực thi (claim cần `queued`), scoped key không retry được, nên message và docs bảo nộp lại với dispatch key mới.
 
 ### 4.5 `GET /api/v1/agent/run-contract`
 
@@ -263,7 +263,7 @@ Luồng: (1) tra `(site, owner, dispatchKey)`; có ⇒ so vân tay ⇒ replay ho
 } }
 ```
 
-- `migration`: một `SELECT agent_scope FROM lumibase_api_keys WHERE false`; lỗi cột không tồn tại ⇒ `ok: false, code: 'MIGRATION_PENDING'`.
+- `migration`: đọc `information_schema.columns` cho cả bốn cột của §3.1; thiếu cột nào ⇒ `ok: false, code: 'MIGRATION_PENDING'` (C14: không ném lỗi, kiểm đủ). Chỉ phiên người thấy được check này ở trạng thái thiếu cột, vì `withAuth` đọc mọi cột của `lumibase_api_keys` (`middleware/auth.ts:346`) và hỏng trước với mọi API key.
 - `queue`: `queue && queue.supportsQueue?.(AGENT_RUNS_QUEUE) !== false` (cùng phép kiểm `routes/agent.ts:127`) ⇒ sai thì `code: 'ASYNC_UNAVAILABLE'`.
 - Chỉ đọc, không tạo dòng nào. Đây là phép "Verify" và "Preflight" của hợp đồng operability; E01 đọc nó cho mục catalog `agent-runs`.
 
@@ -442,7 +442,9 @@ WHERE site_id = $1 AND id = $2
 - Không chạm `status`, không chạm `updated_at` có điều kiện: ghi được cả khi run đã `awaiting_approval` (phần đã tiêu trước khi park vẫn được ghi).
 - `LLMResponse.usage` là thứ provider adapter đọc từ response HTTP (`services/llm-provider.ts:228-231`), không qua skill. Skill chỉ nhận `ConfiguredLLM`, không có đường ghi vào closure của meter ⇒ Req 4.3.
 - Lời gọi ném lỗi không được đếm (không có số để đếm). Ghi trong docs như giới hạn đã biết.
-- `cancelRun` ghi đè `metrics` bằng bản đọc trước đó (`agent-run-service.ts:823-829`): nếu cancel xen giữa, `usage` ghi sau trong `finally` vẫn thắng vì dùng `||`. Nếu cancel xảy ra **sau** `recordMeteredUsage` thì spread giữ nguyên `usage`. Không mất.
+- `cancelRun` hôm nay ghi đè nguyên `metrics` bằng bản đọc trước đó (`agent-run-service.ts:821-829`). Thứ tự đọc(cancel) → ghi(meter) → ghi(cancel) làm mất `usage` (C8; bản đầu của mục này kết luận sai). Sửa `cancelRun` sang merge `coalesce(metrics,'{}') || {"stopReason": …}` như `closeRun`/`failRun`.
+
+Ghi nhận từ vòng 1: scoped key gọi `/api/v1/mcp` chạy dưới tên `lumibase-copilot` như mọi API key, nên đóng băng role `ext:<scope>` không dừng đường đó — runbook ghi: muốn dừng mọi đường thì thu hồi key.
 
 **Phạm vi đo, nói thẳng:** chỉ run đi qua worker `agent-runs`. Phần thực thi **sau khi người duyệt** chạy trong request `decide` (`routes/agent.ts:1143…`, vùng của E02) không qua worker ⇒ token ở đoạn đó không vào `metered`. Payload vẫn trung thực: `metered` phản ánh phần đã đo, `reported` giữ lời skill. Đo đoạn resume là mục dưới vạch cắt (tasks S11) và cần thống nhất vùng dòng với E02.
 
@@ -454,8 +456,8 @@ Embedding và MT không qua `ConfiguredLLM.provider.chat` ⇒ không được đ
 
 Trong handler `POST /goals`, sau `runAccessFor`:
 
-1. `kind === 'agent'`: `execution !== 'async'` ⇒ `400 AGENT_SCOPE_ASYNC_ONLY`. Ghi đè `assigneeAgent = agentNameForScope(scope)`, `source = 'api'`.
-2. Đếm in-flight của scope (§7.4) ⇒ `429`.
+1. `kind === 'agent'`: `execution !== 'async'` ⇒ `400 AGENT_SCOPE_ASYNC_ONLY`. Ghi đè `assigneeAgent = agentNameForScope(scope)`, `source = 'api'`. `budget` chỉ nhận `maxToolCalls`, `maxWritesPerMinute`, `timeoutMs`; khoá khác ⇒ `400 VALIDATION` (C5): harness đọc `budget.maxPublishesPerHour` làm trần publish tự động (`ai-harness.ts:3274`) và `budget.vetoWindowMs` làm độ dài cửa sổ veto (`:3695`), tức một client tự nới phanh của chính nó một khi `ext:<scope>` được nâng lên L3/L4.
+2. Thứ tự kiểm (C3): validate → **tra dispatch key (replay/409)** → freeze → queue → đếm in-flight của scope (§7.4, `429`) → ghi. Replay chỉ đọc nên chạy được cả khi site đóng băng; run của chính yêu cầu gốc không được phép làm lần gọi lại nhận `429`.
 3. `insertGoal` thêm `ownerAgent`, `dispatchKey`; `ensureRun` nhận `principalAgentScope: scope` (field mới của `AgentRunEnvelope`, ghi vào cột trong `createRun`, `agent-run-service.ts:376-392`).
 4. Payload job giữ `principal: principalRefFromAuth(auth, siteId)` như hiện tại (`routes/agent.ts:187`) — worker tự giải lại quyền của key.
 
@@ -474,11 +476,15 @@ AND EXISTS (SELECT 1 FROM lumibase_agent_goals g
 
 Cancel của scoped key đóng question đang mở của run (`closeOpenQuestionsForRun`, `:849-850`) như cancel của admin: đó là question của chính run đó.
 
-### 7.3 Worker từ chối quyền admin cho run của scoped key (Req 9.6)
+### 7.3 Scoped key không bao giờ giải ra quyền admin (Req 9.6)
 
-Sau `resolveWorkerCapabilities` (`agent-run-worker.ts`, ngay sau khối `if (!capabilities.allowed)`): nếu `persistedRun?.principalAgentScope != null` và `capabilities.capabilities` chứa token không giới hạn (dùng `satisfiesCapability(caps, '__never__')`, `effective-capability-service.ts:123-131`, để không chép danh sách `UNLIMITED_CAPABILITY_TOKENS`) ⇒ `failRun(…, { stopReason: 'capabilities_denied', code: 'AGENT_SCOPE_ADMIN_FORBIDDEN' })`.
+Một chỗ, trong `EffectiveCapabilityService.resolveApiKey` (`services/effective-capability-service.ts:356-427`): truy vấn dòng key đọc thêm `agent_scope`; khi khác null và bundle giải ra là admin ⇒ `deny(principal, 'AGENT_SCOPE_ADMIN_FORBIDDEN', …)` (thêm mã vào `CapabilityDenialCode`).
 
-Cửa sổ nó đóng: admin gắn role admin vào key qua một đường không đi qua Req 6.6 (policy gắn trực tiếp, `POST /api-keys/:id/policies`, `routes/api-keys.ts:622`), giữa lúc nộp và lúc worker nhận. Không có phép này, run sẽ chạy mọi skill đọc của control plane và output quay về key qua result payload.
+Vì sao ở resolver chứ không ở worker (C6, thay bản đầu của mục này): run park rồi được duyệt thực thi trong request `decide`, không qua worker; `executeApproved` giải quyền người yêu cầu qua `resolveApprovalRequester` (`ai-harness.ts:4607`) → cùng resolver. Đặt ở resolver thì worker, thực thi sau duyệt, MCP và chat cùng được phủ, và worker không cần code thêm: `failRun` đã ghi `capabilities_denied` kèm `code` của resolver.
+
+Cửa sổ nó đóng: role hoặc policy đã gắn vào key bị **sửa thành admin sau khi gắn** (Req 6.6 chỉ chặn lúc gắn), giữa lúc nộp và lúc thực thi. Không có phép này, run sẽ chạy mọi skill đọc của control plane và output quay về key qua result payload.
+
+`access.admin` trong admission (§5.2) vẫn giữ: request path của tám route không gọi resolver.
 
 ### 7.4 Giới hạn in-flight
 
@@ -503,13 +509,13 @@ Ba chỗ lập luận đó **không** tự đúng, và cách xử lý:
 | Trường hợp | Vì sao output có thể vượt quyền của key | Xử lý |
 |---|---|---|
 | Admin retry owned run (C8) | Run retry chạy bằng quyền người retry | Dòng run retry không có `principal_agent_scope` (insert tại `agent-run-service.ts:1056` không đặt cột) ⇒ withheld. Không cần code thêm; có test |
-| Run park rồi người duyệt, thực thi trong request `decide` | Thực thi là requester ∩ decider | **[Giả định]** theo chú thích `ai-harness.ts:4391-4423`, `:4444-4473` việc thực thi ràng vào permission context **của requester**. Nếu test S7.4 chứng minh output chứa field key không đọc được ⇒ áp quy tắc dự phòng: tool call có `approval_id` khác null bị withheld với scoped key |
+| Run park rồi người duyệt, thực thi trong request `decide` | Thực thi là requester ∩ decider | Việc ràng vào permission context của requester (`scopeToRequester`, `reboundItemService`, `ai-harness.ts:4450`, `:4478`) chỉ được implementer xác nhận cho **core skill** ghi qua `ItemService` (C10). Quy tắc: với scoped key, tool call có `approval_id` khác null chỉ trả input/output khi `toolName` thuộc danh sách tên core skill (lấy từ registry core, không gồm external/extension tool); tên khác, kể cả tên không còn tồn tại ⇒ `outputWithheld: 'approved_non_core_tool'`. Core skill đã duyệt vẫn trả output vì đó là đường ghi chính của orchestrator; test S7.4 vẫn kiểm nó |
 | Quyền của key bị thu hẹp **sau** khi run chạy | Output cũ phản ánh quyền cũ | Rủi ro còn lại, chấp nhận: admin thu hồi key là chặn mọi lần đọc. Không kiểm lại từng field lúc đọc được (output không mang nguồn gốc field). Ghi trong threat model T9 |
 
 Lớp phụ, áp cho **mọi** người đọc:
 
 - `maskSecrets` lần nữa lúc đọc (idempotent; bắt dòng ghi trước một lần mở rộng `SECRET_KEY_RE`).
-- Giới hạn 64 KiB mỗi output, 200 tool call mỗi payload.
+- Giới hạn 64 KiB cho mỗi `input`, `output` và `artifact.content` (C9); 200 tool call mỗi payload.
 - `run.metrics` thô không tới scoped key.
 
 Thứ scoped key **không bao giờ** nhận, kể cả với own-executed run: `decisionReason`, `decidedBy`, `requestedByPrincipal` của approval; nội dung câu trả lời của question; `goal.metadata`; `createdBy`.
@@ -529,7 +535,7 @@ Về "dữ liệu đã giải mã": **[Giả định]** `ItemService` trả giá
 | T7 | Flag tắt nhưng key vẫn vào | Admission đọc flag sau cùng, lỗi ⇒ false; cổng 2 dùng cùng admission | Bỏ dòng flag |
 | T8 | Key bị thu hồi/hết hạn | `withAuth` (`auth.ts:364-377`); worker giải lại (`resolveApiKey`, `effective-capability-service.ts:377-385`) | Có sẵn; thêm test hợp đồng cho route mới |
 | T9 | Output chứa dữ liệu vượt quyền key | §8 | Bỏ so `principal_agent_scope`; test admin-retry |
-| T10 | Scoped key có bundle admin đọc dữ liệu control plane qua skill | Req 6.6 lúc gắn role; `access.admin` ở admission; §7.3 ở worker | Bỏ từng lớp, mỗi lớp một test |
+| T10 | Scoped key có bundle admin đọc dữ liệu control plane qua skill | Req 6.6 lúc gắn role/policy; `access.admin` ở admission; §7.3 ở resolver (phủ worker, duyệt, MCP, chat) | Bỏ từng lớp, mỗi lớp một test |
 | T11 | Ngập queue / tiêu ngân sách model | Giới hạn 20 in-flight; quota `agent.runs`; generation budget theo principal (`generationBudgetForJob`, worker) ; kill switch | Bỏ phép đếm |
 | T12 | Dùng dispatch key để dò goal của agent khác | Tên miền theo owner trong unique index và trong truy vấn tra | Bỏ `owner` khỏi truy vấn tra |
 | T13 | Cursor làm oracle tồn tại | Tra cursor với cùng phạm vi; một mã lỗi | Bỏ `owner_agent` khỏi truy vấn cursor |
@@ -537,6 +543,7 @@ Về "dữ liệu đã giải mã": **[Giả định]** `ItemService` trả giá
 | T15 | Scoped key gọi skill control plane qua `task.skillName` | Capability của key chỉ sinh từ bundle quyền nội dung (`capabilitiesFromPermissionBundle`, `:194-229`): không `access:*`, `config:*`; skill nguy hiểm park chờ người; T10 chặn bundle admin | Test nộp `createApiKey` ⇒ run `denied` |
 | T16 | Agent tự mở Flag cho mình | Flag là `siteToggle` qua route flags (admin); D4: flag ghi của agent chỉ người đổi — E01 phải đưa `agent-runs.scoped-credentials` vào danh sách người-đổi-thôi | Ghi chú tích hợp cho E01 |
 | T17 | `settle` bị một agent dùng để mở khoá retry | Chỉ phiên người (`approvalDeciderFromAuth`, `services/governed-capabilities.ts:230-243`) | Cho API key gọi |
+| T19 | Scoped key tự nới trần publish / rút ngắn cửa sổ veto qua `budget` | Allow-list khoá `budget` (§7.1) | Bỏ allow-list |
 | T18 | Lệch thời gian phản hồi giữa "không tồn tại" và "không phải của bạn" | Cùng một câu SQL có lọc; không có nhánh đọc-rồi-so | Xem code review; không đo |
 
 Còn mở, nói rõ: `agent_scope` không phải bí mật và không phải định danh mạnh — hai key cùng scope là **cùng một agent** theo thiết kế (§11.1). Ai tạo được key (admin, có người duyệt) là người quyết định ai thuộc scope nào.
@@ -546,6 +553,7 @@ Còn mở, nói rõ: `agent_scope` không phải bí mật và không phải đ�
 **Nâng cấp.**
 
 - Migration `0096`: bốn `ADD COLUMN` nullable (không viết lại bảng), một `CHECK` (quét `lumibase_api_keys`, bảng nhỏ), ba `CREATE INDEX`. `agent_runs_site_created_idx` quét toàn bảng run và giữ khoá ghi trong lúc tạo; site có hàng triệu run nên chạy ngoài giờ cao điểm — ghi trong upgrade note.
+- **Thứ tự: migration trước, code sau.** Code mới trên schema cũ không xác thực được API key nào (`middleware/auth.ts:346` `select()` mọi cột, cột `agent_scope` chưa có) — ghi trong upgrade note.
 - Code N-1 trên schema mới: không biết các cột mới, insert vẫn hợp lệ (đều nullable, không default bắt buộc). Unique index dispatch key là partial `WHERE dispatch_key IS NOT NULL` ⇒ code cũ không bao giờ chạm.
 - Code mới, Flag tắt: route đọc mới hoạt động cho admin; `agentScope` bị từ chối khi tạo key; không dòng nào có `agent_scope` ⇒ mọi nhánh scoped là code chết.
 - Dữ liệu cũ: `owner_agent`, `principal_agent_scope` null ⇒ không scoped key nào thấy; `usage.metered` null với run cũ.
@@ -607,7 +615,8 @@ Loại, và là một **lệch có chủ ý** so với dòng "OFF thì route tr�
 | `__tests__/security-guards.wiring.test.ts` | E03 | Khối `describe` mới (Req 13.2) | |
 | `middleware/studio-access.ts`, `control-plane-access-guard.ts`, `auth.ts` | (không ai) | Mỗi file một dòng / một field (§3.3, §5.2) | Không epic nào khác của v2.7.0 khai chạm; E01/E07 xác nhận khi tích hợp |
 | `routes/agent.ts` vùng `/approvals/*`, `/questions/:id/answer` | E02 | Không chạm | Cổng 2 đặt ở đầu file, ngoài vùng của E02 |
-| `routes/api-keys.ts`, `services/access-service.ts` | (không ai) | `agentScope` khi tạo; từ chối role admin | |
+| `routes/api-keys.ts`, `services/access-service.ts` | (không ai) | `agentScope` khi tạo; từ chối role/policy admin; dep `agentScopesEnabled` (C11) truyền từ `routes/ai.ts`, `routes/mcp.ts` | |
+| `services/effective-capability-service.ts` | (không ai) | Đọc `agent_scope` và một nhánh deny trong `resolveApiKey` (§7.3) | Thêm ở vòng 1 (C6) |
 | Migration | — | `0096` | Đã đặt chỗ (`decisions.md`) |
 | Setup Impact | — | 580–589 | Kết quả dự kiến: `n/a` cho wizard (không biến môi trường, không bước setup); ghi một dòng |
 | Backlog | — | B320–B329 | Xem tasks §"Ghi backlog" |
