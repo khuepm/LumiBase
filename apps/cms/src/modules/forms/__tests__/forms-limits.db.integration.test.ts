@@ -127,6 +127,30 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
     expect(rateLimiter.daily()).toHaveLength(4);
   });
 
+  it('🔒 refuses a character the database cannot store before it takes from the daily limits', async () => {
+    await make();
+    const rateLimiter = recorder();
+    const send = sender({ rateLimiter });
+    for (const bad of ['x\u0000', '\ud800', 'a\udc00b']) {
+      for (const field of ['name', 'message', 'email']) {
+        const res = await send(1, { data: { ...DATA, [field]: bad } });
+        expect(res.status, `${field} ${JSON.stringify(bad)}`).toBe(422);
+        expect(res.json.errors?.[0]).toMatchObject({ field: `data.${field}` });
+      }
+    }
+    expect(await stored()).toBe(0);
+    expect(rateLimiter.daily()).toEqual([]);
+    // A whole pair is an ordinary character.
+    expect((await send(1, { data: { ...DATA, name: 'Ada 😀' } })).status).toBe(201);
+    expect(rateLimiter.daily()).toHaveLength(2);
+  });
+
+  it('answers a form id with such a character like any unknown form', async () => {
+    const app = publicApp(db, { keys });
+    expect((await app('GET', '/a%00/public')).status).toBe(404);
+    expect((await app('POST', '/a%00/submissions', { data: DATA })).status).toBe(404);
+  });
+
   it('🔒 refuses a body one byte over 64 KiB, or over what the operator set', async () => {
     await make();
     const bodyOf = (bytes: number) => {

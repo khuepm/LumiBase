@@ -59,6 +59,9 @@ function isCalendarDate(value: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(value);
 }
 
+/** Postgres refuses U+0000 and half a surrogate pair in jsonb, so they are a wrong answer, not a failed insert. */
+const UNSTORABLE = /\u0000|\p{Surrogate}/u;
+
 function answerSchema(field: FormField): ZodTypeAny {
   const choices = field.options.choices ? new Set(field.options.choices.map((c) => c.value)) : null;
 
@@ -78,7 +81,7 @@ function answerSchema(field: FormField): ZodTypeAny {
   if (field.type === 'decimal') schema = schema.refine((v) => Number.isFinite(v as number), 'Expected a number.');
   if (field.type === 'date') schema = schema.refine((v) => isCalendarDate(String(v)), 'Use a date such as 2026-12-31.');
   if (choices) schema = schema.refine((v) => choices.has(v as string), 'Not one of the choices.');
-  return schema;
+  return schema.refine((v) => typeof v !== 'string' || !UNSTORABLE.test(v), 'Contains a character that cannot be stored.');
 }
 
 /** Surrounding spaces are noise, and a blank answer counts as "not answered". */

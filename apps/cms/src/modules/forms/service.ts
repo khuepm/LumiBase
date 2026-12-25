@@ -121,6 +121,7 @@ export class FormService {
 
   /** By id, else by key: a key is the same on every environment, an id is not. */
   async resolve(ref: string): Promise<FormDefinition | null> {
+    if (ref.includes('\u0000')) return null; // `%00` in a URL; Postgres would refuse the query
     const byId = await this.find(ref);
     if (byId) return byId;
     const [row] = await this.select().where(and(eq(formDefinitions.siteId, this.deps.siteId), eq(formDefinitions.key, ref))).limit(1);
