@@ -513,6 +513,9 @@ const WRITABLE_STRUCTURAL_FIELDS = ['status', 'sort'] as const;
 
 type RelationMetadata = typeof relations.$inferSelect;
 
+/** Most ids one `readableIds` call checks. */
+const MAX_READABLE_IDS = 500;
+
 // JSON field-search limits (json-field-search Req 5).
 const MAX_PATH_DEPTH = 8;
 const MAX_SEGMENT_LEN = 64;
@@ -1460,6 +1463,36 @@ export class ItemService {
       data,
       meta: total === undefined ? { limit, offset } : { total, limit, offset },
     };
+  }
+
+  /**
+   * Of `ids`, those that exist in `collectionName`, are not deleted, and the
+   * active principal may read: the same site, collection, row-rule and
+   * publication-state conditions as `list`, without loading `data`. This is a
+   * check, not a read of content, so nothing is written to the access logs.
+   */
+  async readableIds(collectionName: string, ids: readonly string[]): Promise<Set<string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Set();
+    if (unique.length > MAX_READABLE_IDS) {
+      throw new ItemServiceError('VALIDATION', `At most ${MAX_READABLE_IDS} ids can be checked at once.`, 400);
+    }
+    const coll = await this.resolveCollection(collectionName);
+    const perm = await this.perm(collectionName, 'read');
+    const rows = await this.deps.db
+      .select({ id: items.id })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          inArray(items.id, unique),
+          isNull(items.deletedAt),
+          this.permissions?.whereFor(perm) ?? undefined,
+          publicationStateClause(this.deps.publicationState),
+        ),
+      );
+    return new Set(rows.map((row) => row.id));
   }
 
   /**
