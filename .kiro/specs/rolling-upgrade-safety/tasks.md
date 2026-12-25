@@ -133,7 +133,7 @@ check:all` xanh; `git status` sạch sau `pnpm db:snapshot`.
 ### Slice 6 — CI hai chiều lệch (Req 7; design §6)
 
 - [ ] 6.1 `scripts/schema-compat.mjs` theo design §6.2; root `db:compat`. Dọn database và
-      worktree cả khi lỗi.
+      worktree cả khi lỗi. Điểm móc `COMPAT_AFTER_MIGRATE` (design §3.8), mặc định không dùng.
 - [ ] 6.2 Bước mới ở cuối job `e2e-golden-path` (`ci.yml`, sau `:226`). Không thêm job.
 - [ ] 6.3 Phát hiện tự bỏ qua: kiểm kết nối trước; đỏ khi output có `Skipping`. Test đơn vị cho
       hàm phân tích output trong `scripts/__tests__/schema-compat.test.mjs`.
@@ -215,16 +215,20 @@ Không cắt: Slice 1, 2, 3, 4, chiều A của Slice 6, và 8.1/8.6 (rollback n
 ## Phụ thuộc và gộp
 
 - Slice 1 → 2 → 7. Slice 3 → 6 (cờ `runnerToleratesNewerSchema`). Slice 4 → 5. Slice 8 cuối.
-- E10 mang `0098`: nếu E10 merge trước E11, Slice 4.2 sinh `0098_snapshot.json` và `0098` thành
-  Unreleased migration đầu tiên bị lint thật. Phát hiện trên `0098` là việc của E10 sửa hoặc xin
-  Exception; E11 không viết Exception thay.
+- E10 (`0099`), E13 (`0100`): epic nào merge trước E11 thì Slice 4.2 sinh snapshot theo số đó, và
+  migration của epic ấy là Unreleased migration đầu tiên bị lint thật. Phát hiện trên đó là việc
+  của epic sở hữu migration sửa hoặc xin Exception; E11 không viết Exception thay.
 - E04, E05, E10 sửa `schema.ts` sau khi E11 merge: `db:snapshot:check` của họ sẽ đỏ cho tới khi
   chạy `pnpm db:snapshot`. Điều phối báo trước cho ba epic.
 
-## Quyết định mở
+## Quyết định (điều phối chốt 2026-12-25)
 
-- **O1** (design §6.4): Baseline khi `v2.7.0` chưa có tag. Đề xuất: (a).
-- **O2**: sửa runner (Slice 3) có được backport thành 2.7.1 không. Nếu có, đường vòng ở design
-  §4.4 chỉ còn cần cho ≤ 2.7.0. Không chặn E11.
-- **O3**: Exception có cần chữ ký ngoài việc owner merge PR không (ví dụ CODEOWNERS cho
-  `migration-policy.json`; repo chưa có file CODEOWNERS). Đề xuất: không, ghi trong docs.
+- **O1** (design §6.4): Baseline khi `v2.7.0` chưa có tag → **(a)**.
+- **O2**: Slice 3 (sửa runner) vào **chính 2.7.0**, build trước và đứng riêng; reviewer ra
+  verdict riêng cho Slice 3. Hệ quả ở design §4.4: Baseline 2.7.0 có
+  `runnerToleratesNewerSchema: true`; đường vòng chỉ còn cho ≤ 2.6.x. Slice 3 vì thế **không**
+  phụ thuộc Slice 1–2 và phải tự đứng được trên nhánh 2.7.0 (chỉ `packages/database`).
+- **O3**: Exception không cần chữ ký ngoài việc owner merge PR; ghi trong docs.
+- **Số migration:** `0098` có thể thuộc E16 (2.7.0), `0099` E10, `0100` E13. E11 không dùng số nào.
+- **E12 và `rls-policies.sql`:** E11 không phủ file này (design §3.8); 6.1 để sẵn điểm móc
+  `COMPAT_AFTER_MIGRATE`.

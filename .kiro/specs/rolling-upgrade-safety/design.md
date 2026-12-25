@@ -231,8 +231,7 @@ cột có sẵn nào; `DROP NOT NULL` đỏ dù thường vô hại. Cả ba đi
 4. Lỗi phụ thuộc dữ liệu: unique index trên dữ liệu trùng, `CHECK` trên dòng cũ vi phạm.
 5. Chi phí khoá: `CREATE INDEX` không `CONCURRENTLY` trên bảng lớn, `ADD COLUMN` với default
    volatile làm ghi lại bảng. Đây là vấn đề sẵn sàng, không phải tương thích.
-6. `packages/database/migrations/rls-policies.sql`: không nằm trong journal, áp lại bằng tay
-   (`docs/en/operations/upgrades.md`, "Migration checklist"). Ngoài phạm vi; B368.
+6. `packages/database/migrations/rls-policies.sql`: xem §3.8.
 7. Kẻ cố tình lách (tách từ khoá bằng comment giữa chừng, đặt DDL trong function rồi gọi bằng
    `SELECT`). Lint chống nhầm lẫn, không chống người viết có chủ đích; review PR là cổng cho
    việc đó. `SELECT` gọi function được phép chính vì lý do thực dụng này, và là lỗ đã biết.
@@ -286,6 +285,27 @@ Thêm các test đơn vị cho bộ tách: `;` trong chuỗi, `$$` lồng tag kh
 - **Bật lint trên toàn bộ lịch sử với 40+ Exception hồi tố.** Tạo ra lý do giả cho việc đã rồi.
 - **Coi "N−1" là dòng journal liền trước** như kind smoke (`helm-kind-smoke.sh:223`). Người vận
   hành nâng theo bản phát hành, và một bản có nhiều migration. Loại.
+
+### 3.8 `rls-policies.sql` (E12 sửa file này trong 2.8.0)
+
+File này nằm ngoài journal và được người vận hành áp lại bằng tay sau migration
+(`docs/en/operations/upgrades.md`, "Migration checklist"). Với nó, E11 phủ như sau:
+
+| Phép kiểm | Có phủ không |
+|---|---|
+| Lint (§3) | **Không.** Lint chỉ đọc file có trong journal. File RLS là idempotent và được viết lại toàn bộ, nên khái niệm Released/Unreleased và ghim hash không áp dụng được |
+| Parity test (§5.3) | **Không.** Không so policy |
+| Chiều A và B (§6) | **Không.** Job chỉ chạy `migrate`; không áp file RLS và không bật `LUMIBASE_DB_RLS=enforce` |
+
+Rủi ro riêng của file này trong rolling window: thêm policy cho một **bảng có sẵn** là thay đổi
+không additive với code N−1 khi deployment chạy `enforce`, nếu code N−1 không đặt scope cho
+truy vấn vào bảng đó (nó sẽ không thấy dòng nào). Tôi chưa kiểm code N−1 đặt scope theo request
+cho mọi bảng hay theo từng bảng **[Giả định]**; E12 phải trả lời câu này trong spec của nó.
+
+Việc E12 nên làm, dùng lại công cụ của E11 thay vì E11 mở rộng phạm vi: chạy
+`scripts/schema-compat.mjs` với một chế độ tuỳ chọn áp file RLS của cây hiện tại lên database
+chiều A và bật `enforce` cho golden path của Baseline. E11 để sẵn điểm móc (`COMPAT_AFTER_MIGRATE`,
+một lệnh chạy sau bước migrate của mỗi chiều) nhưng không bật nó. Ghi ở B368.
 
 ## 4. Runner: database đi trước
 
@@ -347,7 +367,13 @@ gọi đều đã có sẵn dữ liệu đó (`scripts/migrate.ts:121-135`, `mig
 
 ### 4.4 Rollback về bản chưa có sửa đổi này
 
-Runner của 2.7.x trở về trước đã phát hành và không sửa được. Docs ghi:
+**Cập nhật 2026-12-25 (điều phối, O2):** Slice 3 được đưa vào chính 2.7.0, build trước và
+đứng riêng. Khi đó 2.7.0 là bản đầu tiên có runner đã sửa, `runnerToleratesNewerSchema` của
+Baseline 2.7.0 là `true`, và đường vòng dưới đây chỉ áp dụng cho rollback về **≤ 2.6.x**. Mọi
+chỗ trong spec ghi "≤ 2.7.x" đọc là "≤ 2.6.x" nếu quyết định này giữ tới lúc tag. Nhánh `false`
+của Requirement 7.3 vẫn phải có và có test, vì nó là thứ bảo vệ khi Baseline là bản chưa sửa.
+
+Runner của các bản đã phát hành không sửa được. Docs ghi:
 
 - Docker: đặt `SKIP_MIGRATIONS=true` khi chạy lại image cũ (`entrypoint.mjs:105`).
 - Helm: `--set migrations.mode=none` cho lần rollback (`values.yaml:212-214`); `job` cũng được
@@ -392,10 +418,10 @@ nhận, phương án lùi: sinh bằng CLI trên bản sao thư mục rồi chu�
 
 ### 5.2 Gộp epic
 
-E11 commit `0097_snapshot.json`. E10 thêm `0098_*.sql` và sửa `schema.ts`. Khi gộp:
+E11 commit snapshot mang số của dòng journal cuối lúc nó merge. Số đã cấp (điều phối, 2026-12-25): `0098` có thể thuộc E16 trong 2.7.0, `0099` E10, `0100` E13. Mỗi epic thêm SQL và sửa `schema.ts`. Khi gộp:
 
 1. Xung đột trên `drizzle/meta/*_snapshot.json`: lấy bên nào cũng được.
-2. `pnpm db:snapshot` → ghi `0098_snapshot.json`, xoá `0097_snapshot.json`.
+2. `pnpm db:snapshot` → ghi snapshot theo số journal cuối mới, xoá snapshot cũ.
 3. `pnpm db:check` và parity test (§5.3) xác nhận `schema.ts`, SQL và snapshot khớp nhau.
 
 `db:snapshot:check` đỏ ở bước 2 nếu quên, vì tên snapshot lệch số journal. Epic khác **không**
@@ -501,7 +527,7 @@ phụ thuộc mã thoát của runner, và runner được gọi trực tiếp �
 ### 6.4 Baseline khi v2.7.0 chưa có tag
 
 Checkout hiện tại là ứng viên 2.7.0 (PR chưa merge), và repo chưa có tag `v2.7.0`. Bước 1 sẽ đỏ
-nếu `ref` là `v2.7.0` mà tag chưa tồn tại. Đây là **quyết định mở O1** cho điều phối:
+nếu `ref` là `v2.7.0` mà tag chưa tồn tại. Điều phối đã chốt **(a)** (2026-12-25). Nếu `0098` của E16 vào 2.7.0 thì `lastTag` của Baseline là `0098…`, không phải `0097…`; lấy từ journal của commit phát hành, không chép từ spec này. Hai phương án đã xét:
 
 - (a) *Đề xuất.* Giữ `baseline.release = 2.7.0`, `lastTag = 0097…`, và đặt `ref` là SHA của
   commit phát hành 2.7.0 trên `main` ngay khi PR merge; đổi sang tag khi có tag. Nếu E11 phải
@@ -635,7 +661,7 @@ nên `canUpgrade` (`:239`) không đổi. Skill `preflightUpgrade` trải nguyê
 | B365 | Instance không công bố phiên bản của các replica; server không cảnh báo khi database đi trước nhiều bản |
 | B366 | `db:generate` đặt `when` bằng `Date.now()`, nhỏ hơn các `when` đặt tay; cần lệnh bọc `db:new` |
 | B367 | Kịch bản hai image (N−1 và N) trong kind smoke |
-| B368 | `migrations/rls-policies.sql` không được lint và không được parity test so |
+| B368 | `migrations/rls-policies.sql` không được lint, parity test hay job lệch phiên bản phủ (§3.8); E12 dùng điểm móc `COMPAT_AFTER_MIGRATE` để chạy chiều A với RLS `enforce` |
 | B369 | (chưa kiểm) schema Zod của consumer content queue trên Cloudflare có thể thiếu trường `l10n` mà producer gửi; cần xác minh |
 
 Setup Impact: dòng `610`, kết quả `n/a` (không có bước khởi tạo; instance có sẵn không cần
