@@ -9,7 +9,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+- **Key lifetimes in Studio.** Creating an organization key or a site API key offers 3, 7, 30, 60 or 90 days, 1 year, a custom date (required once chosen), or a permanent key. **Changed:** Studio now preselects 90 days; leaving the field empty used to create a key that never expires. The API is unchanged.
 
 ## [2.6.1] - 2026-12-25
 

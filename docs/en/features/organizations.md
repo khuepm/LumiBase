@@ -1,10 +1,10 @@
 ---
-version: 6
-lastUpdated: 2026-12-13T05:54:57.357Z
+version: 8
+lastUpdated: 2026-12-23T02:08:20.976Z
 sourceLang: en
-contentHash: afc9e2f079d64f5f
-codeVerified: 2026-12-13T05:54:57.357Z
-codeVerifiedHash: afc9e2f079d64f5f
+contentHash: 1c4e6e822a0c975d
+codeVerified: 2026-12-23T02:08:20.976Z
+codeVerifiedHash: 1c4e6e822a0c975d
 codeVerifiedClaims: 10
 ---
 
@@ -26,7 +26,7 @@ An owner can transfer a site only to an organization they also own. Deletion and
 
 ## Keys and approvals
 
-**Keys** creates, rotates, and revokes `lbo_` credentials. A new key appears in a dismissible human receipt; copy it into secure storage. The list contains only key metadata. **General** can enable organization MCP tools; the instance-wide kill switch still applies.
+**Keys** creates, rotates, and revokes `lbo_` credentials. A new key appears in a dismissible human receipt; copy it into secure storage. The list contains only key metadata. **Expires** offers 3, 7, 30, 60, or 90 days (default 90), **1 year** (365 days), **Custom date** (a date is required; the key is valid through the end of that day, in your browser's time zone), and **Permanent (never expires)**. The **New API key** dialog for site keys offers the same choices. Rotating a key keeps its expiration date. **General** can enable organization MCP tools; the instance-wide kill switch still applies.
 
 **Approvals** lists organization MCP requests. Review the operation and its parameters, then approve or reject it. The API rechecks the requester's live access and the human decider's permissions. Owner-only actions still require an owner, including ownership of both organizations for transfers. Newly minted key plaintext appears only in the human receipt, never in the agent response. A revoked requester cannot be approved; the request can still be rejected.
 

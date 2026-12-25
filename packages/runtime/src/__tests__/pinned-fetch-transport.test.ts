@@ -38,6 +38,8 @@ const seen: { headers: IncomingHttpHeaders; body: string }[] = [];
 let whoA: Server;
 let whoB: Server;
 let whoPort = 0;
+/** `127.0.0.2`, or `::1` on macOS, where only 127.0.0.1 is bound to loopback by default. */
+let secondLoopback = '127.0.0.2';
 
 let tls: HttpsServer;
 let tlsPort = 0;
@@ -87,7 +89,11 @@ beforeAll(async () => {
   whoA = who('A');
   whoB = who('B');
   whoPort = await listen(whoA, '127.0.0.1');
-  await listen(whoB, '127.0.0.2', whoPort);
+  await listen(whoB, secondLoopback, whoPort).catch(async (err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EADDRNOTAVAIL') throw err;
+    secondLoopback = '::1';
+    await listen(whoB, secondLoopback, whoPort);
+  });
 
   // A throwaway self-signed certificate for `localhost`, made for this run.
   certDir = mkdtempSync(join(tmpdir(), 'pinned-tls-'));
@@ -221,7 +227,7 @@ describe('pinnedFetch: connections', () => {
   it('never reuses a socket across differently vetted addresses', async () => {
     const url = new URL(`http://pinned.invalid:${whoPort}/who`);
     expect(await (await pinnedFetch(url, {}, '127.0.0.1')).text()).toBe('A');
-    expect(await (await pinnedFetch(url, {}, '127.0.0.2')).text()).toBe('B');
+    expect(await (await pinnedFetch(url, {}, secondLoopback)).text()).toBe('B');
     expect(await (await pinnedFetch(url, {}, '127.0.0.1')).text()).toBe('A');
   });
 });

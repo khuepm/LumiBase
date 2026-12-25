@@ -223,6 +223,62 @@ describe('Organization settings and shell selection', () => {
       screen.queryByRole('button', { name: 'Transfer' }),
     ).not.toBeInTheDocument();
   });
+  it('asks for a date only for a custom expiry and can create a permanent key', async () => {
+    mocks.createKey.mockResolvedValue({ token: 'lbo_secret' });
+    show(<OrganizationPage />);
+    await screen.findByLabelText('Organization name');
+    fireEvent.click(screen.getByRole('button', { name: 'keys' }));
+    fireEvent.change(screen.getByLabelText('Key name'), {
+      target: { value: 'Agent' },
+    });
+    const expires = screen.getByLabelText('Expires');
+    expect(
+      Array.from(expires.querySelectorAll('option'), (o) => o.textContent),
+    ).toEqual([
+      '3 days',
+      '7 days',
+      '30 days',
+      '60 days',
+      '90 days',
+      '1 year',
+      'Custom date',
+      'Permanent (never expires)',
+    ]);
+    expect(screen.queryByLabelText('Expiration date (required)')).not.toBeInTheDocument();
+
+    fireEvent.change(expires, { target: { value: 'custom' } });
+    const date = screen.getByLabelText('Expiration date (required)');
+    expect(date).toBeRequired();
+    const submit = screen.getByRole('button', {
+      name: 'Create organization key',
+    });
+    fireEvent.click(submit);
+    expect(mocks.createKey).not.toHaveBeenCalled();
+    fireEvent.change(date, { target: { value: '2099-01-15' } });
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(mocks.createKey).toHaveBeenLastCalledWith(
+        owner.id,
+        'Agent',
+        new Date(2099, 0, 15, 23, 59, 59, 999).toISOString(),
+      ),
+    );
+
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.change(expires, { target: { value: 'never' } });
+    expect(screen.queryByLabelText('Expiration date (required)')).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/works until someone revokes it/),
+    ).toBeInTheDocument();
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(mocks.createKey).toHaveBeenLastCalledWith(
+        owner.id,
+        'Agent',
+        undefined,
+      ),
+    );
+  });
   it('shows minted key plaintext only in a dismissible human receipt', async () => {
     mocks.createKey.mockResolvedValue({
       id: 'key_new',
@@ -242,7 +298,11 @@ describe('Organization settings and shell selection', () => {
     expect(await screen.findByLabelText('New organization key')).toHaveValue(
       'lbo_human_receipt_secret',
     );
-    expect(mocks.createKey).toHaveBeenCalledWith(owner.id, 'Agent', undefined);
+    const [orgId, name, expiresAt] = mocks.createKey.mock.calls[0]!;
+    expect([orgId, name]).toEqual([owner.id, 'Agent']);
+    const days = (Date.parse(expiresAt) - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(89.9);
+    expect(days).toBeLessThanOrEqual(90);
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(
       screen.queryByLabelText('New organization key'),

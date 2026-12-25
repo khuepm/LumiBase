@@ -12,6 +12,15 @@ import { KeyRound, Plus, RefreshCcw, ShieldAlert, Trash2, X } from 'lucide-react
 import { useMemo, useState } from 'react';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import {
+  DEFAULT_KEY_EXPIRY,
+  isKeyExpiryComplete,
+  KEY_EXPIRY_OPTIONS,
+  localDateValue,
+  PERMANENT_KEY_WARNING,
+  resolveKeyExpiry,
+  type KeyExpiryChoice,
+} from '@/lib/key-expiry';
 import { SortableTh, useClientSort } from '@/components/data-table/sortable-header';
 
 const ACTIONS: PermissionAction[] = ['create', 'read', 'update', 'delete', 'share'];
@@ -733,7 +742,8 @@ function CreateApiKeyDialog({
 }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [expiresAt, setExpiresAt] = useState('');
+  const [expiry, setExpiry] = useState<KeyExpiryChoice>(DEFAULT_KEY_EXPIRY);
+  const [expiresOn, setExpiresOn] = useState('');
   const [publishable, setPublishable] = useState(false);
   const [allowedOrigins, setAllowedOrigins] = useState('');
 
@@ -763,13 +773,36 @@ function CreateApiKeyDialog({
           </label>
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-muted-foreground">Expires</span>
-            <input
-              type="date"
-              value={expiresAt}
-              onChange={(event) => setExpiresAt(event.target.value)}
+            <select
+              value={expiry}
+              onChange={(event) => setExpiry(event.target.value as KeyExpiryChoice)}
               className="w-full rounded-md border bg-background px-3 py-1.5 text-sm"
-            />
+            >
+              {KEY_EXPIRY_OPTIONS.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
           </label>
+          {expiry === 'custom' && (
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                Expiration date (required)
+              </span>
+              <input
+                type="date"
+                required
+                min={localDateValue()}
+                value={expiresOn}
+                onChange={(event) => setExpiresOn(event.target.value)}
+                className="w-full rounded-md border bg-background px-3 py-1.5 text-sm"
+              />
+            </label>
+          )}
+          {expiry === 'never' && (
+            <p className="text-xs text-amber-600 dark:text-amber-400">{PERMANENT_KEY_WARNING}</p>
+          )}
           <label className="flex items-start gap-2">
             <input
               type="checkbox"
@@ -817,12 +850,12 @@ function CreateApiKeyDialog({
           </button>
           <button
             type="button"
-            disabled={!name.trim() || isPending}
+            disabled={!name.trim() || !isKeyExpiryComplete(expiry, expiresOn) || isPending}
             onClick={() =>
               onCreate({
                 name: name.trim(),
                 description: description.trim() || undefined,
-                expiresAt: expiresAt ? new Date(`${expiresAt}T23:59:59.999Z`).toISOString() : null,
+                expiresAt: resolveKeyExpiry(expiry, expiresOn),
                 publishable: publishable || undefined,
                 allowedOrigins: publishable ? parseOriginList(allowedOrigins) : undefined,
               })
