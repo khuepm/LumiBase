@@ -13,6 +13,7 @@ import {
   screenPolicyForPublishableKey,
 } from '../services/api-key-publishable';
 import { AgentScopeInputError, agentScopesEnabled, screenAgentScope } from '../services/agent-scoped-credential';
+import { writeApiKeyAudit } from '../services/api-key-audit';
 import { apiKeyExpiry, createPlaintextToken } from '../services/api-key-token';
 import { buildAccessConflictReport } from '../services/access-conflict-report';
 import { bumpPermissionVersion } from '../services/permission-invalidation';
@@ -230,29 +231,22 @@ function requireUserPrincipal(c: Context<AppEnv>): AuthPrincipal | null {
   return auth as AuthPrincipal & { userId: string };
 }
 
-async function writeApiKeyAudit(
+async function auditApiKeyChange(
   c: Context<AppEnv>,
-  event: 'api_key_created' | 'api_key_rotated' | 'api_key_revoked',
+  event: Parameters<typeof writeApiKeyAudit>[2],
   auth: AuthPrincipal,
   row: typeof apiKeys.$inferSelect,
   extra: Record<string, unknown> = {},
 ): Promise<void> {
-  await new AuditLogger({ db: c.get('db'), siteId: c.get('siteId') }).write({
-    event,
-    actorEmail: auth.email ?? null,
-    ip: c.get('ip') ?? null,
-    userAgent: c.get('userAgent') ?? null,
-    requestId: c.get('requestId') ?? null,
-    metadata: {
-      via: c.get('siteAdminVia') ?? 'role',
-      organizationId: auth.apiKey?.organizationId ?? null,
-      apiKeyId: row.id,
-      apiKeyName: row.name,
-      prefix: row.prefix,
-      siteId: row.siteId,
-      expiresAt: row.expiresAt?.toISOString() ?? null,
-      ...extra,
-    },
+  await writeApiKeyAudit(c.get('db'), c.get('siteId'), event, row, {
+    actorEmail: auth.email,
+    ip: c.get('ip'),
+    userAgent: c.get('userAgent'),
+    requestId: c.get('requestId'),
+  }, {
+    via: c.get('siteAdminVia') ?? 'role',
+    organizationId: auth.apiKey?.organizationId ?? null,
+    ...extra,
   });
 }
 
@@ -403,7 +397,7 @@ apiKeysRouter.post('/', async (c) => {
     .returning();
 
   if (!row) return c.json({ errors: [{ code: 'CREATE_FAILED', message: 'Failed to create API key.' }] }, 500);
-  await writeApiKeyAudit(c, 'api_key_created', auth, row, { agentScope: row.agentScope });
+  await auditApiKeyChange(c, 'api_key_created', auth, row);
   return c.json({ data: { ...(await publicApiKey(c, row)), token: token.token } }, 201);
 });
 
@@ -538,7 +532,7 @@ apiKeysRouter.post('/:id/rotate', async (c) => {
     .returning();
 
   if (!row) return c.json({ errors: [{ code: 'NOT_FOUND', message: 'API key not found.' }] }, 404);
-  await writeApiKeyAudit(c, 'api_key_rotated', auth, row, {
+  await auditApiKeyChange(c, 'api_key_rotated', auth, row, {
     previousPrefix: before.prefix,
     newPrefix: row.prefix,
   });
@@ -566,7 +560,7 @@ apiKeysRouter.post('/:id/revoke', async (c) => {
     .returning();
 
   if (!row) return c.json({ errors: [{ code: 'NOT_FOUND', message: 'API key not found.' }] }, 404);
-  await writeApiKeyAudit(c, 'api_key_revoked', auth, row);
+  await auditApiKeyChange(c, 'api_key_revoked', auth, row);
   await bumpPermissionVersion(c);
   return c.json({ data: await publicApiKey(c, row) });
 });

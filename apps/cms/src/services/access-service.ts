@@ -13,6 +13,7 @@ import {
 import type { CacheProvider } from '@lumibase/runtime';
 import { and, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import { SUSPENSION_SOURCE_MISMATCH, effectiveSuspensionSource } from './auth/suspension-source';
+import { writeApiKeyAudit, type ApiKeyAuditActor } from './api-key-audit';
 import { apiKeyExpiry, createPlaintextToken } from './api-key-token';
 import { isPublishablePrefix } from './api-key-publishable';
 import { PermissionService } from './permission-service';
@@ -51,6 +52,8 @@ export interface AccessServiceDeps {
   cache?: CacheProvider;
   /** Whether the site may issue agent-scoped keys (#1116). Without it `agentScope` is refused. */
   agentScopesEnabled?: () => Promise<boolean>;
+  /** The request behind an API key change, for its audit row. The row is written without it too. */
+  actor?: ApiKeyAuditActor;
 }
 
 export interface RoleInput {
@@ -164,8 +167,10 @@ export class AccessService {
         agentScope,
       })
       .returning();
+    if (!row) throw new Error('API_KEY_CREATE_FAILED');
+    await this.auditApiKey('api_key_created', row);
     // The plaintext token is returned exactly once, mirroring the REST route.
-    return { ...(row ? publicApiKey(row) : {}), token: token.token };
+    return { ...publicApiKey(row), token: token.token };
   }
 
   async rotateApiKey(id: string, expiresAt?: string | null) {
@@ -192,6 +197,7 @@ export class AccessService {
       .where(and(scopeSite(apiKeys.siteId, this.deps.siteId), eq(apiKeys.id, id)))
       .returning();
     if (!row) throw new Error('API_KEY_NOT_FOUND');
+    await this.auditApiKey('api_key_rotated', row, { previousPrefix: before.prefix, newPrefix: row.prefix });
     await this.bumpPermissions();
     return { ...publicApiKey(row), token: token.token };
   }
@@ -203,8 +209,17 @@ export class AccessService {
       .where(and(scopeSite(apiKeys.siteId, this.deps.siteId), eq(apiKeys.id, id)))
       .returning();
     if (!row) throw new Error('API_KEY_NOT_FOUND');
+    await this.auditApiKey('api_key_revoked', row);
     await this.bumpPermissions();
     return publicApiKey(row);
+  }
+
+  private auditApiKey(
+    event: Parameters<typeof writeApiKeyAudit>[2],
+    row: typeof apiKeys.$inferSelect,
+    extra: Record<string, unknown> = {},
+  ) {
+    return writeApiKeyAudit(this.deps.db, this.deps.siteId, event, row, this.deps.actor ?? {}, { ...extra, via: 'agent' });
   }
 
   // ── Users ────────────────────────────────────────────────────────────────

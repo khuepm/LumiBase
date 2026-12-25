@@ -1,14 +1,14 @@
 ---
-version: 5
+version: 6
 sourceLang: en
 translatedFrom: en
-lastUpdated: 2026-12-24T22:27:40.110Z
-sourceHash: 2c434c4661ef1dbe
+lastUpdated: 2026-12-25T01:03:25.687Z
+sourceHash: 7ca647ab53606e42
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:27:40.110Z
-codeVerifiedHash: 2c434c4661ef1dbe
-codeVerifiedClaims: 20
+codeVerified: 2026-12-25T01:03:25.687Z
+codeVerifiedHash: 7ca647ab53606e42
+codeVerifiedClaims: 22
 ---
 
 # Hợp đồng agent run
@@ -155,9 +155,16 @@ thực thi bằng quyền của key.
 | không thể là | key publishable, key tổ chức, hoặc quản trị viên |
 
 Mọi key cùng `agentScope` trên một site là cùng một agent: chúng thấy run của
-nhau. Ngoài các route agent, key là một site key bình thường với những quyền gắn
+nhau. Cấp một key với scope đã có người dùng là trao toàn bộ lịch sử run của agent
+đó. Ngoài các route agent, key là một site key bình thường với những quyền gắn
 vào nó. Autonomy, approval và skill chỉ người duyệt áp dụng cho run của nó như
 với mọi agent khác.
+
+Ai cấp được key này: quản trị viên site qua REST, kể cả một
+[organization key](../api/hono-api-spec.md), không cần duyệt; hoặc agent qua skill
+`createApiKey`, luôn phải chờ một người. Key theo agent không tạo, rotate hay thu
+hồi được key nào, kể cả chính nó. Dù theo đường nào, việc tạo, rotate và thu hồi
+đều được ghi vào audit log kèm `agentScope`; dòng do skill ghi có `via: "agent"`.
 
 Nếu một key theo agent về sau trở thành quản trị viên, do role hoặc policy nó giữ
 bị sửa, các request agent của nó bị từ chối cho tới khi thay đổi đó được hoàn tác.
@@ -199,7 +206,7 @@ và chờ `404`.
 | Khám phá | `GET /api/v1/release-flags` (mục `agent-runs.scoped-credentials`), `GET /api/v1/agent/run-contract` |
 | Kiểm tra trước | `checks[]` của run contract: `migration`, `queue`, `scoped-credentials-flag`; mỗi mục có `ok`, và có `code` khi là false |
 | Bật hoặc tắt | Người vận hành: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Sau đó một quản trị viên site, đăng nhập với tư cách người (API key hay agent không bật được): `PUT /api/v1/release-flags/site` với `{ "flags": { "agent-runs.scoped-credentials": true } }` |
-| Sửa đổi | `createApiKey` với `agentScope` (một người duyệt), rồi `revokeApiKey` cho key cũ |
+| Sửa đổi | Agent đề xuất `createApiKey` với `agentScope` và một người duyệt. **Skill không bao giờ giao token**: một người lấy token bằng `POST /api/v1/api-keys/:id/rotate`, lệnh này giữ nguyên scope, hoặc tạo key qua REST ngay từ đầu. Sau đó `revokeApiKey` cho key cũ |
 | Nâng cấp | Áp migration `0096` trước; so `resultSchemaVersions` với phiên bản mà client của bạn đọc |
 | Xác minh | `GET /api/v1/agent/run-contract` bằng key theo agent trả `principal.kind: "agent"`; `getAgentRun` cho một run của nó |
 | Quay lui | Tắt flag; thu hồi các key. Goal và run vẫn còn |

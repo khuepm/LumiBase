@@ -1,11 +1,11 @@
 ---
-version: 5
+version: 6
 sourceLang: en
-lastUpdated: 2026-12-24T22:27:40.110Z
-contentHash: 2c434c4661ef1dbe
-codeVerified: 2026-12-24T22:27:40.110Z
-codeVerifiedHash: 2c434c4661ef1dbe
-codeVerifiedClaims: 20
+lastUpdated: 2026-12-25T01:03:25.687Z
+contentHash: 7ca647ab53606e42
+codeVerified: 2026-12-25T01:03:25.687Z
+codeVerifiedHash: 7ca647ab53606e42
+codeVerifiedClaims: 22
 ---
 
 # Agent run contract
@@ -156,9 +156,17 @@ agent's tools need: a run executes with the rights of the key.
 | cannot be | publishable, an organization key, or an administrator |
 
 Every key with the same `agentScope` on a site is the same agent: they see each
-other's runs. Outside the agent routes the key is an ordinary site key with the
+other's runs. Issuing a key with a scope that is already in use hands over that
+agent's whole run history. Outside the agent routes the key is an ordinary site key with the
 permissions attached to it. Autonomy, approvals and human-only skills apply to
 its runs as to any other agent's.
+
+Who can issue one: a site administrator over REST, which includes an
+[organization key](../api/hono-api-spec.md), without an approval; or an agent
+through the `createApiKey` skill, which always waits for a person. A scoped key
+can create, rotate or revoke no key, its own included. Creating, rotating and
+revoking are written to the audit log either way, with the `agentScope`; the row
+of a skill has `via: "agent"`.
 
 If a scoped key becomes an administrator later, because a role or policy it holds
 was edited, its agent requests are refused until that is undone.
@@ -200,7 +208,7 @@ expect `404`.
 | Discover | `GET /api/v1/release-flags` (entry `agent-runs.scoped-credentials`), `GET /api/v1/agent/run-contract` |
 | Preflight | `checks[]` of the run contract: `migration`, `queue`, `scoped-credentials-flag`; each has `ok`, and a `code` when it is false |
 | Enable or disable | Operator: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Then a site administrator, signed in as a person (an API key or agent cannot turn it on): `PUT /api/v1/release-flags/site` with `{ "flags": { "agent-runs.scoped-credentials": true } }` |
-| Modify | `createApiKey` with `agentScope` (a person approves it), then `revokeApiKey` for the old key |
+| Modify | An agent proposes `createApiKey` with `agentScope` and a person approves it. **The skill never hands over the token**: a person gets one with `POST /api/v1/api-keys/:id/rotate`, which keeps the scope, or creates the key over REST in the first place. Then `revokeApiKey` for the old key |
 | Upgrade | Apply migration `0096` first; compare `resultSchemaVersions` with what your client reads |
 | Verify | `GET /api/v1/agent/run-contract` with the scoped key answers `principal.kind: "agent"`; `getAgentRun` for one of its runs |
 | Roll back | Turn the flag off; revoke the keys. Goals and runs stay |

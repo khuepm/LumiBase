@@ -113,13 +113,17 @@ describe.skipIf(!hasDbIntegrationUrl)('#1116 agent-scoped keys — DB integratio
   });
 
   describe('the createApiKey skill', () => {
-    const task = (agentScope: string) => ({ skillName: 'createApiKey', arguments: { name: 'proposed', agentScope } });
-    async function propose(agentScope: string) {
-      const res = await f.request(admin, 'POST', '/api/v1/agent/goals', { title: 'key', execution: 'async', task: task(agentScope) });
+    async function proposeSkill(skillName: string, args: Record<string, unknown>, caller = admin) {
+      const res = await f.request(caller, 'POST', '/api/v1/agent/goals', {
+        title: 'key',
+        execution: 'async',
+        task: { skillName, arguments: args },
+      });
       await f.work();
       const [approval] = await db.select().from(agentApprovals).where(eq(agentApprovals.runId, res.body.data.runId));
       return approval;
     }
+    const propose = (agentScope: string) => proposeSkill('createApiKey', { name: 'proposed', agentScope });
     const approve = (id: string) => f.request(admin, 'POST', `/api/v1/agent/approvals/${id}/decide`, { decision: 'approved' });
 
     it('proposes, and a person issues', async () => {
@@ -129,6 +133,57 @@ describe.skipIf(!hasDbIntegrationUrl)('#1116 agent-scoped keys — DB integratio
       expect(await rows()).toEqual([]);
       expect((await approve(approval!.id)).status).toBe(200);
       expect(await rows()).toMatchObject([{ name: 'proposed', agentScope: 'orchestra' }]);
+    });
+
+    it('writes the same audit row as REST for creating, rotating and revoking, without the token', async () => {
+      await f.setFlag(true);
+      expect((await approve((await propose('orchestra'))!.id)).status).toBe(200);
+      const [created] = await rows();
+      expect((await approve((await proposeSkill('rotateApiKey', { id: created!.id }))!.id)).status).toBe(200);
+      const [rotated] = await rows();
+      expect(rotated).toMatchObject({ id: created!.id, agentScope: 'orchestra' });
+      expect(rotated!.tokenHash).not.toBe(created!.tokenHash);
+      expect((await approve((await proposeSkill('revokeApiKey', { id: created!.id }))!.id)).status).toBe(200);
+
+      const audit = async (event: string) => {
+        const found = await db.select().from(auditLog).where(and(eq(auditLog.siteId, f.siteA), eq(auditLog.event, event)));
+        expect(found, event).toHaveLength(1);
+        expect(JSON.stringify(found)).not.toContain(created!.tokenHash);
+        expect(JSON.stringify(found)).not.toContain(rotated!.tokenHash);
+        return found[0]!;
+      };
+      const key = { apiKeyId: created!.id, apiKeyName: 'proposed', siteId: f.siteA, agentScope: 'orchestra', via: 'agent' };
+      const first = await audit('api_key_created');
+      expect(first.metadata).toMatchObject({ ...key, prefix: created!.prefix });
+      expect(first.actorEmail).toBeTruthy();
+      expect((await audit('api_key_rotated')).metadata).toMatchObject({ ...key, previousPrefix: created!.prefix, newPrefix: rotated!.prefix });
+      expect((await audit('api_key_revoked')).metadata).toMatchObject({ ...key, prefix: rotated!.prefix });
+
+      // Same fields as a key issued over REST, apart from the organization of the caller.
+      await create({ agentScope: 'orchestra' });
+      const events = await db.select().from(auditLog).where(and(eq(auditLog.siteId, f.siteA), eq(auditLog.event, 'api_key_created')));
+      const fields = events.map((row) => Object.keys(row.metadata as object).filter((name) => name !== 'organizationId').sort());
+      expect(fields[1]).toEqual(fields[0]);
+    });
+
+    it('is out of reach of a scoped key, for its own key too', async () => {
+      await f.setFlag(true);
+      const issued = (await create({ agentScope: 'orchestra' })).body.data;
+      const self = asCaller(issued.token);
+      const before = await rows();
+      for (const [skill, args] of [
+        ['rotateApiKey', { id: issued.id }],
+        ['revokeApiKey', { id: issued.id }],
+        ['createApiKey', { name: 'wider' }],
+      ] as const) {
+        expect(await proposeSkill(skill, args, self), skill).toBeUndefined();
+        const rest = skill === 'createApiKey' ? KEYS : `${KEYS}/${issued.id}/${skill === 'rotateApiKey' ? 'rotate' : 'revoke'}`;
+        expect((await f.request(self, 'POST', rest, args)).status, rest).toBe(403);
+      }
+      const still = await rows();
+      expect(still.map(({ tokenHash, agentScope, revokedAt }) => ({ tokenHash, agentScope, revokedAt }))).toEqual(
+        before.map(({ tokenHash, agentScope, revokedAt }) => ({ tokenHash, agentScope, revokedAt })),
+      );
     });
 
     it('issues nothing when the feature is off by the time it is approved', async () => {

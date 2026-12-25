@@ -139,6 +139,7 @@ Vòng 1: 15/15 accepted, spec đã sửa trên `claude/v270-agent-run-contract-s
 | S9 | Descriptor: bỏ `humanOnly` khỏi flag; schema check luôn đúng | đỏ cả hai |
 | S7 | Trả lời của `updateItem` đã duyệt không lộ field ẩn (khôi phục sau `5e60edb6e`): đặt lại `item-service.ts` trước bản sửa | đỏ: "shows an approved core call to the key that asked for it" |
 | S10 | Bỏ cổng `access()`; đọc với tư cách admin; quảng bá tool cho mọi người; bỏ qua flag | đỏ cả bốn |
+| R2 | Skill không ghi audit khi tạo / rotate / thu hồi; hash lọt vào dòng audit; bỏ `agentScope` khỏi dòng audit | đỏ cả năm |
 
 ## Đo và số liệu
 
@@ -159,3 +160,18 @@ Vòng 1: 15/15 accepted, spec đã sửa trên `claude/v270-agent-run-contract-s
 - **Tắt flag không dừng run đã xếp hàng.** Worker resolve lại quyền của key (thu hồi key ⇒ run bị từ chối) nhưng không đọc flag.
   Docs nói rõ: muốn dừng thì cancel hoặc revoke. Muốn worker cũng đọc flag thì reviewer/điều phối quyết.
 - **NATIVE_HOST_CONTRACT (DoD §2d):** không ảnh hưởng. Không đụng auth phiên, base URL, build Studio; SPA không gọi endpoint mới.
+
+## Trả lời verdict S1–S9 (`review-verdict.md`)
+
+- **R1.** Verdict đọc `7aa41dcea`; docs và bookkeeping nằm ở commit kế tiếp `2697ca787`. Đối chiếu từng mục: 9.5 trang feature en/vi
+  (runbook 7 dòng, Multi-tenancy, Upgrade) và `hono-api-spec`, `data-model`, `security/route-guards`; 9.6 đã stamp, `detect` không báo
+  cặp nào lệch; 9.7 Setup Impact 580; 9.8 backlog B320–B328, CHANGELOG kèm upgrade note; 9.9 và 9.10 ở mục "Ghi chú tích hợp";
+  `apps/cms/openapi.yaml`.
+- **R2.** `services/api-key-audit.ts` ghi một dòng cùng dạng cho REST và cho ba skill `createApiKey`, `rotateApiKey`, `revokeApiKey`
+  (`via: 'agent'`), không có token hay hash. `AccessService` tự ghi, nên thiếu ngữ cảnh request cũng không mất dòng.
+- **R3.** Runbook nói skill không giao token; một người lấy token bằng rotate qua REST.
+- **N1** backlog B328. **N2, N3, N5** thành câu trong docs. **N4** đã kiểm: `decompose` trả goal con do planner tạo, không có dấu
+  vân tay; `settle` chỉ trả trạng thái; `listChildren` không có nơi gọi. Không còn gì để gỡ nên không có dòng backlog.
+- **Rotate và scope** (điều phối hỏi thêm): rotate qua REST và qua skill đều giữ `agent_scope`; scoped key không rotate, thu hồi hay tạo
+  được key nào qua cả hai đường. Có test.
+- **S11–S13** không nằm trên nhánh này, theo quyết định của điều phối ("nothing beyond S10").
