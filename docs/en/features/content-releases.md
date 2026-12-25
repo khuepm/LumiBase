@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-12-25T06:40:24.352Z
+version: 3
+lastUpdated: 2026-12-25T07:52:26.045Z
 sourceLang: en
-contentHash: 861dd16326f653da
-codeVerified: 2026-12-25T06:40:24.352Z
-codeVerifiedHash: 861dd16326f653da
+contentHash: 7522a98f3c07fcf1
+codeVerified: 2026-12-25T07:52:26.045Z
+codeVerifiedHash: 7522a98f3c07fcf1
 codeVerifiedClaims: 4
 ---
 
@@ -74,7 +74,8 @@ the site, was disabled or revoked, or lost Studio access, the release becomes
 `failed` and nothing in it is published; `statusReason` gives the reason, and
 Studio shows it on the release. If only the right on an item is missing, that
 item fails with `FORBIDDEN`. Set a new `publishAt` to schedule a failed release
-again.
+again. A release scheduled through an app that a person connected with OAuth is
+recorded for that person and publishes with their full rights.
 
 Releases scheduled before version 2.7.0 have no recorded scheduler. They become
 `failed` with `SCHEDULER_UNKNOWN` when they are due: schedule them again.

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { and, eq, inArray, like } from 'drizzle-orm';
+import { SignJWT, decodeJwt } from 'jose';
 import {
   apiKeyPolicies,
   apiKeys,
@@ -25,6 +26,7 @@ import { MemoryCacheProvider } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import app from '../index';
 import { setRuntimeFactory } from '../middleware/runtime';
+import { createPlaintextToken } from '../services/api-key-token';
 import { createSessionTokenSigner } from '../services/auth/session-token';
 import { TOKEN_AUDIENCE, type TokenAudience } from '../services/auth/token-audience';
 import { provisionSite } from '../services/site-provisioning';
@@ -169,9 +171,9 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
     return { token, site };
   }
   let keys = 0;
-  async function key(grants: Grant[] | null, over: { agentScope?: string } = {}): Promise<Caller & { id: string }> {
+  async function key(grants: Grant[] | null, over: { agentScope?: string; prefix?: string } = {}): Promise<Caller & { id: string }> {
     keys += 1;
-    const token = `lbk_era_${keys}_${crypto.randomUUID()}`;
+    const token = `${over.prefix ?? 'lbk_'}era_${keys}_${crypto.randomUUID()}`;
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
     const [row] = await db
       .insert(apiKeys)
@@ -197,6 +199,19 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
     const json = text ? (JSON.parse(text) as { data?: unknown; errors?: Array<{ code: string }> }) : {};
     return { status: res.status, code: json.errors?.[0]?.code, data: json.data };
   }
+
+  /** An editor's session whose token names no audience, or one that is not Studio's. */
+  async function withAudience(aud: string | undefined): Promise<Caller> {
+    const { aud: _studio, ...claims } = decodeJwt((await as('editor')).token);
+    const token = await new SignJWT({ ...claims, ...(aud ? { aud } : {}) }).setProtectedHeader({ alg: 'HS256' }).sign(new TextEncoder().encode(SECRET));
+    return { token, site: A };
+  }
+  /** Callers that are no staff though they were granted everything an editor is. */
+  const visitors = async (): Promise<Array<[string, Caller]>> => [
+    ['an end user', await as('editor', { audience: TOKEN_AUDIENCE.frontend })],
+    ['a publishable key', await key(GRANTS.editor!, { prefix: 'lbk_pub_' })],
+    ['a member without Studio access', await as('noapp')],
+  ];
 
   /** The principals that hold no write on any item: all of them signed in to the site. */
   const powerless = async (): Promise<Array<[string, Caller]>> => [
@@ -269,9 +284,13 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
 
     it('is for staff: no end user, no member without Studio access', async () => {
       const id = await item({ collection: GATED });
-      expect(await call(await as('noapp'), 'POST', `/editorial/${GATED}/${id}/submit-review`, {})).toMatchObject({ status: 403, code: 'APP_ACCESS_DENIED' });
-      expect(await call(await as('noapp'), 'GET', '/editorial/reviews')).toMatchObject({ status: 403, code: 'APP_ACCESS_DENIED' });
-      expect(await call(await as('editor', { audience: TOKEN_AUDIENCE.frontend }), 'GET', '/editorial/reviews')).toMatchObject({ status: 403, code: 'APP_ACCESS_DENIED' });
+      for (const [who, caller] of await visitors()) {
+        expect(await call(caller, 'GET', '/editorial/reviews'), who).toMatchObject({ status: 403, code: 'APP_ACCESS_DENIED' });
+        for (const action of ['submit-review', 'approve', 'reject']) {
+          expect(await call(caller, 'POST', `/editorial/${GATED}/${id}/${action}`, {}), `${who}: ${action}`).toMatchObject({ status: 403, code: 'APP_ACCESS_DENIED' });
+        }
+      }
+      expect((await itemRow(id)).editorialState).toBeNull();
     });
 
     it('lets an API key with update permission submit, never decide', async () => {
@@ -424,12 +443,19 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
 
     it('refuses an end user and a member without Studio access every route, whatever their role grants', async () => {
       const id = await release([{ id: await item() }]);
-      for (const caller of [await as('editor', { audience: TOKEN_AUDIENCE.frontend }), await as('noapp')]) for (const [method, path, body] of [
+      for (const [who, caller] of await visitors()) for (const [method, path, body] of [
         ['GET', '/releases'], ['POST', '/releases', { name: 'x' }], ['GET', `/releases/${id}`], ['GET', `/releases/${id}/validate`],
         ['PATCH', `/releases/${id}`, { name: 'x' }], ['POST', `/releases/${id}/publish`], ['DELETE', `/releases/${id}`],
       ] as const) {
-        expect(await call(caller, method, path, body), `${method} ${path}`).toMatchObject({ status: 403, code: 'APP_ACCESS_DENIED' });
+        expect(await call(caller, method, path, body), `${who}: ${method} ${path}`).toMatchObject({ status: 403, code: 'APP_ACCESS_DENIED' });
       }
+    });
+
+    it('refuses a session token that names neither realm before any route sees it', async () => {
+      for (const caller of [await withAudience(undefined), await withAudience('mobile')]) {
+        for (const path of ['/releases', '/editorial/reviews']) expect((await call(caller, 'GET', path)).status).toBe(401);
+      }
+      expect((await call(await withAudience(TOKEN_AUDIENCE.studio), 'GET', '/releases')).status).toBe(200);
     });
 
     it('needs the `status` field and the permission validation of an item update', async () => {
@@ -537,6 +563,16 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
         expect((await itemRow(target)).status).toBe('published');
         expect((await call(caller, 'DELETE', path)).status).toBe(204);
       }
+    });
+
+    it('lets an organization key work on a site of its organization', async () => {
+      const { token, prefix, tokenHash } = await createPlaintextToken({ scope: 'organization' });
+      await db.insert(apiKeys).values({ name: 'org', scope: 'organization', organizationId: ORG, prefix, tokenHash });
+      const org = { token, site: A };
+      const made = await call(org, 'POST', '/releases', { name: 'O' });
+      expect((await call(org, 'PATCH', `/releases/${made.data.id}`, add(await item()))).status).toBe(200);
+      expect((await call(org, 'POST', `/releases/${made.data.id}/publish`)).data).toMatchObject({ status: 'published' });
+      expect((await call(org, 'POST', `/editorial/${GATED}/${await item({ collection: GATED })}/submit-review`, {})).status).toBe(200);
     });
 
     it('does not show one API key the empty release of another', async () => {
@@ -695,6 +731,41 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
           expect((await contentsOf(made.data.id)).find((r) => r.itemId === waiting), label)
             .toMatchObject({ outcome: 'failed', outcomeReason: 'EDITORIAL_GATE_REQUIRED' });
         }
+      }
+    });
+
+    it('leaves a release alone that changed after the sweep read it', async () => {
+      const editor = await as('editor');
+      const soon = new Date(at + 7_200_000).toISOString();
+      const changes: Array<[string, (id: string) => Promise<unknown>, string]> = [
+        ['unscheduled', (id) => call(editor, 'PATCH', `/releases/${id}`, { publishAt: null }), 'draft'],
+        ['moved', (id) => call(editor, 'PATCH', `/releases/${id}`, { publishAt: soon }), 'scheduled'],
+      ];
+      for (const known of [true, false]) for (const [name, change, status] of changes) {
+        const target = await item();
+        const id = await schedule(await as('admin'), [target]);
+        // Without a scheduler the sweep would mark the release failed instead.
+        if (!known) await db.update(releases).set({ scheduledByPrincipal: null }).where(eq(releases.id, id));
+        // The change lands between the sweep's list of due releases and the publish.
+        let listed = false;
+        const racing = new Proxy(db, {
+          get: (target, prop) => {
+            if (prop !== 'select' || listed) return Reflect.get(target, prop);
+            listed = true;
+            return (cols: never) => ({ from: (table: never) => ({ where: (where: never) => ({ orderBy: (order: never) => ({
+              limit: async (n: number) => {
+                const rows = await (target.select(cols) as any).from(table).where(where).orderBy(order).limit(n);
+                expect(rows).toHaveLength(1);
+                await change(id);
+                return rows;
+              },
+            }) }) }) });
+          },
+        });
+        expect(await sweepDueReleases({ db: racing, scope: { include: [A] } }, new Date(at + 60_000)), name).toBe(0);
+        expect(await releaseRow(id), `${name}, scheduler known: ${known}`).toMatchObject({ status, statusReason: null });
+        expect((await itemRow(target)).status).toBe('draft');
+        await db.delete(releases).where(eq(releases.id, id));
       }
     });
 

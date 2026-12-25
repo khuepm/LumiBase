@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-12-25T06:40:24.352Z
+version: 3
+lastUpdated: 2026-12-25T07:52:26.045Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 861dd16326f653da
+sourceHash: 7522a98f3c07fcf1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T06:40:24.352Z
-codeVerifiedHash: 861dd16326f653da
+codeVerified: 2026-12-25T07:52:26.045Z
+codeVerifiedHash: 7522a98f3c07fcf1
 codeVerifiedClaims: 4
 ---
 
@@ -77,7 +77,8 @@ rời site, bị vô hiệu hóa hay thu hồi, hoặc mất quyền truy cập 
 chuyển sang `failed` và không item nào được xuất bản; `statusReason` cho biết lý
 do, và Studio hiển thị nó trên release. Nếu chỉ thiếu quyền trên một item, item
 đó thất bại với `FORBIDDEN`. Đặt `publishAt` mới để lên lịch lại một release đã
-thất bại.
+thất bại. Release được lên lịch qua một ứng dụng mà một người đã kết nối bằng OAuth
+được ghi nhận cho người đó và xuất bản với toàn bộ quyền của họ.
 
 Các release lên lịch trước phiên bản 2.7.0 không có người lên lịch được ghi nhận.
 Khi đến hạn, chúng chuyển sang `failed` với `SCHEDULER_UNKNOWN`: hãy lên lịch lại.
