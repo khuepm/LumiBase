@@ -21,7 +21,7 @@ function fakeDb(countRow: number) {
 function testApp(countRow = 0) {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
-    c.set('auth', { roles: ['admin'], userId: 'u1', raw: {} });
+    c.set('auth', { roles: ['admin'], userId: 'u1', raw: { dev: true } });
     c.set('siteId', 'site-a');
     c.set('db', fakeDb(countRow));
     return next();

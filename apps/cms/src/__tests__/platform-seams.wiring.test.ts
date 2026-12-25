@@ -245,7 +245,7 @@ describe('platform seams — tenant state mounts (index.ts)', () => {
   };
   /** Public mounts left ungated on purpose; each is listed in the docs' mode table. */
   const UNGATED_PUBLIC = [
-    "app.route('/api/v1/utils', utilsRouter);",
+    "app.route('/api/v1/utils', publicUtilsRouter);",
     "app.route('/api/v1/system', systemRouter);",
     "app.route('/metrics', metricsRouter);",
     "app.route('/api/v1/ops', opsRouter);",

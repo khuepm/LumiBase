@@ -19,13 +19,23 @@ vi.mock('@/lib/api', () => ({
   getApiClient: () => ({ translations, languages: { get: async () => ({ data: registryOf(['en', 'vi']) }) } }),
 }));
 vi.mock('@/lib/i18n', () => ({ initI18n: vi.fn() }));
+const granted = new Set<string>();
+vi.mock('@/lib/use-permissions', () => ({
+  usePermissions: () => ({ isLoading: false, can: (collection: string, action: string) => granted.has(`${collection}::${action}`) }),
+}));
 vi.mock('../content-matrix', () => ({ ContentMatrix: () => null }));
 
 import { TranslationsPage } from '../index';
 
 const row = (over: Record<string, unknown>) => ({ id: 'r', siteId: 's', namespace: 'ui', status: 'approved', updatedAt: '', ...over });
 
+const grant = (...actions: string[]) => {
+  granted.clear();
+  for (const action of actions) granted.add(`lumibase_translation_memory::${action}`);
+};
+
 beforeEach(() => {
+  grant('create', 'update', 'delete');
   for (const mock of Object.values(translations)) mock.mockReset();
   translations.list.mockImplementation(async (params: { missing?: string }) => ({
     data: params.missing
@@ -108,5 +118,42 @@ describe('TranslationsPage', () => {
     expect(translations.export).toHaveBeenCalledWith({ format: 'csv' });
     expect(click).toHaveBeenCalled();
     click.mockRestore();
+  });
+
+  it('offers only the changes the person may make', async () => {
+    const offered = async (...actions: string[]) => {
+      grant(...actions);
+      const { unmount } = render(<TranslationsPage />, { wrapper: QueryWrapper });
+      await screen.findByText('Save');
+      const seen = {
+        add: !!screen.queryByRole('button', { name: 'Add' }),
+        edit: !!screen.queryByRole('button', { name: 'Edit' }),
+        delete: !!screen.queryByRole('button', { name: 'Delete save' }),
+        import: !!screen.queryByLabelText(/Import/),
+        note: !!screen.queryByText(/You can read these strings but not change them/),
+      };
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Missing only' }));
+      await screen.findByText('Cancel');
+      const translate = !!screen.queryByRole('button', { name: 'Translate' });
+      unmount();
+      return { ...seen, translate };
+    };
+    const none = { add: false, edit: false, delete: false, import: false, translate: false, note: false };
+    expect(await offered()).toEqual({ ...none, note: true });
+    expect(await offered('create')).toEqual({ ...none, add: true });
+    expect(await offered('update')).toEqual({ ...none, edit: true });
+    expect(await offered('delete')).toEqual({ ...none, delete: true });
+    expect(await offered('create', 'update')).toEqual({ ...none, add: true, edit: true, import: true, translate: true });
+  });
+
+  it('shows the server message when a save or a delete is refused', async () => {
+    translations.update.mockRejectedValue(new Error('Update is not allowed.'));
+    translations.delete.mockRejectedValue(new Error('Delete is not allowed.'));
+    render(<TranslationsPage />, { wrapper: QueryWrapper });
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete save' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Delete is not allowed.');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).at(-1)!);
+    expect(await screen.findByText('Update is not allowed.')).toBeTruthy();
   });
 });
