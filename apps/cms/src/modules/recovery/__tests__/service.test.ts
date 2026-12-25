@@ -804,7 +804,7 @@ describe('NoopRecoveryEmailSender', () => {
   it('resolves without throwing (models "email not configured")', async () => {
     const sender = new NoopRecoveryEmailSender();
     await expect(
-      sender.sendRecoveryEmail({ to: BOOT_EMAIL, recoveryToken: 'tok' }),
+      sender.sendRecoveryEmail({ to: BOOT_EMAIL, recoveryToken: 'tok', adminPath: ADMIN_PATH }),
     ).resolves.toBeUndefined();
   });
 });

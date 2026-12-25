@@ -312,6 +312,9 @@ _No unreleased changes yet._
 - **Reindexing** a collection removes every document whose item is not live, in every collection and for an index of any
   size, and reports `removed` and `orphanScan`. It no longer stops at an item whose key was destroyed, and `failed` counts
   the items the engine did not accept. Search providers can implement the new optional `documentIds`.
+- "Forgot admin path" sends the bootstrap admin the sign-in address by email, when the instance has an email transport and
+  the address matches (#1346). The link uses `LUMIBASE_STUDIO_URL`, or `LUMIBASE_PUBLIC_URL`; without either the mail names
+  the path. A backup code at `/recovery/backup-code` keeps working and is the only way without email.
 - The health checks no longer add a job to the queue: `/health` and `/health/ready` ask the queue whether it answers. The
   worker removes the leftover `_health` queue once when it starts.
 - A flow with the trigger *Form submission* runs once for one answer, also when the routing is retried after a fault.

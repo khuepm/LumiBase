@@ -1,10 +1,10 @@
 ---
-version: 61
-lastUpdated: 2026-12-25T01:25:31.851Z
+version: 62
+lastUpdated: 2026-12-25T07:26:38.992Z
 sourceLang: en
-contentHash: a8dfa601808b78ce
-codeVerified: 2026-12-25T01:25:31.851Z
-codeVerifiedHash: a8dfa601808b78ce
+contentHash: f99b2b2685d2ac50
+codeVerified: 2026-12-25T07:26:38.992Z
+codeVerifiedHash: f99b2b2685d2ac50
 codeVerifiedClaims: 202
 ---
 
@@ -26,7 +26,7 @@ This page documents every environment variable and Cloudflare binding used by Lu
 | `LUMIBASE_RUNTIME` | Docker only | `cloudflare` | `docker` for Node.js/Docker; Cloudflare Workers infers from bindings |
 | `CORS_ALLOWED_ORIGINS` | ✓ in production | — | Comma-separated browser origins allowed to call the API; `*` is rejected in production. On Docker, when unset, the image entrypoint uses this deployment's own origin (`LUMIBASE_PUBLIC_URL`, then the platform's public URL) — the Studio is served from that origin. A value with no host, such as `https://`, counts as unset |
 | `LUMIBASE_PUBLIC_URL` | ✗ | — | Public origin of this deployment, e.g. `https://cms.example.com`. Read by the image entrypoint to default `CORS_ALLOWED_ORIGINS` and to print the setup wizard URL. Without it the entrypoint uses `RENDER_EXTERNAL_URL`, `RAILWAY_PUBLIC_DOMAIN` or `FLY_APP_NAME` when the platform sets them. See [One-click deploys](./one-click.md). The server also uses it to build the MCP OAuth resource URI (`<origin>/api/v1/mcp…`) that a token's `aud` must match. Without it that origin comes from the request (upgraded to `https` by `X-Forwarded-Proto`), so **set it behind a TLS-terminating proxy** when you use the [remote MCP connector](../agent-setup/oauth-connector.md). Password-reset links for accounts that reach beyond one site point here unless `LUMIBASE_STUDIO_URL` is set; without either, those accounts get no reset email ([details](../security/user-management.md#who-carries-the-reset-link)) |
-| `LUMIBASE_STUDIO_URL` | ✗ | — | Public origin of Studio, e.g. `https://studio.example.com`. Set it when Studio is served from a different origin than the API (for example Studio on Cloudflare Pages, the API on a Worker). Password-reset links for accounts that reach beyond one site point to `<origin>/reset-password`; it takes precedence over `LUMIBASE_PUBLIC_URL` for those links only. Leave `LUMIBASE_PUBLIC_URL` on the API origin, because member email links, Git webhooks and the MCP resource URI are built from it |
+| `LUMIBASE_STUDIO_URL` | ✗ | — | Public origin of Studio, e.g. `https://studio.example.com`. Set it when Studio is served from a different origin than the API (for example Studio on Cloudflare Pages, the API on a Worker). Password-reset links for accounts that reach beyond one site point to `<origin>/reset-password`; it takes precedence over `LUMIBASE_PUBLIC_URL` for those links only. Leave `LUMIBASE_PUBLIC_URL` on the API origin, because member email links, Git webhooks and the MCP resource URI are built from it The "forgot admin path" email links to `<origin><admin path>/login` the same way. |
 | `JWT_SECRET` | ✓ | — | Secret for signing/verifying application JWTs. Min 32 chars: on Node/Docker a production start (`NODE_ENV` or `LUMIBASE_ENV` is `production`) fails when it is shorter, and the Docker entrypoint stops before migrations run. Cloudflare Workers has no startup check, so verify the length yourself. **For Cloudflare production, set with `wrangler secret put JWT_SECRET --env production`; never commit or place in `[env.production.vars]`.** |
 | `TOKEN_SIGNING_KEY_<id>` | ✗ | — | EC P-256 key as a JWK JSON string; `<id>` is its `kid`. Published (public part only) at `/.well-known/jwks.json`. **Set as a secret.** Also read from `TOKEN_SIGNING_KEY_<id>_FILE` on Docker. See [Token signing keys](../operations/token-signing-keys.md) |
 | `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | Which `TOKEN_SIGNING_KEY_<id>` signs session tokens (ES256). Unset: they are signed with HS256 over `JWT_SECRET` |
