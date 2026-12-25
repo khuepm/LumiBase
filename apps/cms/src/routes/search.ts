@@ -5,7 +5,6 @@ import { collections, items, scopeSite } from '@lumibase/database';
 import { searchIndexName, SEARCH_L10N_VERSION_ATTR, SEARCH_META_ATTRS, type SearchOptions, type SearchProvider, type SearchResult } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { type CompiledPermission } from '../services/permission-service';
-import { permissionServiceForRequest } from '../services/item-service-factory';
 import {
   SEARCH_L10N_ATTRS,
   deriveTitle,
@@ -18,8 +17,11 @@ import {
 import { searchLocalizationFor } from '../services/search-localization';
 import { LocaleRequestError, resolveLocaleRequest } from '../services/locale-resolution';
 import { SchemaService } from '../services/schema-service';
-import { itemServiceForRequest } from '../services/item-service-factory';
-import { ItemServiceError } from '../services/item-service';
+import {
+  itemServiceForRequest,
+  permissionServiceForRequest,
+} from '../services/item-service-factory';
+import { ItemServiceError, type ItemService } from '../services/item-service';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import {
   FIELD_FORBIDDEN_CODE,
@@ -41,9 +43,11 @@ import { formatSafeError } from '@lumibase/contracts/utils';
  * another tenant's index.
  *
  * Authorization: on top of physical-index isolation, the caller must hold a
- * `read` permission on the collection. Hits are then filtered by the row-level
- * permission rule and masked down to the permitted field whitelist, so search
- * can never surface rows or fields the caller could not read via the items API.
+ * `read` permission on the collection. The index is a copy that can lag behind
+ * the items and does not hold everything a row rule may refer to, so the ids of
+ * the hits are checked against the items themselves (`ItemService.readableIds`,
+ * the conditions of the items API) before anything is returned. The remaining
+ * hits are masked down to the permitted field whitelist.
  *
  * Cross-collection search: when `collection` is omitted the query fans out
  * across every collection of the caller's site (one scoped search each), and
@@ -160,23 +164,37 @@ export function maskSearchHit(
   return masked;
 }
 
-/** Row-rule check, then field mask; dropped hits are left out. */
-function visibleHits(
+/**
+ * The hits the caller may see: those whose item the live check finds readable
+ * now, then the field mask. `dropped` counts the hits the live check removed.
+ * A failing check throws: hits are never returned unchecked.
+ */
+async function visibleHits(
+  itemService: ItemService,
+  collection: string,
   hits: unknown[],
   permission: CompiledPermission,
-  matches: (perm: CompiledPermission, item: Record<string, unknown>) => boolean,
   localized?: { l10n: SearchLocalization; locale: string } | null,
-): Array<Record<string, unknown>> {
-  const out: Array<Record<string, unknown>> = [];
+): Promise<{ data: Array<Record<string, unknown>>; dropped: number }> {
+  if (hits.length === 0) return { data: [], dropped: 0 };
+  const idOf = (hit: Record<string, unknown>): string =>
+    typeof hit.id === 'string' || typeof hit.id === 'number' ? String(hit.id) : '';
+  const ids = hits.map((hit) => idOf(hit as Record<string, unknown>)).filter(Boolean);
+  const readable = await itemService.readableIds(collection, ids);
+  const data: Array<Record<string, unknown>> = [];
+  let dropped = 0;
   for (const raw of hits) {
     const hit = raw as Record<string, unknown>;
-    if (!matches(permission, hit)) continue;
+    if (!readable.has(idOf(hit))) {
+      dropped += 1;
+      continue;
+    }
     const masked = maskSearchHit(hit, permission);
     if (!masked) continue;
-    // Row rule and field mask first, on the stored shape; then the reader's language.
-    out.push(localized ? localizeSearchHit(hit, masked, localized.l10n, localized.locale) : stripSearchInternals(masked));
+    // Live check and field mask first, on the stored shape; then the reader's language.
+    data.push(localized ? localizeSearchHit(hit, masked, localized.l10n, localized.locale) : stripSearchInternals(masked));
   }
-  return out;
+  return { data, dropped };
 }
 
 /**
@@ -219,6 +237,12 @@ function isMissingSearchAttribute(err: unknown): boolean {
   return /invalid_search_attributes_to_search_on|is not searchable/i.test(
     `${String(e?.message ?? '')} ${String(e?.code ?? '')} ${String(e?.cause?.code ?? '')}`,
   );
+}
+
+/** The engine has no such index: nothing of the collection was ever indexed. */
+function isMissingIndex(err: unknown): boolean {
+  const e = err as { message?: unknown; code?: unknown; cause?: { code?: unknown } } | null;
+  return /index_not_found/i.test(`${String(e?.message ?? '')} ${String(e?.code ?? '')} ${String(e?.cause?.code ?? '')}`);
 }
 
 /**
@@ -368,13 +392,14 @@ searchRouter.get('/', async (c) => {
 
   const permissionService = permissionServiceForRequest(c);
   const schemaService = new SchemaService({ db, siteId, cache: runtime.cache });
+  const itemService = itemServiceForRequest(c);
 
   try {
     // ── Cross-collection: fan out across every collection of the site ──────
     //
     // Authorization is enforced PER collection: only collections the caller can
-    // `read` are searched, and each collection's hits are filtered by its
-    // row-level rule and masked to its field whitelist. A collection the caller
+    // `read` are searched, and each collection's hits go through the
+    // live check and are masked to its field whitelist. A collection the caller
     // cannot read is silently skipped (it must not even reveal its existence).
     if (!collection) {
       const siteCollections = await db
@@ -388,6 +413,7 @@ searchRouter.get('/', async (c) => {
 
       const searched: string[] = [];
       const needsReindex: string[] = [];
+      const failed: string[] = [];
       const perCollection = await Promise.all(
         names.map(async (name) => {
           const perm = await permissionService.canAccess(name, 'read');
@@ -400,12 +426,20 @@ searchRouter.get('/', async (c) => {
             const localized = await localizedSearch(schemaService, db, siteId, name, locale, perm);
             const { result: r, stale } = await runSearch(search, searchIndexName(siteId, name), q, searchOptions, localized);
             if (stale) needsReindex.push(name);
-            return visibleHits(r.hits, perm, (p, h) => permissionService.matches(p, h), localized).map((hit) => ({
-              _collection: name,
-              ...hit,
-            }));
-          } catch {
-            // A missing/un-indexed collection must not fail the whole query.
+            const { data } = await visibleHits(itemService, name, r.hits, perm, localized);
+            return data.map((hit) => ({ _collection: name, ...hit }));
+          } catch (err) {
+            // One collection must not fail the whole query. A collection that was
+            // never indexed has no hits; any other failure (engine or live check)
+            // leaves the answer incomplete, and the caller is told so.
+            if (!isMissingIndex(err)) {
+              failed.push(name);
+              console.warn('[search] collection left out of a cross-collection search', {
+                siteId,
+                collection: name,
+                err: formatSafeError(err),
+              });
+            }
             return [];
           }
         }),
@@ -427,6 +461,8 @@ searchRouter.get('/', async (c) => {
           truncated,
           ...(locale ? { locale } : {}),
           ...(needsReindex.length > 0 ? { reindexRequired: needsReindex.sort() } : {}),
+          ...(failed.length > 0 ? { failedCollections: failed.sort() } : {}),
+          liveChecked: true,
           limit,
           offset,
         },
@@ -479,7 +515,7 @@ searchRouter.get('/', async (c) => {
 
     const localized = await localizedSearch(schemaService, db, siteId, collection, locale, permission);
     const { result, stale } = await runSearch(search, searchIndexName(siteId, collection), q, searchOptions, localized);
-    const data = visibleHits(result.hits, permission, (p, h) => permissionService.matches(p, h), localized);
+    const { data, dropped } = await visibleHits(itemService, collection, result.hits, permission, localized);
     // The engine's total counts every matching document, including rows the
     // rule hides and hits matched on a hidden field: a count oracle (#738).
     // A restricted caller gets the number of hits it can actually see.
@@ -487,7 +523,7 @@ searchRouter.get('/', async (c) => {
     return c.json({
       data,
       meta: {
-        totalHits: restricted ? data.length : result.totalHits,
+        totalHits: restricted ? data.length : Math.max(data.length, result.totalHits - dropped),
         processingTimeMs: result.processingTimeMs,
         collection,
         query: q,
@@ -495,6 +531,7 @@ searchRouter.get('/', async (c) => {
         offset,
         ...(locale ? { locale } : {}),
         ...(stale ? { reindexRequired: [collection] } : {}),
+        liveChecked: true,
       },
     });
   } catch (err) {

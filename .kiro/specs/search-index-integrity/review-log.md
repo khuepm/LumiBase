@@ -6,7 +6,7 @@
 
 | # | Chỗ trong spec | Phản biện | Bằng chứng | Cách tôi sẽ làm |
 |---|---|---|---|---|
-| O1 | Req 3.2/3.3, design §4.3 (`totalHits`) | "Không bị hạn chế" chỉ xét rule và whitelist. Người gọi bị kẹp cohort `live` (`effectivePublicationState`) cũng không đọc được mọi row, nên tổng của engine trừ số Hit bị bỏ **trong Window** vẫn đếm item họ không đọc được | `item-service-factory.ts` kẹp `publicationState` cho anonymous và end user; `list` áp `publicationStateClause` | Người gọi có cohort được tính là Restricted: `totalHits = data.length`. Test + đột biến |
+| O1 | Req 3.2/3.3, design §4.3 (`totalHits`) | **Đã rút, tôi đọc sai.** Tôi cho rằng người gọi ẩn danh luôn bị kẹp cohort `live` nên phải tính là Restricted | `effectivePublicationState(undefined, …)` trả `undefined`: chỉ kẹp khi request xin một cohort, mà `/search` không có tham số đó. `list` không tham số và Live check vì vậy cùng tập row | Giữ đúng spec: Restricted = rule hoặc whitelist. Test cho cả hai loại người gọi |
 | O2 | Req 3.4 (cross-collection) | Đúng như viết: `merged.length` chỉ gồm Hit đã qua Live check và mask | `routes/search.ts` | Giữ, thêm test |
 | O3 | Req 2.2, design §4.2 (cross-collection lỗi) | Chỉ log rồi trả `200` thì người gọi không phân biệt được "không có" với "không kiểm được" | `catch { return [] }` | Thêm `meta.failedCollections: string[]` (chỉ collection người gọi được `read`), cho cả lỗi Live check lẫn lỗi engine. Index chưa từng có (`index_not_found`) không phải lỗi. Studio palette hiện ghi chú; SDK, openapi, docs có trường này |
 | O4 | Req 5.4, G1-T3 (`apps/cms/openapi.yaml`) | File chưa có path `/search`, nên không có "schema meta của /search" để sửa | `grep -n "/search" apps/cms/openapi.yaml` rỗng | Thêm path `GET /search` |

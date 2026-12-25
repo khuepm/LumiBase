@@ -110,6 +110,7 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language search (real PostgreSQL)', (
   const app = () => {
     const a = new Hono<AppEnv>();
     a.use('*', async (c, next) => {
+      c.env = {} as never;
       c.set('db', db as never);
       c.set('siteId', SITE);
       c.set('auth', { userId: 'admin_1', roles: ['admin'], raw: {} } as AppEnv['Variables']['auth']);
@@ -160,7 +161,6 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language search (real PostgreSQL)', (
       { siteId: SITE, collectionId: col!.id, name: 'tags', type: 'json', interface: 'input-code' },
     ]);
     vi.spyOn(PermissionService.prototype, 'canAccess').mockResolvedValue(allowAll);
-    vi.spyOn(PermissionService.prototype, 'matches').mockReturnValue(true);
     const svc = itemServiceForSystem({ db, siteId: SITE, search }, 'test-fixture' as never);
     A = ((await svc.create('posts', { data: { title: { en: 'Zebra crossing', vi: 'Ngựa vằn' }, sku: 'SKU-77' } })) as { id: string }).id;
     B = ((await svc.create('posts', { data: { title: { en: 'Apple pie' }, sku: 'SKU-78', tags: { color: 'crimson' } } })) as { id: string }).id;
