@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-04T05:51:17.570Z
+version: 5
+lastUpdated: 2026-12-25T06:37:06.688Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 72892ae8033dd99c
+sourceHash: 9a68d76ff869ccdd
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T05:51:17.570Z
-codeVerifiedHash: 72892ae8033dd99c
+codeVerified: 2026-12-25T06:37:06.688Z
+codeVerifiedHash: 9a68d76ff869ccdd
 codeVerifiedClaims: 12
 ---
 
@@ -87,13 +87,16 @@ một patch hay minor.
 
 ## Support window
 
-- Security fix được cung cấp cho **major hiện tại** và **major liền
-  trước** trong **6 tháng** sau khi một major mới được phát hành.
-- Trong một major được hỗ trợ, chỉ **minor mới nhất** nhận fix — nâng cấp
-  lên patch mới nhất của minor mới nhất trước khi yêu cầu một backport.
+- Bản sửa, gồm cả security fix, chỉ được cung cấp cho **minor mới nhất** của
+  **major hiện tại**.
+- Không backport bản sửa về các minor hay major cũ. Để có bản sửa, hãy nâng cấp
+  lên bản release mới nhất.
 
-Window này là một cam kết cho line được duy trì; nó có thể được kéo dài cho một
-release cụ thể theo quyết định của maintainer, không bao giờ bị rút ngắn trong im lặng.
+Window này áp dụng từ `v2.7.0`. Trước đó, major liền trước nhận security fix
+trong 6 tháng sau khi có major mới, với `1.0.x` là tới 2027-05-10; cam kết đó
+chấm dứt cùng với `v2.7.0`. Window có thể được kéo dài cho một release cụ thể
+theo quyết định của maintainer. Mọi thay đổi đều được thông báo trong CHANGELOG,
+không bao giờ diễn ra trong im lặng.
 
 Các runtime mà một release chạy trên đó (Node.js, compatibility date của Cloudflare
 Workers, PostgreSQL, Redis, Next.js/React, trình duyệt) có support window riêng, và

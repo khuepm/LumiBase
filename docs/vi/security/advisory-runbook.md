@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-11-14T01:59:41.087Z
+version: 2
+lastUpdated: 2026-12-25T06:37:09.476Z
 translatedFrom: en
-sourceHash: f236f43b948f3ba7
+sourceHash: f52a4b424e29f969
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-14T01:59:41.087Z
-codeVerifiedHash: f236f43b948f3ba7
+codeVerified: 2026-12-25T06:37:09.476Z
+codeVerifiedHash: f52a4b424e29f969
 codeVerifiedClaims: 8
 ---
 
@@ -53,8 +53,8 @@ Trong vòng **7 ngày làm việc** sau khi báo cáo đầy đủ:
    tái hiện được, đăng tin trả lời "needs PoC" và đặt nhắc nhở 14 ngày. Nếu báo
    cáo nêu code không tồn tại, hoặc là output scanner/LLM, đóng nó bằng tin trả
    lời tương ứng (§10).
-2. **Tái hiện** trên phiên bản được báo cáo và trên bản release mới nhất của mỗi
-   major được hỗ trợ (chính sách §2), từ một bản cài sạch. Giới hạn khoảng 30
+2. **Tái hiện** trên phiên bản được báo cáo và trên bản release mới nhất
+   (chính sách §2), từ một bản cài sạch. Giới hạn khoảng 30
    phút trước khi hỏi thêm người báo cáo.
 3. **Quyết định phạm vi** theo chính sách §3. Ngoài phạm vi nhưng là bug thật:
    cảm ơn người báo cáo, đóng bản nháp, và chỉ mở issue công khai thông thường
@@ -97,10 +97,12 @@ Trong vòng **7 ngày làm việc** sau khi báo cáo đầy đủ:
 
 ## 5. Backport
 
-Với mỗi major được hỗ trợ khác nằm trong khoảng bị ảnh hưởng (hiện nay: `1.0.x`
-tới 2027-05-10), mở một pull request thứ hai trong private fork, áp dụng bản sửa
-lên tag mới nhất của dòng đó, với cùng test hồi quy. Nếu không backport an toàn
-được, ghi rõ trong advisory và đưa ra cách giảm thiểu.
+Không backport bản sửa: chỉ minor mới nhất của major hiện tại được hỗ trợ (chính
+sách §2). Trong advisory, liệt kê mọi phiên bản bị ảnh hưởng, dù còn được hỗ trợ
+hay không, nêu bản release đầu tiên đã sửa, và đưa ra cách giảm thiểu cho người
+chưa nâng cấp ngay được. Nếu maintainer quyết định làm ngoại lệ, mở một pull
+request thứ hai trong private fork, áp dụng bản sửa lên tag mới nhất của dòng đó,
+với cùng test hồi quy.
 
 ## 6. Yêu cầu CVE
 
@@ -125,8 +127,8 @@ embargo buộc phải làm vậy; CVE có thể thêm sau khi công bố.
 Làm các bước này vào ngày release, theo đúng thứ tự, không để cách quãng lâu:
 
 1. Trong bản nháp, **Merge** các pull request của private fork. Bước này đưa bản
-   sửa vào `main` (và bản backport vào dòng bảo trì của nó).
-2. Cắt một bản patch cho mỗi dòng bị ảnh hưởng theo quy trình release thông
+   sửa vào `main`.
+2. Cắt một bản patch của minor mới nhất theo quy trình release thông
    thường: tăng phiên bản, thêm entry `CHANGELOG.md` với mục `### Security`, và
    điền mục `## Security` của `.github/RELEASE_TEMPLATE.md`. Push tag `vX.Y.Z` sẽ
    chạy `.github/workflows/release.yml`, workflow build, scan, ký và công bố
@@ -134,7 +136,7 @@ Làm các bước này vào ngày release, theo đúng thứ tự, không để 
 3. Chờ workflow release chạy xong và kiểm tra tag image và phiên bản npm nêu trong
    advisory đã tồn tại.
 4. **Publish** advisory. Nếu đã được cấp CVE, CVE được công bố cùng lúc.
-5. Nếu bản release làm thay đổi các phiên bản được hỗ trợ (một major mới), cập
+5. Nếu bản release làm thay đổi các phiên bản được hỗ trợ (một minor hoặc major mới), cập
    nhật bảng phiên bản được hỗ trợ trong `SECURITY.md` và chính sách §2 trong cùng
    bản release.
 
@@ -179,7 +181,7 @@ một site có thể đọc item của site khác qua một đường export, tr
 | 2. Triage | Chấm điểm bug hư cấu: qua mạng, độ phức tạp thấp, đặc quyền thấp (editor), không cần tương tác, tác động bảo mật thông tin cao. Áp dụng mức sàn cô lập tenant. | **High.** Bị ảnh hưởng `>= 2.0.0, < 2.0.1-dryrun` và dòng `1.0.x`. Mức sàn CVSS ở chính sách §4 quyết định trường hợp này mà không cần tranh luận. |
 | 3. Điều phối | Lên kế hoạch embargo: release mục tiêu 30 ngày sau triage (High), nằm gọn trong 90 ngày. | Không có khoảng trống. |
 | 4. Private fork | Đi qua quy trình fork trên giấy. | Actions không chạy trong temporary private fork, nên runbook giờ liệt kê các lệnh kiểm tra local (§4). |
-| 5. Backport | Kiểm tra `1.0.x` còn được hỗ trợ. | Còn, tới 2027-05-10. Không có branch `1.0.x` lâu dài: backport bắt đầu từ tag `v1.0.*` mới nhất (§5). |
+| 5. Backport | Kiểm tra `1.0.x` còn được hỗ trợ. | Tại thời điểm đó còn, tới 2027-05-10; khung này chấm dứt cùng với `v2.7.0` (§5). Không có branch `1.0.x` lâu dài: backport bắt đầu từ tag `v1.0.*` mới nhất (§5). |
 | 6. CVE | Đi qua bước yêu cầu trên giấy; không gửi yêu cầu nào. | Áp dụng quy tắc từ Medium trở lên; High được cấp CVE. |
 | 7. Nội dung advisory | Điền mẫu cho `GHSA-TEST-DRY0-RUN0` (không lưu ở đâu). | CMS không phải package npm, nên ecosystem là `Other` và không có cảnh báo Dependabot; đã ghi chú trong mẫu và trên trang advisory. |
 | 8. Release | Đi qua thứ tự release theo `.github/workflows/release.yml` (tag → verify → image gate → publish). | Mẫu release notes chưa có chỗ cho bản sửa bảo mật: **đã thêm** mục `## Security` vào `.github/RELEASE_TEMPLATE.md` và nhóm nhãn `security` vào `.github/release.yml`. |

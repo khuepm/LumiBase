@@ -36,6 +36,9 @@ _No unreleased changes yet._
 
 ### Upgrade notes
 - Apply the migrations `0094`–`0097`, then re-apply `rls-policies.sql` if you use it.
+- **Support window.** Fixes, security fixes included, now ship only for the latest minor of the current major and are not
+  backported. The earlier commitment to security fixes for `1.0.x` until 2027-05-10 ends with this release; upgrade to stay
+  covered. See `SECURITY.md`.
 - Item writes answer with only the fields the caller may read (see Changed). A client that writes with a restricted role and
   relied on other fields in the response must be granted `read` on them. What is stored does not change.
 - **Flows.** These change as soon as you upgrade; details and the migration steps are in
