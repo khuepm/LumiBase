@@ -7,13 +7,35 @@ import {
   contentVersions,
   type Database,
 } from '@lumibase/database';
-import type { QueueProvider } from '@lumibase/runtime';
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import type { QueueProvider, RuntimeContext } from '@lumibase/runtime';
+import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import { nanoid } from 'nanoid';
 import { AgentRunService, type AgentRunContext } from './agent-run-service';
 import { AGENT_RUNS_QUEUE, type AgentRunJobPayload } from './agent-run-worker';
 import { KillSwitchService } from './kill-switch-service';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
+import { isPlatformSeamRegistered } from '../platform/registry';
+import { backgroundSeamContext } from '../platform/request';
+import { isQuotaExceededError, NO_QUOTA, quotaGate, type QuotaGate } from '../platform/quota';
+import { siteOrganizationId } from './domains/site-organization-cache';
+import { agentDispatchDeferredTotal, agentDispatchSiteFailuresTotal } from './agent-metrics';
+import {
+  DEFERRAL_STREAK_WINDOW,
+  deferralBackoffMs,
+  deferralJitter,
+  deferredStreakOf,
+  notDeferred,
+  stampDeferredUntil,
+  visibleDeferredStreak,
+} from './goal-deferral';
+
+export {
+  MAX_DEFERRAL_BACKOFF_MS,
+  deferralBackoffMs,
+  deferralJitter,
+  recordGoalDeferral,
+} from './goal-deferral';
 
 /**
  * GoalDispatchService — the missing link between a reconciler goal and an
@@ -217,6 +239,14 @@ export interface GoalDispatchState {
   draftExists: boolean;
   /** Drift status, or null when the drift row is gone. */
   driftStatus: string | null;
+  /** Consecutive latest runs of this goal that ended `deferred` (0 when the latest was not). */
+  deferredStreak?: number;
+  /** Time since the latest run was created; the backoff's fallback clock. */
+  latestRunAgeMs?: number;
+  /** Time since the latest run FINISHED, when it has. The backoff is measured from here. */
+  latestRunFinishedAgeMs?: number;
+  /** Per-goal jitter in [0, 1) (`deferralJitter`); shortens the wait by up to a quarter. */
+  deferralJitter?: number;
 }
 
 /**
@@ -269,7 +299,21 @@ export function decideGoalAction(state: GoalDispatchState): GoalDispatchAction {
   // A deferral is re-issued, not blocked. The write budget and the load guard are
   // rate limits: the work is still wanted, just not right now. Blocking here would
   // turn "the site is busy" into a goal a human has to unblock by hand.
+  //
+  // Bounded: re-dispatching on every tick made a goal under sustained
+  // backpressure (or a tight write budget) create a run row and a queue job every
+  // minute, forever. The wait grows 1, 2, 4 … minutes (at most an hour) from when
+  // the deferred run finished — at most 24 runs per goal per day — and that is the
+  // whole bound. There is deliberately no streak limit: blocking after one made a
+  // counter outage a lock-out only a per-goal manual retry ended (round 2, C-B1).
+  // The streak is visible on the goal (`metadata.deferredStreak`) instead.
   if (state.latestRunStopReason === 'deferred') {
+    const streak = state.deferredStreak ?? 1;
+    const wait = deferralBackoffMs(streak, state.deferralJitter ?? 0);
+    const since = state.latestRunFinishedAgeMs ?? state.latestRunAgeMs;
+    if (since !== undefined && since < wait) {
+      return { action: 'skip', reason: 'DEFERRED_BACKOFF' };
+    }
     return state.repairPhase === 'promoting'
       ? { action: 'dispatch_promote' }
       : { action: 'dispatch_draft' };
@@ -516,6 +560,13 @@ export interface GoalDispatchServiceDeps {
   instanceId?: string;
   /** Clock seam so the stale-queued window can be exercised without waiting. */
   now?: () => Date;
+  /**
+   * Runtime of the caller, for the `agent.runs` entitlement (#1113): with a
+   * resolver registered, each dispatched run is admitted like one created by
+   * `POST /agent/goals`. Without a runtime the gate cannot ask the resolver, so
+   * dispatch fails closed (`QUOTA_UNAVAILABLE`) rather than bypass it.
+   */
+  runtime?: RuntimeContext;
 }
 
 export interface GoalDispatchOutcome {
@@ -534,6 +585,8 @@ export interface GoalDispatchResult {
   queueUnavailable?: boolean;
   /** True when the site kill switch is engaged — a deliberate stop, not a failure. */
   frozen?: boolean;
+  /** Goals fetched for this pass that its deadline left for the next one. */
+  deferred?: number;
   outcomes: GoalDispatchOutcome[];
 }
 
@@ -547,6 +600,9 @@ export class GoalDispatchService {
    */
   private readonly instanceId: string;
 
+  /** Verification scans of the running pass, by intent; null outside a pass. */
+  private verifyScans: Map<string, Promise<void>> | null = null;
+
   constructor(private readonly deps: GoalDispatchServiceDeps) {
     this.instanceId =
       deps.instanceId ?? `${process.env['HOSTNAME'] ?? 'local'}:${process.pid}`;
@@ -557,7 +613,7 @@ export class GoalDispatchService {
    *
    * @param limit maximum goals inspected in one pass
    */
-  async dispatchReconcilerGoals(limit = 25): Promise<GoalDispatchResult> {
+  async dispatchReconcilerGoals(limit = 25, options: { deadline?: number } = {}): Promise<GoalDispatchResult> {
     const result: GoalDispatchResult = {
       dispatched: 0,
       completed: 0,
@@ -603,6 +659,9 @@ export class GoalDispatchService {
           // A goal whose intent is paused or errored cannot move either, and it
           // used to take a slot and return `INTENT_NOT_ACTIVE` every tick (R3.3).
           intentDispatchable(),
+          // A goal waiting out a deferral backoff (stamped when its run was
+          // deferred, goal-deferral.ts) does not take a slot either.
+          notDeferred(this.deps.now?.() ?? new Date()),
         ),
       )
       // ROTATION, not just age (R3.3). Ordering purely by `createdAt` means the
@@ -616,9 +675,24 @@ export class GoalDispatchService {
       .orderBy(sql`${agentGoals.dispatchAttemptedAt} asc nulls first`, asc(agentGoals.createdAt))
       .limit(Math.max(1, Math.trunc(limit)));
 
-    for (const goal of pending) {
-      const outcome = await this.advanceGoal(goal, result);
-      result.outcomes.push(outcome);
+    this.verifyScans = new Map();
+    try {
+      for (const [index, goal] of pending.entries()) {
+        // Time share of this pass (runGoalDispatchTick): goals not reached keep
+        // their rotation key, so they are the first served next tick. Checked
+        // only AFTER the first goal: a share that expired before any goal was
+        // reached (a slow kill-switch read, a slow candidate query) would
+        // otherwise visit the site, advance nothing, and report it served — on a
+        // slow database, a stall for every tenant that nothing logged.
+        if (index > 0 && options.deadline !== undefined && Date.now() >= options.deadline) {
+          result.deferred = pending.length - index;
+          break;
+        }
+        const outcome = await this.advanceGoal(goal, result);
+        result.outcomes.push(outcome);
+      }
+    } finally {
+      this.verifyScans = null;
     }
     return result;
   }
@@ -742,17 +816,33 @@ export class GoalDispatchService {
       )
       .limit(1);
 
-    const [latestRun] = await this.deps.db
+    // The latest runs, newest first: the first is the one that decides; the
+    // run of leading deferrals sets the re-dispatch backoff.
+    const recentRuns = await this.deps.db
       .select({
         id: agentRuns.id,
         status: agentRuns.status,
         metrics: agentRuns.metrics,
         createdAt: agentRuns.createdAt,
+        finishedAt: agentRuns.finishedAt,
       })
       .from(agentRuns)
       .where(and(eq(agentRuns.siteId, this.deps.siteId), eq(agentRuns.goalId, goal.id)))
       .orderBy(desc(agentRuns.createdAt))
-      .limit(1);
+      .limit(DEFERRAL_STREAK_WINDOW);
+    const latestRun = recentRuns[0];
+    const deferredStreak = deferredStreakOf(recentRuns);
+    // The streak ends with the first run that FINISHED without being deferred:
+    // the goal is no longer "in deferral", so the visible state says so. A run
+    // still in flight ends nothing yet — it may be deferred again.
+    if (
+      deferredStreak === 0 &&
+      metadata['deferredStreak'] !== undefined &&
+      latestRun &&
+      !ACTIVE_RUN_STATES.has(latestRun.status)
+    ) {
+      await this.setGoalMetadata(goal.id, { deferredStreak: null, deferredUntil: null });
+    }
 
     const repair = drift
       ? repairArgumentsForDrift({
@@ -780,6 +870,10 @@ export class GoalDispatchService {
         : undefined;
 
     const decision = decideGoalAction({
+      deferredStreak,
+      deferralJitter: deferralJitter(goal.id, deferredStreak),
+      ...(latestRun?.createdAt ? { latestRunAgeMs: now.getTime() - new Date(latestRun.createdAt).getTime() } : {}),
+      ...(latestRun?.finishedAt ? { latestRunFinishedAgeMs: now.getTime() - new Date(latestRun.finishedAt).getTime() } : {}),
       latestRunStatus: latestRun?.status ?? null,
       latestRunStopReason: typeof latestStopReason === 'string' ? latestStopReason : null,
       queuedRunAgeMs,
@@ -791,6 +885,18 @@ export class GoalDispatchService {
     switch (decision.action) {
       case 'skip':
         result.skipped += 1;
+        if (decision.reason === 'DEFERRED_BACKOFF' && latestRun) {
+          // The worker stamps this when it settles the deferral; a goal that was
+          // not stamped (its run settled elsewhere, or the stamp failed) is
+          // stamped here, so later passes filter it out in SQL instead of
+          // fetching it again.
+          const finishedAt = new Date(latestRun.finishedAt ?? latestRun.createdAt ?? now);
+          const wait = deferralBackoffMs(deferredStreak, deferralJitter(goal.id, deferredStreak));
+          await stampDeferredUntil(
+            this.deps.db, this.deps.siteId, goal.id, new Date(finishedAt.getTime() + wait),
+            visibleDeferredStreak(deferredStreak, metadata['deferredStreak'], false),
+          ).catch(() => undefined);
+        }
         return { goalId: goal.id, action: 'skip', reason: decision.reason };
 
       case 'block':
@@ -923,7 +1029,57 @@ export class GoalDispatchService {
     // winner installed and leaves. The enqueue stays outside the transaction on
     // purpose — a queue call cannot be rolled back, so it must not run before the
     // rows it refers to are committed.
-    const prepared = await withLockTimeout<AgentRunContext | null>(this.deps.db, async (tx) => {
+    // Count dimension `agent.runs` (#1113), the same as `POST /agent/goals`. The
+    // gate's transaction is this one (`systemDb: () => tx`): its advisory lock and
+    // count run as a savepoint on the connection that already holds the goal
+    // row, so dispatch never waits on a second pooled connection.
+    if (isPlatformSeamRegistered('entitlements') && !this.deps.runtime) {
+      result.skipped += 1;
+      return { goalId: goal.id, action: 'skip', reason: 'QUOTA_UNAVAILABLE' };
+    }
+    let prepared: AgentRunContext | null;
+    try {
+      prepared = await this.prepareDispatch(goal, repair, phase, intent, agentRole, budget, leaseToken);
+    } catch (error) {
+      if (!isQuotaExceededError(error)) throw error;
+      // Not a goal defect: the organization is at its limit. Left as it is, so it
+      // moves once runs finish or the limit is raised.
+      result.skipped += 1;
+      return { goalId: goal.id, action: 'skip', reason: 'QUOTA_EXCEEDED' };
+    }
+
+    if (!prepared) {
+      result.skipped += 1;
+      return { goalId: goal.id, action: 'skip', reason: 'LEASE_LOST' };
+    }
+
+    const runService = new AgentRunService(this.deps.db, this.deps.siteId, this.deps.queue);
+    const run = prepared;
+    return this.enqueuePhase(goal, repair, phase, intent, agentRole, budget, run, runService, result);
+  }
+
+  /** The `agent.runs` gate for a dispatch transaction; {@link NO_QUOTA} without a resolver. */
+  private quotaFor(tx: Database): QuotaGate {
+    const runtime = this.deps.runtime;
+    if (!runtime || !isPlatformSeamRegistered('entitlements')) return NO_QUOTA;
+    return quotaGate({
+      ctx: backgroundSeamContext(runtime),
+      surface: 'agent',
+      systemDb: () => tx,
+      organizationOf: (siteId) => siteOrganizationId(this.deps.db, runtime.cache, siteId),
+    });
+  }
+
+  private async prepareDispatch(
+    goal: typeof agentGoals.$inferSelect,
+    repair: RepairArguments,
+    phase: RepairPhase,
+    intent: { id: string; autonomyCap: number },
+    agentRole: string,
+    budget: Record<string, unknown>,
+    leaseToken: string,
+  ): Promise<AgentRunContext | null> {
+    return withLockTimeout<AgentRunContext | null>(this.deps.db, async (tx) => {
       const now = this.deps.now?.() ?? new Date();
       const [locked] = await tx
         .select({
@@ -954,6 +1110,8 @@ export class GoalDispatchService {
         tx as unknown as Database,
         this.deps.siteId,
         this.deps.queue,
+        undefined,
+        this.quotaFor(tx as unknown as Database),
       );
 
       // Settle a run whose job was lost before creating its replacement (R4).
@@ -999,6 +1157,7 @@ export class GoalDispatchService {
           draftVersionKey: repair.versionKey,
           dispatchedAt: now.toISOString(),
           blockedReason: null,
+          deferredUntil: null,
         },
         tx as unknown as Database,
       );
@@ -1009,15 +1168,19 @@ export class GoalDispatchService {
 
       return created;
     }, null);
+  }
 
-    if (!prepared) {
-      result.skipped += 1;
-      return { goalId: goal.id, action: 'skip', reason: 'LEASE_LOST' };
-    }
-
-    const runService = new AgentRunService(this.deps.db, this.deps.siteId, this.deps.queue);
-    const run = prepared;
-
+  private async enqueuePhase(
+    goal: typeof agentGoals.$inferSelect,
+    repair: RepairArguments,
+    phase: RepairPhase,
+    intent: { id: string; autonomyCap: number },
+    agentRole: string,
+    budget: Record<string, unknown>,
+    run: AgentRunContext,
+    runService: AgentRunService,
+    result: GoalDispatchResult,
+  ): Promise<GoalDispatchOutcome> {
     const payload: AgentRunJobPayload =
       phase === 'drafting'
         ? {
@@ -1093,7 +1256,19 @@ export class GoalDispatchService {
     const { DriftService } = await import('./drift-service');
     const drift = new DriftService({ db: this.deps.db, siteId: this.deps.siteId });
     try {
-      await drift.scanIntent(goal.intentId!);
+      // One full-collection scan per intent per pass, not one per goal: every
+      // goal of the intent reads its drift from the same fresh scan.
+      const scans = this.verifyScans;
+      let scan = scans?.get(goal.intentId!);
+      if (!scan) {
+        scan = drift.scanIntent(goal.intentId!).then(() => undefined);
+        if (scans) {
+          scans.set(goal.intentId!, scan);
+          // A failed scan is not reused: the next goal of the intent retries it.
+          scan.catch(() => scans.delete(goal.intentId!));
+        }
+      }
+      await scan;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await this.blockGoal(goal.id, `VERIFY_SCAN_FAILED: ${message}`.slice(0, 200));
@@ -1127,7 +1302,8 @@ export class GoalDispatchService {
   }
 
   private async completeGoal(goalId: string): Promise<void> {
-    await this.setGoalMetadata(goalId, { blockedReason: null, completedAt: new Date().toISOString() });
+    // A closed goal is not in deferral: the streak and its wait go with it.
+    await this.setGoalMetadata(goalId, { blockedReason: null, completedAt: new Date().toISOString(), deferredStreak: null, deferredUntil: null });
     await this.deps.db
       .update(agentGoals)
       .set({ status: 'done', updatedAt: new Date() })
@@ -1135,7 +1311,7 @@ export class GoalDispatchService {
   }
 
   private async blockGoal(goalId: string, reason: string): Promise<void> {
-    await this.setGoalMetadata(goalId, { blockedReason: reason });
+    await this.setGoalMetadata(goalId, { blockedReason: reason, deferredStreak: null, deferredUntil: null });
     await this.deps.db
       .update(agentGoals)
       .set({ status: 'blocked', updatedAt: new Date() })
@@ -1145,6 +1321,11 @@ export class GoalDispatchService {
   /**
    * Merges keys into `metadata`; a null value removes the key.
    *
+   * Merged in SQL (`- key … || patch`), like `stampDeferredUntil` and
+   * `retryRun`: the worker stamps `deferredUntil` / `deferredStreak` on the same
+   * row concurrently, and a read-modify-write here wrote back the copy read
+   * before that stamp, losing it.
+   *
    * @param db optional transaction handle, so a dispatch can record the phase in
    *   the same atomic unit as the run it describes (#481 R3.2)
    */
@@ -1153,16 +1334,13 @@ export class GoalDispatchService {
     patch: Record<string, unknown>,
     db: Database = this.deps.db,
   ): Promise<void> {
-    const [goal] = await db
-      .select({ metadata: agentGoals.metadata })
-      .from(agentGoals)
-      .where(and(eq(agentGoals.siteId, this.deps.siteId), eq(agentGoals.id, goalId)))
-      .limit(1);
-    const merged: Record<string, unknown> = { ...((goal?.metadata ?? {}) as Record<string, unknown>) };
+    const sets: Record<string, unknown> = {};
+    let merged = sql`coalesce(${agentGoals.metadata}, '{}'::jsonb)`;
     for (const [key, value] of Object.entries(patch)) {
-      if (value === null) delete merged[key];
-      else merged[key] = value;
+      if (value === null) merged = sql`${merged} - ${key}::text`;
+      else sets[key] = value;
     }
+    merged = sql`${merged} || ${JSON.stringify(sets)}::jsonb`;
     await db
       .update(agentGoals)
       .set({ metadata: merged, updatedAt: new Date() })
@@ -1176,7 +1354,28 @@ export interface GoalDispatchTickResult {
   completed: number;
   skipped: number;
   blocked: number;
+  /**
+   * Sites left for the next tick because the tick used its time budget: not
+   * visited. Never counted in `sites`.
+   */
+  deferredSites?: number;
+  /** Goals fetched by a visited site that its share left for the next tick. */
+  deferredGoals?: number;
+  /**
+   * Sites whose pass threw (logged, `lumibase_agent_dispatch_site_failures_total`).
+   * Never counted in `sites` or `deferredSites`.
+   */
+  failedSites?: number;
 }
+
+/**
+ * Default wall-clock budget of one dispatch TICK — every database pass of it
+ * together (serve.ts computes one `deadline` per tick) — below the cron leader
+ * lock (50 s).
+ * A visited site always advances one goal, so a tick can overrun by one goal's
+ * work; the margin to the lock is for that.
+ */
+export const GOAL_DISPATCH_TICK_BUDGET_MS = 40_000;
 
 /**
  * One dispatch pass across every tenant that has pending reconciler goals.
@@ -1204,8 +1403,22 @@ export async function runGoalDispatchTick(deps: {
   sitesLimit?: number;
   /** Clock seam, so rotation can be exercised without waiting. */
   now?: () => Date;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   /** Sites this pass may touch (#1110); `undefined` = every site, as before. */
   scope?: SiteScope;
+  /** Wall-clock budget of the pass (default {@link GOAL_DISPATCH_TICK_BUDGET_MS}); ignored with `deadline`. */
+  budgetMs?: number;
+  /**
+   * Absolute end of the tick (epoch ms), shared by every database pass of one
+   * tick so a later pass does not start a fresh budget. The Node cron calls
+   * this once per database (#1110); a budget per call let N passes take N × 40 s
+   * under a 50 s leader lock. A pass that starts past it visits no site and
+   * reports them all as deferred.
+   */
+  deadline?: number;
+  /** Runtime, for the `agent.runs` entitlement of dispatched runs (see {@link GoalDispatchServiceDeps.runtime}). */
+  runtime?: RuntimeContext;
 }): Promise<GoalDispatchTickResult> {
   const summary: GoalDispatchTickResult = {
     sites: 0,
@@ -1227,7 +1440,7 @@ export async function runGoalDispatchTick(deps: {
   // makes the cap a practical non-issue rather than a silent cutoff; ordering
   // makes the remainder deterministic instead of planner-dependent. `sitesLimit`
   // is exposed so an operator who does exceed it can raise it knowingly.
-  const rows = await deps.db
+  const rows = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
     .select({
       siteId: agentGoals.siteId,
       // The tenant's rotation key: how long its least recently considered goal has
@@ -1245,6 +1458,10 @@ export async function runGoalDispatchTick(deps: {
         // cap were starved (F5 / R3.3).
         noRunInFlight(now),
         intentDispatchable(),
+        notDeferred(now),
+        // A site not accepting writes is never dispatched, so its rotation key
+        // never moves; left in, it would hold a `sitesLimit` slot on every tick.
+        excluded.length > 0 ? notInArray(agentGoals.siteId, [...excluded]) : undefined,
         siteScopeWhere(agentGoals.siteId, deps.scope),
       ),
     )
@@ -1255,28 +1472,64 @@ export async function runGoalDispatchTick(deps: {
     // other never ran. Least-recently-considered first, nulls (never considered)
     // ahead of everything, `siteId` only as a deterministic tie-break.
     .orderBy(sql`min(${agentGoals.dispatchAttemptedAt}) asc nulls first`, asc(agentGoals.siteId))
-    .limit(Math.max(1, Math.trunc(deps.sitesLimit ?? 500)));
+    .limit(Math.max(1, Math.trunc(deps.sitesLimit ?? 500))));
 
-  for (const row of rows) {
+  // Wall-clock budget of the whole pass, shared out between the sites still to
+  // visit (security hardening, per-site fairness): one site whose goals each
+  // run a slow verification scan must not hold the pass — and every other
+  // tenant's dispatch — past the cron's leader lock. Sites not reached keep
+  // their rotation key and go first next tick.
+  //
+  // A visited site always advances at least its first goal (see
+  // `dispatchReconcilerGoals`), so a share too small for the database cannot
+  // turn into a tick that visits everyone and moves nothing. What the budget
+  // leaves behind is reported: `deferredSites` / `deferredGoals`, a warning and
+  // `lumibase_agent_dispatch_deferred_total`.
+  const tickDeadline = deps.deadline ?? Date.now() + Math.max(1, deps.budgetMs ?? GOAL_DISPATCH_TICK_BUDGET_MS);
+  const deferSites = (count: number) => {
+    summary.deferredSites = (summary.deferredSites ?? 0) + count;
+  };
+  for (const [index, row] of rows.entries()) {
+    const left = tickDeadline - Date.now();
+    if (left <= 0) {
+      deferSites(rows.length - index);
+      break;
+    }
     const service = new GoalDispatchService({
       db: deps.db,
       siteId: row.siteId,
       ...(deps.queue ? { queue: deps.queue } : {}),
       ...(deps.now ? { now: deps.now } : {}),
+      ...(deps.runtime ? { runtime: deps.runtime } : {}),
     });
     try {
-      const result = await service.dispatchReconcilerGoals(deps.limitPerSite ?? 25);
+      const result = await service.dispatchReconcilerGoals(deps.limitPerSite ?? 25, {
+        deadline: Date.now() + Math.max(1, Math.floor(left / (rows.length - index))),
+      });
+      if (result.deferred) summary.deferredGoals = (summary.deferredGoals ?? 0) + result.deferred;
+      // A visited site always advances its first goal (`dispatchReconcilerGoals`),
+      // so a visit that returns is a served site.
       summary.sites += 1;
       summary.dispatched += result.dispatched;
       summary.completed += result.completed;
       summary.skipped += result.skipped;
       summary.blocked += result.blocked;
     } catch (error) {
+      // Counted, not lost: the site is neither served nor deferred by the
+      // budget. Goals it did not reach keep their rotation key, so it goes
+      // early next tick.
+      summary.failedSites = (summary.failedSites ?? 0) + 1;
+      agentDispatchSiteFailuresTotal.inc();
       console.error(
         '[goal-dispatch] site pass failed',
         JSON.stringify({ siteId: row.siteId, error: error instanceof Error ? error.message : String(error) }),
       );
     }
+  }
+  if (summary.deferredSites || summary.deferredGoals) {
+    if (summary.deferredSites) agentDispatchDeferredTotal.inc({ kind: 'site' }, summary.deferredSites);
+    if (summary.deferredGoals) agentDispatchDeferredTotal.inc({ kind: 'goal' }, summary.deferredGoals);
+    console.warn('[goal-dispatch] tick budget exhausted', JSON.stringify(summary));
   }
   return summary;
 }

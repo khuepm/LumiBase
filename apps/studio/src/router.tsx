@@ -67,6 +67,8 @@ const DomainsSettingsPage = lazy(() => import('./modules/settings/domains-page')
 const PreviewSettingsPage = lazy(() => import('./modules/settings/preview-page').then((m) => ({ default: m.PreviewSettingsPage })));
 const EnvironmentsSettingsPage = lazy(() => import('./modules/settings/environments-page').then((m) => ({ default: m.EnvironmentsSettingsPage })));
 const SocialLoginSettingsPage = lazy(() => import('./modules/settings/social-login-page').then((m) => ({ default: m.SocialLoginSettingsPage })));
+const LanguagesSettingsPage = lazy(() => import('./modules/settings/languages-page').then((m) => ({ default: m.LanguagesSettingsPage })));
+const CaptchaSettingsPage = lazy(() => import('./modules/settings/captcha-page').then((m) => ({ default: m.CaptchaSettingsPage })));
 const KeyboardSettingsPage = lazy(() => import('./modules/settings/keyboard-page').then((m) => ({ default: m.KeyboardSettingsPage })));
 const DateTimeSettingsPage = lazy(() => import('./modules/settings/date-time-page').then((m) => ({ default: m.DateTimeSettingsPage })));
 const MaterializePage = lazy(() => import('./modules/settings/materialize-page').then((m) => ({ default: m.MaterializePage })));
@@ -138,6 +140,7 @@ let setupBackupCodes: readonly string[] = [];
 // ---------------------------------------------------------------------------
 const BackupCodePage = lazy(() => import('./modules/recovery/backup-code-page').then((m) => ({ default: m.BackupCodePage })));
 const ResetPasswordPage = lazy(() => import('./modules/auth/reset-password-page').then((m) => ({ default: m.ResetPasswordPage })));
+const NoAccessPage = lazy(() => import('./modules/auth/no-access-page').then((m) => ({ default: m.NoAccessPage })));
 const AcceptInvitePage = lazy(() => import('./modules/auth/accept-invite-page').then((m) => ({ default: m.AcceptInvitePage })));
 const ForgotPathPage = lazy(() => import('./modules/recovery/forgot-path-page').then((m) => ({ default: m.ForgotPathPage })));
 
@@ -513,6 +516,20 @@ const resetPasswordRoute = createRoute({
   component: withSuspense(ResetPasswordPage),
 });
 
+// Signed in without Studio access (QA 2026-12-19 AZ-03): outside the AppShell,
+// whose every panel would answer `403 APP_ACCESS_DENIED`.
+const noAccessRoute = createRoute({
+  getParentRoute: () => publicLayoutRoute,
+  path: '/no-access',
+  component: withSuspense(NoAccessPage),
+});
+
+const adminPathNoAccessRoute = createRoute({
+  getParentRoute: () => publicLayoutRoute,
+  path: '/$adminPath/no-access',
+  component: withSuspense(NoAccessPage),
+});
+
 const adminLoginRoute = createRoute({
   getParentRoute: () => publicLayoutRoute,
   path: '/$adminPath/login',
@@ -813,6 +830,18 @@ const socialLoginSettingsRoute = createRoute({
   component: withSuspense(SocialLoginSettingsPage),
 });
 
+const captchaSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'captcha',
+  component: withSuspense(CaptchaSettingsPage),
+});
+
+const languagesSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'languages',
+  component: withSuspense(LanguagesSettingsPage),
+});
+
 const keyboardSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'keyboard',
@@ -1016,6 +1045,18 @@ const adminPathSocialLoginSettingsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'social-login',
   component: withSuspense(SocialLoginSettingsPage),
+});
+
+const adminPathCaptchaSettingsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'captcha',
+  component: withSuspense(CaptchaSettingsPage),
+});
+
+const adminPathLanguagesSettingsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'languages',
+  component: withSuspense(LanguagesSettingsPage),
 });
 
 const adminPathKeyboardSettingsRoute = createRoute({
@@ -1580,6 +1621,8 @@ const routeTree = rootRoute.addChildren([
       previewSettingsRoute,
       environmentsSettingsRoute,
       socialLoginSettingsRoute,
+      captchaSettingsRoute,
+      languagesSettingsRoute,
       keyboardSettingsRoute,
       dateTimeSettingsRoute,
       webhooksRoute,
@@ -1674,6 +1717,8 @@ const routeTree = rootRoute.addChildren([
       adminPathPreviewSettingsRoute,
       adminPathEnvironmentsSettingsRoute,
       adminPathSocialLoginSettingsRoute,
+      adminPathCaptchaSettingsRoute,
+      adminPathLanguagesSettingsRoute,
       adminPathKeyboardSettingsRoute,
       adminPathDateTimeSettingsRoute,
       adminPathWebhooksRoute,
@@ -1737,6 +1782,8 @@ const routeTree = rootRoute.addChildren([
     adminPathRecoveryForgotPathRoute,
     acceptInviteRoute,
     resetPasswordRoute,
+    noAccessRoute,
+    adminPathNoAccessRoute,
     adminLoginRoute,
   ]),
 ]);

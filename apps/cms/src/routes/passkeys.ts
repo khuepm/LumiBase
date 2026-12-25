@@ -36,7 +36,7 @@ import type { AppEnv } from '../env';
 import { extractClientIp } from '../modules/login-guard/ip-extract';
 import { recordLoginSuccess } from '../modules/login-guard/hooks';
 import { AuditLogger } from '../modules/audit/logger';
-import { consumeMfaChallengeJti, verifyStepUpPassword, replaceRecoveryCodes } from '../modules/mfa/totp-service';
+import { completeMfaChallenge, takeMfaChallengeAttempt, verifyStepUpPassword, replaceRecoveryCodes } from '../modules/mfa/totp-service';
 import {
   beginPasskeyAuthentication,
   beginPasskeyRegistration,
@@ -53,7 +53,8 @@ import {
 import { countUnusedRecoveryCodes, loadSecondFactors, loadStaffSecondFactors } from '../modules/mfa/tfa-state';
 import { checkPasskeyOptionsRateLimit, checkPasskeyVerifyRateLimit } from '../modules/mfa/rate-limit';
 import { resolveWebAuthnRp, webAuthnEnvFrom, type WebAuthnEnv, type WebAuthnRp } from '../modules/mfa/webauthn-config';
-import { verifyMfaChallengeToken } from '../services/auth/mfa-challenge';
+import { challengeAmr, verifyMfaChallengeToken } from '../services/auth/mfa-challenge';
+import { finishFederatedChallenge } from '../modules/social-auth/second-factor';
 import {
   accountPoolId,
   isPooledAccount,
@@ -333,9 +334,10 @@ async function verifySecondFactor(
   ) {
     return c.json(CEREMONY_EXPIRED, 401);
   }
-  // One password leg, one second factor: the challenge token is spent here
-  // whether or not the passkey verifies, exactly like `/auth/verify-totp`.
-  if (!(await consumeMfaChallengeJti(cache, claims.jti))) return c.json(INVALID_TOKEN, 401);
+  // One attempt of the challenge (#1250, item 10), exactly like
+  // `/auth/verify-totp`: a failed assertion does not spend it (the ceremony
+  // above is single-use; begin another one), a verified one does.
+  if (!(await takeMfaChallengeAttempt(cache, claims.jti))) return c.json(INVALID_TOKEN, 401);
 
   const db = c.get('db');
   const result = await verifyPasskeyAssertion(db, ceremony, response as unknown as AuthenticationResponseJSON);
@@ -343,6 +345,7 @@ async function verifySecondFactor(
     await auditAssertionFailure(c, siteId, { ...result, userId: result.userId ?? claims.userId }, 'mfa');
     return c.json(INVALID_PASSKEY, 401);
   }
+  if (!(await completeMfaChallenge(cache, claims.jti))) return c.json(INVALID_TOKEN, 401);
 
   const [user] = await db.select().from(users).where(eq(users.id, claims.userId)).limit(1);
   // The challenge is bound to the account's identity pool (#1202).
@@ -362,12 +365,15 @@ async function verifySecondFactor(
     if (!allowed) return c.json({ errors: [MFA_NOT_SUPPORTED] }, 403);
   }
 
+  const federated = await finishFederatedChallenge(c, claims, user);
+  if (federated) return federated;
+
   return completePasswordLoginSession(c, {
     user,
     siteId,
     audience: claims.loginAudience,
     tfaVerified: true,
-    amr: ['pwd', 'webauthn'],
+    amr: challengeAmr(claims, 'webauthn'),
     onAuthorized: async () => {
       await recordLoginSuccess(db, {
         userId: user.id,

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { Loader2, Lock, ShieldCheck } from 'lucide-react';
+import { studioFetch } from '@/lib/api';
 
 /**
  * Encryption settings — envelope (per-record DEK) mode toggle
@@ -35,17 +36,16 @@ interface EnvelopeSetting {
 const BASE = '/api/v1/admin/encryption/envelope';
 
 async function fetchEnvelope(): Promise<EnvelopeSetting> {
-  const res = await fetch(BASE, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+  const res = await studioFetch(BASE);
   if (!res.ok) throw new Error(res.status === 403 ? 'Admin access required.' : 'Failed to load encryption settings.');
   const json = (await res.json()) as { data: EnvelopeSetting };
   return json.data;
 }
 
 async function setEnvelope(enabled: boolean, password: string): Promise<void> {
-  const res = await fetch(BASE, {
+  const res = await studioFetch(BASE, {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'content-type': 'application/json', Accept: 'application/json' },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ enabled, password }),
   });
   if (res.ok) return;
@@ -62,11 +62,7 @@ async function setEnvelope(enabled: boolean, password: string): Promise<void> {
 }
 
 async function drainMigration(): Promise<void> {
-  await fetch(`${BASE}/migrate`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { Accept: 'application/json' },
-  });
+  await studioFetch(`${BASE}/migrate`, { method: 'POST' });
 }
 
 export function EncryptionSettingsPage() {

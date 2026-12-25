@@ -1,11 +1,11 @@
 ---
-version: 8
-lastUpdated: 2026-11-29T02:51:05.206Z
+version: 9
+lastUpdated: 2026-12-17T11:36:25.141Z
 sourceLang: en
-contentHash: f2bca16b2177c95b
-codeVerified: 2026-11-29T02:51:05.206Z
-codeVerifiedHash: f2bca16b2177c95b
-codeVerifiedClaims: 6
+contentHash: 639adcba964bbd5a
+codeVerified: 2026-12-17T11:36:25.141Z
+codeVerifiedHash: 639adcba964bbd5a
+codeVerifiedClaims: 10
 ---
 
 # AI Skills Documentation for LumiBase Development
@@ -84,6 +84,7 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 | Skill | Capability | Risk |
 |-------|-----------|------|
 | `listCollections` / `listItems` | `schema:read` / `items:read` | safe |
+| `getCollection` / `getItem` / `getActiveConstitution` | `schema:read` / `items:read` / `items:read` | safe |
 | `createCollection` / `createField` | `schema:create` / `schema:update` | dangerous |
 | `deleteCollection` / `deleteField` | `schema:delete` | dangerous · irreversible |
 | `createItem` / `updateItem` / `deleteItem` | `items:write`/`update`/`delete` | safe (delete via name) |

@@ -56,3 +56,6 @@ docs/.i18n/parity-report.json
 # `extensions/` was a git submodule (removed, #654). Extensions live in
 # lumibase-ai/extensions; keep a stray old checkout from being re-added.
 /extensions/
+
+# Local Redis snapshots
+*.rdb

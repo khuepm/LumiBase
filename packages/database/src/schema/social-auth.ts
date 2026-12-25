@@ -41,6 +41,12 @@ export const userIdentities = pgTable(
     subject: text('subject').notNull(),
     /** Email the provider asserted when the identity was linked; nullable. */
     emailAtLink: text('email_at_link'),
+    /**
+     * Configured provider id that linked it (`google`, `microsoft`, `line`…);
+     * null for rows written before generic providers and for identities an
+     * external issuer manages. Display and unlink only — never a lookup key.
+     */
+    provider: text('provider'),
     /** The account's identity pool (#1202). Filled by a trigger from `users.pool_id`. */
     poolId: text('pool_id').default(DEFAULT_IDENTITY_POOL_ID).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -73,8 +79,31 @@ export const socialAuthProviders = pgTable(
     siteId: text('site_id')
       .notNull()
       .references(() => sites.id, { onDelete: 'cascade' }),
-    /** `google` | `apple` | `github`. */
+    /**
+     * `google` | `apple` | `github`, or the id a site admin gave a generic
+     * provider (`microsoft`, `line`, `zalo`…).
+     */
     provider: text('provider').notNull(),
+    /**
+     * `builtin` (Google, Apple, GitHub: endpoints in code) or a generic
+     * provider configured without code: `oidc` (ID token verified against the
+     * issuer's JWKS) or `oauth2` (access token + userinfo endpoint).
+     */
+    kind: text('kind').default('builtin').notNull(),
+    /** Button label of a generic provider. */
+    displayName: text('display_name'),
+    /**
+     * Generic provider configuration: issuer / discovery URL or explicit
+     * endpoints, scopes, claim mapping, PKCE, token auth method, email trust.
+     * Never holds a secret (see `clientSecretCiphertext` / `clientSecretRef`).
+     */
+    genericConfig: jsonb('generic_config').$type<Record<string, unknown>>(),
+    /**
+     * Secret reference instead of a stored secret: `env:LUMIBASE_OAUTH_<NAME>`,
+     * read from the deployment environment at sign-in. Only that prefix is
+     * accepted, so a reference can never point at another server secret.
+     */
+    clientSecretRef: text('client_secret_ref'),
     enabled: boolean('enabled').default(false).notNull(),
     /** OAuth client id (Apple: the Services ID). */
     clientId: text('client_id').notNull(),

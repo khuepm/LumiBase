@@ -568,6 +568,97 @@
       "when": 1799049600000,
       "tag": "0080_identity_pools",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1799136000000,
+      "tag": "0081_account_state_signals",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1799222400000,
+      "tag": "0082_instance_provisionings",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1799308800000,
+      "tag": "0083_refresh_grace",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1799395200000,
+      "tag": "0084_generic_oidc_anonymous",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1799481600000,
+      "tag": "0085_site_skill_prompt_arguments",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1799568000000,
+      "tag": "0086_realtime_permission_groups",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1799654400000,
+      "tag": "0087_realtime_relay",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1799654400001,
+      "tag": "0088_role_flag_policies",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1799654400002,
+      "tag": "0089_language_registry_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1799654400003,
+      "tag": "0090_fields_translatable",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1799654400004,
+      "tag": "0091_language_permissions_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1799654400005,
+      "tag": "0092_cdc_occurred_at_millis",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1799654400006,
+      "tag": "0093_translation_permissions_backfill",
+      "breakpoints": true
     }
   ]
 }

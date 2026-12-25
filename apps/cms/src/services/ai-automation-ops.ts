@@ -285,7 +285,11 @@ export function automationRuntimeFromEnv(env: Record<string, unknown>): Automati
     async governedWrite(permissionContext, grant, principal, input) {
       // Lazy: the harness pulls in the whole skill registry.
       const { AISecureHarness } = await import('./ai-harness');
-      const harness = new AISecureHarness({ db, siteId, itemService: itemService(permissionContext), keys, cache });
+      // `env`: the write ceilings (AGENT_*_WRITES_PER_MINUTE) of the flow run:
+      // its `processEnv` (the Workers bindings / the Node worker's env), else
+      // the Node process env for a caller of the flow runner that omits it.
+      const harnessEnv = (env['processEnv'] ?? (typeof process !== 'undefined' ? process.env : {})) as Record<string, unknown>;
+      const harness = new AISecureHarness({ db, siteId, itemService: itemService(permissionContext), keys, cache, env: harnessEnv });
       return harness.execute(
         'updateItem',
         { collection: input.collection, id: input.itemId, data: input.data, expect: input.expect },

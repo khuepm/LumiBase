@@ -8,6 +8,7 @@ import { roles, sites, systemState, userSiteRemovals, users, userSites } from '@
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { emitAuthEvent } from '../services/auth/auth-events';
+import { clientHashSecret, hashClientIdentifier } from '../services/client-ip-hash';
 import { authorizeSession, checkSignUp, customClaimsFor, hasTokenHook, hookRefusalResponse } from '../services/auth/auth-hooks';
 import { readPublicMetadata } from '../services/auth/user-metadata';
 import { hashPassword, passwordNeedsRehash, passwordPolicyKey, targetPasswordPolicy, verifyPassword, type PasswordHashPolicy } from '../services/auth/password';
@@ -15,8 +16,10 @@ import { isSelfRegistrationEnabled } from '../services/auth/registration-setting
 import { ensureSubscriberRole } from '../services/auth/frontend-role';
 import {
   TOKEN_AUDIENCE,
+  capTtlAtSessionExpiry,
   sessionTtlFor,
   refreshTtlFor,
+  refreshGraceSecondsByRealm,
   ttlToSeconds,
 } from '../services/auth/token-audience';
 import {
@@ -67,6 +70,8 @@ import {
   loadLockoutPolicyFromSettings,
 } from '../modules/login-guard/middleware';
 import { extractClientIp } from '../modules/login-guard/ip-extract';
+import { enforceCaptcha } from '../services/auth/captcha-guard';
+import { CAPTCHA_OFF, loadCaptchaPolicy, publicCaptchaConfig } from '../services/auth/captcha-settings';
 import {
   createCounterStore,
 } from '../modules/login-guard/counter';
@@ -745,6 +750,11 @@ authRouter.post('/register', async (c) => {
     );
   }
   const input = parsedInput.data;
+  // Bot protection (#1261), when the site turned it on. Before the
+  // password policy, the sign-up hooks and the account lookup, so the answer
+  // never depends on whether the address is taken.
+  const captcha = await enforceCaptcha(c, 'register');
+  if (!captcha.ok) return captcha.res;
   // Password policy (#733). Evaluated before the account lookup and
   // independent of it, so the response cannot reveal whether the e-mail
   // exists (anti-enumeration below still holds).
@@ -840,6 +850,7 @@ authRouter.post('/register', async (c) => {
         // failure can't roll the registration back.
         const sendMail = sendVerificationEmail({
           db,
+          domainsDb: systemDbFor(c),
           siteId,
           env: c.env,
           email: input.email,
@@ -1028,6 +1039,11 @@ authRouter.post('/resend-verification', async (c) => {
   const read = await readJsonBody(c, resendVerificationSchema);
   if (!read.ok) return read.res;
   const input = read.data;
+  // Bot protection (#1261): it sends mail, so a bot that registered an
+  // address once must not resend to it from rotating IPs. Before the account
+  // lookup, so the answer stays the same for every address.
+  const captcha = await enforceCaptcha(c, 'resend_verification');
+  if (!captcha.ok) return captcha.res;
   const emailLower = normalizeEmail(input.email);
   // #794: resolve the account under the instance email identity mode
   // (`root` mode matches any +tag / Gmail-dot alias of the stored address),
@@ -1062,6 +1078,7 @@ authRouter.post('/resend-verification', async (c) => {
       const token = await signVerificationToken({ userId: user.id, siteId, ...poolClaim(pool.poolId) }, jwtSecret);
       const sendMail = sendVerificationEmail({
         db,
+        domainsDb: systemDbFor(c),
         siteId,
         env: c.env,
         email: user.email,
@@ -1112,13 +1129,20 @@ authRouter.get('/password-policy', async (c) => {
   const policy = pool.pooled
     ? await loadEffectivePasswordPolicy(systemDbFor(c), pool.poolId)
     : await loadPasswordPolicy(systemDbFor(c));
+  // Bot protection (#1261): what a sign-up / sign-in page needs to
+  // render the widget (provider, public site key, action per protected
+  // endpoint), or null. Never the secret or its name. Staff sign-in is out of
+  // scope, so `?realm=studio` always reads null.
+  const realm = realmParam.success ? realmParam.data : undefined;
+  const captchaPolicy = realm === 'studio' ? CAPTCHA_OFF : await loadCaptchaPolicy(c.get('db'), c.get('siteId'));
+  const captcha = captchaPolicy === 'unreadable' ? null : publicCaptchaConfig(captchaPolicy);
   // The answer varies by site (resolved from `X-Lumi-Site` or the host) and by
   // `?realm` (#1202). Shared caches must not serve one site's rules for
   // another's: `private` keeps it to the browser, and `Vary` keys the browser
   // copy on the site header (the host and the query are already in the URL).
   c.header('cache-control', 'private, max-age=60');
   c.header('vary', 'X-Lumi-Site');
-  return c.json({ data: toPublicPasswordPolicy(policy) });
+  return c.json({ data: { ...toPublicPasswordPolicy(policy), captcha } });
 });
 
 /**
@@ -1163,6 +1187,12 @@ authRouter.post('/forgot-password', async (c) => {
   const read = await readJsonBody(c, forgotPasswordSchema);
   if (!read.ok) return read.res;
   const input = read.data;
+  // Bot protection (#1261): before the account lookup, so the answer
+  // stays the same for every address. Whatever the realm: Studio never calls
+  // this endpoint, and on a site without its own pool the staff realm reaches
+  // the same accounts.
+  const captcha = await enforceCaptcha(c, 'forgot_password');
+  if (!captcha.ok) return captcha.res;
   const emailLower = normalizeEmail(input.email);
   // Identity pool of the requested realm (#1202).
   const pool = await resolveRealmPool(db, siteId, input.realm);
@@ -1200,7 +1230,7 @@ authRouter.post('/forgot-password', async (c) => {
         jwtSecret,
       );
       if (reach === 'site') {
-        runDetached(c, sendPasswordResetEmail({ db, siteId, env: c.env, email: user.email, token }));
+        runDetached(c, sendPasswordResetEmail({ db, domainsDb: systemDbFor(c), siteId, env: c.env, email: user.email, token }));
       } else {
         const resetUrl = instanceResetUrl(c.env, { token, siteId });
         if (resetUrl) {
@@ -1669,6 +1699,14 @@ authRouter.post('/login', async (c) => {
   if (!read.ok) return read.res;
   const input = read.data;
 
+  // Bot protection (#1261), before the account lookup so the answer
+  // never depends on the email. Staff sign-in is out of scope: a staff-realm
+  // request without a token is deferred, and refused below like a wrong
+  // password if the account turns out to be an end user, so naming the realm
+  // is no way around the captcha. Studio and the native shell send no token.
+  const captcha = await enforceCaptcha(c, 'login', { deferWithoutToken: input.realm === 'studio' });
+  if (!captcha.ok) return captcha.res;
+
   // Email normalisation (admin-setup-wizard Req 7.1, design §6.5):
   // delegate to the shared `normalizeEmail` helper so the
   // sliding-window counter (`loginAttempts.emailLower`), the
@@ -1782,6 +1820,38 @@ authRouter.post('/login', async (c) => {
   // identical (`email_canonical = lower(email)`).
   const accountEmail = normalizeEmail(user.email);
 
+  // A locked end user of a site's own pool (#1250, item 9) is answered exactly
+  // like a wrong password: same work (a verify against the dummy hash, never
+  // the account's own, so a lockout is not a password oracle), same counters,
+  // same stall, same body. Staff and default-pool accounts are answered 423
+  // ACCOUNT_LOCKED by the LoginGuard before they get here.
+  if (pool.poolId !== DEFAULT_IDENTITY_POOL_ID && user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+    await verifyPassword(input.password, await getDummyPasswordHash(targetPasswordPolicy(c.env as unknown as Record<string, unknown>)));
+    await recordLoginFailure(
+      db,
+      counter,
+      policy,
+      {
+        email: accountEmail,
+        ip,
+        reason: 'account_locked',
+        userAgent,
+        userId: user.id,
+        ...poolClaim(pool.poolId),
+        keepLock: true,
+      },
+      new Date(),
+      notify,
+    );
+    emitAuthEvent(c, { type: 'user.login_failed', userId: user.id, reason: 'invalid_credentials' });
+    scheduleWorkersDrain(c, dispatcher, c.env);
+    await stallLoginFailure(policy.loginStallMs);
+    return c.json(
+      { errors: [{ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' }] },
+      401
+    );
+  }
+
   const isValid = await verifyPassword(input.password, user.passwordHash);
   if (!isValid) {
     await recordLoginFailure(
@@ -1815,7 +1885,54 @@ authRouter.post('/login', async (c) => {
     );
   }
 
-  if (user.status !== 'active') {
+  // A staff-realm request that skipped the captcha (#1261) learns nothing
+  // about the account until it is known to be staff: every other outcome past
+  // the password check (end user, not a member here, not active) is answered
+  // exactly like a wrong password, so the deferral is no password oracle.
+  const deferred = captcha.decision.kind === 'deferred';
+  const refuseDeferred = async (): Promise<Response> => {
+    await recordLoginFailure(
+      db,
+      counter,
+      policy,
+      {
+        email: accountEmail,
+        ip,
+        reason: 'invalid_credentials',
+        userAgent,
+        userId: user.id,
+        ...poolClaim(pool.poolId),
+      },
+      new Date(),
+      notify,
+    );
+    scheduleWorkersDrain(c, dispatcher, c.env);
+    await stallLoginFailure(policy.loginStallMs);
+    return c.json(
+      { errors: [{ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' }] },
+      401
+    );
+  };
+
+  // A self-registrant that has not opened its verification link yet is
+  // `invited` with a password: told apart from a suspended account (#1250,
+  // item 4), and only after the right password, so the state of an account
+  // is never told to someone who cannot sign in to it.
+  // Not while deferred: that answer is only for a request that passed the captcha.
+  if (user.status === 'invited' && user.passwordHash && !deferred) {
+    return c.json(
+      {
+        errors: [
+          {
+            code: 'ACCOUNT_NOT_VERIFIED',
+            message: 'This account has not verified its email address yet. Verify it, then sign in.',
+          },
+        ],
+      },
+      403,
+    );
+  }
+  if (user.status !== 'active' && !deferred) {
     return c.json(
       { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
       403,
@@ -1827,7 +1944,7 @@ authRouter.post('/login', async (c) => {
   // never fails the login, and the password itself is unchanged, so sessions
   // and tokenVersion are left alone.
   const targetPolicy = targetPasswordPolicy(c.env as unknown as Record<string, unknown>);
-  if (passwordNeedsRehash(user.passwordHash, targetPolicy)) {
+  if (user.status === 'active' && passwordNeedsRehash(user.passwordHash, targetPolicy)) {
     try {
       await db
         .update(users)
@@ -1853,6 +1970,7 @@ authRouter.post('/login', async (c) => {
     || (!membership && await organizationRoleForSite(systemDbFor(c), user.id, siteId)));
 
   if (!membership && (pooledAccount || (!user.isBootstrap && !inherited))) {
+    if (deferred) return refuseDeferred();
     return c.json(
       { errors: [{ code: 'TENANT_ACCESS_DENIED', message: 'This account is not a member of the selected site.' }] },
       403,
@@ -1877,6 +1995,16 @@ authRouter.post('/login', async (c) => {
     appAccess = roleRow?.appAccess ?? false;
   }
   const audience = appAccess ? TOKEN_AUDIENCE.studio : TOKEN_AUDIENCE.frontend;
+
+  // An end user who skipped the captcha by naming the staff realm (#1261).
+  if (deferred && audience === TOKEN_AUDIENCE.frontend) return refuseDeferred();
+  // A staff account that is not active: its own answer, as without captcha.
+  if (user.status !== 'active') {
+    return c.json(
+      { errors: [{ code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }] },
+      403,
+    );
+  }
 
   // Frontend second factors (#145). Read only for a frontend sign-in, so the
   // Studio path is untouched; a read failure refuses the sign-in (fail
@@ -1956,6 +2084,19 @@ authRouter.post('/login', async (c) => {
     // Workers runtime: drain the anomaly_lock notification after the
     // response (task 9.6). No-op on Node / tests.
     scheduleWorkersDrain(c, dispatcher, c.env);
+
+    // An end user of a site's own pool is answered like a wrong password, as
+    // for a lockout above (#1250 item 9, #1252): 423 here is reached only
+    // after the right password, so it would confirm it. The account's owner
+    // still gets the recovery email.
+    if (pool.poolId !== DEFAULT_IDENTITY_POOL_ID) {
+      emitAuthEvent(c, { type: 'user.login_failed', userId: user.id, reason: 'invalid_credentials' });
+      await stallLoginFailure(policy.loginStallMs);
+      return c.json(
+        { errors: [{ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' }] },
+        401,
+      );
+    }
 
     return c.json(
       {
@@ -2116,6 +2257,23 @@ authRouter.post('/login', async (c) => {
   // Session lifetimes of the account's pool (#1202); none for the default pool.
   const sessionLimits = await poolSessionLimits(db, accountPoolId(user));
   const sessionId = newSessionId();
+  // Mint the rotating refresh token (new family) that silently renews the
+  // short access token below. Delivered via httpOnly cookie AND the body.
+  const refresh = await issueRefreshToken(
+    db,
+    {
+      siteId,
+      userId: user.id,
+      audience,
+      ip,
+      userAgent,
+      familyId: sessionId,
+      // Carried on rotation, so a renewed token says `pwd` too (#1250, item 12).
+      amr: ['pwd'],
+      ...(sessionLimits.refreshTtlSeconds !== undefined ? { maxTtlSeconds: sessionLimits.refreshTtlSeconds } : {}),
+    },
+    c.env,
+  );
   const token = await sessionSigner.sign(
     {
       // First, so a claim the CMS signs itself always wins.
@@ -2130,25 +2288,12 @@ authRouter.post('/login', async (c) => {
       // Session id (= refresh-token family). The auth middleware rejects the
       // access token as soon as this session is revoked (#730).
       sid: sessionId,
+      // Authentication methods (RFC 8176): a password alone (#1250, item 12).
+      amr: ['pwd'],
     },
     audience,
-    capTtl(sessionTtlFor(audience, c.env), sessionLimits.accessTtlSeconds),
-  );
-
-  // Mint the rotating refresh token (new family) that silently renews the
-  // short access token above. Delivered via httpOnly cookie AND the body.
-  const refresh = await issueRefreshToken(
-    db,
-    {
-      siteId,
-      userId: user.id,
-      audience,
-      ip,
-      userAgent,
-      familyId: sessionId,
-      ...(sessionLimits.refreshTtlSeconds !== undefined ? { maxTtlSeconds: sessionLimits.refreshTtlSeconds } : {}),
-    },
-    c.env,
+    // Never past the session minted above (#1250, item 25).
+    capTtlAtSessionExpiry(capTtl(sessionTtlFor(audience, c.env), sessionLimits.accessTtlSeconds), refresh.expiresAt),
   );
   setRefreshCookie(c, refresh.token, audience);
   emitAuthEvent(c, { type: 'user.login', userId: user.id, sessionId, audience, amr: ['pwd'] });
@@ -2283,6 +2428,11 @@ authRouter.post('/refresh', async (c) => {
       ...(siteSessionLimits.refreshTtlSeconds !== undefined
         ? { frontendMaxTtlSeconds: siteSessionLimits.refreshTtlSeconds }
         : {}),
+      // Same client refreshing twice at once (two tabs, two serverless
+      // instances) gets the same successor instead of a reuse revoke.
+      // Frontend realm only by default; staff keep strict reuse detection.
+      graceSeconds: refreshGraceSecondsByRealm(c.env),
+      graceKey: jwtSecret,
     },
     c.env,
   );
@@ -2345,7 +2495,31 @@ authRouter.post('/refresh', async (c) => {
       403,
     );
   }
+  // A renewal may narrow the realm (a role demoted out of Studio renews as
+  // `frontend`), never widen it. A `frontend` family was opened by a sign-in
+  // that challenges no staff factor (social, email code, magic link, site
+  // passkey); renewing it as `studio` handed Studio access, and the staff
+  // role, to a session that never proved the account's second factor. A
+  // member promoted since signing in ends this session and signs in again at
+  // `/auth/login`, where that factor is challenged.
+  if (realm.audience === TOKEN_AUDIENCE.studio && outcome.audience !== TOKEN_AUDIENCE.studio) {
+    await revokeRefreshToken(db, outcome.token, siteId);
+    emitAuthEvent(c, { type: 'session.revoked', userId: outcome.userId, scope: 'one', reason: 'access_lost' });
+    clearRefreshCookie(c);
+    return c.json(
+      { errors: [{ code: 'SIGN_IN_REQUIRED', message: 'This account now signs in through the Studio. Sign in again.' }] },
+      401,
+    );
+  }
   const { roles: tokenRoles, audience } = realm;
+
+  // A grace answer skipped the hook above: the presented token was no longer
+  // live, so it named no session. Ask again for the successor's session.
+  if (outcome.grace && hasTokenHook()) {
+    const custom = await refreshClaims(c, outcome.token);
+    if (!custom.ok) return hookRefusalResponse(c, custom.refusal, 'SIGN_IN_DENIED');
+    customClaims = custom.value;
+  }
 
   const token = await sessionSigner.sign(
     {
@@ -2368,14 +2542,45 @@ authRouter.post('/refresh', async (c) => {
       ...(amrHasSecondFactor(outcome.amr)
         && !(audience === TOKEN_AUDIENCE.studio && outcome.audience !== TOKEN_AUDIENCE.studio)
         ? { tfaVerified: true, amr: outcome.amr }
-        : {}),
+        // A password-only family renews with `amr: ['pwd']` (#1250, item 12).
+        // A family whose factor does not count here, or that recorded none,
+        // carries no `amr`: a listed second factor would read as verified.
+        : outcome.amr?.length && !amrHasSecondFactor(outcome.amr)
+          ? { amr: outcome.amr }
+          : {}),
     },
     audience,
-    isPooledAccount(user)
-      ? capTtl(sessionTtlFor(audience, c.env), (await poolSessionLimits(db, accountPoolId(user))).accessTtlSeconds)
-      : sessionTtlFor(audience, c.env),
+    // Never past the session this renewal extends (#1250, item 25).
+    capTtlAtSessionExpiry(
+      isPooledAccount(user)
+        ? capTtl(sessionTtlFor(audience, c.env), (await poolSessionLimits(db, accountPoolId(user))).accessTtlSeconds)
+        : sessionTtlFor(audience, c.env),
+      outcome.expiresAt,
+    ),
   );
   setRefreshCookie(c, outcome.token, audience);
+
+  // Every grace answer is on the record: normally two tabs refreshing at
+  // once, but whoever holds a token rotated seconds ago and sends the same
+  // User-Agent is answered too. Ids, the age and a keyed per-site hash of the
+  // User-Agent only: no token, no IP, no raw User-Agent.
+  if (outcome.grace) {
+    const userAgentHash = userAgent ? await hashClientIdentifier(siteId, `ua:${userAgent}`, clientHashSecret(c.env)) : null;
+    const graceAgeMs = outcome.graceAgeMs ?? 0;
+    await new AuditLogger({ db, siteId }).write({
+      event: 'refresh_grace_used',
+      requestId: c.get('requestId') ?? null,
+      metadata: { siteId, userId: outcome.userId, sessionId: outcome.familyId, realm: outcome.audience, graceAgeMs, userAgentHash },
+    });
+    emitAuthEvent(c, {
+      type: 'session.refresh_grace',
+      userId: outcome.userId,
+      sessionId: outcome.familyId,
+      audience: outcome.audience,
+      graceAgeMs,
+      userAgentHash,
+    });
+  }
 
   return c.json({
     data: {

@@ -1,0 +1,40 @@
+{
+  "title": "Chống bot",
+  "intro": "Yêu cầu người dùng cuối của site vượt qua thử thách captcha khi đăng ký, đăng nhập, quên mật khẩu và đăng nhập không mật khẩu. Nhân sự đăng nhập Studio và các ứng dụng desktop, mobile không bao giờ bị yêu cầu captcha.",
+  "loading": "Đang tải cài đặt chống bot…",
+  "loadError": "Không tải được cài đặt chống bot.",
+  "enabled": "Yêu cầu captcha trên site này",
+  "provider": "Nhà cung cấp",
+  "providers": { "turnstile": "Cloudflare Turnstile" },
+  "siteKey": "Site key",
+  "siteKeyHint": "Khóa công khai của widget Turnstile. Frontend đọc nó từ GET /api/v1/auth/password-policy.",
+  "secretRef": "Biến chứa secret",
+  "secretRefHint": "Tên biến môi trường hoặc Worker secret chứa secret key: LUMIBASE_CAPTCHA_SECRET hoặc LUMIBASE_CAPTCHA_SECRET_<TÊN>. Bản thân secret không bao giờ được lưu trong cài đặt LumiBase.",
+  "endpoints": "Endpoint được bảo vệ",
+  "endpointsHint": "Mỗi endpoint chỉ nhận token được render với action ghi bên cạnh.",
+  "endpoint": {
+    "register": "Đăng ký",
+    "login": "Đăng nhập",
+    "forgot_password": "Quên mật khẩu",
+    "otp_request": "Mã đăng nhập qua email",
+    "magic_link": "Magic link",
+    "resend_verification": "Gửi lại email xác minh"
+  },
+  "action": "action {{action}}",
+  "noEndpoints": "Không có endpoint nào được bảo vệ: captcha sẽ không bao giờ được yêu cầu.",
+  "hostnames": "Hostname được phép (mỗi dòng một hostname, không bắt buộc)",
+  "hostnamesHint": "Token được giải trên hostname khác sẽ bị từ chối. Để trống để chỉ dựa vào danh sách hostname của chính widget.",
+  "failurePolicy": "Khi nhà cung cấp không trả lời được",
+  "failurePolicies": {
+    "fail_open_with_stricter_limits": "Cho request đi tiếp với giới hạn chặt hơn (khuyến nghị)",
+    "fail_closed": "Từ chối request cho đến khi nhà cung cấp hoạt động lại"
+  },
+  "failurePolicyHint": "Áp dụng khi nhà cung cấp quá thời gian chờ, không kết nối được hoặc thiếu secret. Từ chối nghĩa là mọi lượt đăng nhập đều bị chặn trong lúc sự cố.",
+  "degradedLimit": "Giới hạn chặt hơn khi nhà cung cấp gặp sự cố",
+  "degradedMax": "Số request mỗi IP và mỗi endpoint",
+  "degradedWindow": "Cửa sổ (giây)",
+  "save": "Lưu",
+  "saved": "Đã lưu cài đặt chống bot.",
+  "saveError": "Không lưu được cài đặt chống bot.",
+  "siteKeyRequired": "Nhập site key để bật chống bot."
+}

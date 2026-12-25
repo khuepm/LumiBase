@@ -1,9 +1,9 @@
 ---
-version: 9
-lastUpdated: 2026-12-15T19:48:36.865Z
+version: 11
+lastUpdated: 2026-12-25T07:09:42.396Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 20231d9d85db98a7
+sourceHash: 8a87b3637fe4e6ee
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -33,6 +33,8 @@ LumiBase tuân theo [mẫu ADR](https://adr.github.io/) để ghi lại các quy
 | [ADR-015](./adr-015-extension-isolation.md) | Cách ly mã của extension (host ngoài process trên Node; Workers vẫn chạy trong process) | Accepted |
 | [ADR-016](./adr-016-governed-retrieval.md) | Retrieval có quản trị (chọn engine dựa trên bằng chứng; PostgreSQL là source of truth, thử Meili hybrid trước) | Proposed |
 | [ADR-017](./adr-017-crypto-agility-post-quantum.md) | Crypto-agility và sẵn sàng cho hậu lượng tử (định danh thuật toán ở mọi nơi; chữ ký lai ở những chỗ LumiBase nắm cả hai đầu) | Accepted |
+| [ADR-1164](./adr-1164-language-management.md) | Quản lý ngôn ngữ (lưu map theo ngôn ngữ, cờ `translatable` của field, danh mục ngôn ngữ trong setting `locales`, fallback ở server) | Accepted |
+| [ADR-357](./adr-357-role-inheritance.md) | Kế thừa role qua `roles.parentId` (permission row cộng thêm; cờ nâng cấp không bao giờ kế thừa; fail-closed khi có chu trình) | Accepted |
 | [ADR-872](./adr-872-multi-region-reads.md) | Dữ liệu đa vùng (read replica với độ trễ có giới hạn; một primary) | Accepted |
 
 ## Template

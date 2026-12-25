@@ -1,0 +1,13 @@
+const { open, login } = require('./lib.js');
+(async () => { const { b, p } = await open(2); await login(p);
+  await p.goto((process.env.STUDIO_BASE || 'http://127.0.0.1:2026/qa-tracker-desk') + '/data-model/templates'); await p.getByText('Install into a site').waitFor();
+  const sel = id => p.locator(`select[id$="-${id}"]`);
+  await sel('template').selectOption({ label: 'Issue tracker (this site)' }); await sel('site').selectOption('__default__');
+  await p.locator('input[id$="-prefix"]').fill('t2_');
+  await p.getByRole('button', { name: 'Preview', exact: true }).click(); await p.getByTestId('plan-preview').waitFor();
+  await p.getByRole('button', { name: 'Install', exact: true }).click();
+  const st = p.locator('[role=status]', { hasText: 'Installed in' }); await st.waitFor({ timeout: 30000 }); console.log((await st.innerText()).split('\n')[1]);
+  await p.goto((process.env.STUDIO_BASE || 'http://127.0.0.1:2026/qa-tracker-desk') + '/content/t2_issues/new'); await p.waitForTimeout(3500);
+  console.log(await p.locator('main button:has(svg.lucide-chevron-down)').allInnerTexts());
+  await p.screenshot({ path: (process.env.SHOTS || __dirname + '/shots') + '/18-prefixed-new-issue.png' });
+  await b.close(); })();

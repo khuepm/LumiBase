@@ -10,7 +10,8 @@ import {
   type Database,
 } from '@lumibase/database';
 import type { CacheProvider } from '@lumibase/runtime';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull, ne, or, sql } from 'drizzle-orm';
+import { SUSPENSION_SOURCE_MISMATCH, effectiveSuspensionSource } from './auth/suspension-source';
 import { apiKeyExpiry, createPlaintextToken } from './api-key-token';
 import { PermissionService } from './permission-service';
 import { removeSiteMembership } from './site-membership-removal';
@@ -222,6 +223,32 @@ export class AccessService {
   }
 
   async updateUser(id: string, patch: { roleId?: string | null; status?: string }) {
+    // Only a member of this site (multi-tenancy): an id from another site is
+    // not found, as on `PATCH /users/:id`.
+    const [membership] = await this.deps.db
+      .select({ userId: userSites.userId })
+      .from(userSites)
+      .where(and(eq(userSites.siteId, this.deps.siteId), eq(userSites.userId, id)))
+      .limit(1);
+    if (!membership) throw new Error('NOT_FOUND: User is not a member of this site.');
+    // #1250 item 22: this path acts for an administrator, so it lifts only an
+    // administrator's suspension (`PATCH /users/:id` rules). Checked before
+    // any write, so a refusal changes nothing.
+    let liftsSuspension = false;
+    if (patch.status !== undefined) {
+      const [current] = await this.deps.db
+        .select({ status: users.status, suspendedBy: users.suspendedBy })
+        .from(users)
+        .where(eq(users.id, id))
+        .limit(1);
+      if (!current || current.status === 'deleted') throw new Error('ACCOUNT_DELETED: This account was deleted.');
+      if (current.status === 'suspended' && patch.status !== 'suspended') {
+        if (effectiveSuspensionSource(current) !== 'admin') {
+          throw new Error(`${SUSPENSION_SOURCE_MISMATCH}: Another source suspended this account; only it can lift the suspension.`);
+        }
+        liftsSuspension = true;
+      }
+    }
     // #1202: an account outside the default pool never gets a Studio role.
     if (await pooledStudioRoleConflict(this.deps.db, id, this.deps.siteId, patch.roleId)) {
       throw new Error(`${POOLED_ACCOUNT_STUDIO_ROLE}: ${POOLED_ACCOUNT_STUDIO_ROLE_MESSAGE}`);
@@ -234,7 +261,31 @@ export class AccessService {
       await this.bumpPermissions();
     }
     if (patch.status !== undefined) {
-      await this.deps.db.update(users).set({ status: patch.status, updatedAt: new Date() }).where(eq(users.id, id));
+      const [updated] = await this.deps.db
+        .update(users)
+        .set({
+          status: patch.status,
+          // Source of a suspension made here; cleared when one is lifted. An
+          // unchanged suspension keeps the source it has.
+          ...(patch.status === 'suspended'
+            ? { suspendedBy: sql`CASE WHEN ${users.status} = 'suspended' THEN coalesce(${users.suspendedBy}, 'admin') ELSE 'admin' END` }
+            : {}),
+          ...(liftsSuspension ? { suspendedBy: null } : {}),
+          updatedAt: new Date(),
+        })
+        .where(and(
+          eq(users.id, id),
+          ne(users.status, 'deleted'),
+          // Compare-and-set: a suspension by another source landing since the
+          // check above is not lifted.
+          ...(liftsSuspension ? [or(isNull(users.suspendedBy), eq(users.suspendedBy, 'admin'))] : []),
+        ))
+        .returning({ id: users.id });
+      if (!updated) {
+        throw new Error(liftsSuspension
+          ? `${SUSPENSION_SOURCE_MISMATCH}: This account was suspended again by another source.`
+          : 'ACCOUNT_DELETED: This account was deleted.');
+      }
     }
     return { id };
   }

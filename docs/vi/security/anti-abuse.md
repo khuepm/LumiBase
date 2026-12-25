@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 5
-lastUpdated: 2026-10-17T16:36:20.390Z
+version: 12
+lastUpdated: 2026-12-23T15:13:22.394Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 59729a48912c6d74
+sourceHash: ce56677ee253e638
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-17T16:36:20.390Z
-codeVerifiedHash: 59729a48912c6d74
-codeVerifiedClaims: 72
+codeVerified: 2026-12-23T15:13:22.394Z
+codeVerifiedHash: ce56677ee253e638
+codeVerifiedClaims: 84
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -72,6 +72,24 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   `ipLockoutDurationSeconds`.
 - **Khóa tài khoản** — `apps/cms/src/modules/login-guard/middleware.ts` chặn
   login khi `users.lockedUntil > now()` và trả `423 ACCOUNT_LOCKED`.
+  Ngoại lệ là end user của identity pool riêng của một site: việc bị khoá không
+  bị lộ ra, và login handler (`apps/cms/src/routes/auth.ts`) trả
+  `401 INVALID_CREDENTIALS` y hệt như khi sai mật khẩu, bất kể mật khẩu gửi lên
+  là gì. Nó kiểm tra với dummy hash, không bao giờ với hash của chính tài khoản,
+  nên việc khoá không thành một oracle mật khẩu; lần thử vẫn được đếm (lý do
+  `account_locked`) mà không dời hạn khoá; độ trễ và body giống hệt. Bộ giới hạn
+  theo IP vẫn chạy trước.
+- **Client IP sau một gateway** — mọi phanh theo IP (login `IP_BLOCKED`,
+  register, forgot-password, email OTP, magic link, MFA, passkeys) đều lấy khoá
+  từ `extractClientIp` (`apps/cms/src/modules/login-guard/ip-extract.ts`). Một
+  caller nội bộ đã xác thực có thể nêu địa chỉ của end user thay cho địa chỉ của
+  chính nó: trong cùng process bằng `forwardClientIp(request, ip)`, hoặc từ xa
+  bằng `X-LumiBase-Client-IP` được ký bởi `X-LumiBase-Client-IP-Signature`
+  (HMAC-SHA256 với `LUMIBASE_CLIENT_IP_FORWARDING_SECRET`, gắn với method và
+  path, có hiệu lực 60 giây). Header đó từ bất kỳ caller nào khác, hoặc kèm một
+  chữ ký không xác minh được, đều bị bỏ qua
+  (`apps/cms/src/modules/login-guard/forwarded-ip.ts`). Xem
+  [Platform extension points](../architecture/platform-extension-points.md#chuyển-tiếp-client-ip-tin-cậy).
 - **Giới hạn recovery** — `apps/cms/src/modules/recovery/rate-limit.ts` áp ngân
   sách **dùng chung** 3 request / IP / giờ cho *cả* `/recover` lẫn `/forgot-path`
   (key theo IP đơn thuần, nên kẻ tấn công không thể nhân đôi ngân sách bằng cách
@@ -107,6 +125,13 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
 - **Policy** — ngưỡng login nằm trong bảng `settings` (`login_security_policy`)
   với fallback `STANDARD_LOCKOUT_POLICY`, nên operator chỉnh giới hạn mà không cần
   redeploy.
+- **Captcha (bật theo từng site)** — site setting `auth.captcha` đặt bước kiểm
+  tra Cloudflare Turnstile trước register, login, forgot-password, gửi mã
+  không mật khẩu và gửi lại email xác minh của người dùng cuối
+  (`apps/cms/src/services/auth/captcha-guard.ts`),
+  trước khi đọc bất kỳ tài khoản nào. Sự cố của nhà cung cấp đi theo chính sách
+  khi lỗi của site (mặc định `fail_open_with_stricter_limits`). Xem
+  [captcha.md](./captcha.md).
 
 ### 2. Chống enumeration & timing
 
@@ -193,7 +218,10 @@ lập trong database để một `.where()` bị thiếu không làm rò rỉ d�
   với argument phân trang (`LUMIBASE_GQL_DEFAULT_LIST_SIZE` khi vắng mặt/variable,
   clamp về `LUMIBASE_GQL_MAX_LIST_MULTIPLIER`). Cả hai chạy ở mọi môi trường,
   validate trước mọi resolver; introspection bị tắt khi `LUMIBASE_ENV` là
-  `production`. Xem [`graphql-api-spec.md`](../api/graphql-api-spec.md#chống-lạm-dụng).
+  `production`. Caller ẩn danh (realm public) nhận schema chỉ đọc gồm các
+  collection được đọc, độ sâu 8 và chi phí 300 (`LUMIBASE_GQL_PUBLIC_MAX_*`),
+  không introspection trừ khi site mở, và không gợi ý field. Xem
+  [`graphql-api-spec.md`](../api/graphql-api-spec.md#chống-lạm-dụng).
 - **Phân trang** — các query list clamp kích thước trang (vd
   `Math.min(params.limit ?? 25, 200)` trong `item-service.ts`; `PANEL_MAX_LIMIT`,
   CDC feed `max(500)`), nên caller không thể yêu cầu trang không giới hạn.
@@ -223,9 +251,17 @@ private/loopback/metadata; whitelist protocol; từ chối credential nhúng.
 
 - `apps/cms/src/services/ssrf-guard.ts` cung cấp `validateOutboundUrl()` và wrapper
   `guardedFetch()`. Nó chặn `localhost`/`.localhost`, dải RFC 1918 / link-local /
-  loopback, endpoint metadata cloud (`169.254.169.254`, `100.100.100.200`,
-  `metadata.google.internal`), URL `user:pass@`, và mọi protocol ngoài
+  loopback, endpoint metadata cloud (`169.254.169.254`, `169.254.170.2`,
+  `169.254.170.23`, `168.63.129.16`, `100.100.100.200`, `192.0.0.192`,
+  `fd00:ec2::254`, `fd00:ec2::23`, `fd20:ce::254`, `metadata.google.internal`), URL `user:pass@`, và mọi protocol ngoài
   `http`/`https`.
+- **Phòng thủ DNS-rebinding:** trên Node, transport ghim địa chỉ của runtime
+  (`createNodePinnedTransport`, nối trong `serve.ts`) resolve tên và
+  `guardedFetch()` chỉ kết nối tới các địa chỉ đã kiểm tra; tên không resolve
+  được bị từ chối. Redirect được đi theo thủ công, kiểm tra ở mọi bước (tối đa
+  5); bước sang origin khác (mọi thay đổi scheme, host hoặc cổng) bỏ Authorization, Cookie và Proxy-Authorization, đúng như fetch. Host có dấu chấm cuối, 6to4, Teredo và NAT64 dùng cục bộ bị từ chối.
+  Operator mở host nội bộ bằng `OUTBOUND_ALLOW_PRIVATE_HOSTS`. Trên Workers chỉ
+  áp các kiểm tra theo chuỗi.
 - **Quy tắc:** mọi tính năng fetch URL do người dùng cung cấp (import, webhook,
   fetch avatar, …) phải đi qua `guardedFetch()` / `validateOutboundUrl()`.
 
@@ -319,6 +355,7 @@ không phải tất cả đều là bug; một số cố ý ủy thác cho upstr
 - [idor-testing.md](./idor-testing.md) — hướng dẫn test chéo tenant (IDOR).
 - [external-jwt-auth.md](./external-jwt-auth.md) — xác thực JWT issuer bên ngoài.
 - [user-management.md](./user-management.md) — quản lý user & auth realm (ADR-010).
+- [captcha.md](./captcha.md) — chống bot (captcha) cho đăng ký và đăng nhập của người dùng cuối.
 - [dependency-overrides.md](./dependency-overrides.md) — siết supply-chain / dependency.
 - [../features/permissions-rbac.md](../features/permissions-rbac.md) — engine RBAC / policy field-level.
 - [../features/extensions-system.md](../features/extensions-system.md) — quyền sandbox extension.

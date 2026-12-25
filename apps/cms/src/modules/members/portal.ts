@@ -23,12 +23,14 @@
 
 import { z } from 'zod';
 import { and, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { markEmailVerified } from '../../services/auth/email-verified';
 import type { CacheProvider } from '@lumibase/runtime';
 import {
   memberLoginTokens,
   memberSettings,
   memberTiers,
   newsletters,
+  organizationMembers,
   roles,
   sites,
   userSites,
@@ -188,6 +190,13 @@ export type MagicLinkRequest = z.output<typeof magicLinkRequestSchema>;
 
 export interface PortalDeps extends MemberServiceDeps {
   emailService: EmailService | null;
+  /**
+   * Cross-site reads for {@link verifyMagicLink}: pass `systemDbFor(c)`. The
+   * site-scoped request db hides other sites' memberships and organization
+   * roles under RLS. Without it the request db is used, which is only right
+   * when that db is not site-scoped (tests, RLS off).
+   */
+  systemDb?: Database;
   /** Atomic counters for the magic-link caps; without one the caps are counted in the database. */
   cache?: CacheProvider | null;
   limits?: Partial<MagicLinkLimits>;
@@ -425,25 +434,48 @@ export interface VerifyResult {
   redirectUri: string | null;
 }
 
-/** Subscriber-only = no staff role anywhere, not bootstrap, no second factor. */
-async function isSubscriberOnly(db: Database, user: UserRow): Promise<boolean> {
+/**
+ * Whether a magic link may open this existing account on `siteId`.
+ *
+ * The link is requested on one site and reaches the reader through things that
+ * site's admin controls (the site's portal URL and its e-mail), and it signs in
+ * with no password. So it may only open an account that reaches nothing beyond
+ * this site's frontend: not the bootstrap admin, no second factor, no staff
+ * role on any site, and, outside a site identity pool (#1202), no organization
+ * membership and no membership of another site. Cross-site state is read with
+ * `systemDb`: the site-scoped request db hides other sites' memberships and
+ * organization roles under RLS, which made staff of another site and
+ * organization owners look subscriber-only.
+ */
+async function magicLinkMayOpen(systemDb: Database, user: UserRow, siteId: string): Promise<boolean> {
   if (user.isBootstrap) return false;
   const tfa = user.tfa as Record<string, unknown> | null;
   if (tfa && (tfa.enabled === true || tfa.enrolled === true || tfa.verified === true)) return false;
   // The mirror counts staff factors only; a passkey bound to a site's frontend
   // (#145) is still a factor a magic link must not get around.
-  const factors = await loadSecondFactors(db, user.id);
+  const factors = await loadSecondFactors(systemDb, user.id);
   if (factors.totp || factors.passkeys > 0) return false;
-  const memberships = await db
-    .select({ systemKey: roles.systemKey })
+  const memberships = await systemDb
+    .select({ siteId: userSites.siteId, systemKey: roles.systemKey })
     .from(userSites)
     .leftJoin(roles, eq(roles.id, userSites.roleId))
     .where(eq(userSites.userId, user.id));
-  return memberships.every((m) => m.systemKey === SUBSCRIBER_SYSTEM_KEY);
+  if (!memberships.every((m) => m.systemKey === SUBSCRIBER_SYSTEM_KEY)) return false;
+  // An end user of a pooled site reaches the pool's sites by membership only,
+  // never through an organization role (see `accountReach`).
+  if (user.poolId && user.poolId !== DEFAULT_IDENTITY_POOL_ID) return true;
+  if (memberships.some((m) => m.siteId !== siteId)) return false;
+  const [organization] = await systemDb
+    .select({ organizationId: organizationMembers.organizationId })
+    .from(organizationMembers)
+    .where(eq(organizationMembers.userId, user.id))
+    .limit(1);
+  return organization === undefined;
 }
 
 async function ensureSubscriberAccount(
   db: Database,
+  systemDb: Database,
   siteId: string,
   email: string,
   name: string | null,
@@ -458,13 +490,22 @@ async function ensureSubscriberAccount(
   const roleId = await ensureSubscriberRole(db, siteId);
   if (existing) {
     if (existing.status !== 'active' && existing.status !== 'invited') return null; // suspended / archived
-    if (!(await isSubscriberOnly(db, existing))) return existing; // caller refuses the session
+    // Never add an account that reaches beyond this site to it: the caller
+    // refuses the session instead.
+    if (!(await magicLinkMayOpen(systemDb, existing, siteId))) return existing;
     await db.insert(userSites).values({ userId: existing.id, siteId, roleId }).onConflictDoNothing({ target: [userSites.userId, userSites.siteId] });
     if (existing.status === 'invited') {
       // Clicking the link proves the address, same as /auth/verify-email.
-      const [activated] = await db.update(users).set({ status: 'active', updatedAt: new Date() }).where(eq(users.id, existing.id)).returning();
+      const now = new Date();
+      const [activated] = await db
+        .update(users)
+        .set({ status: 'active', emailVerifiedAt: now, updatedAt: now })
+        .where(eq(users.id, existing.id))
+        .returning();
       return activated ?? existing;
     }
+    // The link came to the mailbox (#1250, item 4).
+    await markEmailVerified(db, existing.id, existing.email);
     return existing;
   }
   const [first, ...rest] = (name ?? '').trim().split(/\s+/);
@@ -472,7 +513,15 @@ async function ensureSubscriberAccount(
     const account = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(users)
-        .values({ email, firstName: first || null, lastName: rest.join(' ') || null, status: 'active', ...poolColumn(poolId) })
+        .values({
+          email,
+          firstName: first || null,
+          lastName: rest.join(' ') || null,
+          status: 'active',
+          // Created from a link that came to this mailbox (#1250, item 4).
+          emailVerifiedAt: new Date(),
+          ...poolColumn(poolId),
+        })
         .returning();
       await tx.insert(userSites).values({ userId: created!.id, siteId, roleId });
       return created!;
@@ -535,13 +584,14 @@ export async function verifyMagicLink(deps: PortalDeps, token: string, now = new
     }
   }
 
-  const user = await ensureSubscriberAccount(db, siteId, email, member.name, () => {
+  const systemDb = deps.systemDb ?? db;
+  const user = await ensureSubscriberAccount(db, systemDb, siteId, email, member.name, () => {
     accountCreated = true;
   });
   if (!user) {
     return { memberId: member.id, created, user: null, sessionRefused: 'staff_account', accessChanged: false, redirectUri: consumed.redirectUri };
   }
-  if (!(await isSubscriberOnly(db, user))) {
+  if (!(await magicLinkMayOpen(systemDb, user, siteId))) {
     return { memberId: member.id, created, user: null, sessionRefused: 'staff_account', accessChanged: false, redirectUri: consumed.redirectUri };
   }
   const { accessChanged } = await service.linkUser(member, user.id);

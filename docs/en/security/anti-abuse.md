@@ -1,11 +1,11 @@
 ---
-version: 5
-lastUpdated: 2026-10-17T16:36:20.390Z
+version: 12
+lastUpdated: 2026-12-23T15:13:22.394Z
 sourceLang: en
-contentHash: 59729a48912c6d74
-codeVerified: 2026-10-17T16:36:20.390Z
-codeVerifiedHash: 59729a48912c6d74
-codeVerifiedClaims: 72
+contentHash: ce56677ee253e638
+codeVerified: 2026-12-23T15:13:22.394Z
+codeVerifiedHash: ce56677ee253e638
+codeVerifiedClaims: 84
 ---
 
 # Anti-Abuse Mechanisms & Best Practices
@@ -66,6 +66,24 @@ with `Retry-After`, and never let a denied request extend the window.
   `ipLockoutDurationSeconds`.
 - **Account lockout** — `apps/cms/src/modules/login-guard/middleware.ts` blocks
   login while `users.lockedUntil > now()` and returns `423 ACCOUNT_LOCKED`.
+  An end user of a site's own identity pool is the exception: the lock is not
+  revealed, and the login handler (`apps/cms/src/routes/auth.ts`) answers
+  `401 INVALID_CREDENTIALS` exactly as for a wrong password, whatever password
+  was sent. It verifies against the dummy hash, never the account's own, so a
+  lockout is not a password oracle; the attempt is counted (reason
+  `account_locked`) without moving the lock deadline; the stall and the body
+  are the same. The IP limiter still applies first.
+- **Client IP behind a gateway** — every per-IP brake (login `IP_BLOCKED`,
+  register, forgot-password, email OTP, magic link, MFA, passkeys) keys on
+  `extractClientIp` (`apps/cms/src/modules/login-guard/ip-extract.ts`). An
+  authenticated internal caller can name the end user's address instead of its
+  own: in process with `forwardClientIp(request, ip)`, or remotely with
+  `X-LumiBase-Client-IP` signed by `X-LumiBase-Client-IP-Signature`
+  (HMAC-SHA256 with `LUMIBASE_CLIENT_IP_FORWARDING_SECRET`, bound to the method
+  and path, valid for 60 seconds). The header from any other caller, or with
+  any signature that does not verify, is ignored
+  (`apps/cms/src/modules/login-guard/forwarded-ip.ts`). See
+  [Platform extension points](../architecture/platform-extension-points.md#trusted-client-ip-forwarding).
 - **Recovery limiter** — `apps/cms/src/modules/recovery/rate-limit.ts` enforces a
   **shared** 3 requests / IP / hour budget across *both* `/recover` and
   `/forgot-path` (keyed by IP alone, so an attacker cannot double the budget by
@@ -101,6 +119,13 @@ with `Retry-After`, and never let a denied request extend the window.
 - **Policy** — login thresholds live in the `settings` table
   (`login_security_policy`) with a `STANDARD_LOCKOUT_POLICY` fallback, so
   operators tune limits without redeploying.
+- **Captcha (opt-in per site)** — the `auth.captcha` site setting puts a
+  Cloudflare Turnstile check in front of end-user register, login,
+  forgot-password, passwordless send and resend-verification
+  (`apps/cms/src/services/auth/captcha-guard.ts`),
+  before any account is read. A provider outage follows the site's failure
+  policy (`fail_open_with_stricter_limits` by default). See
+  [captcha.md](./captcha.md).
 
 ### 2. Enumeration & timing hardening
 
@@ -191,7 +216,10 @@ enforce isolation in the database so a missing `.where()` cannot leak data.
   (`LUMIBASE_GQL_DEFAULT_LIST_SIZE` when absent/variable, clamped to
   `LUMIBASE_GQL_MAX_LIST_MULTIPLIER`). Both run in every environment, validated
   before any resolver; introspection is disabled when `LUMIBASE_ENV` is
-  `production`. See [`graphql-api-spec.md`](../api/graphql-api-spec.md#abuse-guards).
+  `production`. Anonymous (public-realm) callers get a read-only schema of the
+  collections they may read, depth 8 and cost 300 (`LUMIBASE_GQL_PUBLIC_MAX_*`),
+  no introspection unless the site opened it, and no field suggestions. See
+  [`graphql-api-spec.md`](../api/graphql-api-spec.md#abuse-guards).
 - **Pagination** — list queries clamp the page size (e.g.
   `Math.min(params.limit ?? 25, 200)` in `item-service.ts`; `PANEL_MAX_LIMIT`,
   CDC feed `max(500)`), so a caller cannot request an unbounded page.
@@ -226,15 +254,22 @@ credentials.
   literal-string checks), `resolveAndValidateOutboundUrl()` (adds DNS
   resolution), and the `guardedFetch()` wrapper. It blocks `localhost`/
   `.localhost`, RFC 1918 / link-local / loopback ranges, cloud metadata
-  endpoints (`169.254.169.254`, `100.100.100.200`, `metadata.google.internal`),
+  endpoints (`169.254.169.254`, `169.254.170.2`, `169.254.170.23`,
+  `168.63.129.16`, `100.100.100.200`, `192.0.0.192`, `fd00:ec2::254`,
+  `fd00:ec2::23`, `fd20:ce::254`, `metadata.google.internal`),
   `user:pass@` URLs, and any protocol other than `http`/`https`.
 - **DNS-rebinding defence:** `guardedFetch()` / `resolveAndValidateOutboundUrl()`
   additionally **resolve the hostname and re-check every resolved IP** against
   the private/loopback/metadata ranges, so a public name that points at
-  `169.254.169.254` or `10.0.0.5` is rejected. Resolution uses a lazily-loaded
-  `node:dns` resolver on Node and is skipped on Workers (best-effort by default;
-  set `requireDnsResolution` to fail closed when resolution can't run). The
-  resolver is injectable (`options.resolve`) for testing.
+  `169.254.169.254` or `10.0.0.5` is rejected. On Node the runtime's pinned
+  transport (`createNodePinnedTransport`, wired in `serve.ts`) resolves the name
+  and `guardedFetch()` connects only to the checked addresses; a name that does
+  not resolve is refused. Redirects are followed by hand with the check on every
+  hop (at most 5); a cross-origin hop (any change of scheme, host or port) drops
+  Authorization, Cookie and Proxy-Authorization, exactly as fetch does. Trailing-dot hosts, 6to4, Teredo and local-use NAT64 are
+  refused. Operators open internal hosts with `OUTBOUND_ALLOW_PRIVATE_HOSTS`. On
+  Workers only the literal checks apply. The resolver is injectable
+  (`options.resolve`) for testing.
 - **Rule:** any feature that fetches a user-provided URL (imports, webhooks,
   avatar fetch, …) must route through `guardedFetch()` / `validateOutboundUrl()`.
 
@@ -329,6 +364,7 @@ explicit — not all are bugs; several are deliberately delegated upstream.
 - [idor-testing.md](./idor-testing.md) — cross-tenant (IDOR) testing guidelines.
 - [external-jwt-auth.md](./external-jwt-auth.md) — external JWT issuer auth.
 - [user-management.md](./user-management.md) — user management & auth realms (ADR-010).
+- [captcha.md](./captcha.md) — bot protection (captcha) for end-user sign-up and sign-in.
 - [dependency-overrides.md](./dependency-overrides.md) — supply-chain / dependency hardening.
 - [../features/permissions-rbac.md](../features/permissions-rbac.md) — RBAC / field-level policy engine.
 - [../features/extensions-system.md](../features/extensions-system.md) — extension sandbox permissions.

@@ -2,7 +2,7 @@
   "formatVersion": "lumibase.template@v1",
   "slug": "wordpress-alike",
   "displayName": "WordPress alike",
-  "templateVersion": "1.0.0",
+  "templateVersion": "1.0.1",
   "description": "A blog backend modelled on familiar WordPress concepts: author profiles, posts, hierarchical pages and categories, tags, explicit taxonomy junctions and threaded comments. Content model only: no PHP, no WordPress REST API compatibility, no plugins, no themes, no user accounts.",
   "compatibility": {
     "cmsVersionRange": ">=2.1.0 <3.0.0",
@@ -205,9 +205,18 @@
         "collection": "posts",
         "field": "author",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "nullable": true,
-        "sortOrder": 7
+        "sortOrder": 7,
+        "options": {
+          "collection": "authors",
+          "displayField": "name"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "authors",
+          "displayField": "name"
+        }
       },
       {
         "collection": "posts",
@@ -316,18 +325,36 @@
         "collection": "pages",
         "field": "parent",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "nullable": true,
         "sortOrder": 5,
-        "note": "Parent page; empty for a top-level page."
+        "note": "Parent page; empty for a top-level page.",
+        "options": {
+          "collection": "pages",
+          "displayField": "title"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "pages",
+          "displayField": "title"
+        }
       },
       {
         "collection": "pages",
         "field": "author",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "nullable": true,
-        "sortOrder": 6
+        "sortOrder": 6,
+        "options": {
+          "collection": "authors",
+          "displayField": "name"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "authors",
+          "displayField": "name"
+        }
       },
       {
         "collection": "pages",
@@ -366,10 +393,19 @@
         "collection": "categories",
         "field": "parent",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "nullable": true,
         "sortOrder": 4,
-        "note": "Parent category; empty for a top-level category."
+        "note": "Parent category; empty for a top-level category.",
+        "options": {
+          "collection": "categories",
+          "displayField": "name"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "categories",
+          "displayField": "name"
+        }
       },
       {
         "collection": "tags",
@@ -392,50 +428,104 @@
         "collection": "post_categories",
         "field": "post",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "required": true,
-        "sortOrder": 1
+        "sortOrder": 1,
+        "options": {
+          "collection": "posts",
+          "displayField": "title"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "posts",
+          "displayField": "title"
+        }
       },
       {
         "collection": "post_categories",
         "field": "category",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "required": true,
-        "sortOrder": 2
+        "sortOrder": 2,
+        "options": {
+          "collection": "categories",
+          "displayField": "name"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "categories",
+          "displayField": "name"
+        }
       },
       {
         "collection": "post_tags",
         "field": "post",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "required": true,
-        "sortOrder": 1
+        "sortOrder": 1,
+        "options": {
+          "collection": "posts",
+          "displayField": "title"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "posts",
+          "displayField": "title"
+        }
       },
       {
         "collection": "post_tags",
         "field": "tag",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "required": true,
-        "sortOrder": 2
+        "sortOrder": 2,
+        "options": {
+          "collection": "tags",
+          "displayField": "name"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "tags",
+          "displayField": "name"
+        }
       },
       {
         "collection": "comments",
         "field": "post",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "required": true,
-        "sortOrder": 1
+        "sortOrder": 1,
+        "options": {
+          "collection": "posts",
+          "displayField": "title"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "posts",
+          "displayField": "title"
+        }
       },
       {
         "collection": "comments",
         "field": "author",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "nullable": true,
         "sortOrder": 2,
-        "note": "Author profile, when the comment is not from a guest."
+        "note": "Author profile, when the comment is not from a guest.",
+        "options": {
+          "collection": "authors",
+          "displayField": "name"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "authors",
+          "displayField": "name"
+        }
       },
       {
         "collection": "comments",
@@ -502,10 +592,19 @@
         "collection": "comments",
         "field": "parent",
         "type": "string",
-        "interface": "select-dropdown-m2o",
+        "interface": "relation-m2o",
         "nullable": true,
         "sortOrder": 7,
-        "note": "Comment this one replies to."
+        "note": "Comment this one replies to.",
+        "options": {
+          "collection": "comments",
+          "displayField": "author_name"
+        },
+        "display": "relation",
+        "displayOptions": {
+          "collection": "comments",
+          "displayField": "author_name"
+        }
       }
     ],
     "relations": [

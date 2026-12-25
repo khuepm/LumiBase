@@ -1,6 +1,6 @@
 # Backend Templates — Design
 
-Status: proposed. Epic #900. Requirements: [requirements.md](requirements.md).
+Status: implemented for v1 and shipped in v2.4.0 (epic #900 closed); BT10 upgrades are future work (#910). This is the planning design: where it says "proposed" (table names, plan expiry, MCP tool names), the shipped names and values are in `docs/en/features/backend-templates.md` and the CHANGELOG (for example MCP `listBackendTemplates` … `instantiateBackendTemplate`, `getBackendTemplateInstallation`). Epic #900. Requirements: [requirements.md](requirements.md).
 
 ## Existing code and integration
 - packages/contracts/src/schemas/config-manifest.ts is the actual current contract (older code-first specs mention packages/shared).

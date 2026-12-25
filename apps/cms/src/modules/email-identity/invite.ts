@@ -39,7 +39,7 @@
  * literal address at a provider that does not fold `+` tags.
  */
 
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, ne, sql, type SQL } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { LEGACY_EXTERNAL_ID_ISSUER, userIdentities, userSites, users, type Database } from '@lumibase/database';
 
@@ -168,6 +168,35 @@ const publicColumns = {
   lastName: users.lastName,
   status: users.status,
 };
+
+/**
+ * Find the account an address resolves to, or create a pending invitation
+ * placeholder for it. Runs inside the caller's transaction, so the account
+ * commits together with whatever it is being bound to (a site membership
+ * here, an organization owner in instance-plane provisioning, #1108).
+ *
+ * An existing account is returned only when its mailbox is proven (#856).
+ * `where` comes from {@link emailLookup} so the match is identity-aware and
+ * pool-scoped; `poolId` is the pool a created placeholder joins (#1202).
+ */
+export async function findOrCreateInvitedAccount(
+  tx: Pick<Database, 'select' | 'insert'>,
+  email: string,
+  where: SQL,
+  poolId: string,
+): Promise<{ ok: true; user: InvitedUser; created: boolean } | { ok: false; code: 'INVITEE_EMAIL_UNVERIFIED' }> {
+  const [existing] = await tx.select(publicColumns).from(users).where(where).limit(1);
+  if (existing) {
+    if (!(await isInviteBindable(tx, existing.id))) return { ok: false, code: 'INVITEE_EMAIL_UNVERIFIED' };
+    return { ok: true, user: existing, created: false };
+  }
+  const [user] = await tx
+    .insert(users)
+    .values({ email, externalId: `${INVITE_PLACEHOLDER_PREFIX}${nanoid()}`, status: 'invited', ...poolColumn(poolId) })
+    .returning(publicColumns);
+  if (!user) throw new Error('invite: user insert returned no row');
+  return { ok: true, user, created: true };
+}
 
 export interface InviteInput {
   readonly siteId: string;

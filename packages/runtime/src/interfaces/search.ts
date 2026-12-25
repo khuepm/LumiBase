@@ -11,6 +11,12 @@ export interface SearchOptions {
   offset?: number;
   attributesToRetrieve?: string[];
   /**
+   * Match the query against these attributes only (leaf paths, e.g.
+   * `_l10n.vi.title`). A name the index does not have is ignored. A parent
+   * path does not cover its nested attributes.
+   */
+  attributesToSearchOn?: string[];
+  /**
    * Query vector for semantic or hybrid search against a user-provided
    * embedder. The caller computes it (ADR-016: vectors never come from an
    * engine-side embedder that would bypass the egress policy).

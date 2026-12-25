@@ -120,6 +120,16 @@ function setScope(tx: AnyTx, siteId: string, organizationId?: string) {
 }
 
 /**
+ * Sets the site scope for the rest of an open transaction. For code that owns
+ * its transaction and cannot go through {@link createSiteScopedSql} (the
+ * realtime relay shares one transaction between its row and its NOTIFY).
+ * Outside a transaction this scopes nothing — never call it on a pool.
+ */
+export function setSiteScopeInTransaction(tx: unknown, siteId: string): PromiseLike<unknown> {
+  return setScope(tx as AnyTx, siteId);
+}
+
+/**
  * Run `run(tx)` in its own transaction with the scope set first. The scope
  * and the query are started together so they pipeline on the connection; the
  * scope query is created first, so it executes first.

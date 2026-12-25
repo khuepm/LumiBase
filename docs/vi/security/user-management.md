@@ -1,14 +1,14 @@
 ---
-version: 39
-lastUpdated: 2026-12-14T04:03:40.831Z
+version: 47
+lastUpdated: 2026-12-20T08:44:44.417Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1ebd5e00be09f77c
+sourceHash: a978be16891b01d5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T04:03:40.831Z
-codeVerifiedHash: 1ebd5e00be09f77c
-codeVerifiedClaims: 214
+codeVerified: 2026-12-20T08:44:44.417Z
+codeVerifiedHash: a978be16891b01d5
+codeVerifiedClaims: 220
 ---
 
 # User Management Best Practices
@@ -303,22 +303,42 @@ Custom JWT mang một claim `aud` được ghim tại thời điểm ký
 | `aud` | Ý nghĩa | Chạm được Studio? | Access TTL | Refresh TTL |
 |-------|---------|-------------------|-----------|-------------|
 | `studio` | bootstrap admin hoặc một role có `appAccess` | ✅ (vẫn phụ thuộc `appAccess`/TFA) | `12h` (`STUDIO_SESSION_TTL`) | `30d` (`STUDIO_REFRESH_TTL`) |
-| `frontend` | subscriber / role không có appAccess | ❌ **bị `withStudioAccess` từ chối cứng** | `30d` (`FRONTEND_SESSION_TTL`) | `90d` (`FRONTEND_REFRESH_TTL`) |
+| `frontend` | subscriber / role không có appAccess | ❌ **bị `withStudioAccess` từ chối cứng** | `15m` (`FRONTEND_SESSION_TTL`) | `90d` (`FRONTEND_REFRESH_TTL`) |
 | `email-verify` | token link đăng ký dùng một lần | n/a (không phải session token) | 24h (link) | — |
 | `password-reset` | token link đặt lại mật khẩu dùng một lần | n/a (không phải session token) | 1h (link) | — |
 | `mfa-challenge` | token step-up dùng một lần, giữa mật khẩu và TOTP (§4f) | n/a (không phải session token) | 5m | — |
 
 **TTL theo từng realm** (`sessionTtlFor` / `refreshTtlFor`): hai realm không
-còn dùng chung một vòng đời — session của staff ngắn (mục tiêu giá trị cao,
-re-auth rẻ), session của subscriber dài (UX tốt hơn, rủi ro thấp). Access JWT
-là credential làm việc; refresh token (§4d) âm thầm gia hạn nó cho tới chân
-trời refresh. Các giá trị override chấp nhận một duration gọn (`12h`, `30d`)
-hoặc một số giây; một giá trị sai định dạng sẽ rơi về mặc định để một lỗi gõ
-không làm hỏng đăng nhập.
+dùng chung một vòng đời. Access JWT là credential làm việc; refresh token
+(§4d) âm thầm gia hạn nó cho tới chân trời refresh, và chính refresh token
+giữ cho user luôn đăng nhập. Access token của subscriber sống `15m`: một
+dịch vụ kiểm token cục bộ từ JWKS không thấy việc đăng xuất hay một session
+bị thu hồi cho tới khi token hết hạn, nên đây là thời gian để một lần đăng
+xuất lan tới mọi API. Subscriber vẫn đăng nhập suốt chân trời refresh `90d`
+như trước.
+
+Các giá trị override chấp nhận một duration gọn (`15m`, `12h`) hoặc một số
+giây. `FRONTEND_SESSION_TTL` phải nằm trong khoảng `60` giây tới `30d`: server
+Node từ chối khởi động với `Invalid session configuration` nêu rõ giá trị, còn
+một bản triển khai Workers (không có bước khởi động) ghi log cùng thông báo đó
+và dùng `15m`. Một `STUDIO_SESSION_TTL` sai định dạng rơi về `12h`.
+
+**Nâng cấp từ v2.5 trở về trước**, khi mặc định của frontend là `30d`: các
+access token đã phát giữ nguyên `exp` của chúng và còn hiệu lực tới khi hết
+hạn, nên không ai bị đăng xuất vì lần nâng cấp; mọi token phát sau đó sống
+`15m` và được refresh token gia hạn. Để giữ hành vi cũ, đặt
+`FRONTEND_SESSION_TTL=30d`. `accessTtlSeconds` của một identity pool (§2c) chỉ
+có thể rút ngắn vòng đời, nên một giá trị pool trên `900` không còn tác dụng
+với mặc định mới.
 
 Bức tường audience là **defense-in-depth**: kể cả khi một role bị cấu hình
 sai để cấp `appAccess`, một token `frontend` vẫn bị từ chối trước khi bundle
 policy được tra cứu.
+
+Bản thân việc đăng nhập là dùng chung, nên một tài khoản không có `appAccess`
+vẫn nhận được phiên. Khi request đầu tiên của Studio trả về `403 APP_ACCESS_DENIED`,
+Studio mở trang **No access to Studio** (`/no-access`, nằm dưới admin path nếu
+có), giải thích lý do từ chối và cho phép đăng xuất.
 
 **Chữ ký.** Mặc định token phiên dùng HS256 với `JWT_SECRET`. Một deployment
 có thể ký chúng bằng cặp khoá ES256, để dịch vụ khác kiểm được qua
@@ -414,7 +434,9 @@ cho nó.
 | Env | Mục đích |
 |-----|---------|
 | `JWT_SECRET` | Ký Custom JWT **và** token email-verify/reset. Bắt buộc. |
-| `STUDIO_SESSION_TTL`, `FRONTEND_SESSION_TTL` | TTL access-token theo từng realm, tùy chọn (mặc định `12h` / `30d`). |
+| `STUDIO_SESSION_TTL`, `FRONTEND_SESSION_TTL` | TTL access-token theo từng realm, tùy chọn (mặc định `12h` / `15m`; `FRONTEND_SESSION_TTL` nhận từ `60` giây tới `30d`). |
+| `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` | Cửa sổ ân hạn refresh của realm `frontend`, tùy chọn, số giây nguyên `0`–`60` (mặc định `10`, `0` = tắt; xem §4d). |
+| `STUDIO_REFRESH_REUSE_GRACE_SECONDS` | Cửa sổ ân hạn refresh của realm `studio` (nhân viên), tùy chọn, số giây nguyên `0`–`60` (mặc định `0` = tắt: nhân viên giữ phát hiện dùng lại nghiêm ngặt; xem §4d). |
 | `STUDIO_REFRESH_TTL`, `FRONTEND_REFRESH_TTL` | TTL refresh-token / chân trời đăng nhập theo từng realm, tùy chọn (mặc định `30d` / `90d`). |
 | `REFRESH_COOKIE_SAMESITE`, `REFRESH_COOKIE_DOMAIN`, `REFRESH_COOKIE_SECURE` | Thuộc tính refresh-cookie cross-domain, tùy chọn (xem §4d). |
 | `LUMIBASE_SMTP_URL`, `LUMIBASE_MAIL_FROM` | Email xác minh gửi đi. Thiếu nó, user vẫn ở `invited` (không link nào được gửi). |
@@ -504,7 +526,7 @@ ghi một cảnh báo. Link không bao giờ được dựng từ `Host` hay `Or
 
 ## 4d. Gia hạn session âm thầm (refresh tokens)
 
-Access JWT (`12h`/`30d`) là một credential làm việc ngắn (hơn); một **refresh
+Access JWT (`12h`/`15m`) là một credential làm việc ngắn; một **refresh
 token** xoay vòng, được server theo dõi sẽ gia hạn nó mà không cần nhập lại
 credential, lên tới chân trời refresh của realm (mặc định `studio` 30d /
 `frontend` 90d, env `STUDIO_REFRESH_TTL` / `FRONTEND_REFRESH_TTL`).
@@ -523,9 +545,40 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
 - **Xoay vòng (rotation)** — mỗi lần refresh revoke hàng được trình ra và phát
   một kế nhiệm trong cùng `familyId` (dùng một lần).
 - **Phát hiện dùng lại** — trình ra một token đã bị revoke (tín hiệu bị đánh
-  cắp) sẽ revoke toàn bộ family, buộc phải đăng nhập lại. Một lần double-submit
-  vô hại cũng kích hoạt điều này — cái giá chấp nhận được của rotation nghiêm
-  ngặt.
+  cắp) sẽ revoke toàn bộ family, buộc phải đăng nhập lại.
+- **Cửa sổ ân hạn** — với access token `15m`, hai tab hoặc hai instance
+  serverless thường refresh cùng lúc bằng cùng một token. Một token `frontend`
+  vừa xoay chưa tới `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` giây (mặc định `10`, `0` để tắt, tối
+  đa `60`) mà được trình ra lần nữa sẽ nhận **cùng** refresh token kế nhiệm mà
+  bên gọi đầu tiên đã nhận, kèm một access token cho cùng session, thay vì bị
+  revoke family. Mọi điều kiện phải đúng: token bị thu hồi do xoay vòng (không
+  phải do đăng xuất), kế nhiệm thuộc cùng family và chưa được dùng hay bị
+  revoke, request mang cùng `User-Agent` mà kế nhiệm được phát cho, và ân hạn
+  chưa được dùng — nó chỉ được cấp **một lần cho mỗi lần xoay** (cột
+  `grace_used_at`, migration `0083`). Mọi trường hợp khác là dùng lại, y như
+  trước. Cửa sổ được đo bằng đồng hồ của database, nên lệch giờ giữa các
+  instance ứng dụng không làm xê dịch nó. Một lần đăng xuất hay revoke đang
+  diễn ra luôn thắng: dòng kế nhiệm
+  bị khoá trước khi trả lời, nên không bao giờ trả ra một kế nhiệm đã bị
+  revoke. Realm `studio` (nhân viên) giữ phát hiện dùng lại nghiêm ngặt trừ
+  khi bật `STUDIO_REFRESH_REUSE_GRACE_SECONDS`. Secret của kế nhiệm được dẫn
+  xuất từ token được trình ra bằng HMAC-SHA256 với một khoá con theo mục đích
+  của `JWT_SECRET` (`HMAC(JWT_SECRET, "lumibase:refresh-successor:v1")`), nên
+  có thể trả lại mà không cần lưu plaintext. Đổi `JWT_SECRET` chỉ ảnh hưởng
+  các lần xoay trong vài giây trước khi đổi: trình lại token của chúng bị coi
+  là dùng lại. `User-Agent` không phải bí mật: ai giữ một token vừa xoay vài
+  giây trước và gửi cùng `User-Agent` cũng nhận được kế nhiệm, một lần. Đó là
+  cái giá của cửa sổ; đặt `0` ở nơi không bao giờ có refresh kép. Mọi câu trả
+  lời ân hạn đều được ghi lại: một dòng audit `refresh_grace_used` và sự kiện
+  auth `session.refresh_grace`, với id người dùng và id phiên, realm, tuổi của
+  lần xoay tính bằng ms và một hash có khoá theo từng site của `User-Agent` —
+  không token, không IP, không `User-Agent` gốc.
+- **Realm không bao giờ mở rộng** — mỗi lần gia hạn đều tính lại role và realm,
+  nên một role bị hạ khỏi Studio sẽ gia hạn thành `frontend`. Chiều ngược lại
+  bị từ chối: một family `frontend` (đăng nhập social, mã qua email, magic link,
+  passkey của site — không luồng nào yêu cầu yếu tố thứ hai của staff) mà tài
+  khoản giờ có quyền vào Studio ở site đó sẽ bị revoke với
+  `401 SIGN_IN_REQUIRED`, và người dùng đăng nhập lại qua `/auth/login`.
 
 **Transport — cả hai:** token được đặt như một cookie `httpOnly` (scope theo
 path `/api/v1/auth`) **và** được trả về trong body. Cookie hợp với ứng dụng
@@ -665,9 +718,16 @@ Client post token đó cùng một code tới `POST /auth/verify-totp`, và nh�
 payload login thông thường với `amr: ["pwd", "totp"]`.
 
 Challenge token là một JWT HS256 sống 5 phút trên audience `mfa-challenge`,
-nên `withAuth` sẽ không bao giờ nhận nó như một session; `jti` của nó được
-ghi vào cache provider khi dùng, nên một token bị chặn bắt cũng không replay
-được. `verify-totp` là public path (caller chưa có session) nên nó nằm trong
+nên `withAuth` sẽ không bao giờ nhận nó như một session. Mỗi challenge cho
+phép 5 lần thử yếu tố thứ hai: một mã sai dùng một lần và để challenge vẫn dùng
+được, mã sai thứ năm thì tiêu nó, còn một mã đúng tiêu nó ngay (chỉ một session
+cho mỗi challenge, kể cả khi hai mã đúng được gửi cùng lúc). Số lần thử được đếm
+trong cache provider theo `jti` của challenge, nên một token bị chặn bắt cũng
+không replay được (`takeMfaChallengeAttempt` / `completeMfaChallenge` trong
+`apps/cms/src/modules/mfa/totp-service.ts`). Khi bộ đếm lỗi (Redis ngừng hoặc
+đang kết nối lại), lần thử bị từ chối với `401 INVALID_TOKEN`; chỉ một bản triển
+khai hoàn toàn không có bộ đếm (Workers không có Durable Object bộ đếm) mới quay
+về một lần thử cho mỗi challenge. `verify-totp` là public path (caller chưa có session) nên nó nằm trong
 các tập public của `withAuth`, `site-membership` và `studio-access` — handler
 lấy `userId`/`siteId` từ challenge đã ký, không bao giờ từ input của client,
 và kiểm lại `siteId` của challenge với tenant đã resolve. Số lần thử bị giới
@@ -810,8 +870,9 @@ Challenge là cùng phản hồi `mfa_required` như của Studio. `methods` li�
 `totp` của user, `webauthn` (passkey đã đăng ký trên site này, khi
 `passkeys: true`). `email_otp` chỉ được liệt kê cho user không có cả hai (khi
 `emailOtp: true`, hoặc luôn có dưới `required`): mã gửi qua email không bao giờ
-thay cho một yếu tố đã đăng ký. Mỗi loại hoàn tất ở endpoint riêng, và mỗi loại tiêu challenge
-(một yếu tố thứ hai cho mỗi challenge):
+thay cho một yếu tố đã đăng ký. Mỗi loại hoàn tất ở endpoint riêng, và chúng dùng chung
+5 lần thử của challenge: một yếu tố sai dùng một lần, một yếu tố đúng thì tiêu challenge
+(một session cho mỗi challenge, §4f):
 
 - `totp`: `POST /api/v1/auth/verify-totp`, như ở §4f. TOTP vẫn theo từng user,
   nên subscriber enroll nó qua cùng các endpoint `/me/tfa/*`.
@@ -908,12 +969,14 @@ server; script của trang xoá nó khỏi thanh địa chỉ.
 `POST /api/v1/auth/verify-email` hoặc `POST /api/v1/auth/reset-password` kèm
 `X-Lumi-Site`, nên rate limit, password policy, kiểm tra identity pool và quyền
 vào site cùng audit event của các endpoint đó áp dụng y nguyên. Host là domain
-của một site chỉ phục vụ trang của site đó (`?site=` trỏ site khác trả `400`);
-site chưa bật trang trả `404`,
-cùng một trang tiếng Anh như với site id không tồn tại. Trang mở bằng `?site=`
-trên host dùng chung bị tính vào giới hạn nhỏ theo IP (vượt quá trả `429`). Sau
-lỗi mạng, lỗi server hoặc `429`, trang xác nhận có nút "Thử lại" dùng lại cùng
-token. Trang theo `defaultLanguage` của site (tiếng
+của một site chỉ phục vụ trang của site đó (`?site=` trỏ site khác trả `400`).
+`?site=` chỉ chọn site trên host dùng chung: host của `LUMIBASE_PUBLIC_URL`,
+`api.<free suffix>` (`api.lumibase.dev`), các host khác của nền tảng hoặc
+`localhost`; mọi host khác không phải domain của một site trả `400`. Site chưa
+bật trang trả `404`, cùng một trang tiếng Anh như với site id không tồn tại.
+Trang mở bằng `?site=` trên host dùng chung bị tính vào giới hạn nhỏ theo IP
+(vượt quá trả `429`). Sau lỗi mạng, lỗi server hoặc `429`, trang xác nhận có nút
+"Thử lại" dùng lại cùng token. Trang theo `defaultLanguage` của site (tiếng
 Việt hoặc tiếng Anh) và `branding.brandColor`.
 
 **Phạm vi.** Chỉ hai email của site thay đổi. Email đặt lại mật khẩu cho tài
@@ -928,9 +991,9 @@ Site nhận `<label>.lumibase.dev` bằng
 (admin của site). Dòng trong `lumibase_site_domains` active ngay và map host
 về site; không cần deploy hay đổi cấu hình cho từng site. Mapping host được cache không hết hạn và bị xoá cùng domain. Khi cache không
 có, middleware tenant đọc `lumibase_site_domains` trên database mặc định rồi
-ghi lại cache, trong giới hạn số lần tra cứu theo IP. Site chạy trên database
-riêng (database routing) chỉ dựa vào mapping trong cache; nếu mất, ghi lại bằng
-`POST /api/v1/domains/:id/verify`. Các label dành riêng (`api`, `studio`,
+ghi lại cache, trong giới hạn số lần tra cứu theo IP. Domain của site thuộc
+control plane: nằm trên database mặc định kể cả với site chạy trên database
+riêng (database routing), nên site đó cũng được tìm theo cách này. Các label dành riêng (`api`, `studio`,
 `docs`, `www` …, `RESERVED_SUBDOMAIN_LABELS` trong `@lumibase/contracts`) và
 host của `LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL` không thể được nhận (lỗi
 validation, hoặc `409 DOMAIN_RESERVED`) và không bao giờ route về một site.
@@ -1030,12 +1093,23 @@ Quyền chỉ được uỷ xuống dưới:
   `LAST_OWNER` vẫn áp dụng.
 - Trên `/api/v1/users` (`requireSiteAdmin`), `roleId` khi invite và update phải
   là một role của site đang chọn, nếu không trả `400 ROLE_NOT_IN_SITE`.
-- Admin chỉ của site (không phải owner/admin của organization) không update,
-  gỡ hay impersonate được bootstrap admin hoặc owner/admin của organization sở
-  hữu site: `403 OUTRANKS_SCOPE`.
+- Admin chỉ của site (không phải owner/admin của organization) không update hay
+  gỡ được bootstrap admin hoặc owner/admin của organization sở hữu site:
+  `403 OUTRANKS_SCOPE`.
 - `status` áp dụng cho cả tài khoản, nên admin chỉ của site chỉ đổi được nó cho
   người không thuộc site nào khác: `403 STATUS_OUTSIDE_SCOPE`. Gửi lại status
   không đổi kèm thay đổi role thì không tính là thay đổi.
+- Lệnh tạm ngưng ghi lại nguồn của nó (`suspended_by`: `admin`,
+  `directory_sync`, `anomaly`), và chỉ nguồn đó gỡ được (#1250).
+  `PATCH /api/v1/users/:id` tạm ngưng với nguồn `admin`, và kích hoạt lại tài
+  khoản do nguồn khác tạm ngưng trả `409 SUSPENSION_SOURCE_MISMATCH` kèm
+  `suspendedBy`, không gì thay đổi. SCIM tạm ngưng với nguồn `directory_sync`
+  và `active: true` của nó chỉ gỡ lệnh tạm ngưng của nguồn đó; lệnh khác được
+  giữ nguyên và resource đọc là `active: false`.
+- Không có endpoint impersonation. Token mang claim `act` (RFC 8693, do host
+  phát hành) bị từ chối các thao tác tự phục vụ chỉ dành cho chủ tài khoản với
+  `403 IMPERSONATION_FORBIDDEN`; xem
+  [Platform extension points](../architecture/platform-extension-points.md#hành-động-thay-người-dùng-impersonation).
 - `GET /api/v1/users` trả về `organizationRole` (`owner`, `admin` hoặc null) và
   `manageable` cho từng thành viên. Trang Users của Studio hiện role organization
   và không có thao tác sửa hay gỡ với thành viên mà người gọi không quản lý được.
@@ -1121,7 +1195,8 @@ Các bản vá đã xác minh ship kèm feature này (xem CHANGELOG):
   `/register`; một race đăng ký bị thua sẽ hiện ra như cùng một `202` chung.
 - **Xoay refresh atomic (M1).** Rotation giành hàng bằng một
   `UPDATE … WHERE revoked_at IS NULL` có điều kiện; một bên thua đồng thời
-  được coi là dùng lại và family bị revoke.
+  được coi là dùng lại và family bị revoke, trừ khi đó là cùng client trong
+  cửa sổ ân hạn `frontend` (§4d), khi đó nó nhận kế nhiệm của bên thắng.
 - **Session verify ghim audience (M5).** `verifyCustomJwt` yêu cầu
   `aud ∈ {studio, frontend}`; một JWT `email-verify`/`password-reset` một-mục
   đích không bao giờ có thể bị replay như một session token. Các token được

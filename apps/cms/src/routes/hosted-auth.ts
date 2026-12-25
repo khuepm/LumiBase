@@ -1,3 +1,4 @@
+import { FREE_DOMAIN_SUFFIX } from '@lumibase/contracts/schemas';
 import { sites } from '@lumibase/database';
 import { eq } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
@@ -5,7 +6,7 @@ import type { AppEnv } from '../env';
 import { scopedDbFor, systemDbFor } from '../middleware/db';
 import { prepareSiteDatabase } from '../middleware/db-routing';
 import { loadHostedPagesPolicy, type HostedPagesPolicy } from '../services/auth/hosted-pages-settings';
-import { HOSTED_AUTH_BASE_PATH, type HostedAuthPage } from '../services/auth/hosted-pages-url';
+import { HOSTED_AUTH_BASE_PATH, originOf, type HostedAuthPage } from '../services/auth/hosted-pages-url';
 import { resolveHostSite } from '../services/domains/host-cache';
 import { lookupActiveDomainSite } from '../services/domains/host-lookup';
 import { allowUnauthenticatedLookup } from '../services/domains/host-lookup-brake';
@@ -172,10 +173,36 @@ type SiteResolution =
   | { ok: false; reason: 'mismatch' | 'unknown' };
 
 /**
+ * Hosts that serve every site, where `?site=` picks the page's site: the
+ * instance's public origin (`LUMIBASE_PUBLIC_URL`, the origin an email links
+ * to when the site has no domain of its own), the shared API host on the free
+ * domain suffix (`api.lumibase.dev`) and a local development host.
+ *
+ * Named explicitly rather than "any host that is not a site domain": a host
+ * the lookup cannot place (a database that cannot be read, a domain row the
+ * lookup does not see) must not fall through to whatever site the query names.
+ */
+function isSharedHost(c: Context<AppEnv>, host: string): boolean {
+  if (LOCAL_HOSTS.has(host)) return true;
+  // Platform hosts (reserved labels under the free suffix, the public and
+  // Studio URLs) are named by configuration and never route to a site.
+  if (host && isPlatformHost(host, c.env)) return true;
+  const suffix = (c.env?.LUMIBASE_FREE_DOMAIN_SUFFIX ?? FREE_DOMAIN_SUFFIX).trim().toLowerCase();
+  if (suffix && host === `api.${suffix}`) return true;
+  const proc = typeof process !== 'undefined' ? process.env : undefined;
+  const origin = originOf(c.env?.LUMIBASE_PUBLIC_URL || proc?.LUMIBASE_PUBLIC_URL);
+  return origin !== null && new URL(origin).hostname.toLowerCase() === host;
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+
+/**
  * The site a page belongs to: the host's own site when the host is a site
- * domain, otherwise `?site=` (the shared API host and other platform hosts,
+ * domain, otherwise `?site=` on a shared host ({@link isSharedHost}: the
+ * shared API host, the instance's public origin and the other platform hosts,
  * which never route to a site). A host that routes to one site never serves
- * another site's page, whatever the query says.
+ * another site's page, whatever the query says, and a host that is neither
+ * serves no page.
  */
 async function resolvePageSite(c: Context<AppEnv>): Promise<SiteResolution> {
   const querySite = c.req.query('site') ?? '';
@@ -194,6 +221,7 @@ async function resolvePageSite(c: Context<AppEnv>): Promise<SiteResolution> {
     if (querySite && querySite !== hostSite) return { ok: false, reason: 'mismatch' };
     return { ok: true, siteId: hostSite, byHost: true };
   }
+  if (!isSharedHost(c, host)) return { ok: false, reason: 'unknown' };
   if (querySite && isValidSiteId(querySite)) return { ok: true, siteId: querySite, byHost: false };
   return { ok: false, reason: 'unknown' };
 }

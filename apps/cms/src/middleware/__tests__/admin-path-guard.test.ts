@@ -130,9 +130,10 @@ describe('isStudioScopePath', () => {
       ...router.matchAll(/getParentRoute: \(\) => publicLayoutRoute,\s+path: '(\/[^'$]*)'/g),
     ].map((match) => match[1]!);
     expect(publicRoutes).toEqual(expect.arrayContaining(['/accept-invite', '/reset-password']));
-    // Recovery is served under the admin path (`/$adminPath/recovery/…`).
+    // Recovery and the no-access page are served under the admin path
+    // (`/$adminPath/recovery/…`, `/$adminPath/no-access`).
     const blocked = publicRoutes.filter(isStudioScopePath);
-    expect(blocked.sort()).toEqual(['/recovery/backup-code', '/recovery/forgot-path']);
+    expect(blocked.sort()).toEqual(['/no-access', '/recovery/backup-code', '/recovery/forgot-path']);
   });
 
   it('treats default admin bait paths as Studio scope', () => {

@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-09-01T19:25:55.469Z
+version: 4
+lastUpdated: 2026-12-18T22:24:28.876Z
 sourceLang: en
-contentHash: 08e616cc9431daf2
-codeVerified: 2026-11-14T03:53:46.416Z
-codeVerifiedHash: 08e616cc9431daf2
-codeVerifiedClaims: 26
+contentHash: 735aea92fd84c981
+codeVerified: 2026-12-18T22:24:28.876Z
+codeVerifiedHash: 735aea92fd84c981
+codeVerifiedClaims: 28
 ---
 
 # Realtime WebSocket Implementation
@@ -172,21 +172,30 @@ Realtime errors must never fail the primary mutation.
 
 ### 5. Permissions and field masks
 
-The MVP can check `read` permission on subscribe. The complete version needs to mask payloads per subscriber before delivery:
+Payloads are masked per subscriber before delivery. The Durable Object has no database context, so the decision is made where that context exists, and the hub only routes:
 
-- Load the subscriber permission.
-- Re-evaluate the row rule against the item after mutation.
-- If it no longer matches, send a virtual `delete`.
-- If it matches, mask fields by permission and send the `event`.
-
-Because the Durable Object does not have convenient DB context, there are two paths:
-
-| Path | Pros | Cons |
+| Step | Where | What happens |
 | --- | --- | --- |
-| Worker pre-computes payloads by permission group and publishes multiple envelopes | Simple DO, no DB query inside DO | Requires grouping subscribers by permission fingerprint |
-| DO calls a Worker internal API to authorize each event | Accurate and easy to reason about | More roundtrips and latency |
+| Ticket issuance | `POST /api/v1/realtime/ticket` | The principal's read permissions (row rule and field list per collection) are frozen into a permission group, fingerprinted and stored in `lumibase_realtime_permission_groups`. The ticket carries the fingerprint (`grp`) and the permission version (`pv`). |
+| Publish | `ItemService.publishRealtimeEvent` | Loads the collection's groups, evaluates each row rule against the item before and after the write, masks the payload with `maskItemForPermission`, and publishes one envelope whose `masked.variants` holds one entry per distinct outcome. |
+| Fan-out | `resolveDelivery` in `apps/cms/src/realtime/fan-out.ts` | A session receives the variant listed for its group. A group that is not listed receives nothing. |
 
-Recommended Phase 1: check permission on subscribe and only publish payloads that have passed basic service masking. Phase 2: permission-aware fan-out per subscriber.
+Outcomes per group:
+
+- The row matches after the write: `create` or `update` with the masked item.
+- The row matched before and no longer matches: a virtual `delete` without data.
+- The row matches neither before nor after: nothing.
+
+Properties this design keeps:
+
+- Fail-closed. A ticket without a group, a group the publisher did not list, an unresolvable rule variable, a missing row image or a failed group lookup all end in no delivery.
+- The envelope's own `payload` is always `null`. Row content exists only inside a group's variant.
+- The "before" image is used to decide visibility and is never sent.
+- Encrypted fields are withheld from every variant, including the admin group's.
+- The admin-bypass group is the built-in `*`. A stored row can never claim it.
+- A permission change moves the site's permission version. Groups of an older version are no longer loaded, and a session holding one is closed with code `4403` (`PERMISSIONS_CHANGED`) instead of being served.
+
+Rule variables that depend on the principal (`$CURRENT_USER`, `$CURRENT_ROLE`, `$IP`, `$HEADERS`) are resolved when the group is stored. `$NOW` stays dynamic and is evaluated at publish time.
 
 ### 6. Studio UI
 
@@ -248,7 +257,7 @@ Manual verification:
 
 - ~~Docker realtime adapter does not exist yet~~ — shipped in `realtime-audience-channels` (see below).
 - ~~Publish and connect need a shared shard resolver~~ — shipped as `resolveRoomName()` in `apps/cms/src/realtime/shard-config.ts`.
-- Permission-aware per-subscriber payload masking should be a Phase 2 task if Phase 1 needs to ship quickly.
+- ~~Permission-aware per-subscriber payload masking~~ — shipped (#353); see section 5.
 
 ## Audience plane (end-user frontend realtime)
 
@@ -257,7 +266,7 @@ The sections above cover the **studio plane** — admin users (`users` table) su
 Key pieces:
 
 - **Protocol** (`@lumibase/contracts` `realtime/protocol.ts`): the shared `lumibase-sync-v1` Zod schema, extended with `join`/`leave` frames, a `notification` frame, `welcome.plane`, and a targeted `RealtimeEvent` envelope `{ plane, target: { userId | subjectId | channel } }`. Studio frames are byte-compatible.
-- **Runtime provider** (`RealtimeProvider`, ADR-002): `runtime.realtime.publish(siteId, event)`. Cloudflare forwards to the `SiteRoom` DO; Docker publishes into an in-process hub backing a `ws` server (`apps/cms/src/realtime/node-hub.ts`) attached in `serve.ts`. Multi-node Docker (Postgres `LISTEN/NOTIFY` or Redis) is future work.
+- **Runtime provider** (`RealtimeProvider`, ADR-002): `runtime.realtime.publish(siteId, event)`. Cloudflare forwards to the `SiteRoom` DO; Docker publishes into an in-process hub backing a `ws` server (`apps/cms/src/realtime/node-hub.ts`) attached in `serve.ts`. With several replicas the hubs fan out to each other (#354) over Redis pub/sub (`RedisRealtimeTransport`) when `REDIS_URL` is set, otherwise over Postgres `LISTEN/NOTIFY` (`PostgresRealtimeTransport`), with node-id skip-echo, per-site channels and cross-replica presence. See [Multiple Docker replicas](../features/websockets-realtime.md#multiple-docker-replicas).
 - **Fan-out** (`apps/cms/src/realtime/fan-out.ts`, `shouldDeliver`): plane → target (userId/subjectId/channel) → collection subscription. Studio-only skip-echo. Strict plane isolation.
 - **Tickets** (`POST /api/v1/realtime/audience-ticket`): authz lives at the route via `resolveAudienceGrant` — it maps the authenticated frontend principal to a `subjectId` and a channel allowlist from verified claims. The signed ticket carries `plane:'public'`, `subjectId`, `channels`; the DO/hub trusts these and never reads identity from the client.
 - **Notifications** (`NotificationService`): persists a `notifications` row and fans it out to the recipient's sessions (`userId` for studio, `subjectId` for public), flips `pushed`, and exposes `listUndelivered`/`markPushed` for reconnect replay.

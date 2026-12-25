@@ -4,6 +4,7 @@ import type { AppEnv } from '../env';
 import { withOrganizationAccessGuard } from '../middleware/organization-access-guard';
 import { systemDbFor } from '../middleware/db';
 import { organizationActorFromAuth } from '../services/organization-operations';
+import { quotaGateFor } from '../platform/quota';
 import { decideOrganizationApproval, getOrganizationApproval, listOrganizationApprovals } from '../services/organization-harness';
 
 export const organizationApprovalsRouter = new Hono<AppEnv>();
@@ -22,6 +23,7 @@ organizationApprovalsRouter.post('/:approvalId/decide', async (c) => {
   if (!input.success) return c.json({ errors: [{ code: 'VALIDATION' }] }, 400);
   const receipt = await decideOrganizationApproval({ db: systemDbFor(c), organizationId: c.get('organization')!.id,
     approvalId: c.req.param('approvalId'), decision: input.data.decision,
-    decider: organizationActorFromAuth(c.get('auth')), env: c.env, runtime: c.get('runtime'), requestId: c.get('requestId') });
+    decider: organizationActorFromAuth(c.get('auth')), env: c.env, runtime: c.get('runtime'), requestId: c.get('requestId'),
+    quota: quotaGateFor(c, 'rest') });
   return c.json({ data: receipt });
 });

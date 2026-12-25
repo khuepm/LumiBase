@@ -25,33 +25,57 @@ services:
       timeout: 3s
       retries: 5
 
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
+  # S3-compatible object storage. RustFS replaced MinIO: MinIO stopped
+  # publishing community images in Oct 2025, and minio/minio and minio/mc are
+  # no longer on Docker Hub, so those images no longer pull.
+  # The dev credentials stay `minioadmin` so existing S3_ACCESS_KEY /
+  # S3_SECRET_KEY values (root .env, apps/cms/.dev.vars) keep working.
+  rustfs:
+    image: rustfs/rustfs:1.0.7
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      RUSTFS_ACCESS_KEY: minioadmin
+      RUSTFS_SECRET_KEY: minioadmin
+      RUSTFS_CONSOLE_ENABLE: "true"
     ports:
-      - "${MINIO_API_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      # MINIO_* names are the pre-RustFS overrides; still honoured.
+      - "${RUSTFS_API_PORT:-${MINIO_API_PORT:-9000}}:9000"
+      - "${RUSTFS_CONSOLE_PORT:-${MINIO_CONSOLE_PORT:-9001}}:9001"
     volumes:
-      - miniodata:/data
+      - rustfsdata:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
 
-  minio-init:
-    image: minio/mc:latest
+  # Creates the media bucket and the backup bucket that docker/scripts/backup.sh
+  # and the backup guide write to. Uses curl's built-in SigV4 signing from the
+  # RustFS image, so no separate S3 client image is needed. 409 means the
+  # bucket already exists, which makes this safe to re-run.
+  rustfs-init:
+    image: rustfs/rustfs:1.0.7
     depends_on:
-      minio:
+      rustfs:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 minioadmin minioadmin &&
-      mc mb --ignore-existing local/lumibase-media
-      "
+    environment:
+      S3_ENDPOINT: http://rustfs:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_BUCKET: lumibase-media
+      S3_BACKUP_BUCKET: ${S3_BACKUP_BUCKET:-lumibase-backups}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for bucket in "$$S3_BUCKET" "$$S3_BACKUP_BUCKET"; do
+          status=$$(curl -sS -o /dev/null -w '%{http_code}' \
+            --aws-sigv4 'aws:amz:us-east-1:s3' \
+            --user "$$S3_ACCESS_KEY:$$S3_SECRET_KEY" \
+            -X PUT "$$S3_ENDPOINT/$$bucket")
+          case "$$status" in
+            200|409) echo "bucket $$bucket ready ($$status)" ;;
+            *) echo "creating bucket $$bucket failed: HTTP $$status" >&2; exit 1 ;;
+          esac
+        done
 
   meilisearch:
     image: getmeili/meilisearch:v1.7
@@ -76,13 +100,13 @@ services:
       IMGPROXY_USE_S3: "true"
       AWS_ACCESS_KEY_ID: minioadmin
       AWS_SECRET_ACCESS_KEY: minioadmin
-      IMGPROXY_S3_ENDPOINT: http://minio:9000
+      IMGPROXY_S3_ENDPOINT: http://rustfs:9000
       # SigV4 signing region; must match the provider (OCI: e.g. us-phoenix-1).
       IMGPROXY_S3_REGION: ${S3_REGION:-us-east-1}
     ports:
       - "${IMGPROXY_PORT:-8080}:8080"
     depends_on:
-      minio:
+      rustfs:
         condition: service_healthy
 
   cms:
@@ -96,7 +120,7 @@ services:
       LUMIBASE_MCP_ORG_TOOLS: ${LUMIBASE_MCP_ORG_TOOLS:-on}
       DATABASE_URL: postgresql://lumibase:lumibase_dev@postgres:5432/lumibase
       REDIS_URL: redis://redis:6379
-      S3_ENDPOINT: http://minio:9000
+      S3_ENDPOINT: http://rustfs:9000
       S3_ACCESS_KEY: minioadmin
       S3_SECRET_KEY: minioadmin
       S3_BUCKET: lumibase-media
@@ -138,6 +162,14 @@ services:
       LUMIBASE_AI_IP_RATE_LIMIT: ${LUMIBASE_AI_IP_RATE_LIMIT:-}
       # Reverse proxies whose X-Forwarded-For / CF-Connecting-IP are trusted (B160).
       LUMIBASE_TRUSTED_PROXIES: ${LUMIBASE_TRUSTED_PROXIES:-}
+      # Shared secret of a gateway that signs the end-user client IP (#1250). Unset = off.
+      LUMIBASE_CLIENT_IP_FORWARDING_SECRET: ${LUMIBASE_CLIENT_IP_FORWARDING_SECRET:-}
+      # Turnstile secret for a site's bot protection (auth.captcha, secretRef).
+      # Pass any LUMIBASE_CAPTCHA_SECRET_<NAME> a site names the same way, with
+      # its LUMIBASE_CAPTCHA_SECRET_<NAME>_SITES (the site ids allowed to use it).
+      LUMIBASE_CAPTCHA_SECRET: ${LUMIBASE_CAPTCHA_SECRET:-}
+      # Optional: narrow the unnamed secret to these site ids (empty = every site).
+      LUMIBASE_CAPTCHA_SECRET_SITES: ${LUMIBASE_CAPTCHA_SECRET_SITES:-}
       # Video pipeline (#871). Unset = no transcoding; videos are stored and
       # served as uploaded. VIDEO_PROVIDER=cloudflare-stream needs CF_STREAM_*;
       # VIDEO_PROVIDER=mux needs MUX_* (signing key only for signed playback).
@@ -176,9 +208,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
-      minio-init:
+      rustfs-init:
         condition: service_completed_successfully
       meilisearch:
         condition: service_healthy
@@ -247,5 +279,5 @@ services:
 
 volumes:
   pgdata:
-  miniodata:
+  rustfsdata:
   meilidata:

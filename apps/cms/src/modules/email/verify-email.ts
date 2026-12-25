@@ -33,6 +33,8 @@ export interface VerifyEmailResult {
 
 export async function sendVerificationEmail(opts: {
   db: Database;
+  /** The default database, where `site_domains` lives (control plane). Defaults to `db`. */
+  domainsDb?: Database;
   siteId: string;
   env: AppEnv['Bindings'];
   email: string;
@@ -63,7 +65,7 @@ export async function sendVerificationEmail(opts: {
   // configured we still send the token so an operator can wire a link.
   // A site that turned on the hosted pages (`auth.hostedPages`, e.g. a desktop
   // app with no web frontend) links to them; otherwise the site's own frontend.
-  const hosted = await hostedAuthLink({ db: opts.db, siteId: opts.siteId, env: opts.env, page: 'verify-email', token: opts.token })
+  const hosted = await hostedAuthLink({ db: opts.db, domainsDb: opts.domainsDb, siteId: opts.siteId, env: opts.env, page: 'verify-email', token: opts.token })
     .catch(() => null);
   const verifyUrl = hosted
     ?? (siteUrl ? `${siteUrl}/verify-email?token=${encodeURIComponent(opts.token)}` : '');

@@ -1,5 +1,6 @@
 import type { Database } from '@lumibase/database';
 import { Hono } from 'hono';
+import { MemoryCacheProvider } from '@lumibase/runtime';
 import { describe, expect, it } from 'vitest';
 import type { AppEnv } from '../../env';
 import { flowsRouter } from '../flows';
@@ -58,13 +59,13 @@ function fakeDb(opts: FakeDbOptions): Database {
   return db as unknown as Database;
 }
 
-function buildApp(opts: FakeDbOptions): Hono<AppEnv> {
+function buildApp(opts: FakeDbOptions, cache: MemoryCacheProvider = new MemoryCacheProvider()): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
     c.set('db', fakeDb(opts));
     c.set('siteId', '__default__');
     c.set('auth', { roles: ['admin'] } as never);
-    c.set('runtime', { keys: undefined } as never);
+    c.set('runtime', { keys: undefined, cache } as never);
     await next();
   });
   app.route('/api/v1/flows', flowsRouter);
@@ -174,6 +175,18 @@ describe('POST /api/v1/flows/:id/trigger (Req 3.2)', () => {
     expect(inserted[0]).toMatchObject({ flowId: 'f1', status: 'running' });
     expect((inserted[0]?.input as { body: unknown }).body).toEqual({ hello: 'world' });
     expect(updates[0]).toMatchObject({ status: 'success' });
+  });
+
+  it('caps runs of one webhook flow per minute (a flow calling its own trigger stalls)', async () => {
+    const inserted: Record<string, unknown>[] = [];
+    const cache = new MemoryCacheProvider();
+    const statuses: number[] = [];
+    for (let i = 0; i < 70; i++) {
+      const res = await post(buildApp({ flows: [WEBHOOK_FLOW], inserted }, cache), '/api/v1/flows/f1/trigger', {}, { 'x-flow-token': 'secret-token' });
+      statuses.push(res.status);
+    }
+    expect(inserted).toHaveLength(60);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(10);
   });
 
   it('rejects a wrong token with 401 and records nothing', async () => {

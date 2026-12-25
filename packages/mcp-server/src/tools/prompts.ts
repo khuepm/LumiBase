@@ -1,5 +1,6 @@
 import type { GetPromptResult } from '@modelcontextprotocol/sdk/types.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
 import type { LumiBaseClient } from '../client.js';
 
 /**
@@ -13,6 +14,10 @@ import type { LumiBaseClient } from '../client.js';
  * once at startup with the configured token and forwards every `prompts/get`
  * to the same endpoint. A prompt the server stops offering returns its error.
  *
+ * A prompt template (#345) lists its arguments; they are registered so the
+ * editor can ask for them and are forwarded untouched. The endpoint validates
+ * them again and is the only place that interpolates.
+ *
  * Not offered when the governed endpoint is unavailable (`contentOs.mcp` off)
  * or for an organization token not pinned to a site.
  */
@@ -21,6 +26,20 @@ interface ListedPrompt {
   name: string;
   title?: string;
   description?: string;
+  arguments?: Array<{ name?: unknown; description?: unknown; required?: unknown }>;
+}
+
+/** Zod shape for the SDK from the arguments a prompt lists; `null` when it lists none. */
+function argsShape(prompt: ListedPrompt): Record<string, z.ZodType<string | undefined>> | null {
+  const shape: Record<string, z.ZodType<string | undefined>> = {};
+  for (const argument of Array.isArray(prompt.arguments) ? prompt.arguments : []) {
+    if (typeof argument?.name !== 'string' || argument.name.length === 0) continue;
+    const value = typeof argument.description === 'string' && argument.description
+      ? z.string().describe(argument.description)
+      : z.string();
+    shape[argument.name] = argument.required === false ? value.optional() : value;
+  }
+  return Object.keys(shape).length > 0 ? shape : null;
 }
 
 export async function registerPromptForwarding(server: McpServer, client: LumiBaseClient): Promise<number> {
@@ -35,14 +54,25 @@ export async function registerPromptForwarding(server: McpServer, client: LumiBa
   for (const prompt of listed?.prompts ?? []) {
     if (typeof prompt?.name !== 'string' || prompt.name.length === 0) continue;
     const name = prompt.name;
-    server.registerPrompt(
-      name,
-      {
-        ...(prompt.title ? { title: prompt.title } : {}),
-        ...(prompt.description ? { description: prompt.description } : {}),
-      },
-      async (): Promise<GetPromptResult> => client.jsonRpc<GetPromptResult>('prompts/get', { name }),
-    );
+    const config = {
+      ...(prompt.title ? { title: prompt.title } : {}),
+      ...(prompt.description ? { description: prompt.description } : {}),
+    };
+    const shape = argsShape(prompt);
+    if (shape) {
+      server.registerPrompt(
+        name,
+        { ...config, argsSchema: shape },
+        async (args): Promise<GetPromptResult> =>
+          client.jsonRpc<GetPromptResult>('prompts/get', { name, arguments: args }),
+      );
+    } else {
+      server.registerPrompt(
+        name,
+        config,
+        async (): Promise<GetPromptResult> => client.jsonRpc<GetPromptResult>('prompts/get', { name }),
+      );
+    }
     count += 1;
   }
   return count;

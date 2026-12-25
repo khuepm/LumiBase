@@ -11,6 +11,7 @@ import type { RealtimeProvider } from './realtime';
 import type { RateLimiterProvider } from './rate-limiter';
 import type { ClamdClient } from './clamd';
 import type { MembershipFilterProvider } from './membership-filter';
+import type { CaptchaVerifier } from './captcha';
 
 export interface RuntimeContext {
   cache: CacheProvider;
@@ -36,5 +37,12 @@ export interface RuntimeContext {
    * `hasMembershipFilter(runtime)` and fall back to the database.
    */
   membershipFilter?: MembershipFilterProvider;
+  /**
+   * Captcha verification for public auth endpoints (#1261). Optional
+   * so an existing custom runtime keeps compiling; absent means a site that
+   * turns captcha on is treated as if the provider were down (its failure
+   * policy applies).
+   */
+  captcha?: CaptchaVerifier;
   runtime: 'cloudflare' | 'docker';
 }

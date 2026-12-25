@@ -9,6 +9,7 @@ import type { CacheProvider, EdgeCacheProvider, QueueProvider } from '@lumibase/
 import { purgeEdgeByTag } from '@lumibase/runtime';
 import { dispatchRevalidation, parseTargets } from './revalidation';
 import { queueAccepts } from './queue-routing';
+import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { isEnvironmentSite } from './environments/isolation';
 import { jobDbFor } from '../platform/database';
 
@@ -163,11 +164,14 @@ export async function dispatchItemRevalidation(deps: {
 export interface RevalidationWorkerDeps {
   db: Database;
   queue?: QueueProvider;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
 }
 
 /** Long-lived consumer for `revalidation-dispatch` jobs (Docker/Node). */
 export function registerRevalidationWorker(deps: RevalidationWorkerDeps): void {
   deps.queue?.process<RevalidationDispatchJob>(REVALIDATION_DISPATCH_QUEUE, async (job) => {
+    if (!(await queuedJobAllowed(deps.tenantGate, REVALIDATION_DISPATCH_QUEUE, job.data.siteId, 'maintain'))) return;
     try {
       await runRevalidationDispatch(await jobDbFor(deps.db, job.data.siteId), job.data.siteId, job.data.collection);
     } catch (error) {

@@ -12,6 +12,24 @@ import {
 } from './environments/limits';
 import { FRONTEND_MFA_SETTING_KEY, validateFrontendMfaSetting } from './auth/frontend-mfa-settings';
 import { HOSTED_PAGES_SETTING_KEY, validateHostedPagesSetting } from './auth/hosted-pages-settings';
+import { ANONYMOUS_SETTING_KEY, validateAnonymousSetting } from '../modules/anonymous-auth/settings';
+import { LANGUAGE_REGISTRY_SETTING_KEY, validateLanguageRegistrySetting } from '@lumibase/contracts/schemas';
+import { CAPTCHA_SETTING_KEY, validateCaptchaSetting, type CaptchaSecretBinding } from './auth/captcha-settings';
+import { MT_SETTINGS_KEY, validateMtSettings } from './mt-quota';
+import { EMBEDDING_SETTINGS_KEY, validateEmbeddingSettings } from './embedding-quota';
+import { GENERATION_SETTINGS_KEY, validateGenerationSettings } from './generation-quota';
+import { RERANK_SETTINGS_KEY, validateRerankSettings } from './rerank-quota';
+
+/**
+ * Per-site AI quota settings: they only tighten the platform ceilings, and the
+ * reader turns a present but invalid field into its tightest value (fail
+ * closed), so a hand-written `"100"` would switch the feature off.
+ */
+const AI_QUOTA_SETTING_VALIDATORS: Readonly<Record<string, (value: unknown) => string | null>> = {
+  [GENERATION_SETTINGS_KEY]: validateGenerationSettings,
+  [EMBEDDING_SETTINGS_KEY]: validateEmbeddingSettings,
+  [RERANK_SETTINGS_KEY]: validateRerankSettings,
+};
 
 /**
  * Keys owned by the platform, not by the site admin. `environment.origin`
@@ -39,7 +57,16 @@ export class SettingWriteError extends Error {
 export function assertSettingWritable(
   key: string,
   value: unknown,
-  opts: { deleting?: boolean; limits?: EnvironmentLimits } = {},
+  opts: {
+    deleting?: boolean;
+    limits?: EnvironmentLimits;
+    /**
+     * The writing site and the instance env: a named captcha secret must be
+     * bound to that site. Writers without one still get the format check;
+     * the verifier enforces the binding on every verification regardless.
+     */
+    captchaBinding?: CaptchaSecretBinding;
+  } = {},
 ): void {
   if (isReservedSettingKey(key)) {
     throw new SettingWriteError('SETTING_RESERVED', 'This settings key is managed by the platform.', 403);
@@ -53,9 +80,36 @@ export function assertSettingWritable(
     const checked = validateFrontendMfaSetting(value);
     if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
   }
+  // Bot protection (#1261): also refuses a secretRef outside
+  // LUMIBASE_CAPTCHA_SECRET[_X], so no other instance secret can be sent out.
+  if (key === CAPTCHA_SETTING_KEY) {
+    const checked = validateCaptchaSetting(value, opts.captchaBinding);
+    if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
+  }
+  // Language registry (#1164): codes are BCP-47, no repeats, no fallback loop.
+  // The dedicated `/languages` API is the normal writer; this keeps the generic
+  // store (and config import / restore) from saving a list readers would drop.
+  if (key === LANGUAGE_REGISTRY_SETTING_KEY) {
+    const checked = validateLanguageRegistrySetting(value);
+    if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
+  }
   // The email links follow this one; an invalid value would silently fall back.
   if (key === HOSTED_PAGES_SETTING_KEY) {
     const checked = validateHostedPagesSetting(value);
     if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
   }
+  // Machine translation limits (round 2): the reader takes an invalid field as
+  // 0 (switched off), so refuse it here instead of switching a site off by typo.
+  if (key === MT_SETTINGS_KEY) {
+    const problem = validateMtSettings(value);
+    if (problem) throw new SettingWriteError('SETTING_INVALID', problem, 400);
+  }
+  // Guest accounts are opt-in; an invalid value would silently read as off.
+  if (key === ANONYMOUS_SETTING_KEY) {
+    const checked = validateAnonymousSetting(value);
+    if (!checked.ok) throw new SettingWriteError('SETTING_INVALID', checked.problem, 400);
+  }
+  // AI quota settings: refuse a value the reader would silently treat as `0` (off).
+  const quota = Object.hasOwn(AI_QUOTA_SETTING_VALIDATORS, key) ? AI_QUOTA_SETTING_VALIDATORS[key]!(value) : null;
+  if (quota) throw new SettingWriteError('SETTING_INVALID', quota, 400);
 }

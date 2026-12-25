@@ -3,13 +3,14 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import './index.css';
-import { applyDocumentLanguage } from './lib/text-direction';
+import { applyDocumentLanguage, readStoredDirectionPreference, setDirectionPreference } from './lib/text-direction';
 import { readStoredUiLanguage } from './lib/ui-language';
 import { createResilientQueryClient } from './lib/request-resilience';
 import { installShellApiFetch } from './lib/shell-fetch';
 
 // Set `<html lang dir>` before the first paint so an RTL user does not see the
 // loading screen flash left-to-right (#761). `initI18n` keeps it in sync after.
+setDirectionPreference(readStoredDirectionPreference());
 applyDocumentLanguage(readStoredUiLanguage() ?? 'en');
 
 

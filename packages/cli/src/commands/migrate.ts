@@ -268,6 +268,7 @@ export async function migrateCommand(args: ParsedArgs, options: MigrateCommandOp
   const statePath = resolve(cwd, stringFlag(args, 'state') ?? defaultStatePath(source, exported.sourceId, target));
   const state = loadMigrateState(statePath, source, exported.sourceId, target);
 
+  await applyLanguages(plan, client, call);
   await applySchema(plan, client, call);
 
   const saveState = () => {
@@ -298,6 +299,23 @@ export async function migrateCommand(args: ParsedArgs, options: MigrateCommandOp
 
 type Client = ReturnType<typeof createLumiClient> & ReturnType<ReturnType<typeof legacyRest>>;
 type Call = <T>(fn: () => Promise<T>) => Promise<T>;
+
+/**
+ * Add the plan's target languages the site does not have yet. Item writes
+ * refuse a translation in a language outside the site's registry (#1164), so
+ * the languages must exist before the entries are imported.
+ */
+export async function applyLanguages(plan: MigrationPlan, client: Client, call: Call): Promise<void> {
+  const targets = [...new Set(plan.locales.map((l) => l.target))];
+  if (targets.length === 0) return;
+  const registry = (await call(() => client.languages.get())).data as { languages: Array<{ code: string }> };
+  const known = new Set(registry.languages.map((l) => l.code.toLowerCase()));
+  for (const code of targets) {
+    if (known.has(code.toLowerCase())) continue;
+    await call(() => client.languages.add({ code }));
+    log.success(`Added language ${code}`);
+  }
+}
 
 /** Create new collections, add missing fields, then relations (after every collection exists). */
 export async function applySchema(plan: MigrationPlan, client: Client, call: Call): Promise<void> {

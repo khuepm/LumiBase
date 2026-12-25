@@ -17,6 +17,7 @@ import {
   newSessionId,
   normalizeAmr,
   amrHasSecondFactor,
+  deriveSuccessorSecret,
 } from '../refresh-token';
 
 /**
@@ -165,6 +166,209 @@ describe('rotateRefreshToken', () => {
     // No successor minted; the family-wide revoke ran after the failed claim.
     expect(calls.inserts).toHaveLength(0);
     expect(calls.updates.length).toBeGreaterThanOrEqual(1);
+    expect(calls.updates.at(-1)).toHaveProperty('revokedAt');
+  });
+});
+
+/**
+ * Sequenced stub for the grace window: each `.limit()` answers the next entry
+ * of `selects`, each UPDATE ... RETURNING the next entry of `updates`.
+ */
+function sequencedDb(opts: { selects: unknown[][]; updates?: unknown[][] }) {
+  const calls = { inserts: [] as any[], updates: [] as any[] };
+  const selects = [...opts.selects];
+  const updates = [...(opts.updates ?? [])];
+  let pendingInsert: any = null;
+  const builder: any = {
+    select: () => builder,
+    from: () => builder,
+    where: () => builder,
+    limit: () => {
+      const rows = Promise.resolve(selects.shift() ?? []);
+      return Object.assign(rows, { for: () => rows });
+    },
+    insert: () => builder,
+    values: (v: any) => {
+      pendingInsert = v;
+      return builder;
+    },
+    update: () => builder,
+    set: (v: any) => {
+      calls.updates.push(v);
+      return builder;
+    },
+    returning: () => {
+      if (pendingInsert) {
+        calls.inserts.push(pendingInsert);
+        pendingInsert = null;
+        return Promise.resolve([{ id: 'succ_new' }]);
+      }
+      return Promise.resolve(updates.shift() ?? []);
+    },
+    transaction: (cb: (tx: any) => unknown) => cb(builder),
+    then: (resolve: (v: unknown) => void) => resolve([]),
+  };
+  return { db: builder as Database, calls };
+}
+
+describe('refresh grace window', () => {
+  const KEY = 'server-key';
+  const UA = 'Mozilla/5.0 tab';
+  const RAW = 'presented-token';
+
+  async function scenario(over: { retired?: Record<string, unknown>; successor?: Record<string, unknown> } = {}) {
+    const derived = await deriveSuccessorSecret(KEY, RAW);
+    const retired = {
+      id: 'r1',
+      userId: 'u1',
+      audience: 'frontend',
+      familyId: 'fam1',
+      replacedBy: 'r2',
+      revokedAt: new Date(Date.now() - 2_000),
+      graceUsedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      ...over.retired,
+    };
+    const successor = {
+      id: 'r2',
+      userId: 'u1',
+      audience: 'frontend',
+      familyId: 'fam1',
+      tokenHash: await hashRefreshToken(derived),
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 90 * 86400_000),
+      lastUserAgent: UA,
+      amr: null,
+      ...over.successor,
+    };
+    return { derived, retired, successor };
+  }
+
+  const args = { rawToken: RAW, siteId: 's1', userAgent: UA, graceSeconds: 10, graceKey: KEY };
+
+  it('derives the successor deterministically from the presented token and the server key', async () => {
+    expect(await deriveSuccessorSecret(KEY, RAW)).toBe(await deriveSuccessorSecret(KEY, RAW));
+    expect(await deriveSuccessorSecret(KEY, RAW)).not.toBe(await deriveSuccessorSecret('other-key', RAW));
+    expect(await deriveSuccessorSecret(KEY, RAW)).not.toBe(await deriveSuccessorSecret(KEY, `${RAW}x`));
+    expect(await deriveSuccessorSecret(KEY, RAW)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it('never uses the server key itself as the HMAC key (purpose subkey)', async () => {
+    const hmac = async (key: string | Uint8Array, msg: string) => {
+      const raw: Uint8Array<ArrayBuffer> = typeof key === 'string' ? new TextEncoder().encode(key) : new Uint8Array(key);
+      const k = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      return new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg)));
+    };
+    const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    // JWT_SECRET also keys HS256 tokens, OTP records, preview and client
+    // hashes: the successor is keyed with HMAC(JWT_SECRET, label) instead.
+    const subkey = await hmac(KEY, 'lumibase:refresh-successor:v1');
+    expect(await deriveSuccessorSecret(KEY, RAW)).toBe(b64url(await hmac(subkey, RAW)));
+    expect(await deriveSuccessorSecret(KEY, RAW)).not.toBe(b64url(await hmac(KEY, `lumibase:refresh-successor:v1\u0000${RAW}`)));
+  });
+
+  it('a realm with no window mints a random successor and treats re-presentation as reuse', async () => {
+    const perRealm = { ...args, graceSeconds: { frontend: 10, studio: 0 } };
+    const live = { id: 'r1', userId: 'u1', audience: 'studio', familyId: 'fam1', revokedAt: null, expiresAt: new Date(Date.now() + 60_000) };
+    const rotated = sequencedDb({ selects: [[live]], updates: [[{ id: 'r1' }]] });
+    const out = await rotateRefreshToken(rotated.db, perRealm, undefined);
+    expect(out.ok && out.token).not.toBe(await deriveSuccessorSecret(KEY, RAW));
+
+    const { retired, successor } = await scenario({ retired: { audience: 'studio' }, successor: { audience: 'studio' } });
+    const again = sequencedDb({ selects: [[retired], [successor], [{ ageMs: 2_000 }]], updates: [[{ id: 'r1' }]] });
+    expect(await rotateRefreshToken(again.db, perRealm, undefined)).toMatchObject({ ok: false, reason: 'reuse' });
+  });
+
+  it('a rotation with the grace key mints the derived successor', async () => {
+    const live = { id: 'r1', userId: 'u1', audience: 'frontend', familyId: 'fam1', revokedAt: null, expiresAt: new Date(Date.now() + 60_000) };
+    const { db, calls } = sequencedDb({ selects: [[live]], updates: [[{ id: 'r1' }]] });
+    const out = await rotateRefreshToken(db, args, undefined);
+    expect(out.ok && out.token).toBe(await deriveSuccessorSecret(KEY, RAW));
+    expect(out.ok && out.grace).toBeFalsy();
+    expect(calls.inserts[0].tokenHash).toBe(await hashRefreshToken(await deriveSuccessorSecret(KEY, RAW)));
+  });
+
+  it('hands the same successor back once, inside the window, to the same client', async () => {
+    const { derived, retired, successor } = await scenario();
+    const { db, calls } = sequencedDb({ selects: [[retired], [successor], [{ ageMs: 2_000 }]], updates: [[{ id: 'r1' }]] });
+    const out = await rotateRefreshToken(db, args, undefined);
+    expect(out).toMatchObject({ ok: true, grace: true, token: derived, familyId: 'fam1', userId: 'u1', audience: 'frontend' });
+    // Only the one-shot marker is written: no family revoke, no new row.
+    expect(calls.updates).toEqual([{ graceUsedAt: expect.any(Date) }]);
+    expect(calls.inserts).toHaveLength(0);
+  });
+
+  it('a lost claim race from the same client gets the winner\'s successor', async () => {
+    const { derived, retired, successor } = await scenario();
+    const liveAtSelect = { ...retired, revokedAt: null, replacedBy: null };
+    const { db, calls } = sequencedDb({
+      // Looked live, then re-read after the winner committed.
+      selects: [[liveAtSelect], [retired], [successor], [{ ageMs: 2_000 }]],
+      updates: [[], [{ id: 'r1' }]],
+    });
+    const out = await rotateRefreshToken(db, args, undefined);
+    expect(out).toMatchObject({ ok: true, grace: true, token: derived });
+    expect(calls.inserts).toHaveLength(0);
+  });
+
+  const reuseCases: Array<[string, () => Promise<{ selects: unknown[][]; args?: Record<string, unknown> }>]> = [
+    ['after the window', async () => {
+      // The age comes from the database clock, not from `revokedAt` here.
+      const { retired, successor } = await scenario();
+      return { selects: [[retired], [successor], [{ ageMs: 10_001 }]] };
+    }],
+    ['when the grace was already used (once per rotation)', async () => {
+      const { retired, successor } = await scenario({ retired: { graceUsedAt: new Date() } });
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]] };
+    }],
+    ['from a different client', async () => {
+      const { retired, successor } = await scenario({ successor: { lastUserAgent: 'curl/8' } });
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]] };
+    }],
+    ['for a successor in another family', async () => {
+      // The family is part of the successor lookup, so another family's row
+      // never comes back.
+      const { retired } = await scenario();
+      return { selects: [[retired], []] };
+    }],
+    ['once the successor was itself used or revoked', async () => {
+      const { retired, successor } = await scenario({ successor: { revokedAt: new Date() } });
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]] };
+    }],
+    ['for a token revoked by sign-out (no successor)', async () => {
+      const { retired } = await scenario({ retired: { replacedBy: null } });
+      return { selects: [[retired]] };
+    }],
+    ['for a successor not derived from this token (step-up, random secret)', async () => {
+      const { retired, successor } = await scenario({ successor: { tokenHash: await hashRefreshToken('random') } });
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]] };
+    }],
+    ['when the window is off', async () => {
+      const { retired, successor } = await scenario();
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]], args: { graceSeconds: 0 } };
+    }],
+    ['without a server key', async () => {
+      const { retired, successor } = await scenario();
+      return { selects: [[retired], [successor], [{ ageMs: 2_000 }]], args: { graceKey: undefined } };
+    }],
+  ];
+
+  for (const [name, build] of reuseCases) {
+    it(`is reuse ${name}: the family is revoked`, async () => {
+      const { selects, args: extra } = await build();
+      const { db, calls } = sequencedDb({ selects, updates: [[{ id: 'r1' }]] });
+      const out = await rotateRefreshToken(db, { ...args, ...extra }, undefined);
+      expect(out).toEqual({ ok: false, reason: 'reuse', userId: 'u1' });
+      expect(calls.updates.at(-1)).toHaveProperty('revokedAt');
+      expect(calls.updates.some((u) => 'graceUsedAt' in u)).toBe(false);
+    });
+  }
+
+  it('is reuse when the one-shot marker was claimed by a concurrent caller', async () => {
+    const { retired, successor } = await scenario();
+    const { db, calls } = sequencedDb({ selects: [[retired], [successor], [{ ageMs: 2_000 }]], updates: [[]] });
+    const out = await rotateRefreshToken(db, args, undefined);
+    expect(out).toEqual({ ok: false, reason: 'reuse', userId: 'u1' });
     expect(calls.updates.at(-1)).toHaveProperty('revokedAt');
   });
 });

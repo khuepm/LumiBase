@@ -37,6 +37,8 @@ import { TagsInterface } from './tags';
 import { TextInterface, TextMultilineInterface } from './text';
 import { ToggleInterface } from './toggle';
 import { TranslatableText } from './translatable-text';
+import { createTranslatableField } from './translatable-field';
+import { TRANSLATABLE_TEXT_INTERFACE, isTranslatableField } from '@lumibase/contracts/field';
 import { RichTextInterface } from './richtext';
 import { WysiwygInterface } from './wysiwyg';
 import type { InterfaceComponent } from './types';
@@ -116,6 +118,13 @@ const REGISTRY: Record<string, InterfaceComponent<any>> = {
 };
 
 export function resolveInterface(field: FieldResource): InterfaceComponent<unknown> {
+  // A translatable field edits one language at a time with its own interface.
+  // `translatable-text` already shows every language itself.
+  if (isTranslatableField(field) && field.interface !== TRANSLATABLE_TEXT_INTERFACE) return TranslatableField;
+  return resolvePlainInterface(field);
+}
+
+function resolvePlainInterface(field: FieldResource): InterfaceComponent<unknown> {
   // 1. Built-in interface named by the field.
   if (REGISTRY[field.interface]) return REGISTRY[field.interface] as InterfaceComponent<unknown>;
 
@@ -134,6 +143,9 @@ export function resolveInterface(field: FieldResource): InterfaceComponent<unkno
 
   return JsonRawInterface as InterfaceComponent<unknown>;
 }
+
+/** One component for every translatable field, so React keeps its state across renders. */
+const TranslatableField = createTranslatableField(resolvePlainInterface);
 
 export const INTERFACE_NAMES = Object.keys(REGISTRY);
 

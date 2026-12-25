@@ -113,6 +113,12 @@ export interface LoginFailureContext {
    * the default pool (the pre-pool key).
    */
   readonly poolId?: string;
+  /**
+   * An attempt on an account that is already locked (#1250, item 9): counted
+   * and audited like any failure, but it does not move the lock deadline, so
+   * attempts during a lockout cannot keep the account locked indefinitely.
+   */
+  readonly keepLock?: boolean;
 }
 
 export interface LoginSuccessContext {
@@ -486,7 +492,7 @@ export async function recordLoginFailure(
   //    target zero rows, but issuing the SQL is wasteful.
   let userFailedCount = 0;
   let userLocked = false;
-  if (emailLower.length > 0) {
+  if (emailLower.length > 0 && !ctx.keepLock) {
     userFailedCount = await safeCount(() =>
       counter.userFailedCount(attemptKey, policy.lockoutWindowSeconds),
     );

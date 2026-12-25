@@ -31,7 +31,7 @@ vi.mock('../../services/auth/mfa-challenge', async (importOriginal) => {
 
 vi.mock('../../modules/mfa/totp-service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../modules/mfa/totp-service')>();
-  return { ...actual, consumeMfaChallengeJti: async () => true, verifyUserTotpCode: async () => true };
+  return { ...actual, takeMfaChallengeAttempt: async () => true, completeMfaChallenge: async () => true, verifyUserTotpCode: async () => true };
 });
 
 vi.mock('../../modules/login-guard/hooks', async (importOriginal) => {

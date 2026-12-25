@@ -12,12 +12,38 @@ import { createDockerKeyProvider, createDockerSigningKeyProvider } from './keys'
 import { DockerRealtimeProvider, getSharedRealtimeHub } from './realtime';
 import { RedisRateLimiter } from '../redis-rate-limiter';
 import { clamdFromEnv } from './clamd';
+import { createCaptchaVerifier } from '../captcha';
 
 export {
   DockerRealtimeProvider,
   InProcessRealtimeHub,
   getSharedRealtimeHub,
 } from './realtime';
+export type {
+  RealtimeEnvelope,
+  RealtimeEnvelopeKind,
+  RealtimeTransport,
+  RealtimeTransportSink,
+  PeerMessageHandler,
+  SiteReadyInfo,
+} from './realtime';
+export {
+  RedisRealtimeTransport,
+  createRedisRealtimeTransport,
+  realtimeRetryDelay,
+  DEFAULT_REALTIME_CHANNEL_PREFIX,
+  DEFAULT_REALTIME_MAX_MESSAGE_BYTES,
+} from './realtime-redis';
+export type { RealtimePubSubClient, RedisRealtimeTransportOptions } from './realtime-redis';
+export {
+  PostgresRealtimeTransport,
+  pgRealtimeRetryDelay,
+  PG_NOTIFY_MAX_INLINE_BYTES,
+  PG_RELAY_TTL_SECONDS,
+} from './realtime-postgres';
+export type { PostgresRealtimeTransportOptions } from './realtime-postgres';
+export { createRealtimeTransportFromEnv, realtimeDatabaseUrl } from './realtime-transport';
+export type { RealtimeTransportEnvOptions } from './realtime-transport';
 export { RedisCacheProvider } from './cache';
 export { RedisMembershipFilter } from './membership-filter';
 export { NoOpEdgeCacheProvider } from './edge-cache';
@@ -30,6 +56,7 @@ export { ImgproxyMediaProcessor } from './media';
 export { createDockerKeyProvider, createDockerSigningKeyProvider } from './keys';
 export { RedisRateLimiter } from '../redis-rate-limiter';
 export { NodeClamdClient, clamdFromEnv } from './clamd';
+export { createNodePinnedTransport, pinnedFetch } from './pinned-fetch';
 
 /** A whole number of at least 1, or `undefined` (the caller's default). */
 function positiveInt(raw: unknown): number | undefined {
@@ -67,8 +94,9 @@ export function createDockerRuntime(env: Record<string, unknown>): RuntimeContex
   // RedisCacheProvider and BullMQProvider.
   redis.on('error', () => {/* intentionally silent — handled per-operation */});
 
+  const cache = new RedisCacheProvider(redis);
   return {
-    cache: new RedisCacheProvider(redis),
+    cache,
     rateLimiter: new RedisRateLimiter(redis),
     edgeCache: new NoOpEdgeCacheProvider(),
     storage: new S3StorageProvider(s3Config),
@@ -88,6 +116,7 @@ export function createDockerRuntime(env: Record<string, unknown>): RuntimeContex
     signingKeys: createDockerSigningKeyProvider(env),
     clamd: clamdFromEnv(env),
     realtime: new DockerRealtimeProvider(getSharedRealtimeHub()),
+    captcha: createCaptchaVerifier(env, cache),
     // Reports itself unavailable on a Redis without the Bloom commands (Redis 7).
     membershipFilter: new RedisMembershipFilter(redis),
     runtime: 'docker',

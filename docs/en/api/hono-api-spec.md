@@ -1,11 +1,11 @@
 ---
-version: 91
-lastUpdated: 2026-12-13T18:26:59.559Z
+version: 108
+lastUpdated: 2026-12-23T18:59:38.115Z
 sourceLang: en
-contentHash: df08a4bb558b96ca
-codeVerified: 2026-12-13T18:35:03.566Z
-codeVerifiedHash: df08a4bb558b96ca
-codeVerifiedClaims: 900
+contentHash: 1647a7663169eac0
+codeVerified: 2026-12-23T18:59:38.115Z
+codeVerifiedHash: 1647a7663169eac0
+codeVerifiedClaims: 958
 ---
 
 # Hono API Specification — LumiBase
@@ -62,6 +62,8 @@ Error response:
 | `RATE_LIMITED` | 429 | Rate limit exceeded — honour `Retry-After` |
 | `RATE_LIMIT_UNAVAILABLE` | 503 | Rate limiter's backing cache is unavailable and the deployment runs the throttle in **fail-closed** mode (`LUMIBASE_RATE_LIMIT_FAIL_CLOSED=true`). Transient — retry with backoff. Not emitted in the default fail-open configuration |
 | `SITE_NOT_FOUND` | 404 | `X-Lumi-Site` header resolves to unknown tenant |
+| `TENANT_READ_ONLY` | 403 | The site is in read-only mode: `GET` / `HEAD` / `OPTIONS` are served, every other method is refused, except under `/api/v1/auth` (but not `POST /api/v1/auth/register` or `POST /api/v1/auth/site-invite`, which add someone to the site) and `/api/v1/me` and the realtime ticket routes. The guard's `reasonCode` is included only for a member or a site API key. Only emitted when the deployment registers a tenant state guard — see [Platform extension points](../architecture/platform-extension-points.md#tenant-state-guard) |
+| `TENANT_SUSPENDED` | 403 | The site is suspended: every authenticated request is refused except `/api/v1/auth` (other than `POST /api/v1/auth/register` and `POST /api/v1/auth/site-invite`) and `/api/v1/me/data-export`. Only a member or a site API key gets this code; anyone else, and every public surface, gets `404 TENANT_NOT_FOUND` instead. Only emitted when the deployment registers a tenant state guard |
 | `TOKEN_EXPIRED` | 401 | JWT has expired — refresh and retry |
 | `SKILL_DENIED` | 403 | AI skill requires a capability the session lacks |
 | `HITL_REQUIRED` | 202 | Dangerous operation gated for human approval |
@@ -76,6 +78,15 @@ Error response:
 | `APPROVAL_ALREADY_DECIDED` | 409 | A conflicting approval decision is already committed |
 | `POOLED_ACCOUNT_STUDIO_ROLE` | 409 | An account of a site's identity pool cannot hold a role with Studio access (#1202) |
 | `SITE_HAS_END_USERS` | 409 | The site already has default-pool end users, so it cannot be given an identity pool (`members` = count) (#1202) |
+| `IMPERSONATION_FORBIDDEN` | 403 | The access token carries an RFC 8693 `act` claim, and the self-service action (`action`: `password`, `mfa`, `linked_identities`, `sessions`, `consents`, `account_deletion`, `data_export`, `api_keys`) is its owner's alone (#1250) |
+| `ACCOUNT_NOT_VERIFIED` | 403 | Sign-in with the right password to an account that has not verified its email address yet; a suspended account is `ACCOUNT_DISABLED` (#1250) |
+| `SUSPENSION_SOURCE_MISMATCH` | 409 | `PATCH /users/:id` cannot re-activate an account another source (`suspendedBy`: `directory_sync`, `anomaly`) suspended (#1250) |
+| `LIMIT_EXCEEDED` | 429 / 403 | A registered entitlement resolver refused: `429` for a request dimension (`api.requests`, `delivery.requests`), `403` for a count dimension (`sites`, `seats`, `hostnames`, `storage.bytes`, `agent.runs`) with `dimension`, `limit`, `retryable`, `current` and optional `helpUrl` / `upgradeUrl`. Never returned when no resolver is registered. See [Platform extension points](../architecture/platform-extension-points.md#count-dimensions) |
+
+> **Soft limits.** With an entitlement resolver registered, a response may carry
+> `X-Lumi-Entitlement-Warning: <dimension>; code=<code>[; limit=<n>][; current=<n>]`
+> when a count dimension is close to its limit. The request succeeded; the
+> header is informational.
 
 > **Deprecation signalling.** A retiring endpoint returns the IETF `Deprecation`
 > and `Sunset` response headers (RFC 8594) plus a `Link rel="deprecation"` to the
@@ -95,12 +106,14 @@ Error response:
 | `limit` | `limit=25` | Items per page (max 200) |
 | `aggregate[count]` | `aggregate[count]=*` | Aggregate functions |
 | `groupBy` | `groupBy=status` | Group aggregation results |
-| `deep` | `deep[author][fields]=name,avatar` | Nested relation query params |
+| `deep` | `deep[author][fields]=name,avatar` | Nested relation query params; to-many relations also take `deep[tags][limit]` |
 
 > Full-text search is a **separate endpoint**, `GET /api/v1/search` (MeiliSearch),
 > not a list-endpoint parameter. It supports single-collection and
 > cross-collection (omit `collection`) queries and is diacritics-insensitive for
-> Vietnamese. See [features/search.md](../features/search.md).
+> Vietnamese. `locale=<code>` searches and returns translatable fields in one
+> language; `POST /api/v1/search/reindex` (site admin) rebuilds a collection's
+> documents page by page. See [features/search.md](../features/search.md).
 
 ### Filter operators
 
@@ -127,6 +140,18 @@ restricted to `[A-Za-z0-9_]` and bound as parameters (injection-safe); depth is
 capped at 8. The `_json_contains` / `_has_*` operators run against the JSONB and
 use the existing GIN index. Top-level keys and structural fields behave exactly
 as before.
+
+**Sorting and filtering through a relation.** When the first segment of a
+dotted key is a many-to-one relation of the collection, the key names a field
+of the related item instead of a JSON path: `sort=author.name`,
+`filter[author.name][_starts_with]=Ad`. One level only; to-many relations do
+not sort or filter. The user needs read access to the related collection and
+to that field, otherwise the request is refused with `403 FIELD_FORBIDDEN`
+before any query runs — the same answer as for a hidden field of the
+collection. Only related rows the user may read, in the requested
+`publicationState`, take part; an item whose related row is outside that
+scope sorts as if the field were empty and does not match. See
+[Editorial UX](../features/editorial-ux.md#sorting-and-filtering-through-a-relation).
 
 **Typed comparisons (Cast_Rule).** Item values are stored as JSONB, so a naive
 comparison is textual (`'10' > '9'` is false). `_eq`, `_neq`, `_in`, `_nin`,
@@ -190,6 +215,15 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 
 ## 1. Auth
 
+> **Captcha (#1261):** on a site whose `auth.captcha` setting is on,
+> `register`, `login`, `forgot-password`, `otp/request`, `magic-link/request`
+> and `resend-verification` need a Turnstile token in the body field `captchaToken`
+> (`403 CAPTCHA_REQUIRED` / `CAPTCHA_INVALID`; an outage follows the site's
+> failure policy: `503 CAPTCHA_UNAVAILABLE` or stricter limits).
+> `GET /api/v1/auth/password-policy` returns the site key and actions as
+> `data.captcha`. Staff sign-in (`realm: "studio"`) is not challenged. See
+> [Bot protection](../security/captcha.md).
+
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `POST` | `/api/v1/auth/login` | public | Exchange Logto auth code or username/password for an access JWT + rotating refresh token |
@@ -205,7 +239,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/.well-known/jwks.json` | public | Public keys (JWK Set) for verifying ES256 session tokens; `404` when no signing key is configured — see [Token signing keys](../operations/token-signing-keys.md) |
 | `POST` | `/api/v1/auth/verify-totp` | public | Second leg of a two-step login (Studio, or `frontend` on a site with `auth.frontendMfa` on) — exchange an MFA challenge token + TOTP (or recovery) code for a session |
 | `POST` | `/api/v1/auth/email-otp/send` | public | Email a six-digit code for a `frontend` challenge whose `methods` include `email_otp` → `202` |
-| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (spends the challenge) → session, `amr: ["pwd","otp"]` |
+| `POST` | `/api/v1/auth/verify-email-otp` | public | Finish a `frontend` challenge with the emailed code (a right code spends the challenge; a wrong one uses one of its 5 attempts) → session, `amr: ["pwd","otp"]` |
 | `POST` | `/api/v1/auth/otp/request` | public | Passwordless sign-in code for the frontend realm (`auth.frontendMfa.passwordless`); generic `202` |
 | `POST` | `/api/v1/auth/otp/verify` | public | Redeem the passwordless code → `frontend` session, `amr: ["email_otp"]` |
 | `POST` | `/api/v1/auth/magic-link/request` | public | Email a one-time sign-in link to `redirectUrl` (one of the site's `auth.frontendMfa.origins`); generic `202` |
@@ -232,14 +266,19 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/security-history` | bearer | The caller's own security events (sign-ins, new devices, password/MFA changes, revocations), redacted; `?cursor=&limit=&scope=site\|account` — see [Security history](../security/security-history.md) |
 | `GET` | `/api/v1/me/security-history/export` | bearer | Download the same history; `?format=json\|csv&scope=` (max 5,000 rows, 10 exports / 15 min) |
 | `GET` | `/api/v1/auth/social/providers` | public | Social login providers enabled for the site |
-| `POST` | `/api/v1/auth/social/:provider/start` | public | Begin Google / Apple / GitHub sign-in (PKCE) → `authorizationUrl` |
+| `POST` | `/api/v1/auth/social/:provider/start` | public | Begin sign-in with a built-in (Google / Apple / GitHub) or a configured generic OIDC / OAuth 2.0 provider (PKCE) → `authorizationUrl` |
 | `GET`/`POST` | `/api/v1/auth/social/callback/:siteId/:provider` | provider | Provider callback (`POST` = Apple `form_post`); redirects to the allow-listed URI with a one-time code |
 | `POST` | `/api/v1/auth/social/exchange` | public | Redeem the one-time code with the client `codeVerifier` → session (`aud: frontend`) |
 | `GET` | `/api/v1/me/identities` | bearer | Linked login identities + `hasPassword` |
 | `POST` | `/api/v1/me/identities/:provider/link` | bearer | Begin linking a provider to the signed-in account |
 | `POST` | `/api/v1/me/identities/complete` | bearer | Finish linking (one-time code + `codeVerifier`) |
 | `DELETE` | `/api/v1/me/identities/:id` | bearer | Unlink a provider (never the last login method) |
+| `POST` | `/api/v1/auth/anonymous` | public | Create a guest (anonymous) account and sign it in; opt-in per site (`auth.anonymous`), rate-limited per IP — see [Anonymous accounts](../security/anonymous-accounts.md) |
+| `GET` | `/api/v1/me/anonymous` | bearer | `{ isAnonymous, expiresAt }` of the signed-in account |
+| `POST` | `/api/v1/me/anonymous/upgrade/email` | bearer | Guest upgrade: email a code to `{ email, password? }` (same `202` whether or not the address is free) |
+| `POST` | `/api/v1/me/anonymous/upgrade/email/verify` | bearer | Finish the upgrade with `{ code }` → the same account, new session |
 | `GET` | `/api/v1/admin/social-providers` | site-admin | Per-site social provider configuration (secrets write-only) |
+| `GET` | `/api/v1/admin/social-providers/presets` | site-admin | Generic provider presets (Microsoft, Facebook, LINE, Zalo) |
 | `PUT`/`DELETE` | `/api/v1/admin/social-providers/:provider` | site-admin | Configure / remove a provider — see [Social login](../security/social-login.md) |
 | `POST` | `/api/v1/users/subscriber-access` | site-admin | Grant subscribers `read` on a collection (Policy DSL) |
 | `GET`/`DELETE` | `/api/v1/users/subscriber-access[/:collection]` | site-admin | List / revoke subscriber read grants |
@@ -256,6 +295,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/automated-decisions` | bearer | Agent-authored revisions on the user's content (GDPR Art. 22) |
 | `GET` | `/api/v1/retention` | admin | Report configured retention horizons |
 | `POST` | `/api/v1/retention/run` | admin | Prune `activity` + handled `notifications` past horizons |
+| `GET` | `/api/v1/activity?limit=&offset=&sort=` | site-admin | Activity log, newest first. `sort`: `created_at`, `user_id`, `action`, `collection` or `ip`, `-` prefix for DESC; ties by newest entry, then id |
 
 Cookie-sourced `/auth/refresh` + `/auth/logout` require the
 `X-LumiBase-Refresh` header (CSRF brake). Refresh tokens are delivered both
@@ -284,8 +324,9 @@ return a session. It returns a challenge instead:
 ```
 
 The challenge token carries the `mfa-challenge` audience, so it cannot be
-replayed as a session JWT, and its `jti` is single-use (tracked in the cache
-provider). Verification is rate-limited per user and per IP. A successful
+replayed as a session JWT. Its `jti` allows 5 second-factor attempts (tracked
+in the cache provider): a wrong code uses one, a right one spends the challenge,
+so one challenge opens at most one session. Verification is rate-limited per user and per IP. A successful
 verify issues the access JWT with `amr: ["pwd", "totp"]`. Policy-driven
 step-up (`anomalyAction: 'require_mfa'`) uses the same challenge flow when the
 user has TOTP enrolled, and still returns `401 MFA_REQUIRED` when they do not.
@@ -336,7 +377,7 @@ codes added by these paths:
 | Code | Status | When |
 |---|---|---|
 | `AUTH_POLICY_UNAVAILABLE` | 503 | A frontend path could not read `auth.frontendMfa` (fail closed) |
-| `MFA_NOT_SUPPORTED` | 403 | The challenge's realm or the site's mode does not allow this factor |
+| `MFA_NOT_SUPPORTED` | 403 | The challenge's realm or the site's mode does not allow this factor, or the account has an enrolled TOTP or passkey (the emailed code never stands in for one) |
 | `INVALID_CODE` | 401 | Wrong, expired or used emailed code |
 | `PASSWORDLESS_DISABLED` | 404 | The site has not turned on `passwordless` |
 | `PASSWORDLESS_NOT_ALLOWED` | 403 | The account has Studio access on this site, a second factor enrolled, or belongs to more than this site (another site, an organization, the bootstrap account) |
@@ -344,7 +385,7 @@ codes added by these paths:
 | `MAGIC_LINK_INVALID` | 401 | Unknown, expired or used sign-in link |
 | `PASSKEY_NOT_ENABLED` | 403 | Frontend passkeys are off for this site |
 | `PASSKEY_REALM_MISMATCH` | 403 | A frontend passkey for an account that signs in through the Studio |
-| `SETTING_INVALID` | 400 | `POST /settings` with an `auth.frontendMfa` value that does not validate |
+| `SETTING_INVALID` | 400 | `POST /settings` with an `auth.frontendMfa` value that does not validate, or an AI quota setting (`aiGeneration`, `aiEmbedding`, `aiRerank`) with a field that is unknown or not a whole number at or above its minimum |
 
 **Consent management** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 
@@ -415,6 +456,17 @@ manifest and chosen per site. Full guide: [Release flags](../features/release-fl
 The manifest endpoints refuse API keys. A gated route answers `404 NOT_FOUND`
 while its flag is off, like an unknown route.
 
+### Feature discovery
+
+Which additional features a deployment provides for the active site, so a
+client can leave out UI for modules that are not installed. Guide:
+[Platform extension points](../architecture/platform-extension-points.md#feature-gate).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — feature names, sorted, without duplicates. Always `{ "features": [] }` unless the deployment registers a feature gate. `Cache-Control: private, no-store` |
+
+The list describes additions only. No built-in endpoint is switched by it.
 
 ### In-app upgrade
 
@@ -703,6 +755,39 @@ Approval rechecks live requester access and the human decider's authority. Execu
 
 Organization errors additionally include `400 VALIDATION`, `400 SCOPE_NOT_ALLOWED`, `403 ORGANIZATION_FORBIDDEN`, `403 ORG_SIGNUP_DISABLED`, `403 SITE_NOT_IN_ORGANIZATION`, `404 NOT_FOUND`, `409 LAST_OWNER`, `409 ORGANIZATION_NOT_EMPTY`, and `409 CONFLICT`.
 
+### Instance-plane provisioning (ADR-013 §6)
+
+`POST /api/v1/instance/organizations` creates an organization with its first site in one transaction. It is not a tenant route: no `X-Lumi-Site`, no session, no API key. The caller sends `Authorization: Bearer <LUMIBASE_INSTANCE_TOKEN>` and a required `Idempotency-Key` header (8–128 visible ASCII characters). Without `LUMIBASE_INSTANCE_TOKEN` configured, or with a wrong credential, the route answers `404 NOT_FOUND`. This is the only route of the instance plane: it creates, and nothing under `/api/v1/instance` reads, updates or deletes.
+
+```json
+{
+  "organization": { "slug": "acme", "name": "Acme" },
+  "site": { "id": "acme-main", "name": "Acme" },
+  "owner": { "email": "owner@acme.example" },
+  "subdomain": "acme",
+  "inviteOrigin": "https://studio.example.com"
+}
+```
+
+`organization.slug`, `site.id`, `subdomain` and `inviteOrigin` are optional; unknown fields are rejected.
+
+`organization.slug` follows the `POST /orgs` rule (lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters) and may not be a reserved name: every reserved free-subdomain label (`api`, `admin`, `studio`, `www` …) plus `default`, `instance`, `lumibase`, `new`, `null`, `org`, `orgs`, `organization`, `organizations`, `owner`, `platform`, `settings`, `setup`, `signup`, `site`, `sites`, `system` and `undefined` (`RESERVED_ORGANIZATION_SLUGS` in `@lumibase/contracts`). A reserved or malformed slug is `400 VALIDATION`. A slug the caller sends is used exactly and never altered. Without one, the server derives it from `name` (accents folded, other characters become `-`, at most 48 characters: `Công ty Đà Lạt` → `cong-ty-da-lat`) and appends a random 6-character suffix (`acme-k3x9q2`) when that slug is taken, reserved or empty. A replay returns the slug stored the first time. The response is `201` with `{ data: { organization: { id, slug, name }, site: { id, name }, owner: { userId, email, role: "owner", created }, subdomain: { id, hostname } | null } }`.
+
+| Case | Response |
+|---|---|
+| First request with a key | `201`; user (created as a pending invitation, or an existing account linked), organization, `owner` membership, first site with its roles and the optional subdomain commit together |
+| Same key, same payload | `201` with the stored result and `Idempotency-Replayed: true`; nothing new is created. `inviteOrigin` is not part of the payload comparison, so the key can be replayed with another or no origin |
+| Same key, different payload | `422 IDEMPOTENCY_KEY_REUSED` |
+| Missing or malformed key | `400 IDEMPOTENCY_KEY_REQUIRED` |
+| Caller-chosen slug, site id or subdomain already used (including a concurrent request that committed first) | `409 ORGANIZATION_SLUG_TAKEN` / `409 SITE_ID_TAKEN` / `409 DOMAIN_TAKEN`; nothing is created |
+| Subdomain that lands on a host of the instance itself (`LUMIBASE_PUBLIC_URL`, `LUMIBASE_STUDIO_URL`), as `POST /domains` refuses | `409 DOMAIN_RESERVED`; nothing is created |
+| Owner email matches an account whose mailbox is unproven, or that is not active | `409 OWNER_NOT_ELIGIBLE` |
+| Over the per-IP limit (`LUMIBASE_INSTANCE_RATE_LIMIT`, default 30/min) | `429 RATE_LIMITED`; `503 RATE_LIMIT_UNAVAILABLE` when the limiter cannot answer. Without a known client IP, holders of the credential and everyone else count against two separate buckets |
+
+A refused request stores nothing, so its key can be reused. A new owner account has no password: when `inviteOrigin` is an origin the instance already trusts and email is configured, the owner receives the same accept-invite link as a teammate invite. Each provisioning writes one `instance_organization_provisioned` audit row with `organizationId` and a non-secret fingerprint of the credential.
+
+After the commit the route finalizes the site's caches, writes the subdomain's host mapping and sends the invite. If one of these fails, the response is still `201` and carries `meta: { effects: "pending" }`, and one `instance_provisioning_effect_failed` warning is logged. Retry with the same key to repair it. A replay re-checks the current rows first: it does not repair a site that has since been deleted, or a hostname that now belongs to another site.
+
 ---
 
 ## 2. Schema Admin
@@ -777,6 +862,8 @@ Fields live under their collection. There is no separate `/api/v1/fields` route.
 | `GET` | `/api/v1/collections/:name/fields` | List fields in a collection (`schema:read`) |
 | `PUT` | `/api/v1/collections/:name/fields/:field` | Create or update a field (`schema:update`) |
 | `DELETE` | `/api/v1/collections/:name/fields/:field` | Remove a field (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
+| `POST` | `/api/v1/collections/:name/translatable/preview` | What turning translations on or off would do (#1164): body `{ enable?, disable? }` (field names), returns `{ collection, defaultLanguage, fields[{ field, action, changed, items, losingTranslations, refusal }] }`. Writes nothing (`schema:read`) |
+| `POST` | `/api/v1/collections/:name/translatable` | Set or clear the `translatable` flag on several fields and convert stored values: on wraps each value as `{ [defaultLanguage]: value }`, off keeps the default-language value. Refused as a whole when one field cannot be translatable (`schema:update`) |
 
 The field name comes from the path. `PUT` creates the field when it does not
 exist and updates it otherwise; send `renameFrom` to rename an existing field
@@ -898,11 +985,11 @@ active `siteId`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/v1/items/:collection` | List items (paginated, filterable) |
+| `GET` | `/api/v1/items/:collection` | List items (paginated, filterable). `?locale=<code>&fallback=true\|false\|<code,code>` returns each translatable field as one value, runs filter and sort on that language, and adds `meta.locale: { locale, fallback[], fallbacks: { <itemId>: { <fieldPath>: <code> } } }`; `400 LOCALE_NOT_SUPPORTED` ([Translations and i18n](../features/translations-i18n.md)) |
 | `POST` | `/api/v1/items/:collection` | Create item (or array for bulk) |
 | `GET` | `/api/v1/items/:collection/export` | Stream the collection as CSV or JSON ([Data export](../features/data-export.md)) |
-| `GET` | `/api/v1/items/:collection/:id` | Get single item; sends `ETag` |
-| `PATCH` | `/api/v1/items/:collection/:id` | Partial update; honours `If-Match` |
+| `GET` | `/api/v1/items/:collection/:id` | Get single item; sends `ETag`. With `?locale=` (and optional `fallback=`) translatable fields are one value, the response adds `meta.locale`, and no `ETag` is sent |
+| `PATCH` | `/api/v1/items/:collection/:id` | Partial update; honours `If-Match`. A translatable field's language map is merged into the stored one; `null` for one language removes that language |
 | `PUT` | `/api/v1/items/:collection/:id` | Full replace; honours `If-Match` |
 | `DELETE` | `/api/v1/items/:collection/:id` | Delete item — **409 if blocked by dependents** |
 | `GET` | `/api/v1/items/:collection/:id/dependents` | List records that reference this item |
@@ -910,6 +997,8 @@ active `siteId`.
 | `POST` | `/api/v1/items/:collection/:id/reorder` | Manual ordering on a `meta.manualSort` collection: `{ after: id \| null }` or `{ before: id }` ([Editorial UX](../features/editorial-ux.md#manual-ordering)) |
 | `POST` | `/api/v1/items/:collection/:id/duplicate` | Save-as-copy: a `draft` copy with unique fields suffixed (`relations` in the body; see below) |
 | `POST` | `/api/v1/items/:collection/:id/move` | Move an item and its subtree in a tree collection; list with `?tree=children\|subtree\|ancestors` ([Hierarchical collections](../features/hierarchical-collections.md)) |
+| `GET` | `/api/v1/items/:collection/:id/translation-status` | Status of the item's translations per field and language, one status per language, and `writableLanguages` (`null` = all) |
+| `PATCH` | `/api/v1/items/:collection/:id/translation-status` | `{ language, status, fields? }` → marks the existing values of one language as `machine`, `draft`, `review` or `approved`. `403 LOCALE_FORBIDDEN` for a language the caller may not write |
 | `GET` | `/api/v1/items/:collection/:id/revisions` | List revisions |
 | `POST` | `/api/v1/items/:collection/:id/revert` | Revert to revision |
 | `GET` | `/api/v1/items/:collection/:id/revisions/compare?from=&to=` | Field-level comparison of two snapshots: `from` = revision id or `empty` (default), `to` = revision id or `current` (default); read-masked ([Editorial UX](../features/editorial-ux.md#comparing-revisions)) |
@@ -1205,8 +1294,8 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET` | `/api/v1/permissions/me` | Effective permission matrix for current user |
 | `POST` | `/api/v1/permissions/check` | Debug: evaluate a policy rule |
-| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | Role CRUD |
-| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | Policy CRUD |
+| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | Role CRUD. `parentId` makes the role inherit its ancestors' permission rows ([ADR-357](../architecture/decisions/adr-357-role-inheritance.md)); a parent that is the role itself, is not in the site, closes a cycle, exceeds 8 levels or is set on the public role answers `400` with `ROLE_PARENT_SELF` / `ROLE_PARENT_NOT_FOUND` / `ROLE_PARENT_CYCLE` / `ROLE_PARENT_TOO_DEEP` / `ROLE_PARENT_PUBLIC`. `GET /api/v1/roles/:id` adds `inherited` and `inheritance.status` |
+| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | Policy CRUD. A policy with `managedRoleId` carries a role's Admin access / App access flags and is kept by the database: editing or deleting it, adding permission rows or users, attaching it to another role or an API key, or detaching it from its role answers `409 ROLE_FLAG_POLICY_MANAGED` |
 | `GET/POST/DELETE` | `/api/v1/policies/:id/permissions` | Permission rules in a policy |
 | `POST` | `/api/v1/policies/:id/attach` | Attach policy to a role, user, or team |
 
@@ -1230,7 +1319,6 @@ environment answers `X-Robots-Tag: noindex, nofollow`.
 | `GET/PATCH/DELETE` | `/api/v1/users/:id` | Get / update / delete user |
 | `GET`/`PATCH` | `/api/v1/users/:id/metadata` | Read / replace a member's `publicMetadata` and `privateMetadata` on this site (site admin) |
 | `POST` | `/api/v1/users/invite` | Send invitation email |
-| `POST` | `/api/v1/users/:id/impersonate` | Impersonate (admin only) |
 | `GET` | `/api/v1/users/:id/sessions` | List active sessions |
 | `DELETE` | `/api/v1/sessions/:id` | Revoke a session |
 | `GET/POST/PATCH/DELETE` | `/api/v1/teams` | Team CRUD |
@@ -1350,8 +1438,11 @@ See `.kiro/specs/presets-inheritance`.
 | `POST` | `/api/v1/tm` | Upsert an entry |
 | `PATCH` | `/api/v1/tm/:id` | Edit target/quality/source (siteId-scoped, 404 cross-tenant) |
 | `DELETE` | `/api/v1/tm/:id` | Delete an entry (siteId-scoped) |
-| `POST` | `/api/v1/tm/lookup` | Best fuzzy match `{ query, sourceLang, targetLang, threshold? }` → `{ match }` |
-| `POST` | `/api/v1/tm/translate` | MT pipeline `{ text, from, to }` (TM → glossary → provider) |
+| `POST` | `/api/v1/tm/lookup` | Best fuzzy match `{ query, sourceLang, targetLang, threshold? }` → `{ match: { entry, score } | null }`, `meta { threshold, limited }` |
+| `POST` | `/api/v1/tm/translate` | MT pipeline `{ text, from, to, provider? }` (TM → glossary → provider). `503 MT_NOT_CONFIGURED` when the site has no translation provider |
+| `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → translated field values for one language; nothing is saved |
+
+Every `/api/v1/tm` route refuses publishable API keys and frontend (subscriber) sessions with `403 FORBIDDEN`; other callers need `lumibase_translation_memory` read (list, lookup), create, update or delete, and `lumibase_machine_translation` `create` plus memory read for `translate` and `translate-item` (site admins bypass). `POST /tm` answers `409 TM_FULL` at `TM_MAX_ENTRIES_PER_SITE`. A text is at most 20,000 characters; one `translate-item` call takes at most 500 texts and 100,000 characters (`413 MT_REQUEST_TOO_LARGE`). DeepL calls are charged to the site's MT budget (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` with `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); see `MT_SITE_*` in `deployment/environment-variables.md`. `translate` and `translate-item` reuse a paid translation of the exact same text (same provider and model, pair, glossary and style guide) for 24 hours at no charge (`cached`); provider output is never written to translation memory, `mt` entries (unreviewed provider output) are matched exactly only, and a locale suggestion approved on its own is stored as `human` (one approved through `decide-bulk` stays `mt`). `MT_PRINCIPAL_QUOTA_EXCEEDED` with `Retry-After` means the job fits one user's or key's daily share but not what is left of it today; without `Retry-After`, the job is larger than that whole share (split it); `MT_BUDGET_EXCEEDED` without `Retry-After` means the job is larger than the site's whole daily budget. Fuzzy lookups take each text's candidates closest in length first (code points), at most 5,000 per text: within that the answer is a full scan's; above it a near match can be missed (on short strings, above about 5,000 entries), and `meta.limited` / `memory.limited` is then `true`, as it is when the work bound cut a lookup short. A possible miss is never silent. An indexed similarity search (`pg_trgm`) is the follow-up.
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Learn-TM (Studio) upserts
 human translations on save when `translations.learnTm` is enabled.
@@ -1682,6 +1773,11 @@ All routes mount under the authenticated chain; the token's roles are the capabi
 | `GET` | `/api/v1/agent/receipts` | Agent receipts (#713): read-only aggregation of runs (by status/agent, failure rate), tool calls by skill × outcome with p50 latency, approvals (status, approver, latency p50/p90/avg), vetoes, `askUser` questions, human overrides, token/USD cost, drift, incidents, autonomy grants and promotions, a daily series and the alert thresholds crossed. `?since&until` (ISO, default the last 30 days, at most 180 days; `400 VALIDATION` / `WINDOW_TOO_WIDE`). Admin (control plane). See [agent receipts](../features/agent-receipts.md) |
 | `GET` | `/api/v1/agent/receipts/export` | CSV (`text/csv`) of `?kind=runs` (default) \| `tool_calls` \| `approvals` over the same window, at most 10,000 rows (`X-Export-Rows`, `X-Export-Truncated`). Tool inputs/outputs are never exported; text cells that start with `= + - @` are prefixed with `'` |
 | `GET/PUT` | `/api/v1/agent/receipts/alerts` | Alert thresholds (`maxRunFailureRate`, `maxVetoRate`, `maxOverrideRate`, `maxApprovalLatencyP90Minutes`, `maxCostUsd`, `maxTokens`, `maxOpenDrift`, `maxIncidents`); an absent key is not checked. Stored in the `agent.receipts.alerts` setting; unknown keys or rates outside 0–1 → `400 VALIDATION` |
+| `GET` | `/api/v1/languages` | Site language registry (#1164): `{ version, defaultLanguage, languages[{ code, name, direction, enabled, fallback }], supported }`. Any member of the site. `GET /api/v1/languages/catalog` lists suggested languages; `GET /api/v1/languages/:code/usage` returns `{ items, strings }` held in that language and `GET /api/v1/languages/completeness` returns `[{ code, filled, total, percent }]` over all translatable values (both site admin) |
+| `POST` | `/api/v1/languages` | Add a language `{ code, name?, direction?, enabled?, fallback? }`; `code` is a BCP-47 tag stored in canonical form. `201`; `400 VALIDATION` / `LANGUAGE_FALLBACK_*`; `409 LANGUAGE_DUPLICATE`. Site admin |
+| `PATCH` | `/api/v1/languages/:code` | Change `name`, `direction`, `enabled`, `fallback` (omitted keys are left alone). `404 LANGUAGE_NOT_FOUND`; `409 LANGUAGE_DEFAULT_DISABLED`; `400 LANGUAGE_FALLBACK_SELF` / `_UNKNOWN` / `_DISABLED` / `_CYCLE`. Site admin |
+| `PUT` | `/api/v1/languages/order` \| `/default` | `{ codes }` reorders (must list every language once, else `400 LANGUAGE_ORDER_MISMATCH`); `{ code }` makes a registered language the site default (`sites.default_language`). Site admin |
+| `DELETE` | `/api/v1/languages/:code` | Remove from the registry. Content is never deleted: `409 LANGUAGE_IN_USE` with `usage` while items or translation strings hold values in it, until repeated with `?confirm=true`; `409 LANGUAGE_IS_DEFAULT` for the default language. Site admin. See [translations](../features/translations-i18n.md) |
 | `POST` | `/api/v1/locale-generation/jobs` | One-shot translation generator for a new locale (#714). Body `{ locale, sourceLocale? = 'en', collections, includeUi? = true, provider? }`; adds the locale to the `locales` setting and queues a job that translates missing `translatable-text` values and `ui` strings (translation memory → glossary → MT) into the review queue. `202` with the job; `400` `VALIDATION` / `NO_TRANSLATABLE_FIELDS` / `PROVIDER_UNAVAILABLE`; `409 JOB_ACTIVE`. Control plane (site administrators). See [locale generator](../features/locale-generator.md) |
 | `GET` | `/api/v1/locale-generation/jobs[/:id]` | Jobs with `status`, `cursor`, `counters`; one job adds `review` (suggestions by state) |
 | `POST` | `/api/v1/locale-generation/jobs/:id/cancel` \| `/resume` | Cancel a queued/running job between chunks; re-queue a failed/cancelled job at its cursor (`409` otherwise) |
@@ -2114,6 +2210,17 @@ executed safely: every referenced field must be in the collection's field
 whitelist and the query is scoped to the active site — no user input reaches SQL
 identifiers.
 
+A panel query is a read of its collection and returns only what the caller could
+read through `/items`: without `read` on the collection it answers
+`403 { errors: [{ code: 'FORBIDDEN' }] }` (before saying whether the collection
+exists), the rows are narrowed by the same row rule, and a field the permission
+hides cannot be used as `field`, `groupBy`, `filter` key or `dateRange.field`
+(`400 INVALID_FIELD`). A caller limited to some rows always reads the item store,
+even for a panel on a materialized source. Creating, editing and deleting
+dashboards and panels needs a role with Studio access (or an administrator),
+else `403 FORBIDDEN`; listing, reading and the two query routes are open to every
+principal of the site.
+
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/dashboards` | List dashboards |
@@ -2201,7 +2308,11 @@ admin and `ENCRYPTION_KEY` (tokens are stored encrypted, never returned).
 | `GET` | `/api/v1/integrations/git/:id/pull-requests/:number/ci` | CI runs for the integration |
 | `POST` | `/api/v1/integrations/git/:id/pull-requests/:number/validate` | Validate config + post `lumibase/content-validation` commit status |
 | `GET` | `/api/v1/integrations/git/:id/ci-runs/:runId/logs` | Fetch + cache CI log (blob storage) |
-| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Reconcile `lumibase/intents.json` into content intents (+ drift scan/reconcile) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Reconcile `lumibase/intents.json` into content intents (+ drift scan/reconcile); `lumibase/schema.json` becomes a pending schema approval (`data.schema`) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/schema/plan` | Dry run: diff + risk of `lumibase/schema.json` against the site (no writes) |
+| `GET` | `/api/v1/integrations/git/:id/gitops/approvals` | Pending GitOps schema approvals (`?status=all` for history) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/approvals/:approvalId/decide` | Approve/reject a schema apply; `{ decision, reason?, confirmDestructive? }` — signed-in person only |
+| `POST` | `/api/v1/integrations/git/:id/gitops/export` | Write back schema + intents + roles/policies as a PR on `lumibase/sync-<timestamp>`; `{ base?, draft? }` → `opened` / `updated` / `no_changes` |
 | `GET` | `/api/v1/integrations/git/:id/provenance` | Provenance `?collection=&itemId=` — which commit/PR changed an item |
 
 Public (no session; signature-verified or single-use state):
@@ -2334,7 +2445,7 @@ No `Authorization` header needed. Permission applied via `public` role.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/v1/deliver/page/:slug` | 1-roundtrip page hydration |
+| `GET` | `/api/v1/deliver/page/:slug` | 1-roundtrip page hydration. `?locale=<code>&fallback=` flattens translatable fields of section items and adds a top-level `locale` key; the cache key and `ETag` use the resolved language chain; an unsupported locale is `400 LOCALE_NOT_SUPPORTED` with `no-store` |
 | `GET` | `/api/v1/deliver/items/:collection` | Public item list |
 | `GET` | `/api/v1/deliver/menu/:key` | Menu config |
 
@@ -2460,7 +2571,8 @@ Mounted on the authenticated `api` app BEFORE the ClickHouse CDC control-plane r
 
 | Method | Path | Guard | Description |
 |---|---|---|---|
-| GET | `/cdc/events` | capability `cdc:subscribe` (admin implies) | Keyset-paginated change events. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (long-poll seconds ≤25 — holds an empty first read until an event arrives). Returns `{ data, meta: { nextCursor, hasMore } }`. Envelope `type` is `<resource>.<operation>` (`items.*` content, `collections.*`/`fields.*` schema). 400 malformed cursor; 410 `CURSOR_EXPIRED` + `earliestCursor` past retention. |
+| GET | `/cdc/events` | capability `cdc:subscribe` (admin implies) | Keyset-paginated change events. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (long-poll seconds ≤25 — holds an empty first read until an event arrives). Returns `{ data, meta: { nextCursor, hasMore } }`. Envelope `type` is `<resource>.<operation>` (`items.*` content, `collections.*`/`fields.*` schema, `settings.*` site settings with secrets redacted). 400 malformed cursor; 410 `CURSOR_EXPIRED` + `earliestCursor` past retention. |
+| GET | `/cdc/stream` | capability `cdc:subscribe` (admin implies) | The same feed over Server-Sent Events. Query: `cursor` (or header `Last-Event-ID`), `from` (`earliest`\|`now`), `collections` (CSV), `operations` (CSV), `payload` (`snapshot`\|`reference`), `heartbeat` (seconds, 5–60). Events: `change` (data = envelope, SSE `id` = its cursor), `end` after five minutes (reconnect), `error`. At-least-once; resume with the last id. 400 malformed cursor; 410 `CURSOR_EXPIRED` + `earliestCursor` before the stream opens. |
 | GET/POST | `/cdc/subscriptions` | site admin | List (with per-subscription lag) / create (max 50 per site → 403; duplicate name → 409; `kind=webhook` requires a webhook **with a secret** → 400). |
 | GET/PATCH/DELETE | `/cdc/subscriptions/:id` | site admin | Detail / update filters + pause/resume (invalid transition → 409) / delete (audited). |
 | POST | `/cdc/subscriptions/:id/ack` | capability `cdc:subscribe` | Commit a pull checkpoint. Forward-only — rewind → 409 `ACK_REGRESSION`. |

@@ -2,11 +2,11 @@
 set -euo pipefail
 
 # PostgreSQL Backup Script
-# Dumps the database and uploads to S3/MinIO
+# Dumps the database and uploads to S3-compatible storage
 #
 # Required environment variables:
 #   DATABASE_URL    - PostgreSQL connection string
-#   S3_ENDPOINT    - S3-compatible endpoint (e.g., http://minio:9000)
+#   S3_ENDPOINT    - S3-compatible endpoint (e.g., http://rustfs:9000)
 #   S3_BUCKET      - Target S3 bucket for backups
 #   S3_ACCESS_KEY  - S3 access key
 #   S3_SECRET_KEY  - S3 secret key

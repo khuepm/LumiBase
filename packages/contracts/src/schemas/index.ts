@@ -31,6 +31,7 @@ export {
   CdcAckSchema,
   CdcReplaySchema,
   CdcFeedQuerySchema,
+  CdcStreamQuerySchema,
   CdcFeedSettingsSchema,
   type CdcCursor,
   type CdcOperation,
@@ -149,6 +150,8 @@ export {
   CATALOGUED_UPLOAD_MIME_TYPES,
   DANGEROUS_FILENAME_EXTENSIONS,
   validateUploadFilename,
+  validateUploadStorageKey,
+  storageKeyBasename,
   hasBidiControl,
   type UploadFilenameIssue,
   UPLOAD_TYPE_CATALOGUE,
@@ -168,6 +171,40 @@ export {
 } from './upload-policy';
 
 export { TM_DEFAULT_THRESHOLD } from './translation';
+export {
+  LANGUAGE_REGISTRY_SETTING_KEY,
+  LANGUAGE_REGISTRY_VERSION,
+  MAX_SITE_LANGUAGES,
+  MAX_LANGUAGE_FALLBACKS,
+  LANGUAGE_CATALOG,
+  RTL_LANGUAGE_CODES,
+  RTL_SCRIPT_CODES,
+  LanguageCodeSchema,
+  SiteLanguageSchema,
+  SiteLanguageCreateSchema,
+  SiteLanguageMutableSchema,
+  canonicalizeLanguageCode,
+  isLanguageCode,
+  baseLanguageOf,
+  languageDirectionOf,
+  defaultLanguageName,
+  defaultSiteLanguage,
+  checkLanguageRegistry,
+  supportedLanguageCodes,
+  buildLanguageRegistry,
+  normalizeLanguageRegistry,
+  resolveFallbackChain,
+  validateLanguageRegistrySetting,
+  type LanguageDirection,
+  type LanguageCatalogEntry,
+  type SiteLanguage,
+  type SiteLanguageCreateInput,
+  type SiteLanguagePatchInput,
+  type LanguageRegistry,
+  type LanguageRegistryView,
+  type LanguageRegistryProblem,
+  type LanguageRegistryProblemCode,
+} from './languages';
 export {
   REVIEW_PRESETS,
   REVIEW_RUN_STATUSES,
@@ -442,6 +479,7 @@ export {
   type PageviewSettings,
 } from './pageviews-settings';
 export * from './organizations';
+export * from './instance-provisioning';
 export * from './organization-tools';
 
 export {
@@ -464,6 +502,7 @@ export {
 
 // Field option parity — allowClear / minLength / maxLength / slug (#751).
 export * from './field-options';
+export * from './translatable';
 export { GeoPointSchema, GeoNearSchema, GeoBBoxSchema } from './geopoint';
 export { richTextValueSchema, RichTextDocumentSchema } from './richtext';
 export * from './preview';

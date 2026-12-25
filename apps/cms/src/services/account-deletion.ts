@@ -229,12 +229,15 @@ export class AccountNoLongerActiveError extends Error {
  *   - API keys the user created and that are still live revoked.
  *
  * The `status = 'active'` predicate on the update makes a concurrent second
- * request a no-op that throws {@link AccountNoLongerActiveError}.
+ * request a no-op that throws {@link AccountNoLongerActiveError}. A caller
+ * deleting on the owner's behalf (the identity service) may also accept other
+ * non-terminal states through `fromStatuses`; `deleted` is never one of them.
  */
 export async function executeAccountDeletion(
   db: AccountDeletionDb,
   userId: string,
   now: Date = new Date(),
+  fromStatuses: readonly ('active' | 'invited' | 'suspended')[] = ['active'],
 ): Promise<AccountDeletionResult> {
   return db.transaction(async (tx) => {
     const flipped = await tx
@@ -246,7 +249,10 @@ export async function executeAccountDeletion(
         tfa: {},
         updatedAt: now,
       })
-      .where(and(eq(users.id, userId), eq(users.status, 'active')))
+      .where(and(
+        eq(users.id, userId),
+        fromStatuses.length === 1 ? eq(users.status, fromStatuses[0]!) : inArray(users.status, [...fromStatuses]),
+      ))
       .returning({ id: users.id });
     if (flipped.length === 0) throw new AccountNoLongerActiveError();
 

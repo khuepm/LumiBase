@@ -22,6 +22,7 @@ import app from './index';
 import { FIVE_MINUTE_SWEEPS, HOURLY_SWEEPS, MINUTE_SWEEPS, perDatabase, runWorkerSweeps } from './cloudflare-cron-parity';
 import { attachSiteDatabases } from './platform/database';
 import { processCloudflareQueue } from './cloudflare-queue';
+import { memoisedSiteWorkGate, openSiteScope, siteWorkGate } from './platform/tenant-state';
 import { createCloudflareSystemDb } from './cloudflare-system-db';
 import type { Bindings } from './env';
 import { runScheduledRotation } from './modules/audit/scheduled';
@@ -134,7 +135,11 @@ export default Sentry.withSentry(
     // resolver registered: one pass on `db`, unscoped, as before.
     attachSiteDatabases({ db, runtime, env: env as unknown as Record<string, unknown> });
 
-    const sweepDeps = { db, runtime, env: env as unknown as Record<string, unknown> };
+    // Tenant state gate (platform extension point): allows everything, without
+    // a lookup, unless a deployment entry registered a guard.
+    // One scheduled invocation: each site is asked about once per kind.
+    const tenantGate = memoisedSiteWorkGate(siteWorkGate({ runtime, db }));
+    const sweepDeps = { db, runtime, env: env as unknown as Record<string, unknown>, tenantGate };
     // Release manifest pull (#897), on every trigger: it pulls only when the
     // refresh interval has passed since the last attempt by any isolate, so
     // overlapping triggers do not multiply requests. Opt-in, never throws.
@@ -166,6 +171,7 @@ export default Sentry.withSentry(
                   config: resolveImportConfig(env as unknown as Record<string, string | undefined>),
                   realtime: runtime.realtime,
                   env: env as unknown as Record<string, unknown>,
+                  tenantGate,
                 },
                 { budgetMs: 25_000, scope: pass.scope },
               ), sweepDeps),
@@ -177,7 +183,7 @@ export default Sentry.withSentry(
         Promise.all([import('./services/locale-generation-service'), import('./routes/locale-generation')])
           .then(([{ runLocaleJobTick }, { localeJobDeps }]) =>
             perDatabase('locale-generation', (pass) =>
-              runLocaleJobTick(localeJobDeps(pass.db, env as unknown as Bindings), {
+              runLocaleJobTick({ ...localeJobDeps(pass.db, env as unknown as Bindings, runtime.cache), tenantGate }, {
                 budgetMs: 25_000,
                 scope: pass.scope,
               }), sweepDeps),
@@ -188,7 +194,7 @@ export default Sentry.withSentry(
       ctx.waitUntil(
         Promise.all([import('./services/environments/fork'), import('./services/environments/limits')])
           .then(([{ runEnvironmentForkTick }, { environmentLimitsFromEnv }]) =>
-            perDatabase('environments', (pass) =>
+            perDatabase('environments', async (pass) =>
               runEnvironmentForkTick(
                 { db: pass.db, keyProvider: runtime.keys, encryptionKey: (env as unknown as Bindings).ENCRYPTION_KEY },
                 {
@@ -196,7 +202,7 @@ export default Sentry.withSentry(
                   limits: environmentLimitsFromEnv(env as unknown as EnvironmentLimitsEnv),
                   cache: runtime.cache,
                   env: env as unknown as Record<string, unknown>,
-                  scope: pass.scope,
+                  scope: await openSiteScope(tenantGate, 'write', db, pass.scope),
                 },
               ), sweepDeps),
           )
@@ -207,8 +213,11 @@ export default Sentry.withSentry(
       ctx.waitUntil(
         import('./modules/members/tick')
           .then(({ runMembersTick, membersTickDeps }) =>
-            perDatabase('members', (pass) =>
-              runMembersTick({ ...membersTickDeps(pass.db, env, runtime.keys), scope: pass.scope }, { budgetMs: 25_000 }), sweepDeps),
+            perDatabase('members', async (pass) =>
+              runMembersTick(
+                { ...membersTickDeps(pass.db, env, runtime.keys), scope: await openSiteScope(tenantGate, 'write', db, pass.scope) },
+                { budgetMs: 25_000 },
+              ), sweepDeps),
           )
           .catch(() => console.error('[members] tick failed')),
       );
@@ -217,8 +226,13 @@ export default Sentry.withSentry(
       ctx.waitUntil(
         import('./modules/activitypub/federation')
           .then(({ runActivityPubTick }) =>
-            perDatabase('activitypub', (pass) =>
-              runActivityPubTick({ db: pass.db, keys: runtime.keys, budgetMs: 25_000, scope: pass.scope }), sweepDeps),
+            perDatabase('activitypub', async (pass) =>
+              runActivityPubTick({
+                db: pass.db,
+                keys: runtime.keys,
+                budgetMs: 25_000,
+                scope: await openSiteScope(tenantGate, 'write', db, pass.scope),
+              }), sweepDeps),
           )
           .catch(() => console.error('[activitypub] tick failed')),
       );
@@ -290,6 +304,13 @@ export default Sentry.withSentry(
         perDatabase('refresh-token-prune', (pass) => runScheduledRefreshTokenPrune(pass.db, { scope: pass.scope }), sweepDeps)
           .catch(() => console.error('[refresh-token-prune] failed')),
       );
+      // Never-upgraded guest accounts past their lifetime (identity-global
+      // `users`: one pass on the system connection, not per site).
+      ctx.waitUntil(
+        import('./modules/anonymous-auth/service')
+          .then(({ runScheduledAnonymousCleanup }) => runScheduledAnonymousCleanup(db))
+          .catch(() => console.error('[anonymous-cleanup] failed')),
+      );
       // Unregistered presigned uploads older than a day (#993).
       ctx.waitUntil(
         import('./services/files/orphan-sweep')
@@ -299,12 +320,20 @@ export default Sentry.withSentry(
           )
           .catch(() => console.error('[orphan-sweep] failed')),
       );
+      // Expired, closed-PR and orphaned PR preview sites (#352).
+      ctx.waitUntil(
+        import('./modules/git-integration/preview')
+          .then(({ runScheduledPreviewSweep }) =>
+            perDatabase('preview-sweep', (pass) => runScheduledPreviewSweep({ db: pass.db, scope: pass.scope }), sweepDeps),
+          )
+          .catch(() => console.error('[preview-sweep] failed')),
+      );
       // Weekly "what went live" digest to site admins (#989).
       ctx.waitUntil(
         import('./modules/content-integrity/digest')
           .then(({ runWeeklyContentDigest }) =>
             perDatabase('content-digest', (pass) =>
-              runWeeklyContentDigest({ db: pass.db, realtime: runtime.realtime, scope: pass.scope }), sweepDeps),
+              runWeeklyContentDigest({ db: pass.db, realtime: runtime.realtime, scope: pass.scope, tenantGate }), sweepDeps),
           )
           .catch(() => console.error('[content-digest] failed')),
       );

@@ -1,8 +1,7 @@
 import { users, userSites, scopeSite } from '@lumibase/database';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { nanoid } from 'nanoid';
 import { noteRequestMembers } from '../modules/account-filter/service';
 import { inviteRefusalMessage, inviteUserToSite } from '../modules/email-identity/invite';
 import type { AppEnv } from '../env';
@@ -35,6 +34,7 @@ import {
 } from '../services/site-member-delegation';
 import { systemDbFor } from '../middleware/db';
 import { pooledStudioRoleConflict, pooledStudioRoleResponse } from '../services/auth/identity-pool';
+import { SUSPENSION_SOURCE_MISMATCH, effectiveSuspensionSource } from '../services/auth/suspension-source';
 
 export const usersRouter = new Hono<AppEnv>();
 usersRouter.use('*', requireSiteAdmin());
@@ -323,9 +323,22 @@ usersRouter.patch('/:id', async (c) => {
   // #1067: stay within the actor's scope. The Studio sends the unchanged
   // status with every save, so only an actual change counts.
   let statusChange = false;
+  let liftsSuspension = false;
+  let liftedSource: ReturnType<typeof effectiveSuspensionSource> = null;
+  // The row as read, for the compare-and-set of a status change.
+  let read: { status: string; suspendedBy: typeof users.$inferSelect["suspendedBy"] } | undefined;
   if (input.status !== undefined) {
-    const [current] = await db.select({ status: users.status }).from(users).where(eq(users.id, id)).limit(1);
+    const [current] = await db
+      .select({ status: users.status, suspendedBy: users.suspendedBy })
+      .from(users)
+      .where(eq(users.id, id))
+      .limit(1);
+    read = current;
     statusChange = current?.status !== input.status;
+    if (current && statusChange && current.status === 'suspended') {
+      liftedSource = effectiveSuspensionSource(current);
+      liftsSuspension = true;
+    }
   }
   const refusal = await checkMemberChange(c, {
     targetUserId: id,
@@ -336,6 +349,24 @@ usersRouter.patch('/:id', async (c) => {
   // #1202: an account outside the default pool is an end user and never gets
   // a role with Studio access.
   if (await pooledStudioRoleConflict(db, id, siteId, input.roleId)) return pooledStudioRoleResponse(c);
+  // #1250 item 22: an administrator lifts only an administrator's
+  // suspension; a directory sync's or an anomaly's stays until its source
+  // lifts it. After the delegation checks (a caller who may not change the
+  // member learns nothing about it), before any write (a refusal changes nothing).
+  if (liftsSuspension && liftedSource !== 'admin') {
+    return c.json(
+      {
+        errors: [
+          {
+            code: SUSPENSION_SOURCE_MISMATCH,
+            message: 'This account was suspended by another source; only it can lift the suspension.',
+            suspendedBy: liftedSource,
+          },
+        ],
+      },
+      409,
+    );
+  }
 
   if (input.roleId !== undefined) {
     await db.update(userSites)
@@ -351,12 +382,44 @@ usersRouter.patch('/:id', async (c) => {
       return c.json({ errors: [{ code: 'VALIDATION', message: 'Accounts are deleted by their owner, not by a status change.' }] }, 400);
     }
     // And it is terminal: an admin cannot quietly reactivate a deleted account.
+    // A change compare-and-sets on the status and source it read (#1250, item
+    // 22), as `users.disable`/`enable` do: a writer landing in between is
+    // never overwritten. An unchanged status keeps the source it has.
+    const casOnRead = statusChange && read
+      ? [
+        eq(users.status, read.status),
+        read.suspendedBy === null ? isNull(users.suspendedBy) : eq(users.suspendedBy, read.suspendedBy),
+      ]
+      : [];
     const [updated] = await db.update(users)
-      .set({ status: input.status, updatedAt: new Date() })
-      .where(and(eq(users.id, id), ne(users.status, 'deleted')))
+      .set({
+        status: input.status,
+        // The source of a suspension made here; cleared when one is lifted.
+        ...(statusChange && input.status === 'suspended' ? { suspendedBy: 'admin' as const } : {}),
+        ...(liftsSuspension ? { suspendedBy: null } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(users.id, id), ne(users.status, 'deleted'), ...casOnRead))
       .returning({ id: users.id });
     if (!updated) {
-      return c.json({ errors: [{ code: 'ACCOUNT_DELETED', message: 'This account was deleted by its owner.' }] }, 409);
+      const [now] = await db
+        .select({ status: users.status, suspendedBy: users.suspendedBy })
+        .from(users)
+        .where(eq(users.id, id))
+        .limit(1);
+      if (!now || now.status === 'deleted') {
+        return c.json({ errors: [{ code: 'ACCOUNT_DELETED', message: 'This account was deleted by its owner.' }] }, 409);
+      }
+      // Already where the administrator asked (a suspension by another
+      // source landed first): done, and that first source stays.
+      if (now.status === input.status) return c.json({ data: { id } });
+      const source = effectiveSuspensionSource(now);
+      if (source !== null && source !== 'admin') {
+        return c.json({
+          errors: [{ code: SUSPENSION_SOURCE_MISMATCH, message: 'This account was suspended again by another source.', suspendedBy: source }],
+        }, 409);
+      }
+      return c.json({ errors: [{ code: 'INVALID_STATE', message: 'The account changed state concurrently; read it again.' }] }, 409);
     }
   }
 
@@ -381,24 +444,4 @@ usersRouter.delete('/:id', async (c) => {
 
   await bumpPermissionVersion(c, siteId);
   return c.json({ data: null });
-});
-
-// Impersonate user
-usersRouter.post('/:id/impersonate', async (c) => {
-  const id = c.req.param('id');
-  const siteId = c.get('siteId');
-  const db = c.get('db');
-
-  // Verify the user is in the site
-  const [row] = await db.select().from(userSites).where(and(eq(userSites.siteId, siteId), eq(userSites.userId, id))).limit(1);
-  if (!row) {
-    return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
-  }
-
-  const refusal = await checkMemberChange(c, { targetUserId: id });
-  if (refusal) return refuse(c, refusal);
-
-  // Generate an impersonation token (mock implementation)
-  const token = `impersonate_${nanoid()}`;
-  return c.json({ data: { token } });
 });

@@ -209,7 +209,10 @@ adminRouter.post('/restore', async (c) => {
             // marker) or raises a platform limit: same rule as POST /settings.
             // Such rows are skipped, not restored.
             try {
-              assertSettingWritable(String(row['key'] ?? ''), row['value'], { limits: restoreLimits });
+              assertSettingWritable(String(row['key'] ?? ''), row['value'], {
+                limits: restoreLimits,
+                captchaBinding: { siteId, env: c.env as unknown as Record<string, unknown> },
+              });
             } catch (err) {
               if (err instanceof SettingWriteError) continue;
               throw err;

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T19:40:16.671Z",
+  "generatedAt": "2026-12-23T20:04:06.960Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,7 +8,7 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 233,
+    "upToDate": 239,
     "planned": 2
   },
   "actions": [
@@ -26,13 +26,13 @@
     },
     {
       "rel": "README.md",
-      "type": "up-to-date",
-      "reason": "in sync",
+      "type": "translate",
+      "reason": "source changed since last sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "vi",
       "targetLocale": "en",
-      "willTranslate": false,
+      "willTranslate": true,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
@@ -146,13 +146,13 @@
     },
     {
       "rel": "ai-skills.md",
-      "type": "translate",
-      "reason": "source changed since last sync",
+      "type": "up-to-date",
+      "reason": "in sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "en",
       "targetLocale": "vi",
-      "willTranslate": true,
+      "willTranslate": false,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
@@ -434,6 +434,30 @@
     },
     {
       "rel": "architecture/decisions/adr-017-crypto-agility-post-quantum.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "architecture/decisions/adr-1164-language-management.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "architecture/decisions/adr-357-role-inheritance.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",
@@ -2413,6 +2437,18 @@
       "missingPlaceholders": 0
     },
     {
+      "rel": "sdk/auth.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
       "rel": "sdk/frameworks.md",
       "type": "up-to-date",
       "reason": "in sync",
@@ -2438,6 +2474,18 @@
     },
     {
       "rel": "sdk/javascript.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "sdk/oidc.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",
@@ -2497,6 +2545,18 @@
       "missingPlaceholders": 0
     },
     {
+      "rel": "security/anonymous-accounts.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
       "rel": "security/anti-abuse.md",
       "type": "up-to-date",
       "reason": "in sync",
@@ -2510,6 +2570,18 @@
     },
     {
       "rel": "security/bootstrap-and-token-race-audit.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "security/captcha.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",

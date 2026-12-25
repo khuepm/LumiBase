@@ -7,7 +7,7 @@ import {
 } from '@lumibase/contracts/richtext';
 import { contentDirProps } from '@/lib/text-direction';
 import { JsonRawInterface } from './json-raw';
-import { CoEditBlockedNotice, CoEditStatusLine, useCoEditField, useCoEditSnapshot } from '../coedit';
+import { CoEditBlockedNotice, CoEditStatusLine, CoEditUnavailableNote, useCoEdit, useCoEditField, useCoEditSnapshot } from '../coedit';
 import type { CoEditProvider } from '@/lib/coedit/provider';
 import { readOptions, type InterfaceComponent } from './types';
 
@@ -29,7 +29,8 @@ import { readOptions, type InterfaceComponent } from './types';
 
 const RichTextEditor = lazy(() => import('@/components/richtext/rich-text-editor'));
 
-type Value = RichTextDocument | Record<string, RichTextDocument>;
+// A language set to `null` is a cleared translation (a PATCH merges language maps).
+type Value = RichTextDocument | Record<string, RichTextDocument | null>;
 type Mode = 'edit' | 'preview' | 'json';
 
 /** Split a value into `[locale, document]` pairs (`''` for a single document). */
@@ -134,13 +135,15 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
   const dirProps = contentDirProps(localized ? current?.[0] : contentLocale);
   const label = (field as { label?: string | null }).label ?? field.name;
   const coEdit = useCoEditField(field.name);
+  const realtimeUnavailable = useCoEdit()?.realtimeUnavailable === true;
 
   const write = (next: RichTextDocument | null) => {
     if (localized && current) {
-      const map = { ...(value as Record<string, RichTextDocument>) };
-      if (next) map[current[0]] = next;
-      else delete map[current[0]];
-      onChange(Object.keys(map).length ? map : null);
+      // A cleared language is sent as `null`: a PATCH merges language maps,
+      // so a missing key would keep the stored translation.
+      const map: Record<string, RichTextDocument | null> = { ...(value as Record<string, RichTextDocument | null>) };
+      map[current[0]] = next;
+      onChange(richTextEntries(map).length ? map : null);
     } else {
       onChange(next);
     }
@@ -191,6 +194,7 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
           {coEdit && !localized ? (
             <CoEditedEditor provider={coEdit} onChange={write} options={options} label={label} locale={contentLocale} dir={dirProps.dir} />
           ) : (
+          <>
           <RichTextEditor
             key={current?.[0] ?? ''}
             value={current?.[1] ?? null}
@@ -200,6 +204,8 @@ export const RichTextInterface: InterfaceComponent<Value> = (props) => {
             locale={localized ? current?.[0] : contentLocale}
             dir={dirProps.dir}
           />
+          {realtimeUnavailable && !localized && <CoEditUnavailableNote />}
+          </>
           )}
         </Suspense>
       )}

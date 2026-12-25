@@ -55,6 +55,7 @@ import { driveApply, startApply, type StartedApply } from './apply-job';
 import type { AuthenticatedPrincipalRef } from '../effective-capability-service';
 import { DEFAULT_ENVIRONMENT_LIMITS, type EnvironmentLimits } from './limits';
 import { buildSchemaPlan } from './schema-promote';
+import { isTranslatableField } from '../translatable';
 
 /** Items looked at per run; more → `truncated`, run again. */
 export const MAX_ITEMS_PER_RUN = 2_000;
@@ -282,14 +283,14 @@ export async function buildCandidates(
   const shapeOf = async (collectionId: string, name: string) => {
     const hit = fieldCache.get(collectionId);
     if (hit) return hit;
-    const fieldRows = await db.select({ name: fields.name, interface: fields.interface }).from(fields).where(and(eq(fields.siteId, child), eq(fields.collectionId, collectionId)));
+    const fieldRows = await db.select({ name: fields.name, interface: fields.interface, translatable: fields.translatable }).from(fields).where(and(eq(fields.siteId, child), eq(fields.collectionId, collectionId)));
     const rels = await db.select({ manyField: relations.manyField }).from(relations).where(and(eq(relations.siteId, child), eq(relations.manyCollection, name), eq(relations.type, 'm2o')));
     const shape = {
       fileFields: fileFieldsOf(fieldRows),
       m2o: rels.map((r) => r.manyField),
       encrypted: await envSvc.encryptedFieldNames(name),
-      // Per-locale maps (Studio's `translatable-text`), merged per locale (#853 §9).
-      localized: fieldRows.filter((f) => f.interface === 'translatable-text').map((f) => f.name),
+      // Per-language maps (translatable fields), merged per language (#853 §9).
+      localized: fieldRows.filter((f) => isTranslatableField(f)).map((f) => f.name),
     };
     fieldCache.set(collectionId, shape);
     return shape;

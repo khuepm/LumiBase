@@ -1,3 +1,4 @@
+import { managedPolicyRefusal, managedRoleOf } from '../services/role-flag-policy';
 import { patchSchema } from '../utils/patch-schema';
 import {
   permissions as permissionsTable,
@@ -89,6 +90,11 @@ export const permissionUpsert = z.object({
   validation: z.record(z.string(), z.unknown()).optional(),
   presets: z.record(z.string(), z.unknown()).optional(),
   fields: z.array(z.string()).optional(),
+  /**
+   * Languages writable in translatable fields (#1164 LM12). `null` or absent:
+   * every language. Only `create` and `update` rows are checked against it.
+   */
+  locales: z.array(z.string().min(2).max(35)).max(200).nullable().optional(),
 });
 
 export const permissionPatch = patchSchema(permissionUpsert);
@@ -149,6 +155,8 @@ policiesRouter.patch('/:id', async (c) => {
     return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
   }
   const db = c.get('db');
+  const managedRole = await managedRoleOf(db, c.get('siteId'), c.req.param('id'));
+  if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
   // A policy anonymous callers can reach must not gain an elevation flag. The
   // `0012` constraint pins the canonical `public` policy; this covers any
   // other policy an operator has attached to the public role.
@@ -187,6 +195,8 @@ policiesRouter.patch('/:id', async (c) => {
 
 policiesRouter.delete('/:id', async (c) => {
   const db = c.get('db');
+  const managedRole = await managedRoleOf(db, c.get('siteId'), c.req.param('id'));
+  if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
   await db
     .delete(policies)
     .where(and(scopeSite(policies.siteId, c.get('siteId')), eq(policies.id, c.req.param('id'))));
@@ -202,6 +212,10 @@ policiesRouter.post('/:id/permissions', async (c) => {
     return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
   }
   const db = c.get('db');
+  // A managed flag policy carries flags only: a permission row on it would
+  // ride along with a role's flags and vanish when they are cleared.
+  const managedRole = await managedRoleOf(db, c.get('siteId'), c.req.param('id'));
+  if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
   const refusal = await screenPublicAction(c, c.req.param('id'), parsed.data.action);
   if (refusal) return refusal;
   const [row] = await db
@@ -215,6 +229,7 @@ policiesRouter.post('/:id/permissions', async (c) => {
       validation: parsed.data.validation ?? {},
       presets: parsed.data.presets ?? {},
       fields: parsed.data.fields ?? ['*'],
+      locales: parsed.data.locales ?? null,
     })
     .returning();
   await bumpPermissionVersion(c);
@@ -227,6 +242,10 @@ policiesRouter.patch('/:id/permissions/:permId', async (c) => {
     return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
   }
   const db = c.get('db');
+  // A managed flag policy carries flags only: a permission row on it would
+  // ride along with a role's flags and vanish when they are cleared.
+  const managedRole = await managedRoleOf(db, c.get('siteId'), c.req.param('id'));
+  if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
   const refusal = await screenPublicAction(c, c.req.param('id'), parsed.data.action);
   if (refusal) return refusal;
   const [row] = await db
@@ -269,6 +288,8 @@ policiesRouter.post('/:id/users', async (c) => {
   }
   const db = c.get('db');
   const policyId = c.req.param('id');
+  const managedRole = await managedRoleOf(db, c.get('siteId'), policyId);
+  if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
   const report = await buildAccessConflictReport({
     db,
     siteId: c.get('siteId'),

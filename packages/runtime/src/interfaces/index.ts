@@ -23,6 +23,7 @@ export { searchIndexName } from './search';
 export {
   VIETNAMESE_STOP_WORDS,
   SEARCH_META_ATTRS,
+  SEARCH_L10N_VERSION_ATTR,
   defaultIndexSettings,
 } from './search-config';
 export type { JobOptions, Job, QueueProvider } from './queue';
@@ -39,6 +40,7 @@ export type {
   RealtimeTargetLike,
   RealtimeEventLike,
   RealtimeProvider,
+  RealtimeTransportStatus,
 } from './realtime';
 export type { RuntimeContext } from './runtime';
 export type { ClamdClient } from './clamd';
@@ -50,3 +52,12 @@ export type {
   MembershipFilterSpec,
 } from './membership-filter';
 export { hasMembershipFilter, MembershipRebuildLostError } from './membership-filter';
+export type {
+  CaptchaFailureReason,
+  CaptchaTokenClaim,
+  CaptchaUnavailableReason,
+  CaptchaVerdict,
+  CaptchaVerifier,
+  CaptchaVerifyInput,
+} from './captcha';
+export type { PinnedOutboundTransport } from './outbound';

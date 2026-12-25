@@ -1,11 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-07-28T00:15:09.926Z
+version: 2
+lastUpdated: 2026-12-17T05:21:24.764Z
 sourceLang: vi
-contentHash: c3fccd8c6549cd9a
-codeVerified: 2026-07-28T00:15:09.926Z
-codeVerifiedHash: c3fccd8c6549cd9a
-codeVerifiedClaims: 14
+contentHash: ed0539469aa41173
+codeVerified: 2026-12-17T05:21:24.764Z
+codeVerifiedHash: ed0539469aa41173
+codeVerifiedClaims: 12
 ---
 
 # User Management
@@ -21,7 +21,7 @@ codeVerifiedClaims: 14
 - **Invite user** qua email (Resend), token 1 lần, chọn role mặc định + policy.
 - **SSO**: redirect Logto, on first login → auto-create `users` row, gán role default site.
 - **Bulk import**: CSV / SCIM (Phase 2).
-- **Impersonate**: admin có thể "view as user" (chỉ read-only; ghi activity).
+- **Impersonate**: core không có. Host tự phát hành token mang claim `act` (RFC 8693); token đó bị từ chối các thao tác tự phục vụ chỉ dành cho chủ tài khoản (`403 IMPERSONATION_FORBIDDEN`, #1250).
 - **Session manager**: list session active (Logto session API + local cache), revoke từng cái.
 - **Device list**: theo `userAgent` + IP + lastSeen.
 - **TFA**: hỗ trợ qua Logto (TOTP, WebAuthn).
@@ -43,7 +43,6 @@ codeVerifiedClaims: 14
 - `POST /users/invite`
 - `PATCH /users/:id`
 - `POST /users/:id/suspend` / `/activate`
-- `POST /users/:id/impersonate` → trả về short-lived token
 - `GET /users/:id/sessions` / `DELETE /sessions/:id`
 
 ## 6. UI

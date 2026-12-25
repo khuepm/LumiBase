@@ -14,6 +14,7 @@ vi.mock('@tanstack/react-router', () => ({ Link: () => null, useNavigate: () => 
 
 const { FieldsTab } = await import('../item-detail');
 const { buildFieldPresenceApi, computeFieldPresence } = await import('../field-presence');
+const { CoEditBoundary } = await import('../coedit');
 const { mergeDrafts } = await import('../stale-merge');
 
 const entry = (sessionId: string, extra: Partial<PresenceEntry> = {}): PresenceEntry => ({
@@ -117,6 +118,48 @@ describe('FieldsTab with field presence', () => {
 
     fireEvent.click(screen.getByText('Take over'));
     expect(onLock).toHaveBeenCalledWith('body');
+  });
+});
+
+describe('FieldsTab: a co-edited field is exempt from the soft lock (#917)', () => {
+  const perms = { can: () => true, fieldAllowed: () => true } as unknown as PermissionHelpers;
+  const fields: FieldResource[] = [
+    { id: 'f1', collectionId: 'c', name: 'title', type: 'string', interface: 'input', required: false, hidden: false, sortOrder: 0 },
+    { id: 'f2', collectionId: 'c', name: 'body', type: 'string', interface: 'input', required: false, hidden: false, sortOrder: 1 },
+  ];
+
+  it('stays writable while someone else types in it, and takes no lock; other fields keep the lock', () => {
+    const setLock = vi.fn();
+    const sessions = [
+      entry('me'),
+      entry('bob', { meta: { name: 'Bob' }, focus: 'body', lock: { field: 'body', since: 't0' } }),
+      entry('cy', { meta: { name: 'Cy' }, lock: { field: 'title', since: 't0' } }),
+    ];
+    function Harness() {
+      const [value, setValue] = useState<Record<string, unknown>>({ title: 'a', body: 'b' });
+      const api = buildFieldPresenceApi({ sessions, selfSessionId: 'me', setFocus: vi.fn(), setLock });
+      const controller = { enabled: true, fields: new Set(['body']), provider: () => null, checkpointAll: async () => undefined };
+      return (
+        <CoEditBoundary controller={controller}>
+          <FieldsTab fields={fields} value={value} onChange={setValue} collection="posts" perms={perms} pinnedFields={[]} presence={api} />
+          <output data-testid="value">{JSON.stringify(value)}</output>
+        </CoEditBoundary>
+      );
+    }
+    render(<Harness />);
+    // Bob is shown on the field, but it is not blocked.
+    expect(screen.getAllByTestId('field-focus-badge').map((b) => b.textContent)).toContain('Bob');
+    expect(screen.queryByText('Bob is editing this field.')).toBeNull();
+    const wrapper = document.querySelector('[data-field="body"] label')!.nextElementSibling as HTMLElement;
+    expect(wrapper.className).not.toContain('pointer-events-none');
+    const body = document.querySelector('[data-field="body"] input') as HTMLInputElement;
+    fireEvent.change(body, { target: { value: 'typed' } });
+    expect(screen.getByTestId('value').textContent).toBe(JSON.stringify({ title: 'a', body: 'typed' }));
+    expect(setLock).not.toHaveBeenCalled();
+    // A field on the normal save is still soft-locked.
+    expect(screen.getByText('Cy is editing this field.')).toBeTruthy();
+    fireEvent.change(document.querySelector('[data-field="title"] input') as HTMLInputElement, { target: { value: 'nope' } });
+    expect(screen.getByTestId('value').textContent).toBe(JSON.stringify({ title: 'a', body: 'typed' }));
   });
 });
 

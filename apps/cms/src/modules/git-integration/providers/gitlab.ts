@@ -6,7 +6,10 @@
  */
 import {
   type CheckRun,
+  type CommitFilesInput,
   type CommitStatus,
+  type CreatePullRequestInput,
+  decodeBase64Utf8,
   type GitProvider,
   type ListPullRequestsOpts,
   ProviderApiError,
@@ -184,13 +187,86 @@ export class GitLabProvider implements GitProvider {
         )}?ref=${encodeURIComponent(branch)}`,
       );
       if (!data.content) return null;
-      return data.encoding === 'base64'
-        ? atob(data.content.replace(/\n/g, ''))
-        : data.content;
+      return data.encoding === 'base64' ? decodeBase64Utf8(data.content) : data.content;
     } catch (e) {
       if (e instanceof ProviderApiError && e.status === 404) return null;
       throw e;
     }
+  }
+
+  private json(method: string, body: unknown): RequestInit {
+    return { method, body: JSON.stringify(body) };
+  }
+
+  async getDefaultBranch(repo: RepoRef): Promise<string> {
+    const data = await this.api<{ default_branch?: string }>(`/projects/${projectId(repo)}`);
+    return data.default_branch ?? 'main';
+  }
+
+  async getBranchHead(repo: RepoRef, branch: string): Promise<string | null> {
+    try {
+      const data = await this.api<{ commit?: { id?: string } }>(
+        `/projects/${projectId(repo)}/repository/branches/${encodeURIComponent(branch)}`,
+      );
+      return data.commit?.id ?? null;
+    } catch (e) {
+      if (e instanceof ProviderApiError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  async createBranch(repo: RepoRef, branch: string, fromSha: string): Promise<void> {
+    try {
+      await this.api(
+        `/projects/${projectId(repo)}/repository/branches?branch=${encodeURIComponent(
+          branch,
+        )}&ref=${encodeURIComponent(fromSha)}`,
+        { method: 'POST' },
+      );
+    } catch (e) {
+      // 400 "Branch already exists".
+      if (e instanceof ProviderApiError && e.status === 400) {
+        throw new ProviderApiError(`Branch ${branch} already exists`, 409);
+      }
+      throw e;
+    }
+  }
+
+  async commitFiles(repo: RepoRef, input: CommitFilesInput): Promise<{ sha: string }> {
+    const head = await this.getBranchHead(repo, input.branch);
+    if (head !== input.parentSha) {
+      throw new ProviderApiError(`Branch ${input.branch} moved`, 409);
+    }
+    const actions = [];
+    for (const f of input.files) {
+      const exists = (await this.getFileContents(repo, f.path, input.branch)) !== null;
+      actions.push({ action: exists ? 'update' : 'create', file_path: f.path, content: f.content });
+    }
+    const commit = await this.api<{ id: string }>(
+      `/projects/${projectId(repo)}/repository/commits`,
+      this.json('POST', {
+        branch: input.branch,
+        commit_message: input.message,
+        actions,
+      }),
+    );
+    return { sha: commit.id };
+  }
+
+  async createPullRequest(
+    repo: RepoRef,
+    input: CreatePullRequestInput,
+  ): Promise<{ number: number; url: string }> {
+    const mr = await this.api<{ iid: number; web_url: string }>(
+      `/projects/${projectId(repo)}/merge_requests`,
+      this.json('POST', {
+        source_branch: input.head,
+        target_branch: input.base,
+        title: input.draft ? `Draft: ${input.title}` : input.title,
+        description: input.body,
+      }),
+    );
+    return { number: mr.iid, url: mr.web_url };
   }
 
   async verifyWebhook(input: WebhookVerifyInput): Promise<WebhookVerifyResult> {

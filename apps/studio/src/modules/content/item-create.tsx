@@ -8,11 +8,13 @@ import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { usePermissions } from '@/lib/use-permissions';
 import { FieldsTab, requiredError } from './item-detail';
-import { checkRequired, useFormLayout, validationErrorsFrom } from './form-layout-state';
+import { checkRequired, useFormLayout, validationErrorsFrom, validationLocalesFrom } from './form-layout-state';
+import { TranslatableErrorsContext } from './interfaces/translatable-field';
 import { DraftReviewPanel } from './draft-review-panel';
 import { useReviewRollout, useReviewSession } from './use-review-pilot';
 import { useSiteLocales } from './use-site-locales';
 import { FieldRevealContext, useIntentFieldFocus } from './field-focus';
+import { useLocalizedFields } from '@/lib/schema-labels';
 
 function errorMessage(err: unknown): string {
   const e = err as { body?: { errors?: Array<{ message?: string }> }; message?: string };
@@ -41,13 +43,15 @@ export function ItemCreate({ collection, intentField }: { collection: string; in
     queryFn: async () => (await client.schema.listFields(collection)).data,
   });
 
-  const fields: FieldResource[] = useMemo(
+  const creatable: FieldResource[] = useMemo(
     () =>
       (fieldsQuery.data ?? [])
         .filter((f) => !f.hidden)
         .filter((f) => perms.fieldAllowed(collection, 'create', f.name)),
     [fieldsQuery.data, perms, collection],
   );
+  // Labels, notes, placeholders and choice labels in the interface language (#1164 LM9).
+  const fields = useLocalizedFields(creatable);
 
   // `create` intent links may name a field to focus on the empty form (#759).
   const fieldFocus = useIntentFieldFocus({
@@ -57,6 +61,7 @@ export function ItemCreate({ collection, intentField }: { collection: string; in
   });
   const layout = useFormLayout(collection);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [errorLocales, setErrorLocales] = useState<Record<string, string[]>>({});
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -68,6 +73,7 @@ export function ItemCreate({ collection, intentField }: { collection: string; in
     },
     onError: (err: Error) => {
       setFieldErrors(validationErrorsFrom(err, (fieldsQuery.data ?? []).map((f) => f.name)));
+      setErrorLocales(validationLocalesFrom(err));
     },
     onSuccess: (item) => {
       void queryClient.invalidateQueries({ queryKey: ['items', collection] });
@@ -120,6 +126,7 @@ export function ItemCreate({ collection, intentField }: { collection: string; in
             </p>
           )}
           <FieldRevealContext.Provider value={fieldFocus.reveal}>
+            <TranslatableErrorsContext.Provider value={errorLocales}>
             <FieldsTab
               fields={fields}
               value={draft}
@@ -131,6 +138,7 @@ export function ItemCreate({ collection, intentField }: { collection: string; in
               layout={layout}
               errors={fieldErrors}
             />
+            </TranslatableErrorsContext.Provider>
           </FieldRevealContext.Provider>
         </section>
         {/* Draft review of the unsaved form (Jev J08): only profile fields the

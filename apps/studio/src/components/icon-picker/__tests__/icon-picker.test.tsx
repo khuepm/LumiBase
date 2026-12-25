@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { filterIconNames, iconNames, isIconName } from '../icons';
@@ -64,7 +64,7 @@ describe('IconPicker', () => {
     expect(trigger()).toHaveTextContent('Choose an icon');
 
     await open();
-    expect(search()).toHaveFocus();
+    await waitFor(() => expect(search()).toHaveFocus());
     expect(screen.getAllByRole('option')).toHaveLength(ICON_PICKER_BATCH);
     expect(screen.getByText(`${iconNames.length} icons`)).toBeInTheDocument();
 

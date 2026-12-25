@@ -20,7 +20,34 @@ const h = vi.hoisted(() => ({
   repo: null as unknown as MemoryIdentityRepo,
   session: vi.fn(),
   audit: vi.fn(),
+  realm: vi.fn(),
+  /** What the second-factor decision answers (real behaviour: the DB suite). */
+  step: { action: 'issue' } as { action: 'issue' } | { action: 'challenge'; methods: string[] } | { action: 'refuse' },
+  enrolled: false,
+  challenge: vi.fn(),
 }));
+
+// The factor lookups need Postgres; `social-mfa.db.integration.test.ts` runs
+// them for real. Here only the router's use of the decision is under test.
+vi.mock('../second-factor', () => ({
+  decideFederatedSignIn: async () => h.step,
+  federatedChallengeResponse: (
+    c: { json: (v: unknown) => Response },
+    user: { id: string },
+    methods: string[],
+    pending: unknown,
+  ) => {
+    h.challenge({ userId: user.id, methods, pending });
+    return c.json({ data: { status: 'mfa_required', challengeToken: 'challenge', expiresIn: 300, methods } });
+  },
+  federatedRefusal: (c: { json: (v: unknown, s: number) => Response }) =>
+    c.json({ errors: [{ code: 'MFA_REQUIRED', message: 'x' }] }, 401),
+  hasEnrolledFactor: async () => h.enrolled,
+  verifyLinkStepUp: async () => (h.enrolled ? 'totp' : null),
+  linkStepUpPasskeyOptions: async () => ({}),
+}));
+
+vi.mock('../../../services/auth/token-realm', () => ({ resolveTokenRealm: h.realm }));
 
 vi.mock('../config-service', () => ({
   SocialProviderConfigService: class {
@@ -28,7 +55,7 @@ vi.mock('../config-service', () => ({
       return h.runtime.get(p) ?? null;
     }
     async enabledProviders() {
-      return [...h.runtime.keys()];
+      return [...h.runtime.keys()].map((provider) => ({ provider, kind: 'builtin', displayName: null }));
     }
   },
 }));
@@ -46,6 +73,12 @@ vi.mock('../../../services/auth/login-session', () => ({
 }));
 
 vi.mock('../../../services/auth/frontend-role', () => ({ ensureSubscriberRole: async () => 'role_subscriber' }));
+
+vi.mock('../../anonymous-auth/session-rotation', () => ({
+  endGuestSessions: async (_c: unknown, userId: string) => {
+    h.session({ revokedAllFor: userId });
+  },
+}));
 
 vi.mock('../../audit/logger', () => ({
   AuditLogger: class {
@@ -88,6 +121,11 @@ beforeEach(async () => {
   h.repo = new MemoryIdentityRepo();
   h.session.mockReset();
   h.audit.mockReset();
+  h.realm.mockReset();
+  h.realm.mockResolvedValue({ roles: ['role_subscriber'], audience: 'frontend' });
+  h.challenge.mockReset();
+  h.step = { action: 'issue' };
+  h.enrolled = false;
   extraRoutes.length = 0;
   idp = await makeIdp();
   h.runtime.set('google', {
@@ -243,6 +281,100 @@ describe('public login flow (Google)', () => {
   });
 });
 
+describe('staff accounts sign in with their own factor, not around it', () => {
+  async function signIn(app: Hono<AppEnv>) {
+    const { state, verifier } = await startFlow(app, '/api/v1/auth/social/google/start');
+    const back = resultFrom(await app.request(`/api/v1/auth/social/callback/site_a/google?code=abc&state=${state}`));
+    return exchange(app, back.searchParams.get('code')!, verifier);
+  }
+
+  it('refuses a linked identity of an account with Studio access on this site', async () => {
+    const staff = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'x' });
+    h.repo.addIdentity(staff.id, 'https://accounts.google.com', 'g-1');
+    h.repo.memberships.add(`${staff.id}|site_a`);
+    h.realm.mockResolvedValue({ roles: ['role_editor'], audience: 'studio' });
+
+    const res = await signIn(buildApp());
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('SOCIAL_SIGN_IN_NOT_ALLOWED');
+    expect(h.realm).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: staff.id }), 'site_a');
+    expect(h.session).not.toHaveBeenCalled();
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'social_login_failed', metadata: expect.objectContaining({ reason: 'SOCIAL_SIGN_IN_NOT_ALLOWED' }) }),
+    );
+  });
+
+  it('still signs in the same identity where the account is a member only', async () => {
+    const user = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'x' });
+    h.repo.addIdentity(user.id, 'https://accounts.google.com', 'g-1');
+    h.repo.memberships.add(`${user.id}|site_a`);
+
+    const res = await signIn(buildApp());
+    expect(res.status).toBe(200);
+    expect(h.session).toHaveBeenCalledWith(expect.objectContaining({ audience: 'frontend', amr: ['fed'] }));
+  });
+
+  it('refuses a staff account before asking for its second factor', async () => {
+    const staff = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'x' });
+    h.repo.addIdentity(staff.id, 'https://accounts.google.com', 'g-1');
+    h.repo.memberships.add(`${staff.id}|site_a`);
+    h.realm.mockResolvedValue({ roles: ['role_editor'], audience: 'studio' });
+    h.step = { action: 'challenge', methods: ['totp'] };
+
+    const res = await signIn(buildApp());
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('SOCIAL_SIGN_IN_NOT_ALLOWED');
+    expect(h.challenge).not.toHaveBeenCalled();
+    expect(h.session).not.toHaveBeenCalled();
+  });
+});
+
+describe('second factor at exchange', () => {
+  async function signIn(app = buildApp()) {
+    const { state, verifier } = await startFlow(app, '/api/v1/auth/social/google/start');
+    const back = resultFrom(await app.request(`/api/v1/auth/social/callback/site_a/google?code=abc&state=${state}`));
+    return exchange(app, back.searchParams.get('code')!, verifier);
+  }
+
+  it('answers mfa_required instead of a session for a linked account with a factor', async () => {
+    const u = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'pw' });
+    h.repo.addIdentity(u.id, 'https://accounts.google.com', 'g-1');
+    h.step = { action: 'challenge', methods: ['totp'] };
+    const res = await signIn();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      data: { status: 'mfa_required', challengeToken: 'challenge', expiresIn: 300, methods: ['totp'] },
+    });
+    expect(h.session).not.toHaveBeenCalled();
+    expect(h.challenge).toHaveBeenCalledWith({ userId: u.id, methods: ['totp'], pending: null });
+    expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({ event: 'social_login_mfa_required' }));
+  });
+
+  it('holds an automatic link back until the factor is verified', async () => {
+    const u = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'pw' });
+    h.step = { action: 'challenge', methods: ['totp'] };
+    const res = await signIn();
+    expect(res.status).toBe(200);
+    expect(h.repo.identities).toHaveLength(0);
+    expect(h.challenge).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: u.id,
+        pending: expect.objectContaining({ provider: 'google', profile: expect.objectContaining({ subject: 'g-1' }) }),
+      }),
+    );
+  });
+
+  it('refuses with MFA_REQUIRED when a factor is needed but none can be presented', async () => {
+    const u = h.repo.addUser({ email: 'ann@example.com', passwordHash: 'pw' });
+    h.repo.addIdentity(u.id, 'https://accounts.google.com', 'g-1');
+    h.step = { action: 'refuse' };
+    const res = await signIn();
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('MFA_REQUIRED');
+    expect(h.session).not.toHaveBeenCalled();
+  });
+});
+
 describe('Apple form_post callback', () => {
   it('persists the first-authorization name and keeps it on the next sign-in', async () => {
     const key = await makeAppleKey();
@@ -277,6 +409,24 @@ describe('Apple form_post callback', () => {
 });
 
 describe('member identities', () => {
+  it('a guest completing a link is upgraded with a rotated session: old sessions ended, new session for the same id', async () => {
+    const guest = h.repo.addUser({ email: 'anon-9@no-email.lumibase.invalid', isAnonymous: true, anonymousExpiresAt: new Date(Date.now() + 3600_000) });
+    const guestApp = buildApp({ userId: guest.id, email: guest.email });
+    const { state, verifier } = await startFlow(guestApp, '/api/v1/me/identities/google/link');
+    const back = resultFrom(await guestApp.request(`/api/v1/auth/social/callback/site_a/google?code=c&state=${state}`));
+    const res = await exchange(guestApp, back.searchParams.get('code')!, verifier, '/api/v1/me/identities/complete');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: { status: string; session?: { token: string; user: { id: string } } } };
+    expect(body.data.status).toBe('linked');
+    expect(body.data.session).toMatchObject({ token: 'access-token', user: { id: guest.id } });
+    const calls = h.session.mock.calls.map(([o]) => o as Record<string, unknown>);
+    // Every earlier session is ended BEFORE the new one is minted.
+    expect(calls[0]).toEqual({ revokedAllFor: guest.id });
+    expect(calls[1]).toMatchObject({ user: { id: guest.id, isAnonymous: false }, amr: ['social'] });
+    expect(h.repo.users.get(guest.id)!.tokenVersion).toBe((guest.tokenVersion ?? 0) + 1);
+  });
+
+
   it('links a provider to the signed-in account and refuses a code started by someone else', async () => {
     const owner = h.repo.addUser({ email: 'staff@corp.io', passwordHash: 'pw' });
     const other = h.repo.addUser({ email: 'mallory@corp.io', passwordHash: 'pw' });
@@ -344,8 +494,8 @@ describe('member identities', () => {
 });
 
 describe('GET /providers', () => {
-  it('lists enabled providers by name only', async () => {
+  it('lists enabled providers by id, kind and label only', async () => {
     const res = await buildApp().request('/api/v1/auth/social/providers');
-    expect(await res.json()).toEqual({ data: [{ provider: 'google' }] });
+    expect(await res.json()).toEqual({ data: [{ provider: 'google', kind: 'builtin', displayName: null }] });
   });
 });

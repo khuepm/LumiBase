@@ -38,6 +38,7 @@ import { bumpPermissionVersion } from "../services/permission-invalidation";
 import { removeSiteMembership } from "../services/site-membership-removal";
 import { systemDbFor } from "../middleware/db";
 import { reachesBeyondSite } from "../services/auth/account-reach";
+import { effectiveSuspensionSource } from "../services/auth/suspension-source";
 
 export const scimRouter = new Hono<AppEnv>();
 
@@ -176,10 +177,13 @@ scimRouter.use("*", async (c, next) => {
         await db.insert(activity).values({
           siteId: token.siteId,
           action,
-          userId: "scim",
+          // `user_id` references an account; "scim" there failed the foreign
+          // key, so no SCIM write was ever audited. The token is the actor.
+          userId: null,
           collection: "scim",
           itemId: path.split("/").pop() || null,
           payload: {
+            actor: "scim",
             method,
             path,
             tokenLabel: token.label,
@@ -269,6 +273,47 @@ async function getSiteUser(db: AppEnv["Variables"]["db"], siteId: string, id: st
  * Such a row falls through to {@link writeSharedSiteUser}, which only reads it
  * back (reported `active: false`) or drops this site's membership.
  */
+/**
+ * The status columns of a SCIM `active` write (#1250, item 22). Deactivating
+ * is a `directory_sync` suspension; an account already suspended keeps its
+ * status and its first source. Re-activating lifts only a `directory_sync`
+ * suspension: one by an administrator or an anomaly (or with no recorded
+ * source, which reads as `admin`) stays as it is, and the client gets the
+ * resource back inactive. Both are expressions on the row being written, so
+ * the rule holds against a concurrent suspension without a separate read.
+ */
+function scimActiveSet(active: boolean): Record<string, unknown> {
+  if (!active) {
+    return {
+      status: sql`CASE WHEN ${users.status} = 'suspended' THEN ${users.status} ELSE 'suspended' END`,
+      suspendedBy: sql`CASE WHEN ${users.status} = 'suspended' THEN ${users.suspendedBy} ELSE 'directory_sync' END`,
+    };
+  }
+  return {
+    status: sql`CASE WHEN ${users.status} = 'suspended' AND coalesce(${users.suspendedBy}, 'admin') <> 'directory_sync' THEN ${users.status} ELSE 'active' END`,
+  };
+}
+
+/** Audit a re-activation the suspension source refused (row still suspended). */
+async function auditRefusedReactivation(
+  c: Context<AppEnv>,
+  row: { id: string; status: string; suspendedBy: string | null },
+): Promise<void> {
+  try {
+    await c.get("db").insert(activity).values({
+      siteId: c.get("siteId"),
+      action: "scim.user.reactivation_refused",
+      // `user_id` references an account; the SCIM client is not one.
+      userId: null,
+      collection: "scim",
+      itemId: row.id,
+      payload: { actor: "scim", suspendedBy: effectiveSuspensionSource(row) },
+    });
+  } catch (err) {
+    console.error("Failed to log SCIM activity", formatSafeError(err));
+  }
+}
+
 function notDeleted() {
   return ne(users.status, "deleted");
 }
@@ -512,7 +557,7 @@ scimRouter.put("/Users/:id", async (c) => {
         email,
         firstName: body.name?.givenName ?? null,
         lastName: body.name?.familyName ?? null,
-        status: body.active === false ? "suspended" : "active",
+        ...scimActiveSet(body.active !== false),
         updatedAt: new Date(),
       })
       .where(and(eq(users.id, id), eq(users.poolId, await scimPoolId(db, siteId)), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
@@ -532,6 +577,7 @@ scimRouter.put("/Users/:id", async (c) => {
       404,
     );
   }
+  if (body.active !== false && updated[0]!.status === "suspended") await auditRefusedReactivation(c, updated[0]!);
   // The address may have changed, and with it the account filter key.
   await noteRequestMembers(c, updated.map((user) => user.id));
   return c.json(toScimUser(updated[0]));
@@ -546,10 +592,13 @@ scimRouter.patch("/Users/:id", async (c) => {
   };
 
   const set: Record<string, unknown> = { updatedAt: new Date() };
+  let active: boolean | undefined;
   for (const op of body.Operations ?? []) {
     if (op.op.toLowerCase() === "replace") {
-      if (op.path === "active")
-        set["status"] = op.value ? "active" : "suspended";
+      if (op.path === "active") {
+        active = Boolean(op.value);
+        Object.assign(set, scimActiveSet(active));
+      }
       else if (op.path === "name.givenName") set["firstName"] = op.value;
       else if (op.path === "name.familyName") set["lastName"] = op.value;
       else if (op.path === "userName") {
@@ -572,13 +621,14 @@ scimRouter.patch("/Users/:id", async (c) => {
     throw err;
   }
   if (updated.length === 0) {
-    const shared = await writeSharedSiteUser(c, id, set["status"] === "suspended");
+    const shared = await writeSharedSiteUser(c, id, active === false);
     if (shared) return c.json(shared);
     return c.json(
       { schemas: [SCIM_ERROR], status: "404", detail: "User not found" },
       404,
     );
   }
+  if (active === true && updated[0]!.status === "suspended") await auditRefusedReactivation(c, updated[0]!);
   // The address may have changed, and with it the account filter key.
   await noteRequestMembers(c, updated.map((user) => user.id));
   return c.json(toScimUser(updated[0]));
@@ -590,7 +640,7 @@ scimRouter.delete("/Users/:id", async (c) => {
   const id = c.req.param("id");
   const updated = (await reachesBeyondSite(systemDbFor(c), id, siteId)) ? [] : await db
     .update(users)
-    .set({ status: "suspended", updatedAt: new Date() })
+    .set({ ...scimActiveSet(false), updatedAt: new Date() })
     .where(and(eq(users.id, id), eq(users.poolId, await scimPoolId(db, siteId)), notDeleted(), inArray(users.id, siteUserIds(siteId)(db)), notOnAnotherSite(siteId)(db)))
     .returning({ id: users.id });
   if (updated.length === 0) {

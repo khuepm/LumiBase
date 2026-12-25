@@ -48,7 +48,8 @@ export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 export function depsWith(fetchImpl: typeof fetch, jwks: ReturnType<typeof createLocalJWKSet>): ProviderDeps {
-  return { fetch: fetchImpl, jwks: () => jwks };
+  // No DNS in tests: the SSRF guard still applies its literal checks.
+  return { fetch: fetchImpl, jwks: () => jwks, resolveHost: null };
 }
 
 export function formBody(init: RequestInit | undefined): URLSearchParams {

@@ -1,0 +1,193 @@
+{
+  "title": "Languages",
+  "intro": "The languages this site publishes content in. Translatable fields get one value per language, and delivery falls back along each language's chain when a value is missing.",
+  "loading": "Loading languages…",
+  "loadError": "Could not load the site languages.",
+  "readOnly": "Only site administrators can change languages.",
+  "columns": {
+    "language": "Language",
+    "direction": "Direction",
+    "enabled": "Enabled",
+    "fallback": "Falls back to",
+    "completeness": "Content"
+  },
+  "default": "Default",
+  "makeDefault": "Make default",
+  "direction": {
+    "ltr": "Left to right",
+    "rtl": "Right to left"
+  },
+  "directionOf": "Direction of {{name}}",
+  "nameOf": "Name of {{code}}",
+  "enabledOf": "{{name}} enabled",
+  "enabledHint": "A disabled language can be edited but is not served.",
+  "dragHandle": "Reorder {{name}}",
+  "moveUp": "Move {{name}} up",
+  "moveDown": "Move {{name}} down",
+  "remove": "Remove {{name}}",
+  "defaultLocked": "The default language cannot be disabled or removed. Make another language the default first.",
+  "fallback": {
+    "none": "Default language only",
+    "add": "Add fallback…",
+    "addFor": "Add a fallback for {{name}}",
+    "empty": "No other enabled language",
+    "removeOne": "Stop falling back to {{target}}",
+    "implicit": "then {{code}}"
+  },
+  "completeness": {
+    "value": "{{percent}}% ({{filled}} of {{total}})",
+    "nothing": "Nothing to translate yet",
+    "label": "{{name}} content completeness"
+  },
+  "add": {
+    "title": "Add a language",
+    "search": "Search by name or type a language code",
+    "placeholder": "e.g. French, pt-BR",
+    "custom": "Add “{{code}}” as a custom language",
+    "noMatch": "No language matches. Type a BCP-47 code such as fr or pt-BR.",
+    "allAdded": "Every suggested language is already added. Type a BCP-47 code to add another.",
+    "submit": "Add"
+  },
+  "added": "{{name}} was added.",
+  "addedGenerate": "Translate the existing content into it with the locale generator",
+  "removeDialog": {
+    "title": "Remove {{name}}?",
+    "counting": "Checking how much content uses this language…",
+    "unused": "No content uses this language.",
+    "used": "{{items}} item(s) and {{strings}} translation string(s) hold values in this language.",
+    "kept": "Removing the language does not delete them. They stay stored, but they are no longer shown in Studio or served.",
+    "confirm": "Remove language",
+    "cancel": "Cancel"
+  },
+  "saveError": "Could not save: {{message}}",
+  "wizard": {
+    "title": "Translations",
+    "intro": "Tick the fields that hold one value per language. Existing values move with the change; review the counts before anything is written.",
+    "close": "Close",
+    "noFields": "This collection has no custom fields yet. Add a field first.",
+    "cancel": "Cancel",
+    "review": "Review changes",
+    "counting": "Counting…",
+    "apply": "Apply",
+    "applying": "Applying…",
+    "nothingToChange": "Nothing is changed yet.",
+    "reviewTitle": "What will change (default language: {{language}})",
+    "enableCount": "{{count}} item(s) get their value stored under {{language}}.",
+    "disableCount": "{{count}} item(s) keep only their {{language}} value.",
+    "losingCount": "{{count}} of them hold other languages.",
+    "losingWarning": "Values in languages other than {{language}} are deleted from these fields. This cannot be undone here.",
+    "revisionsNote": "Deleted items are converted too. Saved revisions keep the shape they were saved with.",
+    "refusal": {
+      "TRANSLATABLE_TYPE_UNSUPPORTED": "This field type cannot be translated.",
+      "TRANSLATABLE_RELATION": "Relations cannot be translated. Use a translatable file field or separate items.",
+      "TRANSLATABLE_ENCRYPTED": "Encrypted and pii/phi fields cannot be translated.",
+      "TRANSLATABLE_PRIMARY_KEY": "System fields cannot be translated."
+    }
+  },
+  "editor": {
+    "switcherLabel": "Language of this item",
+    "languageTitle": "{{name}}: {{pct}}% of translatable fields filled",
+    "default": "default",
+    "disabled": "off",
+    "openInMine": "Open items in my language ({{code}})",
+    "openInMineUnavailable": "Your Studio language is not a language of this site",
+    "splitDefault": "Open this collection on the Translation view"
+  },
+  "matrix": {
+    "tabStrings": "Strings",
+    "tabMatrix": "Content",
+    "intro": "Each cell is the share of an item's translatable fields that have a value in that language. Select a cell to open the item in that language.",
+    "collection": "Collection",
+    "noCollections": "This collection has no translatable fields.",
+    "noCollectionsHint": "Mark fields as translatable in Data model → Fields → Translations.",
+    "noCollectionsOption": "No collection",
+    "noLanguages": "This site has no languages yet. Add one in Settings → Languages.",
+    "loading": "Loading items…",
+    "loadError": "Could not load the items.",
+    "empty": "This collection has no items yet.",
+    "item": "Item",
+    "cell": "{{item}}, {{language}}: {{pct}}%",
+    "showing": "Showing {{shown}} of {{total}} items.",
+    "previous": "Previous",
+    "next": "Next"
+  },
+  "metadata": {
+    "title": "Names per language",
+    "introField": "What this field is called in each interface language. Empty inputs use the label, note and placeholder above. The API name does not change.",
+    "introCollection": "What this collection is called in each interface language. Empty inputs use the collection's own names. The API name does not change.",
+    "languageTabs": "Interface language",
+    "hasText": ", has text",
+    "noText": ", empty",
+    "keys": {
+      "field": {
+        "label": "Label",
+        "note": "Note",
+        "placeholder": "Placeholder"
+      },
+      "collection": {
+        "label": "Singular name",
+        "pluralLabel": "Plural name",
+        "note": "Note"
+      }
+    },
+    "choices": "Choice labels",
+    "choiceLabel": "Label of choice {{value}}",
+    "pickString": "Use a translation string",
+    "pickStringFor": "Use a translation string for {{label}}",
+    "refHint": "Shows the translation string “{{key}}” in the reader's language.",
+    "stringsTitle": "Strings in the “{{namespace}}” namespace ({{language}})",
+    "stringsLoading": "Loading translation strings…",
+    "stringsError": "Could not load the translation strings.",
+    "stringsEmpty": "No translation strings in the “{{namespace}}” namespace yet. Add them in Settings → Translations.",
+    "close": "Close",
+    "saved": "Names saved.",
+    "save": "Save names",
+    "saveError": "Could not save the names."
+  },
+  "strings": {
+    "missingOnly": "Missing only",
+    "nothingMissing": "{{language}} has every string of this namespace.",
+    "referenceTitle": "The string to translate from, and its language",
+    "translate": "Translate",
+    "exportJson": "JSON",
+    "exportCsv": "CSV",
+    "import": "Import",
+    "exported": "Exported {{count}} strings.",
+    "exportError": "Could not export the strings.",
+    "imported": "Imported: {{created}} new, {{updated}} updated.",
+    "importError": "Could not import the file."
+  },
+  "ai": {
+    "button": "Translate with AI",
+    "title": "Translate with AI",
+    "close": "Close",
+    "intro": "Translate this item's fields from one language into others. The translations fill the form so you can review them.",
+    "from": "Translate from",
+    "to": "Into",
+    "fields": "Fields",
+    "noSource": "No translatable field has content in {{name}}.",
+    "onlyEmpty": "Only fill fields that have no translation yet",
+    "notSaved": "Nothing is saved until you save the item.",
+    "translate": "Translate",
+    "cancel": "Cancel",
+    "running": "Translating…",
+    "done": "Fields translated: {{count}}",
+    "nothingToDo": "Nothing to translate",
+    "cancelled": "Cancelled",
+    "failed": "The translation failed.",
+    "retry": "Retry {{name}}",
+    "notWritable": "(you cannot edit this language)"
+  },
+  "status": {
+    "label": "Status of {{code}}",
+    "missing": "Missing",
+    "machine": "Machine translated",
+    "draft": "Draft",
+    "review": "In review",
+    "approved": "Approved",
+    "readOnly": "You cannot edit this language",
+    "setTo": "Set to",
+    "saveFirst": "Save the item before changing the status",
+    "failed": "The status could not be changed."
+  }
+}

@@ -42,6 +42,7 @@ import {
   type StoredChangeEvent,
 } from './feed-reader';
 import { WebhookSender, type WebhookSendOutcome } from './webhook-sender';
+import type { SiteWorkGate } from '../../../platform/tenant-state';
 import { isEnvironmentSite } from '../../../services/environments/isolation';
 import { forEachSiteDatabase, jobDbFor } from '../../../platform/database';
 import { inSiteScope, type SiteScope } from '../../../platform/site-scope';
@@ -511,6 +512,8 @@ export interface CdcDispatchWorkerDeps {
   /** Retention prune, run per site on each sweep tick (Req 6.1). */
   prune?: (siteId: string) => Promise<void>;
   sweepIntervalMs?: number;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   /**
    * The default system db the ports above run on (#1110). With
    * `forDatabase`, a job runs on its site's own database and the sweep runs
@@ -535,6 +538,8 @@ export async function runCdcDispatchSweep(
   deps: CdcSweepDeps & {
     /** Sites this pass may touch (#1110); `undefined` = every site, as before. */
     scope?: SiteScope;
+    /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+    tenantGate?: SiteWorkGate;
   },
 ): Promise<void> {
   try {
@@ -542,6 +547,7 @@ export async function runCdcDispatchSweep(
     const dispatcher = deps.buildDispatcher();
     for (const siteId of sites) {
       if (!inSiteScope(siteId, deps.scope)) continue;
+      if (deps.tenantGate && !(await deps.tenantGate.allows(siteId, 'maintain'))) continue;
       await dispatcher.dispatchSite(siteId);
       await deps.prune?.(siteId);
     }
@@ -563,6 +569,8 @@ export function registerCdcDispatchWorker(deps: CdcDispatchWorkerDeps): () => vo
   deps.queue.process<{ siteId: string }>(CDC_DISPATCH_QUEUE, async (job) => {
     const siteId = (job.data as { siteId?: string })?.siteId;
     if (!siteId) return;
+    // Not logged as a dropped job: the sweep below delivers the same events.
+    if (deps.tenantGate && !(await deps.tenantGate.allows(siteId, 'maintain'))) return;
     if (!routed) {
       await deps.buildDispatcher().dispatchSite(siteId);
       return;
@@ -578,7 +586,12 @@ export function registerCdcDispatchWorker(deps: CdcDispatchWorkerDeps): () => vo
         try {
           await forEachSiteDatabase(
             defaultDb,
-            (pass) => runCdcDispatchSweep({ ...(pass.isDefault ? deps : forDatabase(pass.db)), scope: pass.scope }),
+            (pass) =>
+              runCdcDispatchSweep({
+                ...(pass.isDefault ? deps : forDatabase(pass.db)),
+                scope: pass.scope,
+                tenantGate: deps.tenantGate,
+              }),
             { tag: 'cdc-dispatch' },
           );
         } catch (err) {

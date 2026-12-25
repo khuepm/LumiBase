@@ -5,6 +5,7 @@ import type { SQL } from 'drizzle-orm';
 import {
   classifyVerificationLoser,
   consumeEmailVerification,
+  consumeInviteAccept,
   consumePasswordReset,
   type ConsumeDb,
 } from '../single-use-consume';
@@ -99,5 +100,27 @@ describe('consumePasswordReset', () => {
   it('reports a lost race (zero rows) as false', async () => {
     const { db } = fakeDb({ updated: [] });
     expect(await consumePasswordReset(db, { userId: 'u1', expectedTokenVersion: 0, passwordHash: 'h' })).toBe(false);
+  });
+});
+
+describe('email verified signal (#1250, item 4): each mailbox proof records email_verified_at', () => {
+  const now = new Date('2026-12-01T00:00:00Z');
+
+  it('the verification link', async () => {
+    const { db, recorded } = fakeDb({ updated: [{ id: 'u1' }] });
+    await consumeEmailVerification(db, 'u1', now);
+    expect(recorded.set?.emailVerifiedAt).toBe(now);
+  });
+
+  it('a completed password reset (the link came to the mailbox)', async () => {
+    const { db, recorded } = fakeDb({ updated: [{ id: 'u1' }] });
+    await consumePasswordReset(db, { userId: 'u1', expectedTokenVersion: 0, passwordHash: 'h', now });
+    expect(recorded.set?.emailVerifiedAt).toBe(now);
+  });
+
+  it('an accepted invite', async () => {
+    const { db, recorded } = fakeDb({ updated: [{ id: 'u1' }] });
+    await consumeInviteAccept(db, { userId: 'u1', passwordHash: 'h', now });
+    expect(recorded.set?.emailVerifiedAt).toBe(now);
   });
 });

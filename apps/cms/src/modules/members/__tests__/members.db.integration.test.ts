@@ -5,6 +5,7 @@ import {
   emailSuppressions,
   memberNewsletters,
   members,
+  organizationMembers,
   newsletterDeliveries,
   roles,
   sequenceEnrollments,
@@ -237,11 +238,24 @@ describe.skipIf(!hasDbIntegrationUrl)('members — DB integration', () => {
       const member = await svc().findByEmail(addr('newbie'));
       expect(member?.userId).toBe(first.user!.id);
       expect(member?.source).toBe('portal');
+      // The link came to the mailbox: the account's address is proven (#1250, item 4).
+      const [account] = await db.select({ at: users.emailVerifiedAt }).from(users).where(eq(users.id, first.user!.id));
+      expect(account!.at).toBeInstanceOf(Date);
 
       await expect(verifyMagicLink(deps(), token)).rejects.toMatchObject({ code: 'MAGIC_LINK_INVALID' });
       // The token is site-bound.
       await updateMemberSettings(db, B, { portalEnabled: true, redirectUris: ['https://b.example.test/'] });
       await expect(verifyMagicLink({ db, siteId: B, emailService }, token)).rejects.toMatchObject({ code: 'MAGIC_LINK_INVALID' });
+    });
+
+    it('records the mailbox proof on an existing invited account it activates (#1250, item 4)', async () => {
+      const [invited] = await db.insert(users).values({ email: addr('pending'), status: 'invited' }).returning({ id: users.id });
+      expect(await requestMagicLink(deps(), { email: addr('pending'), intent: 'signup' })).toBe('sent');
+      const result = await verifyMagicLink(deps(), tokenFromLastMail());
+      expect(result.user?.id).toBe(invited!.id);
+      const [account] = await db.select({ status: users.status, at: users.emailVerifiedAt }).from(users).where(eq(users.id, invited!.id));
+      expect(account).toMatchObject({ status: 'active' });
+      expect(account!.at).toBeInstanceOf(Date);
     });
 
     it('refuses unregistered redirects, is silent for unknown sign-ins, and throttles per email', async () => {
@@ -260,6 +274,41 @@ describe.skipIf(!hasDbIntegrationUrl)('members — DB integration', () => {
       const result = await verifyMagicLink(deps(), tokenFromLastMail());
       expect(result.user).toBeNull();
       expect(result.sessionRefused).toBe('staff_account');
+    });
+
+    // A link reaches the reader through things the site admin controls, so it
+    // must never open an account that reaches beyond the site, nor add one.
+    it('never signs in or adds an organization owner with no site membership', async () => {
+      const [owner] = await db.insert(users).values({ email: addr('owner'), status: 'active' }).returning();
+      await db.insert(organizationMembers).values({
+        userId: owner!.id,
+        organizationId: sql`(SELECT id FROM lumibase_organizations WHERE slug = 'default')`,
+        role: 'owner',
+      });
+      await requestMagicLink(deps(), { email: addr('owner'), intent: 'signup' });
+      const result = await verifyMagicLink(deps(), tokenFromLastMail());
+      expect(result.user).toBeNull();
+      expect(result.sessionRefused).toBe('staff_account');
+      const rows = await db.select().from(userSites).where(eq(userSites.userId, owner!.id));
+      expect(rows).toHaveLength(0);
+    });
+
+    it('never signs in or adds an account that belongs to another site', async () => {
+      const [reader] = await db.insert(users).values({ email: addr('reader-b'), status: 'active' }).returning();
+      await db.insert(userSites).values({ userId: reader!.id, siteId: B, roleId: await ensureSubscriberRole(db, B) });
+      await requestMagicLink(deps(), { email: addr('reader-b'), intent: 'signup' });
+      const result = await verifyMagicLink(deps(), tokenFromLastMail());
+      expect(result.user).toBeNull();
+      const rows = await db.select().from(userSites).where(and(eq(userSites.userId, reader!.id), eq(userSites.siteId, A)));
+      expect(rows).toHaveLength(0);
+    });
+
+    it('still signs in an existing subscriber of this site only', async () => {
+      const [reader] = await db.insert(users).values({ email: addr('reader-a'), status: 'active' }).returning();
+      await db.insert(userSites).values({ userId: reader!.id, siteId: A, roleId: await ensureSubscriberRole(db, A) });
+      await requestMagicLink(deps(), { email: addr('reader-a'), intent: 'signup' });
+      const result = await verifyMagicLink(deps(), tokenFromLastMail());
+      expect(result.user?.id).toBe(reader!.id);
     });
 
     it('is off until the site enables it', async () => {

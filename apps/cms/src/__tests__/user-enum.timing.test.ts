@@ -110,8 +110,12 @@ import { sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
   createDb,
+  organizations,
+  settings,
+  sites,
   type Database,
 } from '@lumibase/database';
+import { MemoryCacheProvider, MemoryRateLimiter, NoopCaptchaVerifier } from '@lumibase/runtime';
 
 import type { AppEnv } from '../env';
 import { authRouter } from '../routes/auth';
@@ -120,6 +124,7 @@ import {
   STANDARD_LOCKOUT_POLICY,
   type LockoutPolicy,
 } from '../modules/setup/policy-codec';
+import { provisionSite } from '../services/site-provisioning';
 
 // PBKDF2 verifies dominate runtime; budget generously for CI.
 vi.setConfig({ testTimeout: 600_000 });
@@ -225,7 +230,7 @@ describe('auth/login — no user-enumeration timing parity (Property 8)', () => 
    * handler verifies against). Returns the user id so the per-call
    * reset can target the row by primary key.
    */
-  async function seedBootstrapAdmin(): Promise<string> {
+  async function seedBootstrapAdmin(policy: LockoutPolicy = freshStandardPolicy()): Promise<string> {
     const svc = new SetupService({
       db,
       requireSetupToken: false,
@@ -240,7 +245,7 @@ describe('auth/login — no user-enumeration timing parity (Property 8)', () => 
           lastName: 'Lovelace',
         },
         adminPath: '/lumi-7f3a9c',
-        policy: freshStandardPolicy(),
+        policy,
       },
       {
         requestId: 'req-seed',
@@ -419,6 +424,103 @@ describe('auth/login — no user-enumeration timing parity (Property 8)', () => 
 
     expect(p95Delta).toBeLessThanOrEqual(P95_DELTA_BOUND_MS);
   });
+
+  /**
+   * The same property on a site with captcha on (#1261). The gate runs
+   * before the account lookup, so it must not add an email-dependent branch:
+   * a token-less request is refused with the same bytes for both emails, and
+   * with a token the 401 keeps its byte equality and latency parity.
+   *
+   * Deterministic: the verifier is the in-process no-op one (no network), and
+   * the failed-login stall is pinned to 0 for this run (a fixed sleep on both
+   * branches cannot hide or cause a delta; it would only multiply the runtime).
+   */
+  it('with captcha on: refusal and 401 byte-equal for existing vs random email, p95 latency Δ ≤ 50ms', async () => {
+    if (!canConnect) {
+      console.warn('Skipping: DATABASE_URL not set or database not reachable');
+      return;
+    }
+    const CAPTCHA_SITE = 'site_user_enum_captcha';
+    const CAPTCHA_ORG = 'org_user_enum_captcha';
+    const CAPTCHA_SAMPLES = 200;
+
+    await seedBootstrapAdmin({ ...freshStandardPolicy(), loginStallMs: 0 });
+    await db.delete(organizations).where(sql`${organizations.id} = ${CAPTCHA_ORG}`);
+    await db.insert(organizations).values({ id: CAPTCHA_ORG, slug: CAPTCHA_ORG, name: 'Enum captcha' });
+    await provisionSite(db, { id: CAPTCHA_SITE, name: 'Enum captcha', organizationId: CAPTCHA_ORG });
+    await db.insert(settings).values({
+      siteId: CAPTCHA_SITE,
+      key: 'auth.captcha',
+      value: { enabled: true, provider: 'turnstile', siteKey: '0x4AAAAAAA-enum' },
+    });
+
+    const runtime = { cache: new MemoryCacheProvider(), rateLimiter: new MemoryRateLimiter(), captcha: new NoopCaptchaVerifier() };
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('db', db);
+      c.set('siteId', CAPTCHA_SITE);
+      c.set('runtime', runtime as never);
+      c.set('requestId', `req_test_${Math.random().toString(36).slice(2)}`);
+      await next();
+    });
+    app.route('/auth', authRouter);
+    const login = (email: string, captchaToken?: string) =>
+      app.request(
+        '/auth/login',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'cf-connecting-ip': TEST_CLIENT_IP },
+          body: JSON.stringify({ email, password: WRONG_PASSWORD, ...(captchaToken ? { captchaToken } : {}) }),
+        },
+        { JWT_SECRET } as AppEnv['Bindings'],
+      );
+
+    try {
+      // Without a token: the same refusal, byte for byte.
+      const refusedExisting = await login(ADMIN_EMAIL);
+      const refusedRandom = await login(makeRandomEmail());
+      expect(refusedExisting.status).toBe(403);
+      expect(refusedRandom.status).toBe(403);
+      expect(bytesEqual(await readBytes(refusedExisting), await readBytes(refusedRandom))).toBe(true);
+
+      // With a token: the canonical 401 on both sides.
+      await resetGuardState();
+      const reference = await login(ADMIN_EMAIL, 'tok');
+      expect(reference.status).toBe(401);
+      const referenceBytes = await readBytes(reference);
+      expect(new TextDecoder().decode(referenceBytes)).toBe(EXPECTED_BODY);
+
+      for (let i = 0; i < WARMUP; i++) {
+        await resetGuardState();
+        await login(ADMIN_EMAIL, 'tok');
+        await resetGuardState();
+        await login(makeRandomEmail(), 'tok');
+      }
+
+      const existingLatencies: number[] = new Array(CAPTCHA_SAMPLES);
+      const randomLatencies: number[] = new Array(CAPTCHA_SAMPLES);
+      for (let s = 0; s < CAPTCHA_SAMPLES; s++) {
+        const order: Array<'existing' | 'random'> = (s & 1) === 0 ? ['existing', 'random'] : ['random', 'existing'];
+        for (const label of order) {
+          await resetGuardState();
+          const t0 = performance.now();
+          const r = await login(label === 'existing' ? ADMIN_EMAIL : makeRandomEmail(), 'tok');
+          const elapsed = performance.now() - t0;
+          if (label === 'existing') existingLatencies[s] = elapsed;
+          else randomLatencies[s] = elapsed;
+          await assertCanonical401(r, referenceBytes, label, s);
+        }
+      }
+
+      const p95Delta = Math.abs(quantile(existingLatencies, 0.95) - quantile(randomLatencies, 0.95));
+      // eslint-disable-next-line no-console
+      console.info('[user-enum.timing] captcha on |Δ p95| (ms) =', p95Delta.toFixed(3));
+      expect(p95Delta).toBeLessThanOrEqual(P95_DELTA_BOUND_MS);
+    } finally {
+      await db.delete(sites).where(sql`${sites.id} = ${CAPTCHA_SITE}`);
+      await db.delete(organizations).where(sql`${organizations.id} = ${CAPTCHA_ORG}`);
+    }
+  });
 });
 
 // ── helpers ────────────────────────────────────────────────────────────
@@ -436,6 +538,11 @@ function freshStandardPolicy(): LockoutPolicy {
   return {
     ...STANDARD_LOCKOUT_POLICY,
     notifyChannels: [...STANDARD_LOCKOUT_POLICY.notifyChannels],
+    // The failed-login stall (500 ms in the Standard preset) is a fixed sleep
+    // added to both INVALID_CREDENTIALS branches, so it cannot hide or cause a
+    // delta; it only made ~1,100 failed logins outlast the 600 s budget
+    // (≥ 550 s of sleeping alone). `login-stall.test.ts` covers the stall.
+    loginStallMs: 0,
   };
 }
 

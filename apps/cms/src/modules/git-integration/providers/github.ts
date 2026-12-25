@@ -8,7 +8,10 @@
 import { hmacSha256Hex } from '../../notifications/webhook-channel';
 import {
   type CheckRun,
+  type CommitFilesInput,
   type CommitStatus,
+  type CreatePullRequestInput,
+  decodeBase64Utf8,
   type GitProvider,
   type ListPullRequestsOpts,
   ProviderApiError,
@@ -173,13 +176,100 @@ export class GitHubProvider implements GitProvider {
         `/repos/${repo.owner}/${repo.repo}/contents/${path}${q}`,
       );
       if (!data.content) return null;
-      return data.encoding === 'base64'
-        ? atob(data.content.replace(/\n/g, ''))
-        : data.content;
+      return data.encoding === 'base64' ? decodeBase64Utf8(data.content) : data.content;
     } catch (e) {
       if (e instanceof ProviderApiError && e.status === 404) return null;
       throw e;
     }
+  }
+
+  private json(method: string, body: unknown): RequestInit {
+    return {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    };
+  }
+
+  private repoPath(repo: RepoRef): string {
+    return `/repos/${repo.owner}/${repo.repo}`;
+  }
+
+  async getDefaultBranch(repo: RepoRef): Promise<string> {
+    const data = await this.api<{ default_branch?: string }>(this.repoPath(repo));
+    return data.default_branch ?? 'main';
+  }
+
+  async getBranchHead(repo: RepoRef, branch: string): Promise<string | null> {
+    try {
+      const data = await this.api<{ object?: { sha?: string } }>(
+        `${this.repoPath(repo)}/git/ref/heads/${encodeRef(branch)}`,
+      );
+      return data.object?.sha ?? null;
+    } catch (e) {
+      if (e instanceof ProviderApiError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  async createBranch(repo: RepoRef, branch: string, fromSha: string): Promise<void> {
+    try {
+      await this.api(`${this.repoPath(repo)}/git/refs`, this.json('POST', {
+        ref: `refs/heads/${branch}`,
+        sha: fromSha,
+      }));
+    } catch (e) {
+      // 422 "Reference already exists".
+      if (e instanceof ProviderApiError && e.status === 422) {
+        throw new ProviderApiError(`Branch ${branch} already exists`, 409);
+      }
+      throw e;
+    }
+  }
+
+  async commitFiles(repo: RepoRef, input: CommitFilesInput): Promise<{ sha: string }> {
+    const base = this.repoPath(repo);
+    const parent = await this.api<{ tree: { sha: string } }>(
+      `${base}/git/commits/${input.parentSha}`,
+    );
+    const tree = await this.api<{ sha: string }>(`${base}/git/trees`, this.json('POST', {
+      base_tree: parent.tree.sha,
+      tree: input.files.map((f) => ({
+        path: f.path,
+        mode: '100644',
+        type: 'blob',
+        content: f.content,
+      })),
+    }));
+    const commit = await this.api<{ sha: string }>(`${base}/git/commits`, this.json('POST', {
+      message: input.message,
+      tree: tree.sha,
+      parents: [input.parentSha],
+    }));
+    // Not forced: a branch that moved since `parentSha` is refused (409/422),
+    // never overwritten.
+    await this.api(`${base}/git/refs/heads/${encodeRef(input.branch)}`, this.json('PATCH', {
+      sha: commit.sha,
+      force: false,
+    }));
+    return { sha: commit.sha };
+  }
+
+  async createPullRequest(
+    repo: RepoRef,
+    input: CreatePullRequestInput,
+  ): Promise<{ number: number; url: string }> {
+    const pr = await this.api<{ number: number; html_url: string }>(
+      `${this.repoPath(repo)}/pulls`,
+      this.json('POST', {
+        title: input.title,
+        head: input.head,
+        base: input.base,
+        body: input.body,
+        draft: input.draft ?? false,
+      }),
+    );
+    return { number: pr.number, url: pr.html_url };
   }
 
   async verifyWebhook(input: WebhookVerifyInput): Promise<WebhookVerifyResult> {
@@ -261,4 +351,9 @@ function mapRunStatus(
   if (conclusion === 'cancelled') return 'cancelled';
   if (conclusion === 'failure' || conclusion === 'timed_out') return 'failure';
   return 'in_progress';
+}
+
+/** Encode each segment of a branch name for a `refs/heads/...` URL path. */
+function encodeRef(branch: string): string {
+  return branch.split('/').map(encodeURIComponent).join('/');
 }

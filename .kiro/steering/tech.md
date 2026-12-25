@@ -24,7 +24,7 @@ Package manager is pinned: **pnpm 9.12.0** (`packageManager` field), Node **>= 2
 ```bash
 # setup
 pnpm install
-docker compose -f docker/docker-compose.yml up -d   # postgres, redis, minio, meilisearch, imgproxy
+docker compose -f docker/docker-compose.yml up -d   # postgres, redis, rustfs, meilisearch, imgproxy
 pnpm db:migrate                                     # export DATABASE_URL first — not auto-loaded
 
 # dev (CMS :1989, Studio :2026)
@@ -50,7 +50,7 @@ pnpm db:migrate:preflight  # inspect pending migrations
 pnpm db:migrate:dry-run
 pnpm db:studio
 pnpm db:seed-dev
-pnpm -F @lumibase/database backfill:role-policies   # apply | verify | rollback
+pnpm -F @lumibase/database backfill:role-policies   # apply (repair) | verify
 
 # repo hygiene gates (also enforced in CI)
 pnpm version:check         # root version vs package versions

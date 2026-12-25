@@ -1,6 +1,6 @@
 # Backend Templates — Requirements
 
-Status: proposed / not implemented. Epic: #900. Spec baseline: main 010c1944c5568416a04e376039e70fcca573ecae.
+Status: v1 (R1–R9 and the v1 obligations of R10) implemented and shipped in v2.4.0 (2026-12-05); the upgrade flow of R10 is future work (BT10, #910). Epic: #900 (closed). Spec baseline: main 010c1944c5568416a04e376039e70fcca573ecae.
 User outcome: an agent receives “build a WordPress-alike backend on site B, without sample data”, selects the named template and provisions the complete declared model into B.
 
 ## R1 — Portable complete model
@@ -45,8 +45,8 @@ v1 includes immutable revisions and installation provenance sufficient for futur
 | Failure midway / duplicate request / concurrent install | Atomic rollback or exactly one completed installation |
 | New revision published | Existing installation unchanged |
 
-All implementation acceptance boxes remain pending; this planning change does not ship the feature.
+Acceptance results for this matrix are recorded in [evidence.md](evidence.md) (all v1 rows pass; reviewer sign-off pending).
 
 ## Detailed AC traceability
 
-[Task index](tasks.md) maps each R requirement through its work-item header to stable BTxx-ACyy criteria. [Execution and acceptance](execution-and-acceptance.md) defines shared fixtures and release gates. The same complete work breakdown and AC text is present in GitHub #901–#910; no implementation is marked done by this specification.
+[Task index](tasks.md) maps each R requirement through its work-item header to stable BTxx-ACyy criteria. [Execution and acceptance](execution-and-acceptance.md) defines shared fixtures and release gates. The same complete work breakdown and AC text is present in GitHub #901–#910; implementation status lives in each work item header and in [evidence.md](evidence.md).

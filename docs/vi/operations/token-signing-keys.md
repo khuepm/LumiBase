@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-12-13T06:00:48.370Z
+version: 4
+lastUpdated: 2026-12-17T04:55:08.284Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 198e189a62028a6b
+sourceHash: a9ad35d1cf787993
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T06:00:48.370Z
-codeVerifiedHash: 198e189a62028a6b
-codeVerifiedClaims: 6
+codeVerified: 2026-12-17T04:55:08.284Z
+codeVerifiedHash: a9ad35d1cf787993
+codeVerifiedClaims: 8
 ---
 
 # Khoá ký token
@@ -65,7 +65,7 @@ Trước bước 4, ai có `JWT_SECRET` vẫn tạo được phiên hợp lệ, 
 | 3. Cho nghỉ | Tuỳ chọn: rút `TOKEN_SIGNING_KEY_k1` còn phần công khai | `k1` không còn ký được |
 | 4. Gỡ | Xoá `TOKEN_SIGNING_KEY_k1` | Token `k1` bị từ chối |
 
-Giữa bước 2 và bước 4, chờ ít nhất bằng thời hạn access token dài nhất: mặc định `30d`, xem `FRONTEND_SESSION_TTL`. Không bao giờ dùng lại một id cho khoá khác.
+Giữa bước 2 và bước 4, chờ ít nhất bằng thời hạn access token dài nhất: mặc định `12h` (`STUDIO_SESSION_TTL`; token frontend sống `15m`, `FRONTEND_SESSION_TTL`). Trong 30 ngày sau khi nâng cấp từ v2.5 trở về trước, token frontend phát theo mặc định `30d` cũ có thể vẫn đang được dùng, nên hãy chờ đủ lâu như vậy, hoặc chấp nhận rằng chúng bị từ chối và người giữ chúng gia hạn qua refresh token. Không bao giờ dùng lại một id cho khoá khác.
 
 ## Khi lộ khoá
 
@@ -90,4 +90,4 @@ if (payload.siteId !== EXPECTED_SITE_ID) throw new Error('Token is for another s
 
 > **Luôn kiểm `siteId`.** Khoá thuộc về deployment, không thuộc về một site. Trên deployment nhiều site, chữ ký hợp lệ chỉ chứng minh rằng *một site nào đó* ở đấy đã cấp token.
 
-> **Kiểm offline không thấy việc thu hồi.** LumiBase từ chối token ngay khi phiên bị thu hồi, mật khẩu đổi hoặc user bị khoá. Dịch vụ chỉ kiểm chữ ký sẽ chấp nhận token tới `exp`. Nếu điều đó quan trọng, hãy đặt `FRONTEND_SESSION_TTL` ngắn, ví dụ `15m`; refresh token sẽ gia hạn nó.
+> **Kiểm offline không thấy việc thu hồi.** LumiBase từ chối token ngay khi phiên bị thu hồi, mật khẩu đổi hoặc user bị khoá. Dịch vụ chỉ kiểm chữ ký sẽ chấp nhận token tới `exp`, mà với token frontend mặc định là `15m` (`FRONTEND_SESSION_TTL`, từ `60` giây tới `30d`); refresh token sẽ gia hạn nó. Token phát trước khi nâng cấp từ v2.5 trở về trước giữ vòng đời `30d` mà chúng được ký.

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ancestorChain, PARENT_REFUSAL_MESSAGES, type RoleNode } from './role-inheritance';
 import {
   apiKeyPolicies,
   apiKeyRoles,
@@ -13,7 +14,7 @@ import {
   userSites,
   type Database,
 } from '@lumibase/database';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   ACCESS_EXPORT_SCHEMA,
   AccessExportService,
@@ -357,6 +358,22 @@ async function applyManifest(args: {
   await replacePermissions(db, siteId, manifest.policies, policyIds);
   const apiKeyIds = await upsertApiKeys(db, siteId, manifest.apiKeys);
   await replaceBindings(db, siteId, manifest, roleIds, policyIds, apiKeyIds, mode);
+  await resyncRoleFlagPolicies(db, siteId);
+}
+
+/**
+ * Re-run the role-flag trigger for every role of the site.
+ *
+ * Replacing bindings deletes `role_policies` rows of the touched roles, the
+ * managed flag policy's row included. Naming the column in SET fires
+ * `lumibase_roles_flag_policy_sync` without changing the row, which restores
+ * the link (the evaluator finds the policy by its role either way; this keeps
+ * what Studio lists truthful).
+ */
+async function resyncRoleFlagPolicies(db: Database, siteId: string): Promise<void> {
+  await db.execute(
+    sql`UPDATE lumibase_roles SET admin_access = admin_access WHERE site_id = ${siteId}`,
+  );
 }
 
 interface CurrentAccessRows {
@@ -371,7 +388,14 @@ async function loadCurrentRows(db: Database, siteId: string): Promise<CurrentAcc
     db.select().from(policies).where(scopeSiteAny(policies.siteId, siteId)),
     db.select().from(apiKeys).where(scopeSiteAny(apiKeys.siteId, siteId)),
   ]);
-  return { roles: roleRows, policies: policyRows, apiKeys: apiKeyRows };
+  // A role's managed flag policy (#358) is not part of the access model an
+  // import manages: it is derived from the role's flags by a database trigger.
+  // Left in, `replace-managed` would delete it as "a keyed policy the manifest
+  // does not list" and every member of an admin role would lose admin.
+  const importable = (policyRows as Array<typeof policies.$inferSelect>).filter(
+    (row) => !row.managedRoleId,
+  );
+  return { roles: roleRows, policies: importable, apiKeys: apiKeyRows };
 }
 
 async function deleteAllAccessRows(
@@ -860,6 +884,27 @@ function validateReferences(manifest: AccessExportManifest): AccessImportIssue[]
         path: `roles.${index}.parent`,
       });
     }
+  }
+  // Role inheritance (ADR-357): the imported tree must be one the evaluator
+  // would follow. A manifest with a cycle would otherwise import cleanly and
+  // then silently inherit nothing.
+  const roleNodes = new Map<string, RoleNode>(
+    manifest.roles.map((role) => [
+      role.ref,
+      { id: role.ref, parentId: role.parent ?? null, systemKey: role.systemKey },
+    ]),
+  );
+  for (const [index, role] of manifest.roles.entries()) {
+    if (!role.parent || !roleRefs.has(role.parent)) continue;
+    const chain = ancestorChain(role.ref, roleNodes);
+    if (chain.ok) continue;
+    const code =
+      chain.reason === 'cycle'
+        ? 'ROLE_PARENT_CYCLE'
+        : chain.reason === 'too_deep'
+          ? 'ROLE_PARENT_TOO_DEEP'
+          : 'ROLE_PARENT_PUBLIC';
+    errors.push({ code, message: PARENT_REFUSAL_MESSAGES[code], path: `roles.${index}.parent` });
   }
   for (const [index, binding] of manifest.bindings.rolePolicies.entries()) {
     requireRef(errors, roleRefs, binding.role, 'UNKNOWN_ROLE_REF', `bindings.rolePolicies.${index}.role`);

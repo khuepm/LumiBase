@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createCloudflareSystemDb } from './cloudflare-system-db';
 import { attachSiteDatabases } from './platform/database';
 import type { Bindings } from './env';
+import { memoisedSiteWorkGate, siteWorkGate, type SiteWorkGate } from './platform/tenant-state';
 
 /**
  * Shared pieces of the Cloudflare Worker queue consumers (B10, B118).
@@ -42,6 +43,8 @@ export interface WorkerQueueResources {
   runtime: RuntimeContext;
   /** String-typed env vars only (provider config); never Worker bindings. */
   workerEnv: Record<string, string | undefined>;
+  /** Tenant state gate for this batch; allows everything unless a guard is registered. */
+  tenantGate: SiteWorkGate;
 }
 
 /**
@@ -66,5 +69,5 @@ export function openWorkerQueueResources(env: Bindings, label: string): WorkerQu
   // Per-site routing for this batch's jobs (#1110): `jobDbFor(db, siteId)` in
   // the consumers. A no-op lookup unless a database resolver is registered.
   attachSiteDatabases({ db, runtime, env: workerEnv });
-  return { db, runtime, workerEnv };
+  return { db, runtime, workerEnv, tenantGate: memoisedSiteWorkGate(siteWorkGate({ runtime, db })) };
 }

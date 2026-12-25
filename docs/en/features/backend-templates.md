@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-11-29T02:51:07.754Z
+version: 11
+lastUpdated: 2026-12-17T04:39:18.562Z
 sourceLang: en
-contentHash: 723e3e829eebc347
-codeVerified: 2026-11-29T02:51:07.754Z
-codeVerifiedHash: 723e3e829eebc347
+contentHash: ca1e0ad9c7d3fdd0
+codeVerified: 2026-12-17T04:39:18.562Z
+codeVerifiedHash: ca1e0ad9c7d3fdd0
 codeVerifiedClaims: 30
 ---
 
@@ -234,8 +234,10 @@ scoped to the target site), and it expires after 15 minutes. Code:
 - **Namespace.** `prefix` is prepended to every collection name, and `map`
   renames individual collections. Only structural references are rewritten:
   collection names in collections, fields, relations, junctions and seed
-  records. Descriptions, notes, options, display templates and seed values keep
-  their text.
+  records, and the collection a relation picker or relation display points at
+  (`options.collection`, `displayOptions.collection`) when it is a collection
+  of the template. Descriptions, notes, every other option, display templates
+  and seed values keep their text.
 - **Create-only.** A target collection with the same name is
   `409 NAME_CONFLICT`, even when its schema is identical, and the response
   lists the conflicts. Templates never merge into, or replace, existing
@@ -423,7 +425,7 @@ every other client.
   install requested by an agent over MCP waits in Mission Control → Inbox (see
   above).
 
-## Official template: `wordpress-alike` 1.0.0
+## Official template: `wordpress-alike` 1.0.1
 
 A blog backend modelled on familiar WordPress concepts. It ships with the CMS
 (`GET /api/v1/backend-templates/official`). The asset is
@@ -445,6 +447,13 @@ and it targets CMS `>=2.1.0 <3.0.0`.
 name, so `author.name` or `parent.title` read through it. The taxonomy
 junctions are explicit collections.
 
+- **Relation fields in Studio.** Since 1.0.1 every relation field uses the
+  `relation-m2o` picker and the `relation` display, so forms offer the related
+  records by name and lists show names. Revision 1.0.0 declared an interface
+  Studio does not have, and its relation fields were a text box holding an id.
+  A backend installed from 1.0.0 keeps that until its fields are edited in
+  Data model; the template's collections, fields and relations are otherwise
+  the same.
 - **Authors are content profiles, not login accounts.** An author cannot sign
   in, and installing the template creates no user, role or permission.
 - **Choices.** The `status` and `comment_status` choices are enforced on

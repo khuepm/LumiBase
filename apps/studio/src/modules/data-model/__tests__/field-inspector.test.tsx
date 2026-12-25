@@ -1,7 +1,21 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FieldInspector, type FieldFormState } from '../field-inspector';
+import type { ReactElement } from 'react';
+import { QueryWrapper } from '@/test/query-wrapper';
+import { registryOf } from '@/test/language-registry';
+
+const translationStrings = vi.fn(async () => ({ data: [] as Array<{ id: string; key: string; value: string }> }));
+vi.mock('@/lib/api', () => ({
+  getApiClient: () => ({
+    languages: { get: async () => ({ data: registryOf(['en', 'vi']) }) },
+    translations: { list: translationStrings },
+  }),
+}));
+
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: QueryWrapper });
+
 
 const baseState: FieldFormState = {
   name: 'title',
@@ -204,5 +218,78 @@ describe('FieldInspector', () => {
         special: ['files'],
       }),
     );
+  });
+
+  it('edits names per language in a form, not as JSON, and keeps what it does not show', () => {
+    const onSubmit = vi.fn();
+    render(
+      <FieldInspector
+        state={{ ...baseState, translations: { vi: { label: 'Tieu de', custom: 1 }, fr: { label: 'Titre' } } }}
+        onCancel={vi.fn()}
+        onSubmit={onSubmit}
+        isSubmitting={false}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^storage$/i }));
+    expect(screen.queryByLabelText(/^translations$/i)).toBeNull();
+
+    // Studio's interface languages, plus a language that is only in the stored value.
+    const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/,.*/, ''));
+    expect(tabs).toEqual(expect.arrayContaining(['en', 'vi', 'fr']));
+
+    fireEvent.click(screen.getByRole('tab', { name: /^vi/i }));
+    const label = screen.getByRole('textbox', { name: 'Label (VI)' }) as HTMLInputElement;
+    expect(label.value).toBe('Tieu de');
+    fireEvent.change(label, { target: { value: 'Tiêu đề' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note (VI)' }), { target: { value: 'Ghi chú' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /save field/i }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        translations: { vi: { label: 'Tiêu đề', note: 'Ghi chú', custom: 1 }, fr: { label: 'Titre' } },
+      }),
+    );
+  });
+
+  it('gives every choice a label per language', () => {
+    const onSubmit = vi.fn();
+    render(
+      <FieldInspector
+        state={{
+          ...baseState,
+          interface: 'select-dropdown',
+          options: { choices: [{ value: 'draft', text: 'Draft' }, { value: 'live', text: 'Live' }] },
+          translations: {},
+        }}
+        onCancel={vi.fn()}
+        onSubmit={onSubmit}
+        isSubmitting={false}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^storage$/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /^vi/i }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Label of choice draft (VI)' }), { target: { value: 'Nháp' } });
+    fireEvent.click(screen.getByRole('button', { name: /save field/i }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ translations: { vi: { choices: { draft: 'Nháp' } } } }),
+    );
+  });
+
+  it('a label can point at a translation string picked from a list', async () => {
+    translationStrings.mockResolvedValueOnce({ data: [{ id: 't1', key: 'fields.title', value: 'Title' }] });
+    const onSubmit = vi.fn();
+    render(<FieldInspector state={baseState} onCancel={vi.fn()} onSubmit={onSubmit} isSubmitting={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Use a translation string for Label' }));
+    fireEvent.click(await screen.findByRole('button', { name: /fields\.title/ }));
+    expect((screen.getByRole('textbox', { name: 'Label' }) as HTMLInputElement).value).toBe('$t:fields.title');
+    fireEvent.click(screen.getByRole('button', { name: /save field/i }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ label: '$t:fields.title' }));
+  });
+
+  it('the string picker says where to add strings instead of opening empty', async () => {
+    render(<FieldInspector state={baseState} onCancel={vi.fn()} onSubmit={vi.fn()} isSubmitting={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Use a translation string for Label' }));
+    expect(await screen.findByText(/No translation strings in the “field” namespace yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 });

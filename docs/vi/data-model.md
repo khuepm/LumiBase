@@ -1,13 +1,13 @@
 ---
-version: 47
-lastUpdated: 2026-12-13T05:13:01.606Z
+version: 55
+lastUpdated: 2026-12-20T06:22:36.786Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 0cc8ce25742a32ec
+sourceHash: fed7dc3c145a4ce2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T05:13:01.606Z
-codeVerifiedHash: 0cc8ce25742a32ec
+codeVerified: 2026-12-20T06:22:36.786Z
+codeVerifiedHash: fed7dc3c145a4ce2
 codeVerifiedClaims: 22
 ---
 
@@ -36,6 +36,7 @@ Các file schema được chia theo domain:
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
+| `realtime.ts` | `lumibase_realtime_permission_groups`, `lumibase_realtime_relay` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
@@ -48,6 +49,7 @@ Các file schema được chia theo domain:
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
+| `instance.ts` | `lumibase_instance_provisionings` |
 
 Migration nằm ở `packages/database/migrations/` và `packages/database/drizzle/`.
 
@@ -64,6 +66,9 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 
 ### `organization_members`
 - `userId`, `organizationId`, `role`, `createdAt`; PK ghép `(userId, organizationId)`. CHECK role: `owner`, `admin`, `billing`, `member`. Role dùng ma trận `canOrg` cố định, không dùng policy site. Bảng organization có RLS theo `lumibase.organization_id`.
+
+### `instance_provisionings` (`instance.ts`, migration `0082`)
+- Biên nhận của một lần cấp phát ở instance plane (ADR-013 §6): `id` text PK (nanoid), `idempotencyKey` (duy nhất), `fingerprint` (sha256 của payload đã validate), `organizationId` FK tới `organizations` với delete CASCADE, `siteId`, `ownerUserId`, `credentialFingerprint` (8 ký tự hex, không bao giờ là credential), `responseStatus`, `response` jsonb, `createdAt`. Được ghi trong cùng transaction với các dòng mà nó mô tả. Bảng platform không có site scope: RLS được bật và force mà không có policy, nên chỉ system role đọc hoặc ghi.
 
 ### `sites`
 - `organizationId` là FK bắt buộc tới `organizations`, xóa RESTRICT. Migration `0024_organizations` backfill các site hiện có vào organization `default` trước khi áp NOT NULL. Setup tạo personal organization và bootstrap owner trước khi tạo site mặc định.
@@ -158,6 +163,7 @@ Storage mode được khai báo tường minh có chủ đích:
 | `display` | text | key của display formatter |
 | `options`, `displayOptions`, `validation`, `conditions`, `translations` | jsonb |
 | `required`, `readonly`, `hidden`, `encrypted`, `versioned`, `rawEnabled` | boolean |
+| `translatable` | boolean, mặc định `false` | Giá trị được lưu theo từng ngôn ngữ trong `items.data[field][code]` |
 | `classification` | text | Mức nhạy cảm dữ liệu (Req 5): `none`/`internal`/`pii`/`phi`. `pii`/`phi` buộc phải `encrypted=true`; chi phối masking mặc định, gating `read_decrypted` và audit `field_access_log`. |
 | `sortOrder` | integer |
 | `width`, `group` | text |
@@ -186,7 +192,8 @@ Compiled schema phơi ra các system field được sinh tự động, bên cạ
 | `id` | text | duy nhất trong mỗi site |
 | `siteId`, `collectionId` | text FK |
 | `status` | text | `draft`/`published`/`archived` |
-| `data` | jsonb | giá trị đánh key theo field.name |
+| `data` | jsonb | giá trị đánh key theo field.name. Field `translatable` giữ một map theo ngôn ngữ `{ "<code>": value }` |
+| `translationStatus` | jsonb, mặc định `{}` | Trạng thái của các giá trị đã dịch, `{ "<field>": { "<code>": "machine"\|"review"\|"approved" } }` (migration `0091`). `missing` và `draft` được suy ra, không được lưu. Xem [Translations & i18n](./features/translations-i18n.md) |
 | `version` | integer, default 0 | Bộ đếm optimistic concurrency: tăng sau mỗi lần ghi làm đổi nội dung item (data, status, pin, xoá mềm kể cả cascade trong cây, crypto-shred, di chuyển item trong cây, đổi tên field làm chuyển giá trị sang key mới); rebase path của con cháu, đánh số lại sort của anh em và worker xoay khoá chỉ mã hoá lại thì không tăng. Được trả làm `ETag` của item; `If-Match` so sánh với nó. |
 | `sort` | integer |
 | `userCreated`, `userUpdated` | text FK users |
@@ -273,18 +280,20 @@ Quá trình sinh SDK dùng manifest này để phát ra interface collection cơ
 ## 3. Permissions (`access.ts`)
 
 ### `roles`
-- `id`, `siteId`, `name`, `description`, `icon`, `adminAccess` boolean, `appAccess` boolean.
-- Lưu ý: `adminAccess/appAccess` là flag tương thích cũ. Công việc RBAC mới chuyển các flag này sang policy để role chỉ còn là đơn vị nhóm. Xem [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
+- `id`, `siteId`, `name`, `description`, `icon`, `parentId`, `adminAccess` boolean, `appAccess` boolean.
+- `parentId` (không có khoá ngoại) khiến role kế thừa permission row từ policy của các role tổ tiên; cờ nâng cấp không bao giờ kế thừa. Xem [ADR-357](./architecture/decisions/adr-357-role-inheritance.md).
+- Lưu ý: `adminAccess/appAccess` là nơi đặt cờ của role; bộ đánh giá không đọc chúng. Từ migration `0088`, database sao chúng sang managed policy của role (bên dưới), và chính policy đó cấp quyền. Xem [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
 
 ### `policies`
 - `id`, `siteId`, `name`, `description`, `rules jsonb`. Policy độc lập có thể attach vào nhiều roles/users.
-- Flag tường minh: `adminAccess`, `appAccess`, `enforceTfa`, `ipAllow`, `ipDeny`, `validFrom`, `validUntil`. Đây là source of truth mới cho các guard admin/app/TFA/IP/thời gian.
+- Flag tường minh: `adminAccess`, `appAccess`, `enforceTfa`, `ipAllow`, `ipDeny`, `validFrom`, `validUntil`. Đây là nguồn duy nhất cho các guard admin/app/TFA/IP/thời gian.
+- `managedRoleId` (FK `roles`, cascade, unique khi có giá trị): đánh dấu policy chỉ chứa cờ mà database giữ cho `adminAccess/appAccess` của role đó (trigger `lumibase_roles_flag_policy_sync` và `lumibase_policies_managed_heal`, migration `0088`). Chỉ đọc qua API.
 
 ### `role_policies` / `user_policies`
 - Many-to-many với `priority`. `user_policies` cho phép gán policy trực tiếp user (override role).
 
 ### `permissions`
-- `id`, `siteId`, `policyId`, `collection`, `action` (`create`/`read`/`update`/`delete`/`share`), `permissions jsonb` (DSL rule ở mức row), `validation jsonb`, `presets jsonb`, `fields text[]` (allow list ở mức field, `*` = tất cả).
+- `id`, `siteId`, `policyId`, `collection`, `action` (`create`/`read`/`update`/`delete`/`share`), `permissions jsonb` (DSL rule ở mức row), `validation jsonb`, `presets jsonb`, `fields text[]` (allow list ở mức field, `*` = tất cả), `locales jsonb` (các ngôn ngữ mà một dòng `create`/`update` được ghi trong field translatable; `null` = mọi ngôn ngữ, migration `0091`).
 
 ### `refresh_tokens` (migration `0005`, vật lý `lumibase_refresh_tokens`)
 - `id`, `siteId`, `userId`, `audience` (`studio`/`frontend`), `tokenHash` (sha256, unique — không bao giờ lưu plaintext), `familyId` (chuỗi rotation), `replacedBy`, `expiresAt`, `revokedAt`, `lastIp`, `lastUserAgent`, `amr` (jsonb, nullable — migration `0044`), `createdAt`.
@@ -408,6 +417,15 @@ Index: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 - `lumibase_coedit_updates`: các update đã được xác nhận kể từ checkpoint gần nhất. `id`, `siteId`, `documentId` (cascade), `generation`, `updateId` (unique theo tài liệu: request gửi lại chỉ được lưu một lần), `update bytea`, `userId → users (set null)`, `createdAt`.
 - Cả hai nằm dưới RLS `site_isolation` (migration 0074). Con trỏ và vùng chọn không được lưu: chúng chỉ được phòng realtime chuyển tiếp. Xem [Cùng chỉnh sửa field](./features/co-editing.md).
 
+### `realtime_permission_groups` (mask khi fan-out realtime, #353)
+- `lumibase_realtime_permission_groups`: một dòng cho mỗi permission group và collection. `id`, `siteId`, `groupKey` (dấu vân tay các quyền đọc của một principal, nằm trong ticket realtime của studio), `collection` (tên), `permVersion` (permission version của site lúc group được biên dịch), `rule jsonb` (row rule với các biến gắn với principal đã được giải; `null` = mọi row), `fields jsonb` (danh sách field cho phép), `createdAt`, `lastSeenAt`. Unique `(siteId, groupKey, collection, permVersion)`; index `(siteId, collection, permVersion)`.
+- Được ghi khi cấp ticket studio, được đường ghi item đọc để mask từng event realtime theo group. Dòng chậm từ hai permission version trở lên, hoặc không được thấy trong 30 ngày, bị dọn ở lần cấp ticket kế tiếp.
+- Nằm dưới RLS `site_isolation` (migration 0086). Xem [Realtime / WebSocket](./features/websockets-realtime.md).
+
+### `realtime_relay` (realtime giữa các replica Docker, #354)
+- `lumibase_realtime_relay`: body của các message realtime liên replica quá lớn cho payload `NOTIFY` của Postgres (8000 byte). `id` (UUID ngẫu nhiên do transport sinh), `siteId`, `origin` (node id của hub publish), `body text` (message trên đường truyền), `createdAt`. Index `(siteId, createdAt)`. `UNLOGGED`, không có foreign key; các dòng bị xoá sau khoảng một phút.
+- Chỉ được transport Postgres `LISTEN/NOTIFY` của Docker runtime dùng. Nằm dưới RLS `site_isolation` (migration 0087).
+
 ## 10. AI Copilot và Agent Harness (`ai.ts`)
 
 Các bảng Copilot hiện có cung cấp lịch sử chat/HITL. Agent Harness mở rộng nền
@@ -519,7 +537,7 @@ Xem [features/firebase-sync.md](./features/firebase-sync.md). Migration: `0000_l
 
 | Bảng | Mục đích |
 |---|---|
-| `lumibase_cdc_change_events` | Outbox transactional chỉ-ghi-thêm: một row cho mỗi mutation đã commit (`resource` `item`/`collection`/`field`/`setting` — mặc định `item`, migration `0008`; `collection`, `item_id`, `operation`, `payload` đã mask, `changed_fields`, actor/source, `occurred_at`). `type` của envelope là `<plural-resource>.<operation>`. Thứ tự feed = keyset `(occurred_at, id)` — PK nanoid không mang thứ tự. Index `(site_id, occurred_at, id)` và `(site_id, collection, occurred_at, id)`. |
+| `lumibase_cdc_change_events` | Outbox transactional chỉ-ghi-thêm: một row cho mỗi mutation đã commit (`resource` `item`/`collection`/`field`/`setting` — mặc định `item`, migration `0008`; `collection`, `item_id`, `operation`, `payload` đã mask, `changed_fields`, actor/source, `occurred_at` — độ chính xác mili giây, cùng đơn vị với cursor của feed, migration `0092`). `type` của envelope là `<plural-resource>.<operation>`. Thứ tự feed = keyset `(occurred_at, id)` — PK nanoid không mang thứ tự. Index `(site_id, occurred_at, id)` và `(site_id, collection, occurred_at, id)`. |
 | `lumibase_cdc_subscriptions` | Registry consumer + checkpoint (`cursor_occurred_at` + `cursor_id`), kind `pull`/`webhook`/`extension`, status `active`/`paused`/`dead`/`stale`, filters, `consecutive_failures`. Unique `(site_id, name)`. |
 | `lumibase_cdc_deliveries` | Log chỉ-ghi-thêm cho từng lần thử gửi theo batch (attempt, status, http status, error message có giới hạn độ dài, duration). Được prune theo cùng cửa sổ retention với outbox. |
 

@@ -7,7 +7,7 @@ import {
   type Database,
 } from '@lumibase/database';
 import type { QueueProvider } from '@lumibase/runtime';
-import { and, asc, desc, eq, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { AgentNotifier } from '../modules/notifications/agent-notifications';
 import type { ApprovalRequester } from './approval-requester';
 import type { AgentRunJobPayload } from './agent-run-worker';
@@ -19,9 +19,11 @@ import {
   agentToolLatency,
   observeAgentCost,
 } from './agent-metrics';
-import { USAGE_KINDS } from '@lumibase/contracts/platform';
+import { ENTITLEMENT_DIMENSIONS, USAGE_KINDS, type TenantRef } from '@lumibase/contracts/platform';
 import { recordUsage } from '../platform/usage';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
+import { NO_QUOTA, type QuotaGate } from '../platform/quota';
+import { tenantSites } from '../platform/quota-usage';
 
 /**
  * How long a `running` run may go without finishing before it is treated as
@@ -57,6 +59,12 @@ export function safeRequestId(value: unknown): string | null {
 }
 
 export interface AgentRunEnvelope {
+  /**
+   * Set by the MCP endpoint when a `tools/call` carried a progress token
+   * (#347). Stored on the run so the caller's event stream can report its
+   * later status transitions. Attribution only — never an authorization input.
+   */
+  mcp?: { progressToken: string | number; principal: string };
   /** Attribution only; authorization is re-resolved from the stored principal. */
   organizationId?: string;
   requestId?: string;
@@ -220,6 +228,15 @@ export const WAITING_USER_RUN_STATUS = 'waiting_user';
 /** Run states in which work may still happen — the dispatcher's "in flight". */
 const IN_FLIGHT_RUN_STATES = ['queued', 'running', 'awaiting_approval', WAITING_USER_RUN_STATUS];
 
+/** `agent.runs` (#1113): runs of the tenant's sites that have not finished. */
+export async function countActiveAgentRuns(db: Database, tenant: TenantRef): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(agentRuns)
+    .where(and(inArray(agentRuns.status, IN_FLIGHT_RUN_STATES), tenantSites(db, agentRuns.siteId, tenant)));
+  return Number(row?.n ?? 0);
+}
+
 /**
  * States a run may be parked on an approval from. Not `waiting_user`: a run
  * parked on a question leaves it only through the question (answer, timeout,
@@ -305,6 +322,13 @@ export class AgentRunService {
      * completion/failure is pushed in-app / via Web Push. Best-effort.
      */
     private readonly notify?: AgentNotifier,
+    /**
+     * Count dimension `agent.runs` (#1113): with an entitlement resolver
+     * registered, a new run is admitted under the dimension's lock and refused
+     * with `QuotaExceededError` before its goal or run row is written.
+     * Defaults to no gate (background work, tests).
+     */
+    private readonly quota: QuotaGate = NO_QUOTA,
   ) {}
 
   async ensureRun(envelope: AgentRunEnvelope = {}): Promise<AgentRunContext> {
@@ -313,10 +337,19 @@ export class AgentRunService {
     if (envelope.goalId && envelope.runId) {
       return { goalId: envelope.goalId, runId: envelope.runId, agentName };
     }
+    // A run id given: the run exists already, only its goal may be missing.
+    if (envelope.runId) return this.createRun(this.db, envelope, agentName);
 
+    return this.quota.admit(
+      { dimension: ENTITLEMENT_DIMENSIONS.agentRuns, siteId: this.siteId, count: countActiveAgentRuns },
+      (tx) => this.createRun(tx ?? this.db, envelope, agentName),
+    );
+  }
+
+  private async createRun(db: Database, envelope: AgentRunEnvelope, agentName: string): Promise<AgentRunContext> {
     let goalId = envelope.goalId;
     if (!goalId) {
-      const [goal] = await this.db
+      const [goal] = await db
         .insert(agentGoals)
         .values({
           siteId: this.siteId,
@@ -340,7 +373,7 @@ export class AgentRunService {
       return { goalId, runId: envelope.runId, agentName };
     }
 
-    const [run] = await this.db
+    const [run] = await db
       .insert(agentRuns)
       .values({
         goalId,
@@ -351,7 +384,10 @@ export class AgentRunService {
         budget: envelope.budget ?? {},
         policySnapshotHash: envelope.policySnapshotHash ?? null,
         status: envelope.status ?? 'running',
-        metrics: { requestId: safeRequestId(envelope.requestId) },
+        metrics: {
+          requestId: safeRequestId(envelope.requestId),
+          ...(envelope.mcp ? { mcp: { progressToken: envelope.mcp.progressToken, principal: envelope.mcp.principal } } : {}),
+        },
       })
       .returning();
 
@@ -1049,6 +1085,15 @@ export class AgentRunService {
             })
             .where(and(eq(agentGoals.siteId, this.siteId), eq(agentGoals.id, goal.id)));
         }
+
+        // A human retry overrides a deferral backoff: left in place,
+        // `deferredUntil` would keep the goal out of dispatch for up to an hour
+        // after this run, and `deferredStreak` would keep reading as "in
+        // deferral" (goal-deferral.ts). The row is already locked above.
+        await tx
+          .update(agentGoals)
+          .set({ metadata: sql`coalesce(${agentGoals.metadata}, '{}'::jsonb) - 'deferredUntil' - 'deferredStreak'` })
+          .where(and(eq(agentGoals.siteId, this.siteId), eq(agentGoals.id, goal.id)));
 
         // The retry is a human decision to possibly repeat a side effect; who
         // made it is recorded with the row it created, atomically.

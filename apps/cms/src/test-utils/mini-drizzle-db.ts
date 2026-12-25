@@ -6,7 +6,7 @@
  *   - `select(fields?).from(t).where(c)[.orderBy()][.limit(n)]`, where a
  *     `count(*)` field returns the matching row count;
  *   - `insert(t).values(v)[.onConflictDoUpdate()][.returning()]`;
- *   - `update(t).set(v).where(c)[.returning()]`;
+ *   - `update(t).set(v).where(c)[.returning()]`, where a SQL value is read as `column + 1`;
  *   - `delete(t).where(c)[.returning()]`;
  *   - `transaction(fn)` (no isolation — runs `fn` against the same store).
  *
@@ -56,6 +56,17 @@ function compilePredicate(table: PgTable, cond: SQL | undefined): (row: Row) => 
       const values = list[3]!.split(', ').map((token) => params[Number(token.slice(1)) - 1]);
       const negate = /not/i.test(list[2]!);
       return (row: Row) => values.includes(row[listKey]) !== negate;
+    }
+    const cmp = /^"[^"]+"\."([^"]+)" (>|<) \$(\d+)$/.exec(part.trim());
+    if (cmp) {
+      const cmpKey = byColumn.get(cmp[1]!);
+      if (!cmpKey) throw new Error(`mini-drizzle-db: unknown column ${cmp[1]}`);
+      // Timestamps arrive as ISO strings in params and as Dates in rows.
+      const scalar = (v: unknown) => (v instanceof Date || typeof v === 'string' ? new Date(v as string).getTime() : Number(v));
+      const bound = scalar(params[Number(cmp[3]) - 1]);
+      return cmp[2] === '>'
+        ? (row: Row) => row[cmpKey] != null && scalar(row[cmpKey]) > bound
+        : (row: Row) => row[cmpKey] != null && scalar(row[cmpKey]) < bound;
     }
     const m = /^"[^"]+"\."([^"]+)" (= \$(\d+)|is null|is not null)$/i.exec(part.trim());
     if (!m) throw new Error(`mini-drizzle-db: unsupported predicate: ${part}`);
@@ -192,7 +203,13 @@ export function createMiniDb(): MiniDb {
           let pred: (row: Row) => boolean = () => true;
           const run = () => {
             const hit = rows(table).filter(pred);
-            for (const r of hit) Object.assign(r, patch);
+            for (const r of hit) {
+              for (const [key, value] of Object.entries(patch)) {
+                // The only SQL expression these writes use is `column + 1`
+                // (the session-generation bump).
+                r[key] = isSQLWrapper(value) ? Number(r[key] ?? 0) + 1 : value;
+              }
+            }
             return hit.map((r) => ({ ...r }));
           };
           const chain = {

@@ -26,7 +26,7 @@ vi.mock('../services/scheduler-worker', () => ({
   sweepRetention: vi.fn(async () => 0),
 }));
 vi.mock('../services/revision-retention', () => ({ sweepRevisionRetention: vi.fn(async () => 0) }));
-vi.mock('../services/coedit-retention', () => ({ sweepCoEditRetention: vi.fn(async () => ({ expired: 0, reseeded: 0 })) }));
+vi.mock('../services/coedit-retention', () => ({ sweepCoEditRetention: vi.fn(async () => ({ expired: 0, reseeded: 0, purged: 0 })) }));
 vi.mock('../modules/account-filter/sweep', () => ({ sweepAccountFilters: vi.fn(async () => ({ rebuilt: 0, synced: 0, failed: 0 })) }));
 vi.mock('../services/goal-dispatch-service', () => ({
   runGoalDispatchTick: vi.fn(async () => ({ sites: 0, dispatched: 0, completed: 0, skipped: 0, blocked: 0 })),
@@ -68,7 +68,8 @@ describe('runWorkerSweeps passes the Docker providers (B131)', () => {
   it('minute sweeps', async () => {
     await runWorkerSweeps(MINUTE_SWEEPS, deps);
     expect(runSchedulerTick).toHaveBeenCalledWith({ db, queue: runtime.queue });
-    expect(runGoalDispatchTick).toHaveBeenCalledWith({ db, queue: runtime.queue });
+    // `runtime` admits each dispatched run through the `agent.runs` entitlement (#1113).
+    expect(runGoalDispatchTick).toHaveBeenCalledWith({ db, queue: runtime.queue, runtime });
     expect(sweepAllSites).toHaveBeenCalledWith({ db, keys: runtime.keys, queue: runtime.queue });
     expect(runCdcDispatchSweep).toHaveBeenCalledOnce();
   });

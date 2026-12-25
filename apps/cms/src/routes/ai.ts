@@ -1,4 +1,5 @@
 import { noteRequestMembers } from '../modules/account-filter/service';
+import { emitSettingEvent } from '../modules/cdc/change-feed/settings-events';
 import { publicLLMFailure } from '../services/llm-provider';
 import { retrievalServiceForRequest } from '../services/retrieval-request';
 import { aiApprovals, aiConversations, aiMessages } from '@lumibase/database';
@@ -56,6 +57,7 @@ import {
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { createPendingRun, FLOW_RUNS_QUEUE } from '../services/flow-run-service';
 import { queueAccepts } from '../services/queue-routing';
+import { quotaGateFor } from '../platform/quota';
 
 /**
  * A Copilot conversation belongs to the user who started it (#579).
@@ -195,6 +197,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
 
   return new AISecureHarness({
     retrieval: retrievalServiceForRequest(c),
+    quota: quotaGateFor(c, 'rest'),
     db,
     siteId,
     schemaService: new SchemaService({ db, siteId, cache: runtime.cache }),
@@ -207,7 +210,13 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
       onMember: (userId) => noteRequestMembers(c, [userId]),
     }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
-    configService: new ConfigService({ db, siteId, environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined) }),
+    configService: new ConfigService({
+      db,
+      siteId,
+      environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
+      env: c.env as unknown as Record<string, unknown>,
+      onSettingChange: (change) => emitSettingEvent(c, change, siteId, 'agent'),
+    }),
     extensionsService: new ExtensionsService({
       db, siteId, userId: auth.userId ?? null, cache: runtime.cache, env: c.env,
       permissionCtx: buildRequestPermissionContext({ auth, siteId, headers: c.req.header(), ip: c.get('ip') ?? null }),
@@ -220,6 +229,8 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     // the approval would resolve into a configuration error.
     keys: runtime.keys,
     cache: runtime.cache,
+    // Write ceilings (AGENT_*_WRITES_PER_MINUTE): on Workers they are bindings, not process.env.
+    env: c.env as unknown as Record<string, unknown>,
     // An approved `instantiateBackendTemplate` (#906) executes here.
     backendTemplates: backendTemplateToolsFor(c),
   });
@@ -475,6 +486,7 @@ aiRouter.post('/chat', async (c) => {
 
     const harness = new AISecureHarness({
       retrieval: retrievalServiceForRequest(c),
+      quota: quotaGateFor(c, 'rest'),
       db,
       siteId,
       schemaService,
@@ -486,6 +498,8 @@ aiRouter.post('/chat', async (c) => {
       // Enables the deployment skills, which decrypt target tokens.
       keys: runtime.keys,
       cache: runtime.cache,
+      // Write ceilings (AGENT_*_WRITES_PER_MINUTE): on Workers they are bindings, not process.env.
+      env: c.env as unknown as Record<string, unknown>,
       extensionsService: new ExtensionsService({
         db, siteId, userId: auth.userId ?? null, cache: runtime.cache, env: c.env,
         permissionCtx: buildRequestPermissionContext({ auth, siteId, headers: c.req.header(), ip: c.get('ip') ?? null }),
@@ -733,7 +747,7 @@ aiRouter.get('/approvals', async (c) => {
   const db = c.get('db');
   const siteId = c.get('siteId');
   const userCapabilities = await getUserCapabilities(c);
-  const harness = new AISecureHarness({ db, siteId });
+  const harness = new AISecureHarness({ db, siteId, env: c.env as unknown as Record<string, unknown> });
 
   const pendingApprovals = await db
     .select()
@@ -788,7 +802,7 @@ aiRouter.post('/approvals/:id/decide', async (c) => {
   const runtime = c.get('runtime');
   const userId = auth.userId ?? auth.externalId ?? 'unknown';
   const userCapabilities = await getUserCapabilities(c);
-  const harness = new AISecureHarness({ db, siteId });
+  const harness = new AISecureHarness({ db, siteId, env: c.env as unknown as Record<string, unknown> });
 
   const [approval] = await db
     .select({

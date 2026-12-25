@@ -21,7 +21,7 @@ import {
 } from '../../modules/video';
 import { buildRequestPermissionContext, permissionServiceForRequest } from '../item-service-factory';
 import { and, eq } from 'drizzle-orm';
-import { scopeSite, settings as settingsTable, type Database } from '@lumibase/database';
+import type { Database } from '@lumibase/database';
 import { DrizzleCaptionRepository, type CaptionRepository } from './captions';
 import { loadDamSettings, type DamSettings } from './dam-settings';
 import type { FilesAccess, FilesAction } from './file-access';
@@ -30,6 +30,7 @@ import { DrizzleFileUsageSource, type FileUsageSource } from './file-usage';
 import { DrizzleUploadSessionRepository, type UploadSessionRepository } from './tus/session-repo';
 import { isSiteStorageKey } from './upload-token';
 import { isEnvironmentSite } from '../environments/isolation';
+import { siteLanguageCodes } from '../language-registry';
 
 export interface FilesContext {
   siteId: string;
@@ -49,7 +50,7 @@ export interface FilesContext {
   };
   /** Caption/subtitle tracks of videos (#871). */
   captions?: CaptionRepository;
-  /** The site's locales (`settings.locales.supported`). */
+  /** The site's registered languages (language registry, #1164). */
   locales?: () => Promise<string[]>;
   /**
    * Whether a storage key is borrowed from another site — a Content
@@ -92,15 +93,9 @@ export async function filesContext(c: Context<AppEnv>): Promise<FilesContext> {
   };
 }
 
-/** Site locales from the `locales` setting (`value.supported`), as Studio reads them. */
-export async function siteLocales(db: Database, siteId: string): Promise<string[]> {
-  const [row] = await db
-    .select({ value: settingsTable.value })
-    .from(settingsTable)
-    .where(and(eq(settingsTable.key, 'locales'), scopeSite(settingsTable.siteId, siteId)))
-    .limit(1);
-  const supported = (row?.value as { supported?: unknown } | undefined)?.supported;
-  return Array.isArray(supported) ? supported.filter((l): l is string => typeof l === 'string') : ['en', 'vi'];
+/** Languages registered for the site (the language registry, #1164). */
+export function siteLocales(db: Database, siteId: string): Promise<string[]> {
+  return siteLanguageCodes(db, siteId);
 }
 
 function requestHeaders(c: Context<AppEnv>): Record<string, string> {

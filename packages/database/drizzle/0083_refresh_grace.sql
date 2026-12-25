@@ -1,0 +1,17 @@
+-- 0083_refresh_grace — refresh grace window marker on rotated tokens.
+--
+-- With a 15-minute frontend access token, two tabs (or two serverless
+-- instances) often refresh with the same refresh token at the same moment.
+-- `/auth/refresh` now hands the loser of that race the successor the winner
+-- received, once, when it presents the token within a few seconds of the
+-- rotation (REFRESH_REUSE_GRACE_SECONDS). grace_used_at records that the
+-- one allowed grace answer was given, so a third presentation is reuse.
+--
+-- Additive, nullable, no backfill: existing rows read as "grace never used".
+-- The previous app version neither reads nor writes the column, so a rolling
+-- upgrade is safe; while it still serves traffic it simply has no grace.
+--
+-- Re-runnable (IF NOT EXISTS).
+-- Rollback:
+--   ALTER TABLE lumibase_refresh_tokens DROP COLUMN IF EXISTS grace_used_at;
+ALTER TABLE "lumibase_refresh_tokens" ADD COLUMN IF NOT EXISTS "grace_used_at" timestamp;

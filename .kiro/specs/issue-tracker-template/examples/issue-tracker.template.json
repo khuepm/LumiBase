@@ -1,0 +1,1875 @@
+{
+  "formatVersion": "lumibase.template@v1",
+  "slug": "issue-tracker",
+  "displayName": "Issue tracker",
+  "templateVersion": "0.1.0",
+  "description": "A project and issue tracking backend: projects, issues with types, statuses and priorities, sprints, epics, versions, components, labels, issue links and comments. Content model only: no board view, no workflow rules, no notifications, no user accounts.",
+  "compatibility": {
+    "cmsVersionRange": ">=2.4.0 <3.0.0",
+    "storageModes": [
+      "jsonb"
+    ]
+  },
+  "config": {
+    "version": "lumibase.config@v1",
+    "collections": [
+      {
+        "name": "members",
+        "label": "Members",
+        "icon": "person",
+        "note": "Team member profiles used as assignee, reporter and lead. Not login accounts: members cannot sign in.",
+        "displayTemplate": "{{name}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid"
+      },
+      {
+        "name": "projects",
+        "label": "Projects",
+        "icon": "folder",
+        "note": "Projects. Every issue, sprint, epic, version and component belongs to one project.",
+        "displayTemplate": "{{key}} — {{name}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid"
+      },
+      {
+        "name": "issue_types",
+        "label": "Issue types",
+        "icon": "category",
+        "note": "Kinds of issue: story, task, bug, sub-task. Editable per site.",
+        "displayTemplate": "{{name}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid",
+        "sortField": "sort"
+      },
+      {
+        "name": "statuses",
+        "label": "Statuses",
+        "icon": "flag",
+        "note": "Workflow statuses. Each status is a board column; \"category\" groups them into to do / in progress / done.",
+        "displayTemplate": "{{name}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid",
+        "sortField": "sort"
+      },
+      {
+        "name": "priorities",
+        "label": "Priorities",
+        "icon": "priority_high",
+        "note": "Issue priorities, highest rank first.",
+        "displayTemplate": "{{name}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid",
+        "sortField": "rank"
+      },
+      {
+        "name": "labels",
+        "label": "Labels",
+        "icon": "label",
+        "note": "Free labels attached to issues through issue_labels.",
+        "displayTemplate": "{{name}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid"
+      },
+      {
+        "name": "components",
+        "label": "Components",
+        "icon": "widgets",
+        "note": "Parts of a project (e.g. API, Web) an issue belongs to.",
+        "displayTemplate": "{{name}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid"
+      },
+      {
+        "name": "versions",
+        "label": "Versions",
+        "icon": "new_releases",
+        "note": "Releases of a project. Issues point at the version that fixes them.",
+        "displayTemplate": "{{name}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid"
+      },
+      {
+        "name": "sprints",
+        "label": "Sprints",
+        "icon": "sprint",
+        "note": "Time-boxed iterations of a project.",
+        "displayTemplate": "{{name}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid"
+      },
+      {
+        "name": "epics",
+        "label": "Epics",
+        "icon": "bolt",
+        "note": "Large bodies of work that group issues of a project.",
+        "displayTemplate": "{{name}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid"
+      },
+      {
+        "name": "issues",
+        "label": "Issues",
+        "icon": "task",
+        "note": "Work items: stories, tasks, bugs and sub-tasks.",
+        "displayTemplate": "{{key}} {{summary}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid",
+        "sortField": "rank"
+      },
+      {
+        "name": "issue_labels",
+        "label": "Issue labels",
+        "icon": "link",
+        "note": "Junction: which labels an issue carries.",
+        "displayTemplate": "{{issue}} / {{label}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid"
+      },
+      {
+        "name": "issue_links",
+        "label": "Issue links",
+        "icon": "link",
+        "note": "Directed links between two issues (blocks, relates to, duplicates).",
+        "displayTemplate": "{{link_type}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid"
+      },
+      {
+        "name": "comments",
+        "label": "Comments",
+        "icon": "comment",
+        "note": "Comments on an issue.",
+        "displayTemplate": "{{body}}",
+        "storageMode": "jsonb",
+        "primaryKeyType": "nanoid"
+      }
+    ],
+    "fields": [
+      {
+        "collection": "members",
+        "field": "name",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true
+      },
+      {
+        "collection": "members",
+        "field": "handle",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 2,
+        "required": true,
+        "unique": true,
+        "note": "Short unique name, e.g. \"ana\"."
+      },
+      {
+        "collection": "members",
+        "field": "email",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 3,
+        "nullable": true
+      },
+      {
+        "collection": "members",
+        "field": "job_title",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 4,
+        "nullable": true
+      },
+      {
+        "collection": "members",
+        "field": "active",
+        "type": "boolean",
+        "interface": "boolean",
+        "sortOrder": 5,
+        "defaultValue": true
+      },
+      {
+        "collection": "projects",
+        "field": "name",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true
+      },
+      {
+        "collection": "projects",
+        "field": "key",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 2,
+        "required": true,
+        "unique": true,
+        "note": "Short uppercase prefix of issue keys, e.g. \"DEMO\"."
+      },
+      {
+        "collection": "projects",
+        "field": "description",
+        "type": "text",
+        "interface": "input-multiline",
+        "sortOrder": 3,
+        "nullable": true
+      },
+      {
+        "collection": "projects",
+        "field": "lead",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 4,
+        "nullable": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "members",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "members",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "projects",
+        "field": "state",
+        "type": "string",
+        "interface": "select-dropdown",
+        "sortOrder": 5,
+        "options": {
+          "choices": [
+            {
+              "text": "Active",
+              "value": "active"
+            },
+            {
+              "text": "Archived",
+              "value": "archived"
+            }
+          ]
+        },
+        "validation": {
+          "rules": [
+            {
+              "rule": "choices",
+              "options": [
+                "active",
+                "archived"
+              ]
+            }
+          ]
+        },
+        "defaultValue": "active"
+      },
+      {
+        "collection": "issue_types",
+        "field": "name",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true
+      },
+      {
+        "collection": "issue_types",
+        "field": "key",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 2,
+        "required": true,
+        "unique": true
+      },
+      {
+        "collection": "issue_types",
+        "field": "is_subtask",
+        "type": "boolean",
+        "interface": "boolean",
+        "sortOrder": 3,
+        "defaultValue": false
+      },
+      {
+        "collection": "issue_types",
+        "field": "sort",
+        "type": "integer",
+        "interface": "input",
+        "sortOrder": 4,
+        "nullable": true
+      },
+      {
+        "collection": "statuses",
+        "field": "name",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true
+      },
+      {
+        "collection": "statuses",
+        "field": "key",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 2,
+        "required": true,
+        "unique": true
+      },
+      {
+        "collection": "statuses",
+        "field": "category",
+        "type": "string",
+        "interface": "select-dropdown",
+        "sortOrder": 3,
+        "options": {
+          "choices": [
+            {
+              "text": "To do",
+              "value": "todo"
+            },
+            {
+              "text": "In progress",
+              "value": "in_progress"
+            },
+            {
+              "text": "Done",
+              "value": "done"
+            }
+          ]
+        },
+        "validation": {
+          "rules": [
+            {
+              "rule": "choices",
+              "options": [
+                "todo",
+                "in_progress",
+                "done"
+              ]
+            }
+          ]
+        },
+        "defaultValue": "todo"
+      },
+      {
+        "collection": "statuses",
+        "field": "sort",
+        "type": "integer",
+        "interface": "input",
+        "sortOrder": 4,
+        "nullable": true,
+        "note": "Column order on a board, left to right."
+      },
+      {
+        "collection": "priorities",
+        "field": "name",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true
+      },
+      {
+        "collection": "priorities",
+        "field": "key",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 2,
+        "required": true,
+        "unique": true
+      },
+      {
+        "collection": "priorities",
+        "field": "rank",
+        "type": "integer",
+        "interface": "input",
+        "sortOrder": 3,
+        "nullable": true
+      },
+      {
+        "collection": "labels",
+        "field": "name",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true
+      },
+      {
+        "collection": "labels",
+        "field": "key",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 2,
+        "required": true,
+        "unique": true
+      },
+      {
+        "collection": "components",
+        "field": "name",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true
+      },
+      {
+        "collection": "components",
+        "field": "project",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 2,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "projects",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "projects",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "components",
+        "field": "lead",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 3,
+        "nullable": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "members",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "members",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "components",
+        "field": "description",
+        "type": "text",
+        "interface": "input-multiline",
+        "sortOrder": 4,
+        "nullable": true
+      },
+      {
+        "collection": "versions",
+        "field": "name",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true
+      },
+      {
+        "collection": "versions",
+        "field": "project",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 2,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "projects",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "projects",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "versions",
+        "field": "state",
+        "type": "string",
+        "interface": "select-dropdown",
+        "sortOrder": 3,
+        "options": {
+          "choices": [
+            {
+              "text": "Unreleased",
+              "value": "unreleased"
+            },
+            {
+              "text": "Released",
+              "value": "released"
+            },
+            {
+              "text": "Archived",
+              "value": "archived"
+            }
+          ]
+        },
+        "validation": {
+          "rules": [
+            {
+              "rule": "choices",
+              "options": [
+                "unreleased",
+                "released",
+                "archived"
+              ]
+            }
+          ]
+        },
+        "defaultValue": "unreleased"
+      },
+      {
+        "collection": "versions",
+        "field": "start_date",
+        "type": "timestamp",
+        "interface": "datetime",
+        "sortOrder": 4,
+        "nullable": true
+      },
+      {
+        "collection": "versions",
+        "field": "release_date",
+        "type": "timestamp",
+        "interface": "datetime",
+        "sortOrder": 5,
+        "nullable": true
+      },
+      {
+        "collection": "versions",
+        "field": "description",
+        "type": "text",
+        "interface": "input-multiline",
+        "sortOrder": 6,
+        "nullable": true
+      },
+      {
+        "collection": "sprints",
+        "field": "name",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true
+      },
+      {
+        "collection": "sprints",
+        "field": "project",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 2,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "projects",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "projects",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "sprints",
+        "field": "goal",
+        "type": "text",
+        "interface": "input-multiline",
+        "sortOrder": 3,
+        "nullable": true
+      },
+      {
+        "collection": "sprints",
+        "field": "state",
+        "type": "string",
+        "interface": "select-dropdown",
+        "sortOrder": 4,
+        "options": {
+          "choices": [
+            {
+              "text": "Future",
+              "value": "future"
+            },
+            {
+              "text": "Active",
+              "value": "active"
+            },
+            {
+              "text": "Closed",
+              "value": "closed"
+            }
+          ]
+        },
+        "validation": {
+          "rules": [
+            {
+              "rule": "choices",
+              "options": [
+                "future",
+                "active",
+                "closed"
+              ]
+            }
+          ]
+        },
+        "defaultValue": "future"
+      },
+      {
+        "collection": "sprints",
+        "field": "start_date",
+        "type": "timestamp",
+        "interface": "datetime",
+        "sortOrder": 5,
+        "nullable": true
+      },
+      {
+        "collection": "sprints",
+        "field": "end_date",
+        "type": "timestamp",
+        "interface": "datetime",
+        "sortOrder": 6,
+        "nullable": true
+      },
+      {
+        "collection": "sprints",
+        "field": "completed_at",
+        "type": "timestamp",
+        "interface": "datetime",
+        "sortOrder": 7,
+        "nullable": true
+      },
+      {
+        "collection": "epics",
+        "field": "name",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true
+      },
+      {
+        "collection": "epics",
+        "field": "project",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 2,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "projects",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "projects",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "epics",
+        "field": "summary",
+        "type": "text",
+        "interface": "input-multiline",
+        "sortOrder": 3,
+        "nullable": true
+      },
+      {
+        "collection": "epics",
+        "field": "state",
+        "type": "string",
+        "interface": "select-dropdown",
+        "sortOrder": 4,
+        "options": {
+          "choices": [
+            {
+              "text": "To do",
+              "value": "todo"
+            },
+            {
+              "text": "In progress",
+              "value": "in_progress"
+            },
+            {
+              "text": "Done",
+              "value": "done"
+            }
+          ]
+        },
+        "validation": {
+          "rules": [
+            {
+              "rule": "choices",
+              "options": [
+                "todo",
+                "in_progress",
+                "done"
+              ]
+            }
+          ]
+        },
+        "defaultValue": "todo"
+      },
+      {
+        "collection": "epics",
+        "field": "start_date",
+        "type": "timestamp",
+        "interface": "datetime",
+        "sortOrder": 5,
+        "nullable": true
+      },
+      {
+        "collection": "epics",
+        "field": "due_date",
+        "type": "timestamp",
+        "interface": "datetime",
+        "sortOrder": 6,
+        "nullable": true
+      },
+      {
+        "collection": "issues",
+        "field": "key",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 1,
+        "required": true,
+        "unique": true,
+        "note": "Unique issue key, e.g. \"DEMO-12\". Entered by the creator: template v1 has no auto-numbering."
+      },
+      {
+        "collection": "issues",
+        "field": "summary",
+        "type": "string",
+        "interface": "input",
+        "sortOrder": 2,
+        "required": true
+      },
+      {
+        "collection": "issues",
+        "field": "description",
+        "type": "text",
+        "interface": "input-multiline",
+        "sortOrder": 3,
+        "nullable": true
+      },
+      {
+        "collection": "issues",
+        "field": "project",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 4,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "projects",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "projects",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "issue_type",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 5,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "issue_types",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "issue_types",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "workflow_status",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 6,
+        "required": true,
+        "label": "Status",
+        "note": "Named workflow_status because every item already has a system publication status.",
+        "display": "relation",
+        "displayOptions": {
+          "collection": "statuses",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "statuses",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "priority",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 7,
+        "nullable": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "priorities",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "priorities",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "assignee",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 8,
+        "nullable": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "members",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "members",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "reporter",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 9,
+        "nullable": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "members",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "members",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "parent",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 10,
+        "nullable": true,
+        "note": "Parent issue of a sub-task.",
+        "display": "relation",
+        "displayOptions": {
+          "collection": "issues",
+          "displayField": "key"
+        },
+        "options": {
+          "collection": "issues",
+          "displayField": "key"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "epic",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 11,
+        "nullable": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "epics",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "epics",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "sprint",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 12,
+        "nullable": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "sprints",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "sprints",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "fix_version",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 13,
+        "nullable": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "versions",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "versions",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "component",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 14,
+        "nullable": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "components",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "components",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issues",
+        "field": "story_points",
+        "type": "integer",
+        "interface": "input",
+        "sortOrder": 15,
+        "nullable": true
+      },
+      {
+        "collection": "issues",
+        "field": "rank",
+        "type": "integer",
+        "interface": "input",
+        "sortOrder": 16,
+        "nullable": true,
+        "note": "Backlog order, lowest first."
+      },
+      {
+        "collection": "issues",
+        "field": "resolution",
+        "type": "string",
+        "interface": "select-dropdown",
+        "sortOrder": 17,
+        "options": {
+          "choices": [
+            {
+              "text": "Unresolved",
+              "value": "unresolved"
+            },
+            {
+              "text": "Done",
+              "value": "done"
+            },
+            {
+              "text": "Won't do",
+              "value": "wont_do"
+            },
+            {
+              "text": "Duplicate",
+              "value": "duplicate"
+            }
+          ]
+        },
+        "validation": {
+          "rules": [
+            {
+              "rule": "choices",
+              "options": [
+                "unresolved",
+                "done",
+                "wont_do",
+                "duplicate"
+              ]
+            }
+          ]
+        },
+        "defaultValue": "unresolved"
+      },
+      {
+        "collection": "issues",
+        "field": "due_date",
+        "type": "timestamp",
+        "interface": "datetime",
+        "sortOrder": 18,
+        "nullable": true
+      },
+      {
+        "collection": "issues",
+        "field": "resolved_at",
+        "type": "timestamp",
+        "interface": "datetime",
+        "sortOrder": 19,
+        "nullable": true
+      },
+      {
+        "collection": "issue_labels",
+        "field": "issue",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 1,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "issues",
+          "displayField": "key"
+        },
+        "options": {
+          "collection": "issues",
+          "displayField": "key"
+        }
+      },
+      {
+        "collection": "issue_labels",
+        "field": "label",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 2,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "labels",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "labels",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "issue_links",
+        "field": "source",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 1,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "issues",
+          "displayField": "key"
+        },
+        "options": {
+          "collection": "issues",
+          "displayField": "key"
+        }
+      },
+      {
+        "collection": "issue_links",
+        "field": "target",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 2,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "issues",
+          "displayField": "key"
+        },
+        "options": {
+          "collection": "issues",
+          "displayField": "key"
+        }
+      },
+      {
+        "collection": "issue_links",
+        "field": "link_type",
+        "type": "string",
+        "interface": "select-dropdown",
+        "sortOrder": 3,
+        "options": {
+          "choices": [
+            {
+              "text": "Blocks",
+              "value": "blocks"
+            },
+            {
+              "text": "Relates to",
+              "value": "relates"
+            },
+            {
+              "text": "Duplicates",
+              "value": "duplicates"
+            }
+          ]
+        },
+        "validation": {
+          "rules": [
+            {
+              "rule": "choices",
+              "options": [
+                "blocks",
+                "relates",
+                "duplicates"
+              ]
+            }
+          ]
+        },
+        "defaultValue": "relates"
+      },
+      {
+        "collection": "comments",
+        "field": "issue",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 1,
+        "required": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "issues",
+          "displayField": "key"
+        },
+        "options": {
+          "collection": "issues",
+          "displayField": "key"
+        }
+      },
+      {
+        "collection": "comments",
+        "field": "author",
+        "type": "string",
+        "interface": "relation-m2o",
+        "sortOrder": 2,
+        "nullable": true,
+        "display": "relation",
+        "displayOptions": {
+          "collection": "members",
+          "displayField": "name"
+        },
+        "options": {
+          "collection": "members",
+          "displayField": "name"
+        }
+      },
+      {
+        "collection": "comments",
+        "field": "body",
+        "type": "text",
+        "interface": "input-multiline",
+        "sortOrder": 3,
+        "required": true
+      }
+    ],
+    "relations": [
+      {
+        "manyCollection": "projects",
+        "manyField": "lead",
+        "oneCollection": "members",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "lead"
+      },
+      {
+        "manyCollection": "components",
+        "manyField": "project",
+        "oneCollection": "projects",
+        "type": "m2o",
+        "onDelete": "cascade",
+        "aliasField": "project"
+      },
+      {
+        "manyCollection": "components",
+        "manyField": "lead",
+        "oneCollection": "members",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "lead"
+      },
+      {
+        "manyCollection": "versions",
+        "manyField": "project",
+        "oneCollection": "projects",
+        "type": "m2o",
+        "onDelete": "cascade",
+        "aliasField": "project"
+      },
+      {
+        "manyCollection": "sprints",
+        "manyField": "project",
+        "oneCollection": "projects",
+        "type": "m2o",
+        "onDelete": "cascade",
+        "aliasField": "project"
+      },
+      {
+        "manyCollection": "epics",
+        "manyField": "project",
+        "oneCollection": "projects",
+        "type": "m2o",
+        "onDelete": "cascade",
+        "aliasField": "project"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "project",
+        "oneCollection": "projects",
+        "type": "m2o",
+        "onDelete": "restrict",
+        "aliasField": "project"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "issue_type",
+        "oneCollection": "issue_types",
+        "type": "m2o",
+        "onDelete": "restrict",
+        "aliasField": "issue_type"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "workflow_status",
+        "oneCollection": "statuses",
+        "type": "m2o",
+        "onDelete": "restrict",
+        "aliasField": "workflow_status"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "priority",
+        "oneCollection": "priorities",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "priority"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "assignee",
+        "oneCollection": "members",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "assignee"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "reporter",
+        "oneCollection": "members",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "reporter"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "parent",
+        "oneCollection": "issues",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "parent"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "epic",
+        "oneCollection": "epics",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "epic"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "sprint",
+        "oneCollection": "sprints",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "sprint"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "fix_version",
+        "oneCollection": "versions",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "fix_version"
+      },
+      {
+        "manyCollection": "issues",
+        "manyField": "component",
+        "oneCollection": "components",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "component"
+      },
+      {
+        "manyCollection": "issue_labels",
+        "manyField": "issue",
+        "oneCollection": "issues",
+        "type": "m2o",
+        "onDelete": "cascade",
+        "aliasField": "issue"
+      },
+      {
+        "manyCollection": "issue_labels",
+        "manyField": "label",
+        "oneCollection": "labels",
+        "type": "m2o",
+        "onDelete": "cascade",
+        "aliasField": "label"
+      },
+      {
+        "manyCollection": "issue_links",
+        "manyField": "source",
+        "oneCollection": "issues",
+        "type": "m2o",
+        "onDelete": "cascade",
+        "aliasField": "source"
+      },
+      {
+        "manyCollection": "issue_links",
+        "manyField": "target",
+        "oneCollection": "issues",
+        "type": "m2o",
+        "onDelete": "cascade",
+        "aliasField": "target"
+      },
+      {
+        "manyCollection": "comments",
+        "manyField": "issue",
+        "oneCollection": "issues",
+        "type": "m2o",
+        "onDelete": "cascade",
+        "aliasField": "issue"
+      },
+      {
+        "manyCollection": "comments",
+        "manyField": "author",
+        "oneCollection": "members",
+        "type": "m2o",
+        "onDelete": "set null",
+        "aliasField": "author"
+      }
+    ]
+  },
+  "seedPacks": {
+    "demo": {
+      "description": "Synthetic demo project with 8 issues across two sprints. No real people, accounts, files or secrets.",
+      "records": [
+        {
+          "key": "m-ana",
+          "collection": "members",
+          "values": {
+            "name": "Ana Example",
+            "handle": "ana",
+            "job_title": "Engineering lead",
+            "active": true
+          }
+        },
+        {
+          "key": "m-bo",
+          "collection": "members",
+          "values": {
+            "name": "Bo Sample",
+            "handle": "bo",
+            "job_title": "Developer",
+            "active": true
+          }
+        },
+        {
+          "key": "m-chi",
+          "collection": "members",
+          "values": {
+            "name": "Chi Demo",
+            "handle": "chi",
+            "job_title": "QA",
+            "active": true
+          }
+        },
+        {
+          "key": "p-demo",
+          "collection": "projects",
+          "values": {
+            "name": "Demo project",
+            "key": "DEMO",
+            "description": "Synthetic demo project.",
+            "state": "active"
+          },
+          "references": {
+            "lead": "m-ana"
+          }
+        },
+        {
+          "key": "t-story",
+          "collection": "issue_types",
+          "values": {
+            "name": "Story",
+            "key": "story",
+            "is_subtask": false,
+            "sort": 1
+          }
+        },
+        {
+          "key": "t-task",
+          "collection": "issue_types",
+          "values": {
+            "name": "Task",
+            "key": "task",
+            "is_subtask": false,
+            "sort": 2
+          }
+        },
+        {
+          "key": "t-bug",
+          "collection": "issue_types",
+          "values": {
+            "name": "Bug",
+            "key": "bug",
+            "is_subtask": false,
+            "sort": 3
+          }
+        },
+        {
+          "key": "t-subtask",
+          "collection": "issue_types",
+          "values": {
+            "name": "Sub-task",
+            "key": "subtask",
+            "is_subtask": true,
+            "sort": 4
+          }
+        },
+        {
+          "key": "s-todo",
+          "collection": "statuses",
+          "values": {
+            "name": "To do",
+            "key": "todo",
+            "category": "todo",
+            "sort": 1
+          }
+        },
+        {
+          "key": "s-in_progress",
+          "collection": "statuses",
+          "values": {
+            "name": "In progress",
+            "key": "in_progress",
+            "category": "in_progress",
+            "sort": 2
+          }
+        },
+        {
+          "key": "s-in_review",
+          "collection": "statuses",
+          "values": {
+            "name": "In review",
+            "key": "in_review",
+            "category": "in_progress",
+            "sort": 3
+          }
+        },
+        {
+          "key": "s-done",
+          "collection": "statuses",
+          "values": {
+            "name": "Done",
+            "key": "done",
+            "category": "done",
+            "sort": 4
+          }
+        },
+        {
+          "key": "pr-highest",
+          "collection": "priorities",
+          "values": {
+            "name": "Highest",
+            "key": "highest",
+            "rank": 1
+          }
+        },
+        {
+          "key": "pr-high",
+          "collection": "priorities",
+          "values": {
+            "name": "High",
+            "key": "high",
+            "rank": 2
+          }
+        },
+        {
+          "key": "pr-medium",
+          "collection": "priorities",
+          "values": {
+            "name": "Medium",
+            "key": "medium",
+            "rank": 3
+          }
+        },
+        {
+          "key": "pr-low",
+          "collection": "priorities",
+          "values": {
+            "name": "Low",
+            "key": "low",
+            "rank": 4
+          }
+        },
+        {
+          "key": "l-backend",
+          "collection": "labels",
+          "values": {
+            "name": "backend",
+            "key": "backend"
+          }
+        },
+        {
+          "key": "l-ux",
+          "collection": "labels",
+          "values": {
+            "name": "ux",
+            "key": "ux"
+          }
+        },
+        {
+          "key": "c-api",
+          "collection": "components",
+          "values": {
+            "name": "API"
+          },
+          "references": {
+            "project": "p-demo",
+            "lead": "m-bo"
+          }
+        },
+        {
+          "key": "c-web",
+          "collection": "components",
+          "values": {
+            "name": "Web"
+          },
+          "references": {
+            "project": "p-demo"
+          }
+        },
+        {
+          "key": "v-1",
+          "collection": "versions",
+          "values": {
+            "name": "1.0",
+            "state": "released",
+            "release_date": "2026-01-15T00:00:00.000Z"
+          },
+          "references": {
+            "project": "p-demo"
+          }
+        },
+        {
+          "key": "v-2",
+          "collection": "versions",
+          "values": {
+            "name": "1.1",
+            "state": "unreleased"
+          },
+          "references": {
+            "project": "p-demo"
+          }
+        },
+        {
+          "key": "sp-1",
+          "collection": "sprints",
+          "values": {
+            "name": "Sprint 1",
+            "goal": "First slice.",
+            "state": "closed",
+            "start_date": "2026-01-05T00:00:00.000Z",
+            "end_date": "2026-01-16T00:00:00.000Z",
+            "completed_at": "2026-01-16T15:00:00.000Z"
+          },
+          "references": {
+            "project": "p-demo"
+          }
+        },
+        {
+          "key": "sp-2",
+          "collection": "sprints",
+          "values": {
+            "name": "Sprint 2",
+            "goal": "Search and filters.",
+            "state": "active",
+            "start_date": "2026-01-19T00:00:00.000Z",
+            "end_date": "2026-01-30T00:00:00.000Z"
+          },
+          "references": {
+            "project": "p-demo"
+          }
+        },
+        {
+          "key": "e-onboard",
+          "collection": "epics",
+          "values": {
+            "name": "Onboarding",
+            "summary": "First-run experience.",
+            "state": "in_progress"
+          },
+          "references": {
+            "project": "p-demo"
+          }
+        },
+        {
+          "key": "e-search",
+          "collection": "epics",
+          "values": {
+            "name": "Search",
+            "state": "todo"
+          },
+          "references": {
+            "project": "p-demo"
+          }
+        },
+        {
+          "key": "i-1",
+          "collection": "issues",
+          "values": {
+            "key": "DEMO-1",
+            "summary": "Sign-up form",
+            "story_points": 5,
+            "rank": 1,
+            "resolution": "done",
+            "resolved_at": "2026-01-15T10:00:00.000Z"
+          },
+          "references": {
+            "project": "p-demo",
+            "issue_type": "t-story",
+            "workflow_status": "s-done",
+            "priority": "pr-high",
+            "reporter": "m-ana",
+            "assignee": "m-ana",
+            "sprint": "sp-1",
+            "epic": "e-onboard",
+            "fix_version": "v-1",
+            "component": "c-web"
+          }
+        },
+        {
+          "key": "i-2",
+          "collection": "issues",
+          "values": {
+            "key": "DEMO-2",
+            "summary": "Welcome email",
+            "story_points": 3,
+            "rank": 2,
+            "resolution": "done",
+            "resolved_at": "2026-01-15T10:00:00.000Z"
+          },
+          "references": {
+            "project": "p-demo",
+            "issue_type": "t-task",
+            "workflow_status": "s-done",
+            "priority": "pr-medium",
+            "reporter": "m-ana",
+            "assignee": "m-bo",
+            "sprint": "sp-1",
+            "epic": "e-onboard",
+            "fix_version": "v-1",
+            "component": "c-api"
+          }
+        },
+        {
+          "key": "i-3",
+          "collection": "issues",
+          "values": {
+            "key": "DEMO-3",
+            "summary": "Search box on the list page",
+            "story_points": 5,
+            "rank": 3,
+            "resolution": "unresolved"
+          },
+          "references": {
+            "project": "p-demo",
+            "issue_type": "t-story",
+            "workflow_status": "s-in_progress",
+            "priority": "pr-high",
+            "reporter": "m-ana",
+            "assignee": "m-bo",
+            "sprint": "sp-2",
+            "epic": "e-search",
+            "fix_version": "v-2",
+            "component": "c-web"
+          }
+        },
+        {
+          "key": "i-4",
+          "collection": "issues",
+          "values": {
+            "key": "DEMO-4",
+            "summary": "Search API",
+            "story_points": 8,
+            "rank": 4,
+            "resolution": "unresolved"
+          },
+          "references": {
+            "project": "p-demo",
+            "issue_type": "t-story",
+            "workflow_status": "s-in_review",
+            "priority": "pr-highest",
+            "reporter": "m-ana",
+            "assignee": "m-ana",
+            "sprint": "sp-2",
+            "epic": "e-search",
+            "fix_version": "v-2",
+            "component": "c-api"
+          }
+        },
+        {
+          "key": "i-5",
+          "collection": "issues",
+          "values": {
+            "key": "DEMO-5",
+            "summary": "Search returns archived items",
+            "story_points": 2,
+            "rank": 5,
+            "resolution": "unresolved"
+          },
+          "references": {
+            "project": "p-demo",
+            "issue_type": "t-bug",
+            "workflow_status": "s-todo",
+            "priority": "pr-high",
+            "reporter": "m-ana",
+            "assignee": "m-chi",
+            "sprint": "sp-2",
+            "epic": "e-search",
+            "fix_version": "v-2",
+            "component": "c-api"
+          }
+        },
+        {
+          "key": "i-6",
+          "collection": "issues",
+          "values": {
+            "key": "DEMO-6",
+            "summary": "Saved filters",
+            "story_points": 5,
+            "rank": 6,
+            "resolution": "unresolved"
+          },
+          "references": {
+            "project": "p-demo",
+            "issue_type": "t-story",
+            "workflow_status": "s-todo",
+            "priority": "pr-medium",
+            "reporter": "m-ana",
+            "epic": "e-search",
+            "component": "c-web"
+          }
+        },
+        {
+          "key": "i-7",
+          "collection": "issues",
+          "values": {
+            "key": "DEMO-7",
+            "summary": "Empty state for the backlog",
+            "story_points": 1,
+            "rank": 7,
+            "resolution": "unresolved"
+          },
+          "references": {
+            "project": "p-demo",
+            "issue_type": "t-task",
+            "workflow_status": "s-todo",
+            "priority": "pr-low",
+            "reporter": "m-ana",
+            "component": "c-web"
+          }
+        },
+        {
+          "key": "i-8",
+          "collection": "issues",
+          "values": {
+            "key": "DEMO-8",
+            "summary": "Index the summary field",
+            "rank": 8,
+            "story_points": 2,
+            "resolution": "unresolved"
+          },
+          "references": {
+            "project": "p-demo",
+            "issue_type": "t-subtask",
+            "workflow_status": "s-todo",
+            "priority": "pr-medium",
+            "parent": "i-4",
+            "assignee": "m-bo",
+            "sprint": "sp-2",
+            "reporter": "m-ana"
+          }
+        },
+        {
+          "key": "il-1",
+          "collection": "issue_labels",
+          "values": {},
+          "references": {
+            "issue": "i-4",
+            "label": "l-backend"
+          }
+        },
+        {
+          "key": "il-2",
+          "collection": "issue_labels",
+          "values": {},
+          "references": {
+            "issue": "i-3",
+            "label": "l-ux"
+          }
+        },
+        {
+          "key": "il-3",
+          "collection": "issue_labels",
+          "values": {},
+          "references": {
+            "issue": "i-5",
+            "label": "l-backend"
+          }
+        },
+        {
+          "key": "lk-1",
+          "collection": "issue_links",
+          "values": {
+            "link_type": "blocks"
+          },
+          "references": {
+            "source": "i-4",
+            "target": "i-3"
+          }
+        },
+        {
+          "key": "lk-2",
+          "collection": "issue_links",
+          "values": {
+            "link_type": "relates"
+          },
+          "references": {
+            "source": "i-5",
+            "target": "i-4"
+          }
+        },
+        {
+          "key": "cm-1",
+          "collection": "comments",
+          "values": {
+            "body": "API contract is in review."
+          },
+          "references": {
+            "issue": "i-4",
+            "author": "m-ana"
+          }
+        },
+        {
+          "key": "cm-2",
+          "collection": "comments",
+          "values": {
+            "body": "Reproduced on the demo data."
+          },
+          "references": {
+            "issue": "i-5",
+            "author": "m-chi"
+          }
+        },
+        {
+          "key": "cm-3",
+          "collection": "comments",
+          "values": {
+            "body": "Shipped in 1.0."
+          },
+          "references": {
+            "issue": "i-1",
+            "author": "m-bo"
+          }
+        }
+      ]
+    }
+  }
+}

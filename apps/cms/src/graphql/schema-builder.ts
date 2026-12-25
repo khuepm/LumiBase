@@ -18,10 +18,12 @@ import { toGraphQLError } from './errors';
 import type { GraphQLContext } from './context';
 import { ItemServiceError, relationAlias } from '../services/item-service';
 import { FIELD_FORBIDDEN_CODE } from '../services/filter-guard';
+import type { LocaleRead } from '../services/locale-resolution';
 import { createSiteEventSource } from './realtime-source';
 import { isPublicationState } from '../services/publication-state';
 import type { SchemaService, CompiledCollection, CompiledField } from '../services/schema-service';
 import { isBlocksField, readBlocksOptions } from '../services/blocks';
+import { applyFieldMask } from '../services/permission-dsl';
 
 type RelationRow = Awaited<ReturnType<SchemaService['listRelations']>>[number];
 type ItemObjectType = GraphQLObjectType<ItemRowish, GraphQLContext>;
@@ -44,6 +46,7 @@ const RESERVED = new Set([
   'user_created',
   'user_updated',
   '_data',
+  '_locale',
   '_firstPublishedAt',
   '_publishedAt',
   '_hasUnpublishedChanges',
@@ -76,6 +79,38 @@ function tagRows<T>(value: T, svc: GraphQLContext['items']): T {
     if (row && typeof row === 'object') ROW_SERVICE.set(row as object, svc);
   }
   return value;
+}
+
+/**
+ * Locale resolution (#1164 LM6): a root field's `locale` / `fallback` apply
+ * to everything loaded beneath it. Rows are tagged with the resolved request;
+ * relation resolvers read with the parent's and tag what they return.
+ */
+const ROW_LOCALE = new WeakMap<object, LocaleRead>();
+
+function tagLocale<T>(value: T, read: LocaleRead | null): T {
+  if (!read) return value;
+  const rows = Array.isArray(value) ? value : [value];
+  for (const row of rows) {
+    if (row && typeof row === 'object') ROW_LOCALE.set(row as object, read);
+  }
+  return value;
+}
+
+const LOCALE_ARGS = {
+  locale: { type: GraphQLString, description: 'Return translatable fields as one value in this language.' },
+  fallback: {
+    type: GraphQLString,
+    description: '"true" (the site\'s fallback chain, default), "false", or a comma-separated list of languages. Needs "locale".',
+  },
+};
+
+async function localeFromArgs(ctx: GraphQLContext, args: { locale?: unknown; fallback?: unknown }): Promise<LocaleRead | null> {
+  const locale = typeof args.locale === 'string' ? args.locale : undefined;
+  const fallback = typeof args.fallback === 'string' ? args.fallback : undefined;
+  if (!locale && !fallback) return null;
+  if (!ctx.resolveLocale) return null;
+  return ctx.resolveLocale({ locale, fallback });
 }
 
 function serviceForRow(src: object, ctx: GraphQLContext): GraphQLContext['items'] {
@@ -127,6 +162,16 @@ function buildItemType(
         _firstPublishedAt: { type: DateTimeScalar, resolve: (src) => src.firstPublishedAt ?? null },
         _publishedAt: { type: DateTimeScalar, resolve: (src) => src.publishedAt ?? null },
         _hasUnpublishedChanges: { type: GraphQLBoolean, resolve: (src) => src.hasUnpublishedChanges === true },
+        // Locale resolution (#1164 LM6): null unless the query passed `locale`.
+        _locale: {
+          type: JSONScalar,
+          description: 'With `locale`: `{ locale, fallbacks }`, where `fallbacks` maps each field that had no value in that language to the language it came from.',
+          resolve: (src) => {
+            const read = ROW_LOCALE.get(src);
+            if (!read) return null;
+            return { locale: read.locale, fallbacks: (typeof src.id === 'string' && read.fallbacks.get(src.id)) || {} };
+          },
+        },
       };
 
       for (const field of coll.fields) {
@@ -312,7 +357,11 @@ function addRelationFields(
           if (typeof fk !== 'string' || !fk) return null;
           try {
             const svc = serviceForRow(src, ctx);
-            return tagRows(await svc.detail(rel.oneCollection, fk), svc);
+            const read = ROW_LOCALE.get(src) ?? null;
+            const parent = read
+              ? await svc.detail(rel.oneCollection, fk, undefined, undefined, { locale: read })
+              : await svc.detail(rel.oneCollection, fk);
+            return tagLocale(tagRows(parent, svc), read);
           } catch (err) {
             if (err instanceof ItemServiceError && err.code === 'NOT_FOUND') return null;
             throw toGraphQLError(err);
@@ -335,12 +384,14 @@ function addRelationFields(
           if (typeof src.id !== 'string') return [];
           try {
             const svc = serviceForRow(src, ctx);
+            const read = ROW_LOCALE.get(src) ?? null;
             const res = await svc.list(rel.manyCollection, {
               filter: { [rel.manyField]: { _eq: src.id } },
               limit: args.limit,
               offset: args.offset,
+              locale: read,
             });
-            return tagRows(res.data, svc);
+            return tagLocale(tagRows(res.data, svc), read);
           } catch (err) {
             // The child lookup filters on the FK field. A caller who cannot
             // read that field would learn the hidden link through this field,
@@ -356,13 +407,45 @@ function addRelationFields(
 }
 
 /** Builds a complete per-site GraphQL schema from the compiled collections. */
-export async function buildSiteSchema(schemaService: SchemaService): Promise<GraphQLSchema> {
+export interface BuildSiteSchemaOptions {
+  /**
+   * Leave out the Mutation and Subscription types entirely (#356, public
+   * realm). A read-only schema cannot express a write, so no validation rule
+   * or resolver check is the only thing standing between a caller and it.
+   */
+  readOnly?: boolean;
+  /**
+   * Only these collections get types and root fields. Used for the public
+   * realm, so the schema does not name collections the caller cannot read.
+   * Resolvers still check every read through `ItemService`.
+   */
+  collections?: ReadonlySet<string>;
+  /**
+   * Read field mask per collection (public realm): fields outside it are left
+   * out of the collection's type, so the schema does not name them either.
+   * `id` is always present. Resolvers still mask every value.
+   */
+  fieldMasks?: ReadonlyMap<string, readonly string[]>;
+}
+
+export async function buildSiteSchema(
+  schemaService: SchemaService,
+  options: BuildSiteSchemaOptions = {},
+): Promise<GraphQLSchema> {
   const collectionRows = await schemaService.listCollections();
   const compiled: CompiledCollection[] = [];
   for (const row of collectionRows) {
     if (!GRAPHQL_NAME.test(row.name)) continue;
+    if (options.collections && !options.collections.has(row.name)) continue;
     const c = await schemaService.getCompiled(row.name);
-    if (c) compiled.push(c);
+    if (!c) continue;
+    const mask = options.fieldMasks?.get(row.name);
+    if (mask) {
+      const allowed = new Set(applyFieldMask(c.fields.map((f) => f.name), [...mask]));
+      compiled.push({ ...c, fields: c.fields.filter((f) => allowed.has(f.name)) });
+    } else {
+      compiled.push(c);
+    }
   }
 
   const relations = await schemaService.listRelations();
@@ -424,11 +507,14 @@ export async function buildSiteSchema(schemaService: SchemaService): Promise<Gra
         status: { type: GraphQLString },
         publicationState: { type: PublicationStateEnum },
         modifiedSincePublish: { type: GraphQLBoolean },
+        ...LOCALE_ARGS,
       },
       resolve: async (_src, args, ctx) => {
         try {
           const svc = itemsForCohort(ctx, args.publicationState);
+          const read = await localeFromArgs(ctx, args);
           const res = await svc.list(name, {
+            locale: read,
             filter: args.filter,
             sort: args.sort,
             limit: args.limit,
@@ -436,7 +522,7 @@ export async function buildSiteSchema(schemaService: SchemaService): Promise<Gra
             status: args.status,
             modifiedSincePublish: args.modifiedSincePublish === true,
           });
-          return tagRows(res.data, svc);
+          return tagLocale(tagRows(res.data, svc), read);
         } catch (err) {
           throw toGraphQLError(err);
         }
@@ -446,16 +532,22 @@ export async function buildSiteSchema(schemaService: SchemaService): Promise<Gra
     // Query.<collection>_by_id — single item.
     queryFields[`${name}_by_id`] = {
       type: itemType,
-      args: { id: { type: new GraphQLNonNull(GraphQLID) }, publicationState: { type: PublicationStateEnum } },
+      args: { id: { type: new GraphQLNonNull(GraphQLID) }, publicationState: { type: PublicationStateEnum }, ...LOCALE_ARGS },
       resolve: async (_src, args, ctx) => {
         try {
           const svc = itemsForCohort(ctx, args.publicationState);
-          return tagRows(await svc.detail(name, args.id), svc);
+          const read = await localeFromArgs(ctx, args);
+          const item = read
+            ? await svc.detail(name, args.id, undefined, undefined, { locale: read })
+            : await svc.detail(name, args.id);
+          return tagLocale(tagRows(item, svc), read);
         } catch (err) {
           throw toGraphQLError(err);
         }
       },
     };
+
+    if (options.readOnly) continue;
 
     // Mutation.create_<collection>
     mutationFields[`create_${name}`] = {

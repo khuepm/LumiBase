@@ -55,7 +55,7 @@ function csv(rows: Array<{ title?: string; price?: number; vi?: string }>): stri
 describe.skipIf(!hasDbIntegrationUrl)('background imports — DB integration', () => {
   let db: Database;
   let principal = ADMIN;
-  let fieldsMeta: Array<{ name: string; type: string; interface: string }>;
+  let fieldsMeta: Array<{ name: string; type: string; interface: string; translatable?: boolean }>;
 
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
@@ -99,6 +99,10 @@ describe.skipIf(!hasDbIntegrationUrl)('background imports — DB integration', (
       id: SITE,
       name: 'Import IT',
     });
+    // The site translates into en + vi; nothing is implied without a registry (#1164).
+    await db.execute(
+      sql`INSERT INTO lumibase_settings (id, site_id, key, value) VALUES ('set_import_it_loc', ${SITE}, 'locales', ${JSON.stringify({ supported: ['en', 'vi'] })}::jsonb)`,
+    );
     for (const [id, email] of [[ADMIN, 'import-admin@x.dev'], [EDITOR, 'import-editor@x.dev']] as const) {
       await db.insert(users).values({ id, email, status: 'active' }).onConflictDoNothing();
     }
@@ -111,12 +115,12 @@ describe.skipIf(!hasDbIntegrationUrl)('background imports — DB integration', (
     for (const name of ['products', 'products_copy']) {
       const collId = (await db.insert(collections).values({ siteId: SITE, name, label: name }).returning({ id: collections.id }))[0]!.id;
       await db.insert(fields).values([
-        { siteId: SITE, collectionId: collId, name: 'title', type: 'json', interface: 'translatable-text' },
+        { siteId: SITE, collectionId: collId, name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
         { siteId: SITE, collectionId: collId, name: 'price', type: 'decimal', interface: 'input', required: true },
       ]);
     }
     fieldsMeta = [
-      { name: 'title', type: 'json', interface: 'translatable-text' },
+      { name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
       { name: 'price', type: 'decimal', interface: 'input' },
     ];
   });
@@ -365,7 +369,7 @@ describe.skipIf(!hasDbIntegrationUrl)('background imports — DB integration', (
     await db.insert(userSites).values({ userId: ADMIN, siteId: SITE_B, roleId: role });
     const collId = (await db.insert(collections).values({ siteId: SITE_B, name: 'products', label: 'products' }).returning({ id: collections.id }))[0]!.id;
     await db.insert(fields).values([
-      { siteId: SITE_B, collectionId: collId, name: 'title', type: 'json', interface: 'translatable-text' },
+      { siteId: SITE_B, collectionId: collId, name: 'title', type: 'json', interface: 'translatable-text', translatable: true },
       { siteId: SITE_B, collectionId: collId, name: 'price', type: 'decimal', interface: 'input', required: true },
     ]);
   }

@@ -26,7 +26,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { nanoid } from 'nanoid';
 import { parseClientMessage, type RealtimeEvent } from '@lumibase/contracts';
 import { nextPresence, presenceEntries, visiblePresence } from './presence';
-import { canSubscribe, shouldDeliver, toWireMessage } from './fan-out';
+import { CLOSE_PERMISSIONS_CHANGED, PERMISSIONS_CHANGED_MESSAGE, canSubscribe, resolveDelivery } from './fan-out';
 import { CoEditRelay, isDocMessage } from './coedit-relay';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -60,6 +60,9 @@ interface SessionMeta {
   channels: Set<string>; // joined channels (audience)
   allowedChannels: Set<string>; // channel allowlist from the ticket
   allowedCollections: Set<string>; // collection read allowlist from the ticket ('*' = admin)
+  /** Permission group + version from the ticket (#353). */
+  group?: string;
+  permVersion?: number;
   presence: Omit<PresenceEntry, 'sessionId' | 'lastSeen'>;
   lastActivity: number; // Date.now()
   msgCount: number; // rolling 1-second counter
@@ -142,6 +145,10 @@ export class SiteRoom extends DurableObject<any> {
     const allowedChannels = parseChannelList(url.searchParams.get('channels'));
     const allowedCollections = parseChannelList(url.searchParams.get('collections'));
 
+    const group = plane === 'studio' ? url.searchParams.get('grp') || undefined : undefined;
+    const pvRaw = plane === 'studio' ? Number(url.searchParams.get('pv')) : NaN;
+    const permVersion = Number.isFinite(pvRaw) && pvRaw > 0 ? pvRaw : undefined;
+
     const siteId = url.searchParams.get('siteId') ?? '';
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
@@ -160,6 +167,8 @@ export class SiteRoom extends DurableObject<any> {
       channels: new Set(),
       allowedChannels,
       allowedCollections,
+      group,
+      permVersion,
       presence: { userId, subjectId },
       lastActivity: now,
       msgCount: 0,
@@ -245,26 +254,43 @@ export class SiteRoom extends DurableObject<any> {
       this.coedit.deliver(event, [...this.sessions.values()].map((s) => this.relaySession(s)));
       return;
     }
-    const payload = JSON.stringify(toWireMessage(event));
+    const stale: string[] = [];
 
-    for (const session of this.sessions.values()) {
-      if (
-        !shouldDeliver(event, {
-          plane: session.principal.plane,
-          userId: session.principal.userId,
-          subjectId: session.principal.subjectId,
-          subscriptions: session.subscriptions,
-          channels: session.channels,
-          filters: session.filters,
-        })
-      ) {
+    for (const [sessionId, session] of this.sessions) {
+      const delivery = resolveDelivery(event, {
+        plane: session.principal.plane,
+        userId: session.principal.userId,
+        subjectId: session.principal.subjectId,
+        subscriptions: session.subscriptions,
+        channels: session.channels,
+        filters: session.filters,
+        group: session.group,
+        permVersion: session.permVersion,
+      });
+      if (delivery.kind === 'stale') {
+        stale.push(sessionId);
         continue;
       }
+      if (delivery.kind !== 'send') continue;
       try {
-        session.ws.send(payload);
+        session.ws.send(JSON.stringify(delivery.message));
       } catch {
         /* disconnected */
       }
+    }
+
+    // Permissions moved on since these sessions' tickets (#353): nothing is
+    // delivered under the old group; the client reconnects with a new ticket.
+    for (const sessionId of stale) {
+      const session = this.sessions.get(sessionId);
+      if (!session) continue;
+      this.send(session.ws, PERMISSIONS_CHANGED_MESSAGE);
+      try {
+        session.ws.close(CLOSE_PERMISSIONS_CHANGED, 'permissions changed');
+      } catch {
+        /* already closed */
+      }
+      this.onClose(sessionId);
     }
   }
 

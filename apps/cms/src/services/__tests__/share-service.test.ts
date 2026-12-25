@@ -186,12 +186,14 @@ function successfulReadResults(overrides: { share?: Record<string, unknown>; ite
     [shareRow({ tokenHash: 'ignored', ...overrides.share })],
     [roleRow],
     [{ policyId: 'policy_share_read', priority: 100 }],
+    [], // managed flag policy of the share role (#358): none, it has no flag
     [policyRow],
     [permissionRow],
     [userRow],
     [roleRow],
     [],
     [{ policyId: 'policy_share_read', priority: 100 }],
+    [], // managed flag policy of the creator's role
     [],
     [policyRow],
     [creatorPermissionRow],
@@ -290,6 +292,37 @@ describe('ShareService public read links', () => {
     const promise = new ShareService({ db, now }).read({ token: TOKEN });
 
     await expect(promise).rejects.toMatchObject({ code: 'SHARE_MAX_USES_REACHED', status: 403 });
+  });
+});
+
+describe('ShareService.read — tenant state (platform extension point)', () => {
+  it('a share of a site the guard does not serve reads exactly like an unknown token', async () => {
+    const asked: string[] = [];
+    const { db: hidden } = makeDb(successfulReadResults());
+    const refused = new ShareService({
+      db: hidden,
+      now,
+      siteServed: async (siteId) => { asked.push(siteId); return false; },
+    }).read({ token: TOKEN });
+    const { db: missing } = makeDb([[]]);
+    const unknown = new ShareService({ db: missing, now }).read({ token: TOKEN });
+
+    const [a, b] = await Promise.allSettled([refused, unknown]);
+    expect(a.status).toBe('rejected');
+    expect(b.status).toBe('rejected');
+    const pick = (r: PromiseSettledResult<unknown>) => {
+      const err = (r as PromiseRejectedResult).reason as ShareServiceError;
+      return { code: err.code, message: err.message, status: err.status };
+    };
+    expect(pick(a)).toEqual({ code: 'NOT_FOUND', message: 'Share link not found.', status: 404 });
+    expect(pick(a)).toEqual(pick(b));
+    expect(asked).toEqual([SITE_ID]);
+  });
+
+  it('a share of a served site is read as before', async () => {
+    const { db } = makeDb(successfulReadResults());
+    const result = await new ShareService({ db, now, siteServed: async () => true }).read({ token: TOKEN });
+    expect(result.item).toBeDefined();
   });
 });
 

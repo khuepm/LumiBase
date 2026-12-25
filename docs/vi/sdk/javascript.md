@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-14T16:40:57.165Z
+version: 11
+lastUpdated: 2026-12-15T01:18:50.358Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fc806ab8f1990479
+sourceHash: d5875da8df0e63f9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-14T16:40:57.165Z
-codeVerifiedHash: fc806ab8f1990479
+codeVerified: 2026-12-15T01:18:50.358Z
+codeVerifiedHash: d5875da8df0e63f9
 codeVerifiedClaims: 36
 ---
 
@@ -38,7 +38,7 @@ Có hai điều cần biết trước khi xem ví dụ, vì chúng khác với p
    trả về một promise. Cách này giữ cho bundle tree-shake được: bạn chỉ import
    những command mình dùng.
 2. **Client giữ một phiên.** Truyền vào một `token` bạn đã có (API key, JWT của
-   phiên, hoặc `dev:<logtoId>` ở chế độ dev), hoặc `''` rồi đăng nhập người dùng
+   phiên, hoặc `dev:<email>:<role>` ở chế độ dev), hoặc `''` rồi đăng nhập người dùng
    bằng [plugin `auth()`](#đăng-nhập-người-dùng-cuối-qua-auth). Client có thể
    refresh phiên một cách âm thầm nếu nó cũng có `refreshToken`.
 
@@ -75,7 +75,7 @@ const articles = await client.request(
 | Option | Type | Bắt buộc | Mô tả |
 |--------|------|----------|-------------|
 | `url` | `string` | Có | Base URL của API, ví dụ `https://api.lumibase.dev` |
-| `token` | `string` | Có | Bearer token: JWT của phiên, API key (`lbk_…`) hoặc `dev:<logtoId>` ở chế độ dev. `''` thì không gửi header `Authorization` cho đến khi `setSession()` trao cho client một phiên |
+| `token` | `string` | Có | Bearer token: JWT của phiên, API key (`lbk_…`) hoặc `dev:<email>:<role>` ở chế độ dev (`LUMIBASE_DEV_AUTH=true`). `''` thì không gửi header `Authorization` cho đến khi `setSession()` trao cho client một phiên |
 | `siteId` | `string` | Có | Id tenant đang hoạt động; gửi dưới dạng `X-Lumi-Site` |
 | `fetcher` | `typeof fetch` | Không | Ghi đè fetch (polyfill cho Node/Workers); mặc định là `globalThis.fetch` |
 | `headers` | `Record<string, string>` | Không | Header thêm cho mọi request |
@@ -122,6 +122,11 @@ Các namespace được phơi ra: `schema` (`collections`, `fields`, `relations`
 ---
 
 ## Đăng nhập người dùng cuối qua `auth()`
+
+> Muốn phiên được quản lý sẵn — lưu trữ, tự làm mới, đồng bộ giữa các tab, mọi
+> phương thức đăng nhập, MFA, React hook và helper cho Next.js — hãy dùng
+> `createAuthClient`: xem [Xác thực người dùng cuối](./auth.md). Plugin dưới
+> đây là lựa chọn cấp thấp hơn và giữ nguyên như cũ.
 
 App xây trên LumiBase đăng nhập người dùng bằng tài khoản của chính site đó
 (`/api/v1/auth/*`, trong `packages/sdk/src/rest/auth.ts`). Khởi tạo client với

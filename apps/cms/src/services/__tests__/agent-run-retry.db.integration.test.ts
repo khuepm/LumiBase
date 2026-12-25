@@ -214,6 +214,24 @@ describe.skipIf(!hasDbIntegrationUrl)('agent run retry — DB integration', () =
 
   // ── (b) a run that is not settled-unsuccessfully is refused ─────────────────
 
+  it('clears the deferral backoff and streak, so the retry is not hidden behind deferredUntil (round 2, F7)', async () => {
+    // A deferred goal is filtered out of dispatch until `metadata.deferredUntil`.
+    // A human retry that left the stamp would have its follow-up dispatch wait
+    // out up to an hour of a backoff the human just overrode.
+    const { runId, goalId } = await seedSettledRun('cancelled');
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    await db
+      .update(agentGoals)
+      .set({ metadata: { keep: 'me', deferredUntil: until, deferredStreak: 30 } })
+      .where(eq(agentGoals.id, goalId));
+    const queue = memoryQueue();
+    accepted(await new AgentRunService(db, SITE, queue.provider).retryRun(runId, requester));
+    const [goal] = await db.select().from(agentGoals).where(eq(agentGoals.id, goalId));
+    expect(goal!.metadata).toMatchObject({ keep: 'me' });
+    expect(goal!.metadata).not.toHaveProperty('deferredUntil');
+    expect(goal!.metadata).not.toHaveProperty('deferredStreak');
+  });
+
   it('refuses queued, running, awaiting_approval and succeeded runs, writing nothing', async () => {
     for (const status of ['queued', 'running', 'awaiting_approval', 'succeeded']) {
       const { runId, goalId } = await seedSettledRun(status);

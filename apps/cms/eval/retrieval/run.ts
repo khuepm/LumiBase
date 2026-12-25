@@ -42,11 +42,11 @@ import { inArray, sql } from 'drizzle-orm';
 import { MongoClient } from 'mongodb';
 import { MeiliSearchProvider } from '@lumibase/runtime/docker';
 import type { SearchProvider } from '@lumibase/runtime';
-import { backgroundAiScope, resolveEmbeddingProvider, resolveModelRoute } from '../../src/services/ai-provider-resolution';
+import { backgroundAiScope, resolveEmbeddingProvider, resolveModelRoute, resolveRerank } from '../../src/services/ai-provider-resolution';
 import type { CompiledPermission } from '../../src/services/permission-service';
 import { syncItemChunks, type ChunkEmbedder, type IndexableField } from '../../src/services/retrieval-index';
 import type { RetrievalPolicy } from '../../src/services/retrieval-policy';
-import { fieldReadable, RetrievalService, type RetrievalMode, type RetrievalServiceDeps } from '../../src/services/retrieval-service';
+import { fieldReadable, RetrievalService, UNBUDGETED_RERANKER, type RetrievalMode, type RetrievalServiceDeps } from '../../src/services/retrieval-service';
 import { PgVectorStore } from '../../src/services/retrieval-vector-store';
 import { voyageDestinationId } from '../../src/services/embedding-service';
 import type { VectorCandidateSource } from '../../src/services/retrieval-service';
@@ -276,6 +276,16 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
     notes.push('query embedding outside the site quota (eval runner has no quota accounting)');
   }
   if (embedder) notes.push(`embedding ${embedder.model}@${embedder.dimensions}`);
+  // Same reason as the query embedder: no quota accounting behind the runner's
+  // scope, so the budgeted reranker would refuse every call and E2/E6 would
+  // silently measure the engine order. Hand the service the resolved reranker.
+  let reranker: RetrievalServiceDeps['reranker'];
+  if (reranks && ai) {
+    const resolved = await resolveRerank(ai);
+    if (!resolved) throw new Error(`${name}: no rerank provider resolved`);
+    reranker = { destinationId: resolved.route.destinationId, provider: resolved.provider, budget: UNBUDGETED_RERANKER };
+    notes.push('rerank outside the site quota (eval runner has no quota accounting)');
+  }
   const pg = PG_STRATEGIES.has(name);
   const mongo = MONGO_STRATEGIES.has(name);
   const search = pg || mongo ? undefined : searchEngine();
@@ -320,6 +330,7 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
     ...(ai ? { ai } : {}),
     ...(hash && embedder ? { queryEmbedding: { destinationId: embedder.destinationId, provider: embedder } } : {}),
     ...(queryEmbedding ? { queryEmbedding } : {}),
+    ...(reranker ? { reranker } : {}),
     loadFields: async () => ({ collectionId: 'fixture', fields: FIELDS }),
   });
   const mode: RetrievalMode = name === 'E2.5' || name === 'E5' || name === 'E6' || name === 'E7' ? 'hybrid'
@@ -334,6 +345,10 @@ async function runStrategy(name: string, queries: QueryCase[]): Promise<{ scores
     // fallback: refuse to report it under a vector or hybrid name.
     const unembedded = result.meta.degraded?.find((d) => d === 'query-embedding-quota' || d === 'query-embedding-unavailable');
     if (semantic && unembedded) throw new Error(`${name} ${q.id}: query not embedded (${unembedded}); the result would be lexical, not ${mode}`);
+    // Likewise a rerank strategy whose rerank was refused or failed measured the engine order.
+    if (reranks && !result.meta.reranked) {
+      throw new Error(`${name} ${q.id}: not reranked (${result.meta.degraded?.join(',') || 'no reason'}); the result would be the engine order`);
+    }
     if (Object.keys(result.meta).some((key) => key === 'diagnostics')) notes.push(`${q.id}: diagnostics exposed to a restricted principal`);
     if (result.items.some((i) => i.score !== undefined)) notes.push(`${q.id}: score exposed to a restricted principal`);
     scores.push(scoreQuery(q, result.items.map((i) => i.id), dataset.k, latency));

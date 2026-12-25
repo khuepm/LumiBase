@@ -38,6 +38,12 @@ const permissionSchema = z.object({
   validation: z.record(z.string(), z.unknown()).optional(),
   presets: z.record(z.string(), z.unknown()).optional(),
   fields: z.array(z.string()).optional(),
+  locales: z
+    .array(z.string().min(2).max(35))
+    .max(200)
+    .nullable()
+    .optional()
+    .describe('Languages writable in translatable fields; null or absent = every language. Checked on create and update rows.'),
 });
 
 export function registerAccessTools(server: McpServer, client: LumiBaseClient) {

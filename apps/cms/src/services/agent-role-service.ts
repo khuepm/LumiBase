@@ -71,7 +71,8 @@ export const ROLE_LIBRARY: readonly AgentRoleDefinition[] = [
     description:
       'Reconciles content/intents with a connected Git repository and resolves CI-driven follow-ups.',
     systemPromptRef: 'roles/git-sync.v1',
-    capabilities: ['items:read', 'items:write', 'schema:read'],
+    // `git:pr`: open/update a pull request on a non-default branch (#349/#351).
+    capabilities: ['items:read', 'items:write', 'schema:read', 'git:pr'],
   },
 ] as const;
 

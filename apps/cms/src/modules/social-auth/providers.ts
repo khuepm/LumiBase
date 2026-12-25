@@ -32,12 +32,32 @@ import {
 } from 'jose';
 import { SocialAuthError } from './errors';
 import { timingSafeEqual } from './pkce';
+import type { HostnameResolver } from '../../services/ssrf-guard';
+import { buildGenericAuthorizationUrl, resolveGenericProfile, type GenericRuntimeConfig } from './generic';
 
 export const SOCIAL_PROVIDERS = ['google', 'apple', 'github'] as const;
 export type SocialProvider = (typeof SOCIAL_PROVIDERS)[number];
 
 export function isSocialProvider(value: unknown): value is SocialProvider {
   return typeof value === 'string' && (SOCIAL_PROVIDERS as readonly string[]).includes(value);
+}
+
+/**
+ * Ids that would be read as a route segment of the social surface, or that a
+ * future built-in may need. A generic provider may not take them.
+ */
+const RESERVED_PROVIDER_IDS = new Set(['callback', 'exchange', 'providers', 'presets', 'complete', 'link', 'start', 'anonymous', 'external', 'password', 'email']);
+
+/** Id of a site-configured generic provider: a lowercase slug, never a built-in or reserved name. */
+export const GENERIC_PROVIDER_ID_RE = /^[a-z][a-z0-9-]{1,31}$/;
+
+export function isGenericProviderId(value: unknown): value is string {
+  return typeof value === 'string' && GENERIC_PROVIDER_ID_RE.test(value) && !isSocialProvider(value) && !RESERVED_PROVIDER_IDS.has(value);
+}
+
+/** A provider id the routes accept: a built-in or a well-formed generic id. */
+export function isProviderId(value: unknown): value is string {
+  return isSocialProvider(value) || isGenericProviderId(value);
 }
 
 interface ProviderSpec {
@@ -96,19 +116,28 @@ const GITHUB_API = 'https://api.github.com';
 const APPLE_AUDIENCE = 'https://appleid.apple.com';
 const FETCH_TIMEOUT_MS = 10_000;
 
-/** Decrypted provider configuration for one site. */
-export interface ProviderRuntimeConfig {
+/** Decrypted built-in provider configuration for one site. */
+export interface BuiltinRuntimeConfig {
   provider: SocialProvider;
   clientId: string;
   /** Google / GitHub. */
   clientSecret?: string | null;
   /** Apple: team id, key id and the PKCS#8 PEM of the `.p8` key. */
   apple?: { teamId: string; keyId: string; privateKeyPem: string } | null;
+  generic?: undefined;
+}
+
+/** Decrypted provider configuration for one site: a built-in or a generic provider. */
+export type ProviderRuntimeConfig = BuiltinRuntimeConfig | GenericRuntimeConfig;
+
+export function isGenericRuntime(cfg: ProviderRuntimeConfig): cfg is GenericRuntimeConfig {
+  return cfg.generic !== undefined;
 }
 
 /** What a provider asserted about the person who signed in. */
 export interface SocialProfile {
-  provider: SocialProvider;
+  /** Configured provider id (`google`, `microsoft`, `line`…). */
+  provider: string;
   issuer: string;
   subject: string;
   email: string | null;
@@ -117,12 +146,23 @@ export interface SocialProfile {
   firstName: string | null;
   lastName: string | null;
   avatar: string | null;
+  /**
+   * Generic providers that release no (verified) address: the account is
+   * created without one and is never matched or linked by email.
+   */
+  emailOptional?: boolean;
 }
 
 export interface ProviderDeps {
   fetch: typeof fetch;
   /** JWKS resolver for an ID token's signing key. */
   jwks: (uri: string) => JWTVerifyGetKey;
+  /**
+   * DNS resolver the SSRF guard re-checks admin-configured endpoints with.
+   * `undefined` = the runtime default (Node `dns`, skipped on Workers);
+   * `null` = no resolution (tests).
+   */
+  resolveHost?: HostnameResolver | null;
 }
 
 const remoteJwks = new Map<string, JWTVerifyGetKey>();
@@ -148,7 +188,17 @@ export interface AuthorizationParams {
   codeChallenge: string;
 }
 
-export function buildAuthorizationUrl(cfg: ProviderRuntimeConfig, params: AuthorizationParams): string {
+/** Authorization URL for any configured provider (generic ones may need their discovery document). */
+export async function authorizationUrlFor(
+  cfg: ProviderRuntimeConfig,
+  params: AuthorizationParams,
+  deps: ProviderDeps = defaultProviderDeps,
+): Promise<string> {
+  if (isGenericRuntime(cfg)) return buildGenericAuthorizationUrl(cfg, params, deps);
+  return buildAuthorizationUrl(cfg, params);
+}
+
+export function buildAuthorizationUrl(cfg: BuiltinRuntimeConfig, params: AuthorizationParams): string {
   const spec = PROVIDER_SPECS[cfg.provider];
   const url = new URL(spec.authorizeUrl);
   url.searchParams.set('client_id', cfg.clientId);
@@ -186,6 +236,7 @@ export async function resolveProviderProfile(
   input: CodeExchangeInput,
   deps: ProviderDeps = defaultProviderDeps,
 ): Promise<SocialProfile> {
+  if (isGenericRuntime(cfg)) return resolveGenericProfile(cfg, input, deps);
   switch (cfg.provider) {
     case 'google':
       return resolveGoogle(cfg, input, deps);
@@ -237,7 +288,7 @@ export function claimTrue(value: unknown): boolean {
 }
 
 async function verifyIdToken(
-  cfg: ProviderRuntimeConfig,
+  cfg: BuiltinRuntimeConfig,
   idToken: unknown,
   nonce: string,
   deps: ProviderDeps,
@@ -265,7 +316,7 @@ async function verifyIdToken(
 
 // ── Google ────────────────────────────────────────────────────────────────
 
-async function resolveGoogle(cfg: ProviderRuntimeConfig, input: CodeExchangeInput, deps: ProviderDeps): Promise<SocialProfile> {
+async function resolveGoogle(cfg: BuiltinRuntimeConfig, input: CodeExchangeInput, deps: ProviderDeps): Promise<SocialProfile> {
   if (!cfg.clientSecret) throw notConfigured(cfg.provider);
   const token = await postForm(deps, PROVIDER_SPECS.google.tokenUrl, {
     grant_type: 'authorization_code',
@@ -331,7 +382,7 @@ export function parseAppleUser(raw: string | null | undefined): { firstName: str
   }
 }
 
-async function resolveApple(cfg: ProviderRuntimeConfig, input: CodeExchangeInput, deps: ProviderDeps): Promise<SocialProfile> {
+async function resolveApple(cfg: BuiltinRuntimeConfig, input: CodeExchangeInput, deps: ProviderDeps): Promise<SocialProfile> {
   if (!cfg.apple) throw notConfigured(cfg.provider);
   const token = await postForm(deps, PROVIDER_SPECS.apple.tokenUrl, {
     grant_type: 'authorization_code',
@@ -397,7 +448,7 @@ function splitName(full: unknown): { firstName: string | null; lastName: string 
   return { firstName: first, lastName: parts.length ? parts.join(' ') : null };
 }
 
-async function resolveGithub(cfg: ProviderRuntimeConfig, input: CodeExchangeInput, deps: ProviderDeps): Promise<SocialProfile> {
+async function resolveGithub(cfg: BuiltinRuntimeConfig, input: CodeExchangeInput, deps: ProviderDeps): Promise<SocialProfile> {
   if (!cfg.clientSecret) throw notConfigured(cfg.provider);
   const token = await postForm(deps, PROVIDER_SPECS.github.tokenUrl, {
     code: input.code,

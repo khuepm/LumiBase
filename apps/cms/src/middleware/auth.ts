@@ -170,6 +170,8 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
     path === '/api/v1/auth/otp/verify' ||
     path === '/api/v1/auth/magic-link/request' ||
     path === '/api/v1/auth/magic-link/verify' ||
+    // Anonymous (guest) sign-up: rate-limited per IP, opt-in per site.
+    path === '/api/v1/auth/anonymous' ||
     // Social login (#736): start / provider callback / one-time code exchange.
     // Self-authenticating via server-side state + PKCE; see modules/social-auth.
     isSocialAuthPublicPath(path) ||
@@ -583,6 +585,8 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
             status: users.status,
             isBootstrap: users.isBootstrap,
             tokenVersion: users.tokenVersion,
+            isAnonymous: users.isAnonymous,
+            anonymousExpiresAt: users.anonymousExpiresAt,
           })
           .from(users)
           .where(eq(users.id, userId))
@@ -603,6 +607,13 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
       if (!user || user.status !== 'active') {
         return c.json(
           { errors: [{ code: 'UNAUTHENTICATED', message: 'Invalid bearer token.' }] },
+          401,
+        );
+      }
+      // A guest account past its lifetime is over, before the cleanup job runs.
+      if (user.isAnonymous && user.anonymousExpiresAt && user.anonymousExpiresAt.getTime() <= Date.now()) {
+        return c.json(
+          { errors: [{ code: 'UNAUTHENTICATED', message: 'This guest session has expired.' }] },
           401,
         );
       }
@@ -657,6 +668,7 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
         email: typeof payload.email === 'string' ? payload.email : undefined,
         roles: user.isBootstrap ? ['admin'] : [membership?.roleId ?? 'member'],
         isFrontendUser: !audienceValues(payload.aud).includes(TOKEN_AUDIENCE.studio),
+        ...(user.isAnonymous ? { isAnonymousAccount: true } : {}),
         raw: payload as Record<string, unknown>,
       };
       c.set('auth', principal);
@@ -713,10 +725,10 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
  * again by `withStudioAccess` (an anonymous principal has no `userId`), so
  * neither guard is load-bearing alone.
  *
- * `/graphql` is absent on purpose — its operations arrive over POST, so it
- * cannot be covered by the read-method rule below. Opening it to anonymous
- * callers needs read-only operation validation alongside the cost limiter and
- * is a separate change.
+ * `/graphql` is listed separately below: its operations arrive over POST, so
+ * it cannot be covered by the read-method rule. It is safe for anonymous
+ * callers because the handler serves them a read-only schema (no Mutation, no
+ * Subscription) and refuses non-query operations at validation (#356).
  */
 const ANONYMOUS_ALLOWED_PREFIXES = [
   '/api/v1/items',
@@ -734,10 +746,19 @@ const ANONYMOUS_ALLOWED_PREFIXES = [
 /** Only side-effect-free methods are ever eligible for the anonymous realm. */
 const ANONYMOUS_ALLOWED_METHODS = new Set(['GET', 'HEAD']);
 
+/**
+ * GraphQL endpoint for the public realm (#356). POST is how operations are
+ * sent; the read-only guarantee is the schema's, not the method's.
+ */
+const ANONYMOUS_GRAPHQL_PATH = '/api/v1/graphql';
+const ANONYMOUS_GRAPHQL_METHODS = new Set(['GET', 'POST']);
+
 async function allowsAnonymous(c: Parameters<MiddlewareHandler<AppEnv>>[0]): Promise<boolean> {
-  if (!ANONYMOUS_ALLOWED_METHODS.has(c.req.method.toUpperCase())) return false;
   if (!c.get('siteId') || !c.get('db')) return false;
   const path = c.req.path;
+  const method = c.req.method.toUpperCase();
+  if (path === ANONYMOUS_GRAPHQL_PATH) return ANONYMOUS_GRAPHQL_METHODS.has(method);
+  if (!ANONYMOUS_ALLOWED_METHODS.has(method)) return false;
   return ANONYMOUS_ALLOWED_PREFIXES.some(
     (prefix) => path === prefix || path.startsWith(`${prefix}/`),
   );

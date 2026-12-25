@@ -1,5 +1,7 @@
 import { LumiClient } from "../client";
+import { appendLocale } from "./locale-query";
 import { RealtimeClient } from "../realtime";
+import type { CurrentUser } from "./auth";
 
 /** Options for item `patch` / `replace`. */
 export interface ItemWriteOptions {
@@ -33,6 +35,7 @@ import {
   SchemaDiffInput,
   TypegenSchemaFilters,
   ListItemsParams,
+  LocaleReadOptions,
   ExportItemsParams,
   DuplicateItemOptions,
   RevisionComparison,
@@ -77,12 +80,26 @@ import {
   PreviewTokenSecretResult,
   PresetResource,
   TranslationResource,
+  TranslationEntryInput,
+  TranslationBulkResult,
+  TranslationExportResource,
+  TranslationFileFormat,
   ContentVersion,
   VersionCompare,
   TmEntry,
   TmSuggestion,
   TmSource,
   SettingResource,
+  SiteLanguageResource,
+  ItemTranslationResource,
+  ItemTranslationStatusResource,
+  TranslationStatus,
+  LanguageRegistryResource,
+  LanguageUsageResource,
+  LanguageCatalogEntryResource,
+  LanguageCompletenessResource,
+  TranslatableChangeInput,
+  TranslatableChangeResource,
   SiteResource,
   SiteConfigUpdate,
   DomainResource,
@@ -149,6 +166,18 @@ export function legacyRest() {
         client.rawRequest<CollectionResource>(`/api/v1/collections/${name}`),
       compiled: (name: string) =>
         client.rawRequest<CollectionResource>(`/api/v1/collections/${name}/compiled`),
+      /** What turning translations on/off would do, per field. Writes nothing. */
+      previewTranslatable: (name: string, change: TranslatableChangeInput) =>
+        client.rawRequest<TranslatableChangeResource>(`/api/v1/collections/${name}/translatable/preview`, {
+          method: "POST",
+          body: JSON.stringify(change),
+        }),
+      /** Turn translations on and/or off for several fields; stored values are converted. */
+      setTranslatable: (name: string, change: TranslatableChangeInput) =>
+        client.rawRequest<TranslatableChangeResource>(`/api/v1/collections/${name}/translatable`, {
+          method: "POST",
+          body: JSON.stringify(change),
+        }),
       create: (input: CollectionInput) =>
         client.rawRequest<CollectionResource>("/api/v1/collections", {
           method: "POST",
@@ -321,6 +350,11 @@ export function legacyRest() {
         if (!params) return "";
         const qs = new URLSearchParams();
         if (params.fields?.length) qs.set("fields", params.fields.join(","));
+        for (const [alias, opts] of Object.entries(params.deep ?? {})) {
+          if (opts.fields?.length) qs.set(`deep[${alias}][fields]`, opts.fields.join(","));
+          if (opts.limit !== undefined) qs.set(`deep[${alias}][limit]`, String(opts.limit));
+          if (!opts.fields?.length && opts.limit === undefined) qs.set(`deep[${alias}][fields]`, "*");
+        }
         if (params.filter) qs.set("filter", JSON.stringify(params.filter));
         if (params.sort?.length) qs.set("sort", params.sort.join(","));
         if (params.limit !== undefined) qs.set("limit", String(params.limit));
@@ -329,6 +363,7 @@ export function legacyRest() {
         if (params.status) qs.set("status", params.status);
         if (params.publicationState) qs.set("publicationState", params.publicationState);
         if (params.modifiedSincePublish) qs.set("modifiedSincePublish", "true");
+        appendLocale(qs, params);
         const s = qs.toString();
         return s ? `?${s}` : "";
       }
@@ -336,16 +371,31 @@ export function legacyRest() {
       const base = `/api/v1/items/${name}`;
 
       return {
-        list: async (params?: ListItemsParams): Promise<ListResp> => {
+        /**
+         * With `locale`, translatable fields are one value each; pass the
+         * generated `<Collection>Localized` type to have that typed:
+         * `list<PostsLocalized>({ locale: "vi" })`.
+         */
+        list: async <TData extends Record<string, unknown> = Row["data"]>(
+          params?: ListItemsParams,
+        ): Promise<ListItemsResponse<TData>> => {
           const res = await client.rawRequest<ListResp[keyof ListResp]>(
             `${base}${buildQuery(params)}`,
           );
-          return res as unknown as ListResp;
+          return res as unknown as ListItemsResponse<TData>;
         },
-        detail: (id: string, fields?: string[]) =>
-          client.rawRequest<Row>(
-            `${base}/${id}${fields?.length ? `?fields=${fields.join(",")}` : ""}`,
-          ),
+        /** `options.locale` returns translatable fields as one value; `meta.locale` names the fallbacks. */
+        detail: <TData extends Record<string, unknown> = Row["data"]>(
+          id: string,
+          fields?: string[],
+          options?: LocaleReadOptions,
+        ) => {
+          const qs = new URLSearchParams();
+          if (fields?.length) qs.set("fields", fields.join(","));
+          if (options) appendLocale(qs, options);
+          const query = qs.toString();
+          return client.rawRequest<ItemRow<TData>>(`${base}/${id}${query ? `?${query}` : ""}`);
+        },
         create: (input: {
           data: Partial<Row["data"]>;
           status?: string;
@@ -413,6 +463,18 @@ export function legacyRest() {
           client.rawRequest<Row[]>(`${base}/bulk`, {
             method: "POST",
             body: JSON.stringify({ op, items: payload }),
+          }),
+        /** Workflow status of the item's translations, and the languages the caller may write (#1164). */
+        translationStatus: (id: string) =>
+          client.rawRequest<ItemTranslationStatusResource>(`${base}/${encodeURIComponent(id)}/translation-status`),
+        /** Mark the item's values in one language as `machine`, `draft`, `review` or `approved` (#1164). */
+        setTranslationStatus: (
+          id: string,
+          input: { language: string; status: Exclude<TranslationStatus, "missing">; fields?: string[] },
+        ) =>
+          client.rawRequest<ItemTranslationStatusResource>(`${base}/${encodeURIComponent(id)}/translation-status`, {
+            method: "PATCH",
+            body: JSON.stringify(input),
           }),
         /**
          * Save-as-copy (#689): a draft copy with unique fields suffixed
@@ -681,13 +743,41 @@ export function legacyRest() {
     };
 
     const translations = {
-      list: (params?: { namespace?: string; language?: string }) => {
+      /**
+       * List translation strings. `fallback: true` (with `language`) fills the keys
+       * the language lacks from its fallback chain; each row keeps its own
+       * `language`. `missing: "<language>"` lists the strings that language lacks.
+       */
+      list: (params?: { namespace?: string; language?: string; fallback?: boolean; missing?: string }) => {
         const qs = new URLSearchParams();
         if (params?.namespace) qs.set("namespace", params.namespace);
         if (params?.language) qs.set("language", params.language);
+        if (params?.fallback) qs.set("fallback", "true");
+        if (params?.missing) qs.set("missing", params.missing);
         const s = qs.toString();
         return client.rawRequest<TranslationResource[]>(`/api/v1/translations${s ? `?${s}` : ""}`);
       },
+      /** Insert or update up to 2000 strings, keyed by language + namespace + key. */
+      bulkUpsert: (entries: TranslationEntryInput[]) =>
+        client.rawRequest<TranslationBulkResult>("/api/v1/translations/bulk", {
+          method: "POST",
+          body: JSON.stringify({ entries }),
+        }),
+      /** The site's strings as one JSON or CSV document. */
+      export: (params?: { format?: TranslationFileFormat; namespace?: string; language?: string }) => {
+        const qs = new URLSearchParams();
+        if (params?.format) qs.set("format", params.format);
+        if (params?.namespace) qs.set("namespace", params.namespace);
+        if (params?.language) qs.set("language", params.language);
+        const s = qs.toString();
+        return client.rawRequest<TranslationExportResource>(`/api/v1/translations/export${s ? `?${s}` : ""}`);
+      },
+      /** Upsert the strings of a JSON or CSV document. `dryRun` validates and counts without writing. */
+      import: (input: { format: TranslationFileFormat; content: string; dryRun?: boolean }) =>
+        client.rawRequest<TranslationBulkResult & { dryRun: boolean }>("/api/v1/translations/import", {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
       get: (id: string) => client.rawRequest<TranslationResource>(`/api/v1/translations/${id}`),
       create: (input: Partial<TranslationResource> & { language: string; namespace: string; key: string; value: string }) =>
         client.rawRequest<TranslationResource>("/api/v1/translations", {
@@ -700,6 +790,48 @@ export function legacyRest() {
           body: JSON.stringify(patch),
         }),
       delete: (id: string) => client.rawRequest<null>(`/api/v1/translations/${id}`, { method: "DELETE" }),
+    };
+
+    /**
+     * `/tm/lookup` answers `{ match: { entry: { id, targetText, source? }, score } | null }`
+     * with `meta: { threshold, limited }`. (The previous normalizer read
+     * `match.targetText`, which the route never sent, so `targetText` was
+     * always undefined.)
+     */
+    const lookupWithMeta = async (input: {
+      query: string;
+      sourceLang: string;
+      targetLang: string;
+      threshold?: number;
+    }): Promise<{ match: TmSuggestion | null; limited: boolean; threshold: number | null }> => {
+      const res = await client.rawRequest<{
+        match: {
+          entry?: { id?: string; targetText?: string; source?: TmSource };
+          targetText?: string;
+          score: number;
+          source?: TmSource;
+          id?: string;
+        } | null;
+      }>("/api/v1/tm/lookup", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+      const meta = (res.meta ?? {}) as { limited?: unknown; threshold?: unknown };
+      const limited = meta.limited === true;
+      const threshold = typeof meta.threshold === "number" ? meta.threshold : null;
+      const m = res.data.match;
+      const targetText = m?.entry?.targetText ?? m?.targetText;
+      if (!m || typeof targetText !== "string") return { match: null, limited, threshold };
+      return {
+        match: {
+          targetText,
+          similarity: m.score,
+          source: m.entry?.source ?? m.source ?? "human",
+          entryId: m.entry?.id ?? m.id,
+        },
+        limited,
+        threshold,
+      };
     };
 
     const tm = {
@@ -744,34 +876,39 @@ export function legacyRest() {
         }),
       delete: (id: string) =>
         client.rawRequest<{ id: string }>(`/api/v1/tm/${id}`, { method: "DELETE" }),
-      /** Fuzzy TM lookup. Normalizes the route's `{ match: { targetText, score } | null }` to a `TmSuggestion | null`. */
+      /** Fuzzy TM lookup. Normalizes the route's `{ match: { entry, score } | null }` to a `TmSuggestion | null`. */
       lookup: async (input: {
         query: string;
         sourceLang: string;
         targetLang: string;
         threshold?: number;
-      }): Promise<TmSuggestion | null> => {
-        const res = await client.rawRequest<{
-          match: { targetText: string; score: number; source?: TmSource; id?: string } | null;
-        }>("/api/v1/tm/lookup", {
-          method: "POST",
-          body: JSON.stringify(input),
-        });
-        const m = res.data.match;
-        if (!m) return null;
-        return {
-          targetText: m.targetText,
-          similarity: m.score,
-          source: m.source ?? "human",
-          entryId: m.id,
-        };
-      },
-      /** Full MT pipeline (TM → glossary → provider). */
+      }): Promise<TmSuggestion | null> => (await lookupWithMeta(input)).match,
+      /**
+       * Fuzzy TM lookup with the route's `meta`: `limited` is true when the
+       * server's work bound skipped candidates, so a match may have been
+       * missed (show it); `threshold` is the threshold actually applied.
+       */
+      lookupWithMeta,
+      /** Full MT pipeline (TM → glossary → provider). `cached`: a repeat of a paid translation, not charged. */
       translate: (input: { text: string; from: string; to: string; provider?: string }) =>
-        client.rawRequest<{ text: string; source?: string; provider?: string }>(
+        client.rawRequest<{ text: string; source?: string; provider?: string; tmScore?: number; cached?: boolean }>(
           "/api/v1/tm/translate",
           { method: "POST", body: JSON.stringify(input) },
         ),
+      /**
+       * Translate an item's field values into one language (#1164). Returns
+       * the translations; nothing is saved. Call once per target language so
+       * each can be retried or cancelled (`signal`) on its own.
+       */
+      translateItem: (
+        input: { collection: string; from: string; to: string; values: Record<string, unknown>; provider?: string },
+        opts: { signal?: AbortSignal } = {},
+      ) =>
+        client.rawRequest<ItemTranslationResource>("/api/v1/tm/translate-item", {
+          method: "POST",
+          body: JSON.stringify(input),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        }),
     };
 
     const settings = {
@@ -784,6 +921,47 @@ export function legacyRest() {
           body: JSON.stringify({ key, value, scope }),
         }),
       delete: (key: string) => client.rawRequest<null>(`/api/v1/settings/${key}`, { method: "DELETE" }),
+    };
+
+    /** Site language registry (#1164). Reads: any member. Writes: site admin. */
+    const languages = {
+      get: () => client.rawRequest<LanguageRegistryResource>("/api/v1/languages"),
+      catalog: () => client.rawRequest<LanguageCatalogEntryResource[]>("/api/v1/languages/catalog"),
+      add: (input: Pick<SiteLanguageResource, "code"> & Partial<Omit<SiteLanguageResource, "code">>) =>
+        client.rawRequest<LanguageRegistryResource>("/api/v1/languages", {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
+      update: (code: string, patch: Partial<Omit<SiteLanguageResource, "code">>) =>
+        client.rawRequest<LanguageRegistryResource>(`/api/v1/languages/${encodeURIComponent(code)}`, {
+          method: "PATCH",
+          body: JSON.stringify(patch),
+        }),
+      /** `codes` must list every registered language exactly once. */
+      reorder: (codes: string[]) =>
+        client.rawRequest<LanguageRegistryResource>("/api/v1/languages/order", {
+          method: "PUT",
+          body: JSON.stringify({ codes }),
+        }),
+      setDefault: (code: string) =>
+        client.rawRequest<LanguageRegistryResource>("/api/v1/languages/default", {
+          method: "PUT",
+          body: JSON.stringify({ code }),
+        }),
+      /** Content completeness per language. Site admin. */
+      completeness: () => client.rawRequest<LanguageCompletenessResource[]>("/api/v1/languages/completeness"),
+      usage: (code: string) =>
+        client.rawRequest<LanguageUsageResource>(`/api/v1/languages/${encodeURIComponent(code)}/usage`),
+      /**
+       * Remove a language. While content exists in it the server answers
+       * `409 LANGUAGE_IN_USE` with the counts; repeat with `confirm: true`.
+       * Content is never deleted.
+       */
+      remove: (code: string, opts: { confirm?: boolean } = {}) =>
+        client.rawRequest<LanguageRegistryResource>(
+          `/api/v1/languages/${encodeURIComponent(code)}${opts.confirm ? "?confirm=true" : ""}`,
+          { method: "DELETE" },
+        ),
     };
 
     const site = {
@@ -828,8 +1006,6 @@ export function legacyRest() {
           body: JSON.stringify(patch),
         }),
       delete: (id: string) => client.rawRequest<null>(`/api/v1/users/${id}`, { method: "DELETE" }),
-      impersonate: (id: string) =>
-        client.rawRequest<{ token: string }>(`/api/v1/users/${id}/impersonate`, { method: "POST" }),
     };
 
     const teams = {
@@ -1030,10 +1206,12 @@ export function legacyRest() {
     };
 
     const activity = {
-      list: (params?: { limit?: number; offset?: number }) => {
+      /** `sort`: `created_at`, `user_id`, `action`, `collection` or `ip`; prefix `-` for descending. */
+      list: (params?: { limit?: number; offset?: number; sort?: string }) => {
         const query = new URLSearchParams();
         if (params?.limit) query.append("limit", params.limit.toString());
         if (params?.offset) query.append("offset", params.offset.toString());
+        if (params?.sort) query.append("sort", params.sort);
         return client.rawRequest<ActivityResource[]>(`/api/v1/activity?${query.toString()}`);
       },
     };
@@ -1345,6 +1523,7 @@ export function legacyRest() {
       translations,
       tm,
       settings,
+      languages,
       uploads,
       site,
       domains,
@@ -1389,12 +1568,16 @@ export function legacyRest() {
       auth: {
         ...(client as unknown as { auth?: object }).auth,
         me: () =>
-          client.rawRequest<{
-            logtoId: string;
-            email?: string;
-            roles: string[];
-            siteId: string;
-          }>("/api/v1/auth/me"),
+          client.rawRequest<
+            CurrentUser & {
+              /**
+               * @deprecated Left over from the Logto era: the server still sends
+               * it (as `externalId ?? userId`) for old callers. Use `userId`, or
+               * `externalId` for an external identity.
+               */
+              logtoId: string;
+            }
+          >("/api/v1/auth/me"),
       },
       // Phantom type witness
       _schemaType: undefined as unknown as TSchema,

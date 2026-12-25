@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Check, ChevronDown, Copy, Eye, Lock, Pin, Save, Share2, Star, Trash2, X } from 'lucide-react';
 import type { SaveAction } from '@lumibase/contracts/schemas';
 import { useSaveAction, saveActionLabel } from './use-save-action';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import type { FieldResource, ItemRow, PermissionAction, RevisionRow } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -18,13 +18,17 @@ import { useExtensionUpdates } from '@/lib/extension-loader';
 import { GroupContainer, type GroupVariant } from './interfaces/group';
 import { placedFields, resolveFormVisibility, type FormLayout } from '@lumibase/contracts/form-layout';
 import { LayoutNodes } from './form-layout-renderer';
-import { checkRequired, useFormLayout, validationErrorsFrom } from './form-layout-state';
+import { checkRequired, useFormLayout, validationErrorsFrom, validationLocalesFrom } from './form-layout-state';
+import { TranslatableErrorsContext } from './interfaces/translatable-field';
 import { RawToggle } from './interfaces/raw-toggle';
 import { ProvenanceBadge } from './provenance-badge';
 import { RevisionsPanel } from './revisions-panel';
 import { RawJsonPanel } from './raw-json-panel';
 import { VersionPanel } from './version-panel';
 import { DependentRecordsDialog, type DependentGroup } from './dependent-records-dialog';
+import { TranslateWithAiButton } from './translate-with-ai';
+import { pickEnabledLanguage } from './item-language';
+import { TranslationStatusBar, translationStatusKey } from './translation-status-bar';
 import {
   isPreconditionFailed,
   saveMergingIndependentEdits,
@@ -32,8 +36,21 @@ import {
   type SaveOutcome,
 } from './save-conflict';
 import { TranslationMode } from './translation-mode';
-import { translatableFields, tmLearnEntries } from './translatable-fields';
+import { learnTmFailureNotice, translatableFields, tmLearnEntries } from './translatable-fields';
 import { useSiteLocalesState } from './use-site-locales';
+import { useTranslation } from 'react-i18next';
+import {
+  ItemLanguageContext,
+  ItemLanguageSwitcher,
+  openingLanguage,
+  readOpeningPreference,
+  readSplitViewDefault,
+  writeOpeningPreference,
+  writeSplitViewDefault,
+  type OpeningLanguagePreference,
+} from './item-language';
+import { useLanguagesT } from '../settings/languages-i18n';
+import { useLocalizedFields } from '@/lib/schema-labels';
 import {
   FieldRevealContext,
   localeNoticeMessage,
@@ -49,7 +66,7 @@ import { lastListSearch } from './list-url-state';
 import { DuplicateItemButton, PublicationInfo } from './item-publication';
 import { useFocusFieldFromHash } from './focus-field';
 import { mergeDrafts, type MergeResult } from './stale-merge';
-import { CoEditBoundary, useCoEditController } from './coedit';
+import { CoEditBoundary, useCoEdit, useCoEditController } from './coedit';
 import { MergeNote, StaleDraftBanner } from './stale-draft';
 import { useRealtimeSubscription } from '@/hooks/use-realtime';
 import { buildFieldPresenceApi, FieldFocusBadge, FieldLockNotice, type FieldPresenceApi } from './field-presence';
@@ -136,8 +153,48 @@ function ItemEditor({
   const [mergeNote, setMergeNote] = useState<MergeResult | null>(null);
   // Translation mode (translation-memory-ui): the site's default is the source
   // locale; the user picks a target to translate into.
-  const { locales, isLoaded: localesLoaded } = useSiteLocalesState();
+  const { locales, isLoaded: localesLoaded, defaultLanguage, languages: siteLanguages = [] } = useSiteLocalesState();
   const [targetLocale, setTargetLocale] = useState<string | null>(null);
+  // Preview language (#1164 LM13): the one picked in the preview, else the
+  // translation target, else the language being edited. Only an enabled one.
+  const [pickedPreviewLocale, setPickedPreviewLocale] = useState<string | null>(null);
+  // Per-language status and write access (#1164 LM12).
+  const translationStatusQuery = useQuery({
+    queryKey: translationStatusKey(collection, id),
+    queryFn: async () => (await getApiClient().items(collection).translationStatus(id)).data,
+    enabled: locales.length > 0,
+    retry: false,
+  });
+  const writableLanguages = translationStatusQuery.data?.writableLanguages ?? null;
+  // Values "Translate with AI" put in the draft: `{ [language]: { [field]: value } }`.
+  const machineValues = useRef<Record<string, Record<string, unknown>>>({});
+  // Item-level language (#1164 LM8): one language for every translatable field.
+  const { i18n: uiI18n } = useTranslation();
+  const languagesT = useLanguagesT();
+  const [openingPreference, setOpeningPreference] = useState<OpeningLanguagePreference>(readOpeningPreference);
+  const [pickedLanguage, setPickedLanguage] = useState<string | null>(null);
+  const itemLanguage = useMemo(
+    () => ({
+      language:
+        pickedLanguage && locales.includes(pickedLanguage)
+          ? pickedLanguage
+          : openingLanguage({
+              requested: intentLocale,
+              preference: openingPreference,
+              uiLanguage: uiI18n?.language,
+              codes: locales,
+              defaultLanguage,
+            }),
+      setLanguage: setPickedLanguage,
+      writableLanguages,
+    }),
+    [pickedLanguage, locales, intentLocale, openingPreference, uiI18n?.language, defaultLanguage, writableLanguages],
+  );
+  const previewLocale = pickEnabledLanguage(
+    [pickedPreviewLocale, targetLocale, itemLanguage.language, defaultLanguage],
+    siteLanguages,
+  );
+  const [splitDefault, setSplitDefault] = useState(() => readSplitViewDefault(collection));
   // Translatable fields the user set by hand (or applied a human TM match) in
   // this session — learned into TM on save when `translations.learnTm` is on.
   const [learnFields, setLearnFields] = useState<Set<string>>(() => new Set());
@@ -198,6 +255,12 @@ function ItemEditor({
     },
   });
   const learnTmEnabled = (learnTmQuery.data?.value?.enabled as boolean | undefined) ?? true;
+  // Learning writes translation memory: only with `lumibase_translation_memory:create` (round 2).
+  const mayLearnTm = perms.can('lumibase_translation_memory', 'create');
+  /** Why the last save's translations were not all learned into translation memory, if they were not. */
+  const [learnTmNotice, setLearnTmNotice] = useState<string | null>(null);
+  // Without the grant, the editor is told once per open editor, not on every save (round 3).
+  const learnTmPermissionTold = useRef(false);
 
   const itemQuery = useQuery({
     queryKey: ['item', collection, id],
@@ -269,7 +332,9 @@ function ItemEditor({
     }
   }, [itemQuery.data, draft]);
 
-  const fields = fieldsQuery.data ?? [];
+  // Labels, notes, placeholders and choice labels in the interface language (#1164 LM9).
+  const storedFields = useMemo(() => fieldsQuery.data ?? [], [fieldsQuery.data]);
+  const fields = useLocalizedFields(storedFields);
   // Field co-editing (#854): rich-text fields of a saved item edit a shared
   // document, saved continuously, when the site enables it. They leave the
   // form's save (and its If-Match conflict flow) to the shared document.
@@ -286,6 +351,8 @@ function ItemEditor({
   // Form layout (#750): tabs / groups / dividers + conditional visibility.
   const layout = useFormLayout(collection);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // Languages the last refused save complained about, per field (#1164 LM5).
+  const [errorLocales, setErrorLocales] = useState<Record<string, string[]>>({});
   // Fields the user can read at all — anything else is invisible (server
   // strips it from the payload, but we'd render an empty input otherwise).
   const editable: FieldResource[] = useMemo(
@@ -299,7 +366,7 @@ function ItemEditor({
   // Source locale = site default (first supported); target defaults to the
   // first other locale. Both derive from the same `locales` setting the
   // translatable-text interface uses, so lists never diverge.
-  const sourceLocale = locales[0] ?? 'en';
+  const sourceLocale = defaultLanguage ?? locales[0] ?? 'en';
   // Draft-review pilot (Jev J09): the panel shows only in assisted mode; the
   // session from opening this editor to the first save is timed in baseline
   // and assisted mode alike.
@@ -331,6 +398,15 @@ function ItemEditor({
     setTab(plan.tab);
     if (plan.targetLocale) setTargetLocale(plan.targetLocale);
   }, [intentLocale, intentField, localePlan, editorReady, localesLoaded, locales, translatableEditable]);
+  // A collection can open on the side-by-side Translation view (per browser).
+  const splitApplied = useRef(false);
+  useEffect(() => {
+    if (splitApplied.current || !editorReady || !localesLoaded) return;
+    splitApplied.current = true;
+    if (!intentLocale && readSplitViewDefault(collection) && translatableEditable.length > 0 && locales.length > 1) {
+      setTab('translation');
+    }
+  }, [editorReady, localesLoaded, intentLocale, collection, translatableEditable, locales]);
   const fieldFocus = useIntentFieldFocus({
     field: intentField,
     fields: tab === 'translation' ? translatableEditable : editable,
@@ -385,9 +461,15 @@ function ItemEditor({
         targetLocale: targetLocale ?? '',
       });
       if (toLearn.length > 0) {
-        await Promise.allSettled(
-          toLearn.map((entry) => client.tm.upsert({ ...entry, source: 'human', quality: 100 })),
-        );
+        if (mayLearnTm) {
+          const results = await Promise.allSettled(
+            toLearn.map((entry) => client.tm.upsert({ ...entry, source: 'human', quality: 100 })),
+          );
+          setLearnTmNotice(learnTmFailureNotice(results));
+        } else if (!learnTmPermissionTold.current) {
+          learnTmPermissionTold.current = true;
+          setLearnTmNotice('Your translations were saved but not added to translation memory: you do not have permission to add entries.');
+        }
         setLearnFields(new Set());
       }
       // Co-edited fields are already stored as you type; Save also folds
@@ -397,6 +479,7 @@ function ItemEditor({
     },
     onError: (err: Error) => {
       setFieldErrors(validationErrorsFrom(err, fields.map((f) => f.name)));
+      setErrorLocales(validationLocalesFrom(err));
     },
     onSuccess: (outcome) => {
       // The draft stays on screen after a save, so it is now based on the
@@ -417,6 +500,23 @@ function ItemEditor({
         setMergeNote(null);
       }
       setFieldErrors({});
+      // Values that are still what the translation provider returned are marked as machine translated (#1164 LM12).
+      const pending = machineValues.current;
+      machineValues.current = {};
+      const savedData = (saved?.data ?? {}) as Record<string, unknown>;
+      void Promise.all(
+        Object.entries(pending).map(([language, values]) => {
+          const fields = Object.keys(values).filter(
+            (name) => JSON.stringify((savedData[name] as Record<string, unknown> | undefined)?.[language]) === JSON.stringify(values[name]),
+          );
+          return fields.length > 0
+            ? getApiClient().items(collection).setTranslationStatus(id, { language, status: 'machine', fields })
+            : null;
+        }),
+      )
+        .catch(() => undefined)
+        .finally(() => void queryClient.invalidateQueries({ queryKey: translationStatusKey(collection, id) }));
+      setErrorLocales({});
       queryClient.invalidateQueries({ queryKey: ['item', collection, id] });
       queryClient.invalidateQueries({ queryKey: ['items', collection] });
       queryClient.invalidateQueries({ queryKey: ['revisions', collection, id] });
@@ -444,24 +544,31 @@ function ItemEditor({
     [id, refetchItem],
   );
   useRealtimeSubscription(collection, onItemEvent);
-  // A co-editing checkpoint (ours or a collaborator's) bumps the item version
-  // while only co-edited fields changed: follow it silently, it is not a
-  // conflict for this form (#854).
-  useEffect(() => {
-    const latest = itemQuery.data;
-    if (!coEdit.fields.size || !latest || baseVersion === undefined || typeof latest.version !== 'number') return;
-    if (latest.version <= baseVersion || saveMutation.isPending) return;
-    const latestData = (latest.data ?? {}) as Record<string, unknown>;
-    if (!jsonEqual(withoutCoEdited(latestData), withoutCoEdited(baseData))) return;
-    if ((latest.publishAt ?? null) !== baseSchedule.publishAt || (latest.unpublishAt ?? null) !== baseSchedule.unpublishAt) return;
-    setBaseVersion(latest.version);
-    setBaseData({ ...latestData });
-  }, [itemQuery.data, baseVersion, baseData, baseSchedule, coEdit, withoutCoEdited, saveMutation.isPending]);
-  const newerElsewhere =
+  const newerVersion =
     !saveMutation.isPending &&
     baseVersion !== undefined &&
     typeof itemQuery.data?.version === 'number' &&
     itemQuery.data.version > baseVersion;
+  // A newer version that changed nothing this form holds is followed silently:
+  // it is not a conflict. Publishing or unpublishing (ours included) bumps the
+  // version that way, and so does a co-editing checkpoint, ours or a
+  // collaborator's, that touched only co-edited fields (#854).
+  const sameContent = useMemo(() => {
+    const latest = itemQuery.data;
+    if (!newerVersion || !latest) return false;
+    return (
+      jsonEqual(withoutCoEdited((latest.data ?? {}) as Record<string, unknown>), withoutCoEdited(baseData)) &&
+      (latest.publishAt ?? null) === baseSchedule.publishAt &&
+      (latest.unpublishAt ?? null) === baseSchedule.unpublishAt
+    );
+  }, [newerVersion, itemQuery.data, baseData, baseSchedule, withoutCoEdited]);
+  useEffect(() => {
+    const latest = itemQuery.data;
+    if (!sameContent || !latest) return;
+    setBaseVersion(latest.version);
+    setBaseData({ ...((latest.data ?? {}) as Record<string, unknown>) });
+  }, [sameContent, itemQuery.data]);
+  const newerElsewhere = newerVersion && !sameContent;
 
   /** Fold the latest version into the draft: theirs where only they changed, mine elsewhere. */
   const mergeWithLatest = async () => {
@@ -700,7 +807,7 @@ function ItemEditor({
       </header>
 
       {/* Real-time warning when more than one person has this item open. */}
-      <CoEditingBanner coEditors={coEditors} />
+      <CoEditingBanner coEditors={coEditors} merging={coEdit.fields.size > 0} />
 
       {/* A newer version was saved elsewhere while this draft is open (#685). */}
       {newerElsewhere && !saveMutation.error ? (
@@ -874,6 +981,14 @@ function ItemEditor({
         </div>
       )}
 
+      {learnTmNotice && (
+        <div role="status" data-testid="learn-tm-notice" className="flex items-start justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
+          <span>{learnTmNotice}</span>
+          <button type="button" onClick={() => setLearnTmNotice(null)} aria-label="Dismiss" className="shrink-0 rounded p-0.5 hover:bg-amber-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {localePlan?.notice && intentLocale && (
         <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
           {localeNoticeMessage(localePlan.notice, intentLocale)}
@@ -893,6 +1008,46 @@ function ItemEditor({
         <section className="rounded-lg border bg-background p-4">
           {tab === 'fields' && (
             <CoEditBoundary controller={coEdit}>
+            <ItemLanguageContext.Provider value={itemLanguage}>
+            <ItemLanguageSwitcher
+              fields={editable}
+              data={draft}
+              languages={siteLanguages}
+              defaultLanguage={defaultLanguage}
+              language={itemLanguage.language}
+              onLanguageChange={setPickedLanguage}
+              uiLanguage={uiI18n?.language}
+              preference={openingPreference}
+              onPreferenceChange={(value) => {
+                writeOpeningPreference(value);
+                setOpeningPreference(value);
+                setPickedLanguage(null);
+              }}
+            />
+            {canUpdate && (
+              <div className="mb-3 flex justify-end">
+                <TranslateWithAiButton
+                  collection={collection}
+                  fields={editable}
+                  draft={draft ?? {}}
+                  onApply={(update) => setDraft((current) => update(current ?? {}))}
+                  languages={siteLanguages}
+                  defaultLanguage={defaultLanguage}
+                  writableLanguages={writableLanguages}
+                  onTranslated={(language, values) => {
+                    machineValues.current[language] = { ...machineValues.current[language], ...values };
+                  }}
+                />
+              </div>
+            )}
+            <TranslationStatusBar
+              collection={collection}
+              id={id}
+              language={itemLanguage.language}
+              status={translationStatusQuery.data}
+              dirty={isDirty}
+            />
+            <TranslatableErrorsContext.Provider value={errorLocales}>
             <FieldsTab
               fields={editable}
               value={draft}
@@ -905,6 +1060,8 @@ function ItemEditor({
               errors={fieldErrors}
               presence={fieldPresence}
             />
+            </TranslatableErrorsContext.Provider>
+            </ItemLanguageContext.Provider>
             </CoEditBoundary>
           )}
           {tab === 'translation' && draft && targetLocale && (
@@ -927,6 +1084,17 @@ function ItemEditor({
                       </option>
                     ))}
                 </select>
+                <label className="ms-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={splitDefault}
+                    onChange={(e) => {
+                      writeSplitViewDefault(collection, e.target.checked);
+                      setSplitDefault(e.target.checked);
+                    }}
+                  />
+                  {languagesT('editor.splitDefault')}
+                </label>
               </div>
               <TranslationMode
                 fields={editable}
@@ -1044,7 +1212,9 @@ function ItemEditor({
                 template={previewTemplate}
                 draft={draft}
                 savedMarker={String(itemQuery.data.updatedAt)}
-                locale={targetLocale}
+                locale={previewLocale}
+                languages={siteLanguages.filter((l) => l.enabled)}
+                onLocaleChange={setPickedPreviewLocale}
                 onFocusField={focusField}
                 onClose={() => setPreviewOpen(false)}
               />
@@ -1164,6 +1334,9 @@ export function FieldsTab({
   useExtensionUpdates();
   // `#field=<name>` deep links from the release validation summary (#692).
   useFocusFieldFromHash(fields.length);
+  // Fields edited through a shared document (#854): they merge, so the #685
+  // soft lock neither blocks them nor is taken for them.
+  const coEditedFields = useCoEdit()?.fields;
   if (fields.length === 0) {
     return <p className="text-sm text-muted-foreground">No editable fields.</p>;
   }
@@ -1199,7 +1372,9 @@ export function FieldsTab({
     const permitted = perms.fieldAllowed(collection, writeAction, f.name);
     // Soft lock (#685): another editor is typing here, so the field is
     // read-only for us until they leave it or we take over.
-    const lockHolder = presence?.lockedByOther(f.name) ?? null;
+    // A co-edited field is never locked: both editors type into it at once.
+    const coEdited = coEditedFields?.has(f.name) === true;
+    const lockHolder = coEdited ? null : presence?.lockedByOther(f.name) ?? null;
     const writable = permitted && !lockHolder;
     const pinned = pinnedFields.includes(f.name);
     const setCell = (next: unknown) => {
@@ -1218,11 +1393,11 @@ export function FieldsTab({
         aria-describedby={error ? errorId : undefined}
         onFocusCapture={presence ? () => presence.onFocus(f.name) : undefined}
         onBlurCapture={presence ? () => presence.onBlur(f.name) : undefined}
-        onInputCapture={presence && writable ? () => presence.onEdit(f.name) : undefined}
-        onChangeCapture={presence && writable ? () => presence.onEdit(f.name) : undefined}
+        onInputCapture={presence && writable && !coEdited ? () => presence.onEdit(f.name) : undefined}
+        onChangeCapture={presence && writable && !coEdited ? () => presence.onEdit(f.name) : undefined}
       >
         <label className="mb-1 flex items-center gap-1 text-xs font-medium text-muted-foreground">
-          <span>{f.name}</span>
+          <span title={f.label ? f.name : undefined}>{f.label || f.name}</span>
           <FieldFocusBadge info={presence?.info(f.name)} />
           {f.required && <span className="text-destructive">*</span>}
           <span className="text-[10px] uppercase">{f.interface || f.type}</span>

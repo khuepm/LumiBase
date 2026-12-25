@@ -1,14 +1,15 @@
 ---
-version: 4
-lastUpdated: 2026-12-15T21:13:09.506Z
-sourceLang: vi
+version: 5
+lastUpdated: 2026-12-25T07:09:41.989Z
+sourceLang: en
 translatedFrom: vi
-sourceHash: e30ce3a5f6f717d0
+sourceHash: f2af2d27b616c540
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T21:13:09.506Z
-codeVerifiedHash: e30ce3a5f6f717d0
+codeVerified: 2026-12-25T07:09:41.989Z
+codeVerifiedHash: de45afe85cf1f118
 codeVerifiedClaims: 16
+contentHash: de45afe85cf1f118
 ---
 
 # Observability — Metrics, Logs, Dashboards, Tracing
@@ -187,9 +188,9 @@ Config: `docker/prometheus/prometheus.yml`, `docker/grafana/provisioning/`, `doc
 }
 ```
 
-`GET /health/live` returns `200` without probing any dependency, so use it for liveness (the Docker image HEALTHCHECK and the Helm chart's liveness/startup probes). `GET /health` always returns `200` but waits on the dependency probes: with the database or queue down it takes up to 3 s, so keep it for diagnostics. `GET /health/ready` returns `503` when any dependency probe is unhealthy, so orchestrators can use it for readiness.
+`GET /health/live` returns `200` without probing any dependency, so use it for liveness (the Docker image HEALTHCHECK and the Helm chart's liveness/startup probes). `GET /health` always returns `200` but waits on the dependency probes: with the database, queue or search down it takes up to 3 s, so keep it for diagnostics. `GET /health/ready` returns `503` when any dependency probe is unhealthy, so orchestrators can use it for readiness.
 
-Probe timeout: 750ms per dependency.
+Probe timeout: 3000ms for the database, queue and search (services that may sit across a network hop — Meilisearch over the internet or a Cloudflare Tunnel often takes 0.5–1.7 s while healthy); 750ms for storage and cache. The probes run in parallel, so `/health/ready` waits at most about 3 s.
 
 The response also has `region` (`name` from `LUMIBASE_REGION`, `colo` on Workers) and, when a [read replica](../operations/read-replicas.md) is configured, `readReplica` with `state`, `lagMs` and `checkedAt`. A replica that cannot be used makes `/health` `degraded`. It does not change `/health/ready`, because reads fall back to the primary. With `METRICS_TOKEN` set, only callers with the token see these fields.
 

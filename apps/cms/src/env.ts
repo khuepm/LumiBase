@@ -159,11 +159,27 @@ export interface Bindings {
    */
   STUDIO_SESSION_TTL?: string;
   /**
-   * Session-token TTL for the `frontend` realm (subscribers). Accepts a
-   * compact duration (`30d`, `12h`) or a number of seconds. Defaults to
-   * `30d`. Invalid values fall back to the default.
+   * Access-token TTL for the `frontend` realm (subscribers). Accepts a
+   * compact duration (`15m`, `1h`) or a number of seconds, from `60` to
+   * `30d`. Defaults to `15m` (`30d` up to v2.5). The Node server refuses
+   * to start on an invalid value; Workers log it and use the default. The
+   * refresh token (`FRONTEND_REFRESH_TTL`) is what keeps a user signed in.
    */
   FRONTEND_SESSION_TTL?: string;
+  /**
+   * Frontend (subscriber) refresh grace window, whole seconds `0`..`60`
+   * (default `10`, `0` = off):
+   * a refresh token rotated less than this long ago, presented again by the
+   * same client, returns the same successor instead of revoking the session
+   * as reuse. Once per rotation.
+   */
+  FRONTEND_REFRESH_REUSE_GRACE_SECONDS?: string;
+  /**
+   * The same grace window for the staff (`studio`) realm, `0`..`60`, default
+   * `0` (off): staff refresh tokens keep strict reuse detection unless an
+   * operator opts in here. `FRONTEND_REFRESH_REUSE_GRACE_SECONDS` is the frontend one.
+   */
+  STUDIO_REFRESH_REUSE_GRACE_SECONDS?: string;
   /**
    * Refresh-token TTL for the `studio` realm — the "stay logged in"
    * horizon over which a short access token is silently renewed. Defaults
@@ -227,6 +243,15 @@ export interface Bindings {
    * → the plane answers 404 everywhere.
    */
   LUMIBASE_OPS_TOKEN?: string;
+  /**
+   * Instance-plane credential (#1108, ADR-013 §6): static bearer secret
+   * (≥ 32 chars) that may create an organization with its first site through
+   * `POST /api/v1/instance/organizations` — creation only. Unset or shorter
+   * → the plane answers 404 everywhere.
+   */
+  LUMIBASE_INSTANCE_TOKEN?: string;
+  /** Requests/min/IP on the instance plane (default 30; the limiter cannot be turned off). */
+  LUMIBASE_INSTANCE_RATE_LIMIT?: string;
   /** Delivery API shared-cache lifetime in seconds (`0` disables public caching). Default 60. */
   LUMIBASE_DELIVER_SMAXAGE?: string;
   /** Delivery API stale-while-revalidate window in seconds. Default 300. */
@@ -251,6 +276,34 @@ export interface Bindings {
   AI_SITE_TOKENS_PER_DAY?: string;
   /** AI generation quota (F3): generation calls per user / API key per site per clock hour. Default 120; `0` admits none. */
   AI_PRINCIPAL_REQUESTS_PER_HOUR?: string;
+  /** Machine-translation budget (DeepL, `services/mt-quota.ts`): provider calls per site per clock hour. Default 1000; `0` admits none. A site may only tighten it (`machineTranslation.requestsPerHour`). */
+  MT_SITE_REQUESTS_PER_HOUR?: string;
+  /** Machine-translation budget: source characters per site per UTC day. Default 1000000; `0` admits none (`machineTranslation.charsPerDay`). */
+  MT_SITE_CHARS_PER_DAY?: string;
+  /** Machine-translation budget: provider calls per user / API key per site per clock hour. Default 300; `0` admits none (`machineTranslation.principalRequestsPerHour`). */
+  MT_PRINCIPAL_REQUESTS_PER_HOUR?: string;
+  /** Machine-translation budget: percent of the site's daily characters one user / API key may use per UTC day. Default 50, 0–100; `0` admits none, `100` = no per-principal share (`machineTranslation.principalCharsPercent`). */
+  MT_PRINCIPAL_CHARS_PERCENT?: string;
+  /** Most translation-memory rows per site (default 50000, 0–10000000). POST /tm answers 409 TM_FULL at the cap. Provider translations are never stored in translation memory (they go to the TTL-bounded paid-result cache), so they do not count toward it. */
+  TM_MAX_ENTRIES_PER_SITE?: string;
+  /** Agent write ceiling per scope (intent, or the run's goal), writes/min. Default 600, 1–10000. A run's `maxWritesPerMinute` may only lower it; missing/invalid = this value. */
+  AGENT_MAX_WRITES_PER_MINUTE?: string;
+  /** Agent write ceiling per site across all agent runs, writes/min. Default 1200, 1–100000. */
+  AGENT_SITE_MAX_WRITES_PER_MINUTE?: string;
+  /** Unattended flow runs (event, schedule, webhook) of one flow per clock minute (`services/flow-run-quota.ts`). Default 60; `0` admits none. */
+  FLOW_RUNS_PER_MINUTE?: string;
+  /** Unattended flow runs per site per clock hour. Default 3000; `0` admits none. */
+  FLOW_SITE_RUNS_PER_HOUR?: string;
+  /** Scheduled flow runs per site per clock hour, counted apart from event/webhook runs so they cannot starve schedules. Default 1000; `0` admits none. */
+  FLOW_SITE_SCHEDULED_RUNS_PER_HOUR?: string;
+  /** How many times a refused event/scheduled flow run is re-enqueued before it is recorded as `skipped`. Default 10, 0–100. */
+  FLOW_RUN_MAX_DEFERRALS?: string;
+  /** Longest delay of one flow-run re-enqueue, seconds. Default 3600, 60–43200. */
+  FLOW_RUN_MAX_DEFER_SECONDS?: string;
+  /** Active-execution budget of one flow run, ms; time in `sleep` nodes does not count. Default 300000, 1000–3600000. */
+  FLOW_RUN_MAX_ACTIVE_MS?: string;
+  /** Internal destinations outbound calls may reach although private/reserved: comma- or space-separated hostnames, `*.domain`, IPs and CIDRs. Default empty. Docker/Node only, read at startup; an invalid entry fails startup; cloud metadata addresses stay refused. */
+  OUTBOUND_ALLOW_PRIVATE_HOSTS?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */
   LUMIBASE_AI_IP_RATE_LIMIT?: string;
   /** ActivityPub inbox (`POST /api/ap/inbox`) rate limit per client IP, req/min (default 300; `0` = off). */
@@ -299,6 +352,10 @@ export interface Bindings {
   LUMIBASE_STUDIO_FRAME_SRC?: string;
   /** Max static cost accepted per GraphQL operation (default 1000). */
   LUMIBASE_GQL_MAX_COST?: string;
+  /** Max static cost for an anonymous (public-realm) GraphQL operation (default 300, #356). */
+  LUMIBASE_GQL_PUBLIC_MAX_COST?: string;
+  /** Max field depth for an anonymous (public-realm) GraphQL operation (default 8, #356). */
+  LUMIBASE_GQL_PUBLIC_MAX_DEPTH?: string;
   /** List multiplier for GraphQL list fields lacking a literal pagination arg (default 20). */
   LUMIBASE_GQL_DEFAULT_LIST_SIZE?: string;
   /** Upper clamp on a GraphQL list field's cost multiplier (default 100). */
@@ -383,6 +440,18 @@ export interface Bindings {
    * (`aiEmbedding.budgetPerDay`).
    */
   AI_SITE_EMBEDDING_TOKENS_PER_DAY?: string;
+  /**
+   * Platform ceiling: rerank provider calls per site per clock hour (default
+   * 1000, `0` turns reranking off). A site may only tighten it
+   * (`aiRerank.requestsPerHour`). See `services/rerank-quota.ts`.
+   */
+  AI_SITE_RERANK_REQUESTS_PER_HOUR?: string;
+  /**
+   * Platform ceiling: estimated billed rerank tokens (query × documents +
+   * documents) per site per UTC day (default 5,000,000, `0` admits none). A
+   * site may only tighten it (`aiRerank.budgetPerDay`).
+   */
+  AI_SITE_RERANK_TOKENS_PER_DAY?: string;
   /** Dedup window (s) for refused-decision audit rows (default 300; `0` = one row per refusal) (#564). */
   DECISION_REFUSAL_AUDIT_WINDOW_SECONDS?: string;
   /** Days a draft review run (and its feedback) is kept before the hourly purge (default 180). */
@@ -468,6 +537,12 @@ export interface AuthPrincipal {
   /** Flag to identify if this principal is a frontend end-user (authenticated via Custom JWT) */
   isFrontendUser?: boolean;
   /**
+   * The signed-in account is an anonymous (guest) account (`users.is_anonymous`),
+   * read from the row on every request. Sensitive actions are refused to it
+   * (`modules/anonymous-auth/guard.ts`).
+   */
+  isAnonymousAccount?: boolean;
+  /**
    * Present when the principal is an OAuth access token presented to the MCP
    * resource (#346): an external-issuer JWT whose `aud` includes the MCP
    * resource URI. `scopes` narrow — never widen — the RBAC capability set.
@@ -526,6 +601,12 @@ export interface Variables {
    */
   ip?: string;
   /**
+   * End-user client IP forwarded by an authenticated internal caller
+   * (#1250): set only by `withForwardedClientIp` (in-process registration or
+   * a valid signature). `extractClientIp` prefers it over every other signal.
+   */
+  forwardedClientIp?: string;
+  /**
    * Raw `User-Agent` header for the current request (admin-setup-wizard
    * task 11.2; Req 15.2). Populated by the `audit-context` middleware
    * alongside {@link Variables.ip} so audit entries can carry the UA
@@ -549,6 +630,20 @@ export interface Variables {
    * `entitlementsFor(c)` in `platform/request.ts`; unset until something asks.
    */
   entitlements?: Promise<import('@lumibase/contracts/platform').EntitlementSnapshot>;
+  /**
+   * Memoised tenant state of this request. Set lazily by `tenantStateFor(c)`
+   * in `platform/tenant-state.ts`; unset until something asks.
+   */
+  tenantState?: {
+    siteId: string | null;
+    state: Promise<import('@lumibase/contracts/platform').TenantState>;
+  };
+  /**
+   * Soft-limit warnings from count-dimension checks of this request
+   * (`platform/quota.ts`), sent by `withEntitlementWarnings`. Unset unless a
+   * resolver answered a check with a warning.
+   */
+  entitlementWarnings?: import('@lumibase/contracts/platform').EntitlementWarning[];
   /**
    * Internal response-type marker for observability/log enrichment.
    * Currently used by `adminPathGuard` (admin-setup-wizard Req 5.2) to

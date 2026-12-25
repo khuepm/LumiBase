@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-12-13T06:00:48.370Z
+version: 4
+lastUpdated: 2026-12-17T04:55:08.284Z
 sourceLang: en
-contentHash: 198e189a62028a6b
-codeVerified: 2026-12-13T06:00:48.370Z
-codeVerifiedHash: 198e189a62028a6b
-codeVerifiedClaims: 6
+contentHash: a9ad35d1cf787993
+codeVerified: 2026-12-17T04:55:08.284Z
+codeVerifiedHash: a9ad35d1cf787993
+codeVerifiedClaims: 8
 ---
 
 # Token signing keys
@@ -62,7 +62,7 @@ To turn it off, first set `SESSION_TOKEN_HS256=accept`, then unset `TOKEN_SIGNIN
 | 3. Retire | Optionally reduce `TOKEN_SIGNING_KEY_k1` to its public part | `k1` can no longer sign |
 | 4. Remove | Delete `TOKEN_SIGNING_KEY_k1` | `k1` tokens are rejected |
 
-Wait at least the longest access-token lifetime between steps 2 and 4: `30d` by default, see `FRONTEND_SESSION_TTL`. Never reuse an id for a different key.
+Wait at least the longest access-token lifetime between steps 2 and 4: `12h` by default (`STUDIO_SESSION_TTL`; frontend tokens live `15m`, `FRONTEND_SESSION_TTL`). For 30 days after an upgrade from v2.5 or earlier, frontend tokens issued under the old `30d` default may still be in use, so wait that long, or accept that they are rejected and their holders renew through the refresh token. Never reuse an id for a different key.
 
 ## A key leaked
 
@@ -87,4 +87,4 @@ if (payload.siteId !== EXPECTED_SITE_ID) throw new Error('Token is for another s
 
 > **Always check `siteId`.** The keys belong to the deployment, not to a site. On a multi-site deployment, a valid signature only proves that *some* site there issued the token.
 
-> **Verifying offline does not see revocation.** LumiBase rejects a token as soon as its session is revoked, the password changes or the user is suspended. A service that only checks the signature accepts it until `exp`. Keep `FRONTEND_SESSION_TTL` short if that matters, for example `15m`; the refresh token renews it.
+> **Verifying offline does not see revocation.** LumiBase rejects a token as soon as its session is revoked, the password changes or the user is suspended. A service that only checks the signature accepts it until `exp`, which for a frontend token is `15m` by default (`FRONTEND_SESSION_TTL`, `60` seconds to `30d`); the refresh token renews it. Tokens issued before an upgrade from v2.5 or earlier keep the `30d` lifetime they were signed with.

@@ -18,6 +18,20 @@ export interface MfaChallengeClaims {
    * for default-pool accounts carry no claim, as before.
    */
   poolId?: string;
+  /**
+   * How the first leg was proved. Absent = the password (every token minted
+   * before social sign-in could be challenged); `fed` = a social / federated
+   * sign-in. The session minted after the second factor records it in `amr`.
+   */
+  firstFactor?: FirstFactor;
+}
+
+/** First-leg methods a challenge can follow. */
+export type FirstFactor = 'pwd' | 'fed';
+
+/** `amr` of the session a verified challenge opens: first leg + the factor. */
+export function challengeAmr(claims: Pick<MfaChallengeClaims, 'firstFactor'>, method: string): string[] {
+  return [claims.firstFactor ?? 'pwd', method];
 }
 
 export async function signMfaChallengeToken(
@@ -31,6 +45,7 @@ export async function signMfaChallengeToken(
     jti,
     loginAudience: claims.loginAudience,
     ...(claims.poolId ? { poolId: claims.poolId } : {}),
+    ...(claims.firstFactor && claims.firstFactor !== 'pwd' ? { firstFactor: claims.firstFactor } : {}),
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.userId)
@@ -57,7 +72,9 @@ export async function verifyMfaChallengeToken(
     const loginAudience = typeof payload.loginAudience === 'string' ? payload.loginAudience : null;
     if (!userId || !siteId || !jti || !loginAudience) return null;
     const poolId = typeof payload.poolId === 'string' && payload.poolId ? payload.poolId : undefined;
-    return { userId, siteId, jti, loginAudience, ...(poolId ? { poolId } : {}) };
+    const firstFactor = payload.firstFactor === 'fed' ? 'fed' : undefined;
+    if (payload.firstFactor !== undefined && !firstFactor) return null;
+    return { userId, siteId, jti, loginAudience, ...(poolId ? { poolId } : {}), ...(firstFactor ? { firstFactor } : {}) };
   } catch {
     return null;
   }

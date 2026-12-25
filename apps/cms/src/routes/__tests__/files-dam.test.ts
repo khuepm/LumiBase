@@ -473,3 +473,24 @@ describe('settings', () => {
     expect(got.data).toMatchObject({ deletePolicy: 'confirm', versionRetentionDays: 30 });
   });
 });
+
+describe('POST /files: the declared size is a byte count (#1113)', () => {
+  // `filesize` feeds the `storage.bytes` count (a sum over the organization's
+  // files): a negative or fractional size would drive the count below what is
+  // stored and let every later upload past a storage limit.
+  it.each([
+    ['negative', -1_000_000_000_000],
+    ['fractional', 1.5],
+  ])('refuses a %s filesize before anything is registered', async (_label, filesize) => {
+    A.storage.objects.set('sites/site_a/files/1900_neg.jpg', { bytes: buildJpeg({ iptc: true }), metadata: {} });
+    claims.seedUploaded('site_a', 'sites/site_a/files/1900_neg.jpg', 'user:u1');
+    const before = (await A.repo.list({ offset: 0, limit: 1000 })).total;
+    const res = await app().request('/api/v1/files', {
+      method: 'POST',
+      body: JSON.stringify({ filenameDisk: 'sites/site_a/files/1900_neg.jpg', filenameDownload: 'neg.jpg', mime: 'image/jpeg', filesize, folder: 'mkt' }),
+    });
+    expect(res.status).toBe(400);
+    expect((await json(res)).errors![0]!.code).toBe('VALIDATION');
+    expect((await A.repo.list({ offset: 0, limit: 1000 })).total).toBe(before);
+  });
+});

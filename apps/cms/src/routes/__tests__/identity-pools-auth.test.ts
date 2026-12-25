@@ -38,7 +38,10 @@ const stub = vi.hoisted(() => ({
   sendLoginLinkEmail: vi.fn(),
   sendVerificationEmail: vi.fn(),
   sendPasswordResetEmail: vi.fn(),
+  recordAnomalyBlock: vi.fn(),
 }));
+/** What the stubbed policy and detectors answer; reset before each test. */
+const anomaly = vi.hoisted(() => ({ action: 'notify_only', score: 0 }));
 
 vi.mock('../../modules/login-guard/middleware', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../modules/login-guard/middleware')>();
@@ -46,16 +49,16 @@ vi.mock('../../modules/login-guard/middleware', async (importOriginal) => {
   return {
     ...actual,
     loginGuardMiddleware: () => async (_c: unknown, next: () => Promise<void>) => next(),
-    loadLockoutPolicyFromSettings: async () => ({ ...standard, loginStallMs: 0, anomalyAction: 'notify_only' }),
+    loadLockoutPolicyFromSettings: async () => ({ ...standard, loginStallMs: 0, anomalyAction: anomaly.action }),
   };
 });
 vi.mock('../../modules/login-guard/counter', () => ({ createCounterStore: () => ({}) }));
 vi.mock('../../modules/login-guard/hooks', () => ({
   recordLoginFailure: stub.recordLoginFailure,
   recordLoginSuccess: stub.recordLoginSuccess,
-  recordAnomalyBlock: vi.fn(),
+  recordAnomalyBlock: stub.recordAnomalyBlock,
 }));
-vi.mock('../../modules/anomaly/detector', () => ({ runDetectors: async () => ({ score: 0, baselineWarmup: false }) }));
+vi.mock('../../modules/anomaly/detector', () => ({ runDetectors: async () => ({ score: anomaly.score, baselineWarmup: false }) }));
 vi.mock('../../modules/anomaly/geo', () => ({ createGeoSubscore: () => async () => ({}) }));
 vi.mock('../../modules/anomaly/time', () => ({ createTimeSubscore: () => async () => ({}) }));
 vi.mock('../../modules/anomaly/device', () => ({ createDeviceSubscore: () => async () => ({}) }));
@@ -85,11 +88,16 @@ vi.mock('../../services/auth/refresh-token', async (importOriginal) => {
     ...actual,
     issueRefreshToken: async (...args: unknown[]) => {
       stub.issueRefreshToken(...args);
-      return { token: 'refresh-token', expiresAt: new Date(Date.now() + 60_000) };
+      // A session that outlasts every access TTL here: the access token is capped at it (#1250, item 25).
+      return { token: 'refresh-token', expiresAt: new Date(Date.now() + 90 * 86_400_000) };
     },
   };
 });
 vi.mock('../../services/auth/auth-events', () => ({ emitAuthEvent: () => {} }));
+vi.mock('../../services/auth/password', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/auth/password')>();
+  return { ...actual, verifyPassword: vi.fn(actual.verifyPassword) };
+});
 vi.mock('../../modules/audit/logger', () => ({
   AuditLogger: class {
     write() {
@@ -177,6 +185,8 @@ const account = (id: string) => mini.rows(users).find((u) => u.id === id)!;
 
 beforeEach(async () => {
   for (const fn of Object.values(stub)) fn.mockReset();
+  anomaly.action = 'notify_only';
+  anomaly.score = 0;
   mini = createMiniDb();
   cache = new MemoryCacheProvider();
   mini.seed(identityPools, [
@@ -282,6 +292,100 @@ describe('sign-in resolves the realm before the account', () => {
     expect(login.data!.status).toBe('mfa_required');
     expect(decodeJwt(String(login.data!.challengeToken))).toMatchObject({ poolId: 'pool_1' });
     expect((await post('site-p1', 'email-otp/send', { challengeToken: login.data!.challengeToken })).status).toBe(202);
+  });
+});
+
+describe('end-user sign-in behind a gateway (#1250)', () => {
+  const wrongBody = async () => (await post('site-p1', 'login', { email: EMAIL, password: 'Wrong-Password-000' })).text();
+
+  it('item 9: a locked end user is answered exactly like a wrong password, even with the right one', async () => {
+    const expected = await wrongBody();
+    account('end_p1').lockedUntil = new Date(Date.now() + 10 * 60_000);
+    stub.recordLoginFailure.mockClear();
+    vi.mocked(verifyPassword).mockClear();
+
+    const locked = await post('site-p1', 'login', { email: EMAIL, password: P1_PW });
+    expect(locked.status).toBe(401);
+    expect(await locked.text()).toBe(expected);
+    expect(stub.issueRefreshToken).not.toHaveBeenCalled();
+    // The account's own hash is never checked while locked: no password oracle.
+    expect(vi.mocked(verifyPassword).mock.calls.map(([, hash]) => hash)).not.toContain(account('end_p1').passwordHash);
+    expect(vi.mocked(verifyPassword)).toHaveBeenCalledTimes(1);
+    expect(stub.recordLoginFailure).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ userId: 'end_p1', reason: 'account_locked', keepLock: true, poolId: 'pool_1' }),
+      expect.anything(),
+      expect.anything(),
+    );
+    // A wrong password while locked reads the same.
+    expect(await wrongBody()).toBe(expected);
+  });
+
+  it('#1252: an anomaly lock on a pooled account reads like a wrong password, and still locks', async () => {
+    const expected = await wrongBody();
+    anomaly.action = 'lock';
+    anomaly.score = 100;
+
+    const blocked = await post('site-p1', 'login', { email: EMAIL, password: P1_PW });
+    expect(blocked.status).toBe(401);
+    expect(await blocked.text()).toBe(expected);
+    expect(stub.issueRefreshToken).not.toHaveBeenCalled();
+    expect(stub.recordAnomalyBlock).toHaveBeenCalledTimes(1);
+
+    // Staff on the same site keep the answer that points at the recovery email.
+    const staff = await post('site-p1', 'login', { email: EMAIL, password: STAFF_PW, realm: 'studio' });
+    expect(staff.status).toBe(423);
+    expect((await json(staff)).errors![0]!.code).toBe('ANOMALY_LOCK');
+  });
+
+  it('item 9: once the lock has expired the right password signs in again', async () => {
+    account('end_p1').lockedUntil = new Date(Date.now() - 1000);
+    expect((await post('site-p1', 'login', { email: EMAIL, password: P1_PW })).status).toBe(200);
+  });
+
+  it('item 9: the LoginGuard answers 423 for staff and the default pool, and leaves a pooled lock to the handler', async () => {
+    const lockedDb = { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ lockedUntil: new Date(Date.now() + 60_000) }] }) }) }) };
+    const counter = { ipFailedCount: async () => 0, userFailedCount: async () => 0 };
+    type Args = Parameters<typeof precheckLogin>[0];
+    const base: Args = {
+      db: lockedDb as unknown as Database,
+      counter,
+      policy: { ...STANDARD_LOCKOUT_POLICY } as Args['policy'],
+      email: EMAIL,
+      ip: '203.0.113.1',
+      now: new Date(),
+    };
+    expect(await precheckLogin(base)).toMatchObject({ allow: false, status: 423, body: { errors: [{ code: 'ACCOUNT_LOCKED' }] } });
+    expect(await precheckLogin({ ...base, poolId: 'pool_1', lockedAnswer: 'invalid_credentials' })).toEqual({ allow: true });
+    // The IP brake still applies to a hidden lock.
+    const blocked = { ...counter, ipFailedCount: async () => 99 };
+    expect(await precheckLogin({ ...base, counter: blocked, poolId: 'pool_1', lockedAnswer: 'invalid_credentials' })).toMatchObject({
+      allow: false,
+      status: 429,
+    });
+  });
+
+  it('item 16: an account without a password hash runs the dummy hash (timing parity) and answers like a wrong password', async () => {
+    const expected = await wrongBody();
+    account('end_p1').passwordHash = null;
+    vi.mocked(verifyPassword).mockClear();
+    const res = await post('site-p1', 'login', { email: EMAIL, password: P1_PW });
+    expect(res.status).toBe(401);
+    expect(await res.text()).toBe(expected);
+    expect(vi.mocked(verifyPassword)).toHaveBeenCalledTimes(1);
+    const [typed, dummy] = vi.mocked(verifyPassword).mock.calls[0]!;
+    expect(typed).toBe(P1_PW);
+    expect(typeof dummy).toBe('string');
+    expect((dummy as string).length).toBeGreaterThan(20);
+  });
+
+  it('item 12: a password-only token carries amr [pwd], and so does its refresh family', async () => {
+    const res = await post('site-p1', 'login', { email: EMAIL, password: P1_PW });
+    expect(res.status).toBe(200);
+    expect(decodeJwt((await json(res)).data!.token!)).toMatchObject({ amr: ['pwd'] });
+    expect(stub.issueRefreshToken).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ amr: ['pwd'] }), expect.anything());
   });
 });
 

@@ -6,7 +6,10 @@ import type {
   EntitlementResolver,
   EntitlementSnapshot,
   ExternalActionToolSource,
+  FeatureGate,
   LimitValue,
+  TenantState,
+  TenantStateGuard,
   UsageEmitter,
 } from '@lumibase/contracts/platform';
 import type { RuntimeContext } from '@lumibase/runtime';
@@ -61,6 +64,41 @@ export const defaultExternalActionToolSource: ExternalActionToolSource = Object.
   tools: () => [],
 });
 
+const ACTIVE: TenantState = Object.freeze({ mode: 'active' });
+const ACTIVE_ANSWER: Promise<TenantState> = Promise.resolve(ACTIVE);
+
+/** State used by the default guard and when a guard fails. */
+export function activeTenantState(): TenantState {
+  return ACTIVE;
+}
+
+/**
+ * Tenant state default: every site is `active`. One shared, already-settled
+ * answer — no lookup, no allocation. The call sites check registration first
+ * (`./tenant-state`, `middleware/tenant-state.ts`), so this is rarely reached.
+ */
+export const defaultTenantStateGuard: TenantStateGuard<RuntimeContext> = Object.freeze({
+  getState: () => ACTIVE_ANSWER,
+});
+
+const NO_FEATURES: readonly string[] = Object.freeze([]);
+const NO_FEATURES_ANSWER: Promise<readonly string[]> = Promise.resolve(NO_FEATURES);
+const NOT_ENABLED: Promise<boolean> = Promise.resolve(false);
+
+/** List used by the default gate and when a gate fails. */
+export function noFeatures(): readonly string[] {
+  return NO_FEATURES;
+}
+
+/**
+ * Feature gate default: no additional features. The CMS ships none of its own
+ * behind the gate, so "nothing listed" is the complete, correct answer for a
+ * standard build.
+ */
+export const defaultFeatureGate: FeatureGate<RuntimeContext> = Object.freeze({
+  list: () => NO_FEATURES_ANSWER,
+  isEnabled: () => NOT_ENABLED,
+});
 /**
  * Never consulted: with no resolver registered, model calls resolve from
  * instance configuration in `services/ai-provider-resolution.ts`, which checks
@@ -81,6 +119,8 @@ export const DEFAULT_PLATFORM_SEAMS: PlatformSeams = Object.freeze({
   entitlements: defaultEntitlementResolver,
   usage: defaultUsageEmitter,
   externalActions: defaultExternalActionToolSource,
+  tenantState: defaultTenantStateGuard,
+  features: defaultFeatureGate,
   aiProviders: defaultAIProviderResolver,
   authHooks: defaultAuthHooks,
   database: defaultDatabaseResolver,

@@ -4,7 +4,9 @@ import type {
   DatabaseResolver,
   EntitlementResolver,
   ExternalActionToolSource,
+  FeatureGate,
   SeamContext,
+  TenantStateGuard,
   UsageEmitter,
 } from '@lumibase/contracts/platform';
 import type { RuntimeContext } from '@lumibase/runtime';
@@ -24,6 +26,16 @@ export interface PlatformSeams {
    * `registerPlatformSeams()`, and loaded into the process-wide registry.
    */
   externalActions: ExternalActionToolSource;
+  /**
+   * Operating mode of a site (`active`, `read_only`, `suspended`). Asked once
+   * per request and before background work for a site; see `./tenant-state`.
+   */
+  tenantState: TenantStateGuard<RuntimeContext>;
+  /**
+   * Additional features a deployment provides for a tenant. Read only by the
+   * discovery endpoint (`routes/system-features.ts`); see `./features`.
+   */
+  features: FeatureGate<RuntimeContext>;
   /**
    * Which provider, model and credential serve each model call (ADR-016,
    * #1035). Unlike the other seams, a failure here is never replaced by the

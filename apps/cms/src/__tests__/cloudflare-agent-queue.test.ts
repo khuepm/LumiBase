@@ -47,6 +47,8 @@ describe('Cloudflare agent queue entrypoint (B10)', () => {
     for (const job of [a, b]) {
       expect(processAgentRunJob).toHaveBeenCalledWith({ db: { marker: 'db' }, cache: runtime.cache,
         search: runtime.search, queue: runtime.queue, keys: runtime.keys,
+        // Tenant state gate; with no guard registered it allows everything.
+        tenantGate: expect.objectContaining({ allows: expect.any(Function) }),
         env: { LUMIBASE_ENV: 'production', ENCRYPTION_KEY: 'test-only' },
         // The full runtime, so a queued run reports usage in its own scope.
         runtime,

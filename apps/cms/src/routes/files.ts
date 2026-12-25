@@ -1,10 +1,11 @@
 import { patchSchema } from '../utils/patch-schema';
+import { emitSettingSaved } from '../modules/cdc/change-feed/settings-events';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, Bindings } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
-import { validateUploadFilename } from '@lumibase/contracts/schemas';
-import { USAGE_KINDS } from '@lumibase/contracts/platform';
+import { validateUploadFilename, validateUploadStorageKey } from '@lumibase/contracts/schemas';
+import { ENTITLEMENT_DIMENSIONS, USAGE_KINDS } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { purgeEdgeByTag } from '@lumibase/runtime';
 import { recordUsage } from '../platform/usage';
@@ -15,7 +16,7 @@ import {
   invalidateDeliverTag,
   invalidateItemsTag,
 } from '../services/content-invalidation';
-import { damSettingsUpdateSchema, saveDamSettings, type DamSettings } from '../services/files/dam-settings';
+import { DAM_SETTINGS_KEY, damSettingsUpdateSchema, saveDamSettings, type DamSettings } from '../services/files/dam-settings';
 import { canActOnFile, canPlaceInFolder, type FilesAccess, type FilesAction } from '../services/files/file-access';
 import {
   CaptionService,
@@ -24,7 +25,7 @@ import {
   presentCaption,
   type CaptionRecord,
 } from '../services/files/captions';
-import { FileAssetError, FileAssetService } from '../services/files/file-asset-service';
+import { FileAssetError, FileAssetService, type ReplaceResult } from '../services/files/file-asset-service';
 import type { FileListFilter, FileRecord } from '../services/files/file-repository';
 import type { FileUsageReport } from '../services/files/file-usage';
 import { filesContext, resolveFilesAccess, type FilesContext } from '../services/files/files-context';
@@ -41,6 +42,7 @@ import {
 } from '../services/files/upload-token';
 import { claimPrincipal, uploadClaimsFor } from '../services/files/upload-claims';
 import { systemDbForSite } from '../middleware/db';
+import { signedUploadTenantRefusal } from '../middleware/tenant-state';
 import { nanoid } from 'nanoid';
 
 export { filesKeyPrefix, isSiteStorageKey };
@@ -56,6 +58,10 @@ import {
   parseUploadMetadata,
 } from '../services/files/tus/protocol';
 import { TusService } from '../services/files/tus/tus-service';
+import { DrizzleUploadSessionRepository } from '../services/files/tus/session-repo';
+import { DrizzleFileRepository } from '../services/files/file-repository';
+import { isQuotaExceededError, quotaGateFor } from '../platform/quota';
+import { countStorageBytes } from '../platform/quota-usage';
 import type { UploadSession } from '../services/files/tus/session-repo';
 import { resolveUploadPolicy } from '../services/upload-policy-service';
 import {
@@ -93,6 +99,8 @@ function forbidden(c: Context<AppEnv>, action: FilesAction) {
 
 function handleError(c: Context<AppEnv>, err: unknown) {
   if (err instanceof FileAssetError) return fail(c, err.status, err.code, err.message, err.details);
+  // A count dimension refused (#1113): the shared `LIMIT_EXCEEDED` body.
+  if (isQuotaExceededError(err)) return c.json(err.body(), err.status);
   if (err instanceof z.ZodError) {
     return c.json({ errors: err.issues.map((i) => ({ code: 'VALIDATION', message: `${i.path.join('.')}: ${i.message}` })) }, 400);
   }
@@ -120,6 +128,25 @@ function background(c: Context<AppEnv>, label: string, work: () => Promise<unkno
 
 function service(ctx: FilesContext): FileAssetService {
   return new FileAssetService({ repo: ctx.repo, storage: ctx.storage, settings: ctx.settings, usage: ctx.usage, borrowedObject: ctx.borrowedObject });
+}
+
+/**
+ * Replace a file's bytes (`replace`) growing it by `growth` bytes. Growth is
+ * asked of the `storage.bytes` count dimension (#1113) under its lock, the
+ * file row written on the gate's transaction; a replace that does not grow
+ * the file, or no resolver registered, runs exactly as before.
+ */
+function replaceGated(
+  c: Context<AppEnv>,
+  ctx: FilesContext,
+  growth: number,
+  replace: (svc: FileAssetService) => Promise<ReplaceResult>,
+): Promise<ReplaceResult> {
+  if (growth <= 0) return replace(service(ctx));
+  return quotaGateFor(c, 'rest').admit(
+    { dimension: ENTITLEMENT_DIMENSIONS.storageBytes, amount: growth, siteId: ctx.siteId, count: countStorageBytes },
+    (tx) => replace(tx ? service({ ...ctx, repo: new DrizzleFileRepository(tx, ctx.siteId) }) : service(ctx)),
+  );
 }
 
 interface Guarded {
@@ -265,6 +292,15 @@ filesRouter.post('/presigned-url', async (c) => {
   // The random part makes a key unguessable; the claim below is what makes it
   // single-owner and single-use.
   const key = `${filesKeyPrefix(siteId)}${Date.now()}_${nanoid(12)}_${filename}`;
+  // The upload guard checks this key (and its basename, which the timestamp
+  // and random id lengthen) on the PUT; never hand out a URL it would refuse.
+  const keyIssue = validateUploadStorageKey(key);
+  if (keyIssue) {
+    return c.json(
+      { errors: [{ code: 'UPLOAD_UNSAFE_FILENAME', message: `File name is not allowed (${keyIssue}).` }] },
+      400,
+    );
+  }
   await uploadClaimsFor(c.get('db')).issue(siteId, key, principal);
   const token = await signUploadToken({ key, siteId }, jwtSecret);
 
@@ -310,6 +346,11 @@ filesRouter.put('/upload/:key', async (c) => {
   if (payload.key !== key || !key.startsWith(filesKeyPrefix(payload.siteId))) {
     return c.json({ errors: [{ code: 'FORBIDDEN', message: 'Invalid upload token parameters.' }] }, 403);
   }
+  // Tenant state (platform extension point): this path is exempt from
+  // `withTenant`, so the chain's check never saw a site. A token minted before
+  // the site became read-only or suspended must not store bytes now.
+  const tenantRefusal = await signedUploadTenantRefusal(c, payload.siteId);
+  if (tenantRefusal) return tenantRefusal;
 
   const runtime = c.get('runtime');
   const contentType = c.req.header('content-type') || 'application/octet-stream';
@@ -412,14 +453,23 @@ filesRouter.post('/tus', async (c) => {
     const allFolders = g.folders.length ? g.folders : await g.ctx.repo.listFolders();
     if (decl.folder && !allFolders.some((f) => f.id === decl.folder)) return fail(c, 400, 'FOLDER_NOT_FOUND', 'Folder not found.');
     if (!canPlaceInFolder(g.access, decl.folder, g.folders, userId)) return forbidden(c, 'create');
-    const session = await tusService(g.ctx).create({
-      length,
-      filename: decl.filename,
-      mime: decl.mime,
-      folder: decl.folder,
-      userId,
-      metadata: Object.fromEntries(Object.entries(meta).filter(([k]) => ['alt', 'caption', 'title', 'credit'].includes(k))),
-    });
+    // Count dimension (#1113): the declared length is what this upload will
+    // store. With a resolver registered the session row is written under the
+    // storage lock, so a concurrent creation counts it as in progress.
+    const session = await quotaGateFor(c, 'rest').admit(
+      { dimension: ENTITLEMENT_DIMENSIONS.storageBytes, amount: length, siteId: g.ctx.siteId, count: countStorageBytes },
+      (tx) => (tx
+        ? new TusService({ repo: new DrizzleUploadSessionRepository(tx, g.ctx.siteId), storage: g.ctx.storage })
+        : tusService(g.ctx)
+      ).create({
+        length,
+        filename: decl.filename,
+        mime: decl.mime,
+        folder: decl.folder,
+        userId,
+        metadata: Object.fromEntries(Object.entries(meta).filter(([k]) => ['alt', 'caption', 'title', 'credit'].includes(k))),
+      }),
+    );
     return new Response(null, {
       status: 201,
       headers: tusHeaders({ Location: uploadLocation(c, session.id), 'Upload-Expires': session.expiresAt.toUTCString() }),
@@ -555,6 +605,7 @@ filesRouter.put('/settings', requireSiteAdmin(), async (c) => {
     const ctx = await filesContext(c);
     const next: DamSettings = { ...ctx.settings, ...patch } as DamSettings;
     const saved = await saveDamSettings(c.get('db'), ctx.siteId, next);
+    emitSettingSaved(c, DAM_SETTINGS_KEY, ctx.siteId);
     return c.json({ data: saved });
   } catch (err) {
     return handleError(c, err);
@@ -728,7 +779,9 @@ const fileCreateSchema = z.object({
   filenameDisk: z.string(),
   filenameDownload: z.string(),
   mime: z.string(),
-  filesize: z.number(),
+  // A byte count: it feeds the `storage.bytes` count (#1113), which a
+  // negative or fractional size would drive below what is actually stored.
+  filesize: z.number().int().nonnegative(),
   width: z.number().optional().nullable(),
   height: z.number().optional().nullable(),
   folder: z.string().optional().nullable(),
@@ -770,13 +823,19 @@ filesRouter.post('/', async (c) => {
     const svc = service(g.ctx);
     let row: Awaited<ReturnType<typeof g.ctx.repo.insert>>;
     try {
-      row = await g.ctx.repo.insert({
-        ...input,
-        folder,
-        uploadedBy: userId,
-        storage: 'r2',
-        scanStatus: svc.initialScanStatus(),
-      });
+      // Count dimension (#1113): the registered bytes, checked under the
+      // storage lock with the file row written on the same transaction. A
+      // refusal gives the claim back like any failed registration.
+      row = await quotaGateFor(c, 'rest').admit(
+        { dimension: ENTITLEMENT_DIMENSIONS.storageBytes, amount: input.filesize, siteId: g.ctx.siteId, count: countStorageBytes },
+        (tx) => (tx ? new DrizzleFileRepository(tx, g.ctx.siteId) : g.ctx.repo).insert({
+          ...input,
+          folder,
+          uploadedBy: userId,
+          storage: 'r2',
+          scanStatus: svc.initialScanStatus(),
+        }),
+      );
     } catch (err) {
       // Give the claim back so the client can retry the registration.
       await claims.unregister(g.ctx.siteId, input.filenameDisk).catch(() => undefined);
@@ -919,14 +978,14 @@ filesRouter.put('/:id/content', async (c) => {
     const bytes = new Uint8Array(await c.req.arrayBuffer());
     const mime = (c.req.header('content-type') ?? 'application/octet-stream').split(';')[0]!.trim();
     const filename = c.req.query('filename') || undefined;
-    const result = await service(g.ctx).replaceContent({
+    const result = await replaceGated(c, g.ctx, bytes.byteLength - file.filesize, (svc) => svc.replaceContent({
       id: file.id,
       bytes,
       mime,
       filename,
       userId: c.get('auth')?.userId ?? null,
       expectedVersion: expectedVersion(c),
-    });
+    }));
     const delta = result.file.filesize - file.filesize;
     if (delta !== 0) {
       recordUsage({ kind: USAGE_KINDS.storageBytes, quantity: delta, unit: 'bytes', attributes: { source: 'files', op: 'replace' } });
@@ -957,7 +1016,11 @@ filesRouter.post('/:id/versions/:versionId/restore', async (c) => {
   if (g instanceof Response) return g;
   try {
     const file = await loadFile(g, c.req.param('id'));
-    const result = await service(g.ctx).restoreVersion(file.id, c.req.param('versionId'), c.get('auth')?.userId ?? null);
+    // A restore is a replace by the version's bytes: its growth is asked too.
+    const version = await g.ctx.repo.getVersion(file.id, c.req.param('versionId'));
+    const growth = version ? version.filesize - file.filesize : 0;
+    const result = await replaceGated(c, g.ctx, growth, (svc) =>
+      svc.restoreVersion(file.id, c.req.param('versionId'), c.get('auth')?.userId ?? null));
     purgeAfterReplace(c, g.ctx, result.file);
     scheduleScan(c, g.ctx, result.file);
     scheduleVideo(c, g.ctx, result.file);

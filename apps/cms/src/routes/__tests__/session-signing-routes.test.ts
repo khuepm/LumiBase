@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
-import { decodeProtectedHeader } from 'jose';
+import { decodeJwt, decodeProtectedHeader } from 'jose';
 import { users, type Database } from '@lumibase/database';
 import { EnvSigningKeyProvider } from '@lumibase/runtime';
 import type { AppEnv, AuthPrincipal } from '../../env';
@@ -95,6 +95,32 @@ describe('routes that hand out a session', () => {
       siteId: 'site-a',
     });
   });
+
+  it.each(['/auth/refresh', '/second-factor', '/upgrade'])(
+    '%s never outlives the session: the access token expires with its refresh token (#1250, item 25)',
+    async (path) => {
+      // The session (refresh token) ends in 60 s; the Studio access TTL is 12 h.
+      const res = await request(path, GOOD);
+      const { token } = ((await res.json()) as { data: { token: string } }).data;
+      const { exp, iat } = decodeJwt(token);
+      expect(exp! - iat!).toBeLessThanOrEqual(60);
+      expect(exp! - iat!).toBeGreaterThanOrEqual(58);
+    },
+  );
+
+  it.each(['/auth/refresh', '/second-factor', '/upgrade'])(
+    '%s keeps the configured access TTL when the session outlasts it',
+    async (path) => {
+      const expiresAt = new Date(Date.now() + 90 * 86_400_000);
+      h.rotate.mockResolvedValue({ ok: true, userId: 'usr_1', audience: 'studio', token: 'rt_2', expiresAt, familyId: 'fam_1', amr: null });
+      h.issue.mockResolvedValue({ token: 'rt_2', expiresAt });
+      h.stepUp.mockResolvedValue({ token: 'rt_2', expiresAt, audience: 'studio', amr: ['pwd', 'totp'] });
+      const res = await request(path, GOOD);
+      const { token } = ((await res.json()) as { data: { token: string } }).data;
+      const { exp, iat } = decodeJwt(token);
+      expect(exp! - iat!).toBe(12 * 3600);
+    },
+  );
 
   it.each(['/auth/login', '/auth/refresh', '/second-factor', '/upgrade'])(
     '%s touches no refresh token when the active key is unusable',

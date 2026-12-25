@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-10-26T15:56:00.639Z
+version: 11
+lastUpdated: 2026-12-19T09:55:21.596Z
 sourceLang: vi
-contentHash: 4b8146f76f71569d
-codeVerified: 2026-10-26T15:56:00.639Z
-codeVerifiedHash: 4b8146f76f71569d
+contentHash: b82897ef3f2fc376
+codeVerified: 2026-12-19T09:55:21.596Z
+codeVerifiedHash: b82897ef3f2fc376
 codeVerifiedClaims: 28
 ---
 
@@ -34,9 +34,9 @@ Realm (staff / subscriber / public / integration)   ← biên giới xác thực
 - **Policy**: đơn vị có thể tái sử dụng, gắn vào nhiều role/user, có thứ tự ưu tiên (`priority` thấp = chạy trước, sau cao override).
 - **Permission**: rule cụ thể `(collection, action)` với `permissions`, `validation`, `presets`, `fields`.
 
-> Ghi chú thiết kế 2026-06-03: Directus v11 đã chuyển `admin_access`, `app_access`, `enforce_tfa`, `ip_access` khỏi role và đặt trên policy. LumiBase hiện còn `roles.adminAccess/appAccess`; nên coi đây là compatibility layer và migrate về policy flags để role chỉ còn là grouping. Strategy chi tiết xem [Migration role flags sang policy flags](./role-policy-flag-migration.md).
+> Ghi chú thiết kế 2026-06-03: Directus v11 đã chuyển `admin_access`, `app_access`, `enforce_tfa`, `ip_access` khỏi role và đặt trên policy. Từ migration `0088` (#358), LumiBase cũng vậy: bộ đánh giá quyền chỉ đọc cờ từ policy. `roles.adminAccess/appAccess` vẫn ghi được, nhưng chỉ là nơi đặt cờ: database giữ một managed policy chỉ chứa cờ (`managedRoleId`) cho mỗi role mang cờ, và từ chối sửa tay policy đó (`409 ROLE_FLAG_POLICY_MANAGED`). Chi tiết xem [Migration role flags sang policy flags](./role-policy-flag-migration.md).
 
-> `roles.parentId` có trong schema nhưng permission evaluator **không** đọc nó — **không có role inheritance**. Role con không nhận policy của role cha. Coi cột này là metadata grouping cho tới khi evaluator được thay đổi.
+> **Role inheritance (`roles.parentId`).** Role con nhận permission row của mọi policy gắn vào các role tổ tiên, cộng với của chính nó (cộng thêm, không ghi đè). `adminAccess`/`appAccess` **không** được kế thừa, dù từ cột role hay từ policy của tổ tiên; role `public` không bao giờ kế thừa. Chu trình hoặc chuỗi sâu hơn 8 cấp thì role không kế thừa gì (fail-closed). Chi tiết: [ADR-357](../architecture/decisions/adr-357-role-inheritance.md).
 
 ### 1.1. Realm ngoài staff: `public` và `subscriber`
 
@@ -182,7 +182,7 @@ Publishable key **không phải secret**. Bất cứ thứ gì ship xuống clie
 - Prefix `lbk_pub_` là source of truth — derive từ token nên không thể lệch khỏi metadata flag, và secret scanner có thể báo động với key `lbk_` bị lộ trong khi im lặng với key publishable. Rotation giữ nguyên tính chất này.
 - **Origin allowlist** — `metadata.allowedOrigins`, sửa trực tiếp qua `PATCH /api-keys/:id/allowed-origins`. Rỗng = không ràng buộc. Studio cho sửa ngay trên key đang chạy tại **Access control → API keys**, chọn key rồi dùng ô *Allowed origins* trong panel chi tiết — siết chặt danh sách hoặc sửa một origin gõ sai không cần rotate token và redeploy thứ đang ship key đó. Lưu ô rỗng sẽ hỏi xác nhận, vì đó là mở rộng quyền truy cập.
 - Enforcement chỉ áp cho publishable key (secret key dùng server-to-server, nơi không có `Origin`). `Origin`/`Referer` không khớp → `403 ORIGIN_NOT_ALLOWED` và được audit; origin **vắng mặt** thì cho qua. Đây là chủ đích: control này chặn một *website khác* dùng key của bạn trong browser, tức đúng failure mode thực tế. Nó không phải phòng tuyến chống `curl` — thứ có thể set bất kỳ `Origin` nào — nên từ chối request thiếu origin chỉ làm hỏng caller native/server hợp lệ mà không thêm bảo mật.
-- `adminAccess`/`appAccess` không thể attach vào publishable key (`PUBLISHABLE_KEY_ELEVATION`), và **cả hai nửa** của một role binding đều được screen. Điều này quan trọng vì `PermissionService` cấp admin khi **hoặc** cột `roles.admin_access` **hoặc** `admin_access` của một policy đang active được set — nên chỉ soi policy là chưa đủ: một role gắn cờ trên cột của chính nó, không kèm policy elevate nào (hoặc không policy nào cả), sẽ lọt qua screen rồi cấp admin ở thời điểm request.
+- `adminAccess`/`appAccess` không thể attach vào publishable key (`PUBLISHABLE_KEY_ELEVATION`), và mọi policy mà một role binding mang lại đều được screen, gồm cả managed policy chứa cờ của chính role đó. Vì `PermissionService` chỉ cấp admin qua `admin_access` của một policy đang active, role gắn cờ trên cột của nó bị chặn qua managed policy của nó.
 - Publishable key không bao giờ dùng được AI decisions (`ai:decide`): `POST /api/v1/ai/decisions`, các route `ai:decide` của draft review và node Flows `ai:decision` trả `403 FORBIDDEN` kể cả khi policy cấp `create` trên `lumibase_ai_decisions` (#562). Session có audience `frontend` cũng vậy. Gọi decision từ Studio hoặc từ server dùng secret key.
 
 ## 7. API

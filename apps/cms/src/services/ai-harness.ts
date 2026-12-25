@@ -1,4 +1,6 @@
 import type { RetrievalService } from './retrieval-service';
+import type { EntitlementDenialBody } from '@lumibase/contracts/platform';
+import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '../platform/quota';
 import { validateGroundedContent, type GroundingSource } from './grounded-content';
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
@@ -45,7 +47,8 @@ import {
 import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtime';
 import type { AgentNotifier } from '../modules/notifications/agent-notifications';
 import { agentAutonomousOpsTotal, agentQuestionsTotal, observeApprovalDecision } from './agent-metrics';
-import { AgentRunService, maskSecrets, runErrorMessage, type AgentRunEnvelope } from './agent-run-service';
+import { DEFERRED_STOP_REASON_VALUE } from './goal-deferral';
+import { AgentRunService, maskSecrets, runErrorMessage, type AgentRunContext, type AgentRunEnvelope } from './agent-run-service';
 import {
   effectiveApprovalCapabilities,
   parseApprovalRequester,
@@ -55,7 +58,14 @@ import {
 } from './approval-requester';
 import { AUTONOMY_LEVELS, AutonomyService } from './autonomy-service';
 import { KillSwitchService } from './kill-switch-service';
-import { getLoadGuard } from './load-guard-service';
+import {
+  consumeWriteBudgets,
+  getLoadGuard,
+  resolveWriteBudget,
+  SITE_WRITE_SCOPE,
+  writeBudgetCeilingsFromEnv,
+  type WriteBudgetCeilings,
+} from './load-guard-service';
 import { ToolRegistryService, type AgentToolDefinition } from './tool-registry-service';
 import {
   HUMAN_REQUIRED_APPROVAL_POLICY,
@@ -147,6 +157,23 @@ export interface HarnessExecutionResult {
   runId?: string;
   toolCallId?: string;
   message?: string;
+  /**
+   * A count dimension refused (`code: 'LIMIT_EXCEEDED'`, #1113): the same
+   * `errors` array the REST routes answer with, so every surface carries the
+   * dimension, limit, current and the resolver's optional `upgradeUrl`.
+   */
+  errors?: EntitlementDenialBody['errors'];
+}
+
+/** The `denied` result of a run refused by the `agent.runs` count dimension (#1113). */
+function quotaDeniedResult(err: QuotaExceededError, envelope: AgentRunEnvelope): HarnessExecutionResult {
+  return {
+    status: 'denied',
+    code: 'LIMIT_EXCEEDED',
+    message: err.message,
+    errors: err.body().errors,
+    ...(envelope.goalId ? { goalId: envelope.goalId } : {}),
+  };
 }
 
 /**
@@ -182,6 +209,12 @@ export interface AISecureHarnessConfig {
    */
   keys?: KeyProvider;
   cache?: CacheProvider;
+  /**
+   * Environment for the platform write ceilings (`AGENT_MAX_WRITES_PER_MINUTE`,
+   * `AGENT_SITE_MAX_WRITES_PER_MINUTE`). Falls back to `process.env` where the
+   * runtime has one; defaults apply otherwise.
+   */
+  env?: Record<string, unknown>;
   /** AccessService for governed RBAC + identity skills (roles/policies/api-keys/users/teams). */
   accessService?: AccessService;
   /** IntentService for governed content-intent (SLO) skills. */
@@ -198,6 +231,12 @@ export interface AISecureHarnessConfig {
    * is reached immediately. Best-effort — never blocks execution.
    */
   notify?: AgentNotifier;
+  /**
+   * Count dimension `agent.runs` (#1113). A run this harness starts is
+   * admitted through this gate; a refusal is a `denied` result with code
+   * `LIMIT_EXCEEDED` and the shared `errors` body. Defaults to no gate.
+   */
+  quota?: QuotaGate;
   /**
    * Registry of external-action tools this harness offers. Defaults to the
    * process-wide registry, so every construction site sees the same tools.
@@ -994,6 +1033,58 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
         const offset = args['offset'] as number | undefined;
         const result = await itemService.list(collection, { limit, offset });
         return result;
+      },
+    },
+
+    // ── Single-object reads (#344) ───────────────────────────────────────────
+    // The three reads behind the `lumibase://` MCP resources. They are ordinary
+    // governed skills on purpose: `resources/read` calls `execute()` with them,
+    // so a resource read meets the same capability floor, kill switch, tool
+    // enable/disable switch and audit trail as a `tools/call` does.
+    getCollection: {
+      name: 'getCollection',
+      description: 'Read one collection definition with its fields',
+      requiredCapabilities: ['schema:read'],
+      service: 'schema',
+      handler: async (args) => {
+        const schemaServiceRef = requireService(schemaService, 'SCHEMA_SERVICE');
+        const name = args['collection'] as string;
+        const collection = await schemaServiceRef.getCollection(name);
+        if (!collection) throw new Error(`NOT_FOUND: Collection "${name}" not found.`);
+        return { collection, fields: await schemaServiceRef.listFields(name) };
+      },
+    },
+
+    getItem: {
+      name: 'getItem',
+      description: 'Read one item of a collection by id',
+      requiredCapabilities: ['items:read'],
+      service: 'items',
+      handler: async (args) => {
+        // ItemService.detail applies the caller's row rule and field mask, and
+        // answers NOT_FOUND for a row the caller may not read.
+        const itemServiceRef = requireService(itemService, 'ITEM_SERVICE');
+        const item = await itemServiceRef.detail(args['collection'] as string, args['id'] as string);
+        return { item };
+      },
+    },
+
+    getActiveConstitution: {
+      name: 'getActiveConstitution',
+      description: 'Read the version and hash of the active constitution',
+      requiredCapabilities: ['items:read'],
+      service: 'agent',
+      handler: async () => {
+        // Identity only (version + hash). Evaluator bodies can hold llm_judge
+        // prompts and stay on the governance REST surface.
+        if (!db || !siteId) return { active: null };
+        const { ConstitutionService } = await import('./constitution-service');
+        const row = await new ConstitutionService({ db, siteId }).getActive();
+        return {
+          active: row
+            ? { id: row.id, version: row.version, hash: row.hash, activatedAt: row.activatedAt ?? null }
+            : null,
+        };
       },
     },
 
@@ -2960,6 +3051,8 @@ export class AISecureHarness {
   private readonly extensionsServiceRef?: Rebindable<ExtensionsService>;
   private readonly queue?: QueueProvider;
   private readonly cache?: CacheProvider;
+  /** Platform write ceilings, read once from the environment. */
+  private readonly writeCeilings: WriteBudgetCeilings;
   private readonly notify?: AgentNotifier;
   private readonly keys?: KeyProvider;
   /** LLM for `llm_judge` evaluators of an external tool's policy; absent fails them closed. */
@@ -2996,6 +3089,9 @@ export class AISecureHarness {
     this.extensionsServiceRef = config.extensionsService ? rebindable(config.extensionsService) : undefined;
     this.queue = config.queue;
     this.cache = config.cache;
+    this.writeCeilings = writeBudgetCeilingsFromEnv(
+      config.env ?? (typeof process !== 'undefined' ? (process.env as Record<string, unknown>) : undefined),
+    );
     this.notify = config.notify;
     this.keys = config.keys;
     this.llm = config.llm ?? null;
@@ -3054,7 +3150,7 @@ export class AISecureHarness {
     );
     this.skills = Object.keys(externalSkills).length > 0 ? { ...baseSkills, ...externalSkills } : baseSkills;
 
-    this.runService = new AgentRunService(this.db, this.siteId, config.queue, config.notify);
+    this.runService = new AgentRunService(this.db, this.siteId, config.queue, config.notify, config.quota);
     this.toolRegistry = new ToolRegistryService(this.db, this.siteId, this.skills);
   }
 
@@ -3345,12 +3441,20 @@ export class AISecureHarness {
       };
     }
 
-    const run = await this.runService.ensureRun({
-      ...envelope,
-      ...(this.organizationId ? { organizationId: this.organizationId } : {}),
-      title: envelope.title ?? `Run ${skillName}`,
-      contextMessage: contextMessage ?? envelope.contextMessage,
-    });
+    let run: AgentRunContext;
+    try {
+      run = await this.runService.ensureRun({
+        ...envelope,
+        ...(this.organizationId ? { organizationId: this.organizationId } : {}),
+        title: envelope.title ?? `Run ${skillName}`,
+        contextMessage: contextMessage ?? envelope.contextMessage,
+      });
+    } catch (err) {
+      // `agent.runs` refused (#1113): nothing was written; the caller gets the
+      // structured quota error, on MCP as on REST.
+      if (isQuotaExceededError(err)) return quotaDeniedResult(err, envelope);
+      throw err;
+    }
 
     // Tool-call boundary: cancellation (and freeze) wins before any new
     // tool call starts (Req 3.5).
@@ -3488,13 +3592,30 @@ export class AISecureHarness {
       });
     }
 
-    // Write rate budget (Req 9.3): per-intent maxWritesPerMinute defers
-    // write-capable tool calls at the boundary. The run is NOT failed —
-    // it resumes when quota returns to the sliding window.
-    const writeLimit = Number((envelope.budget ?? {})['maxWritesPerMinute'] ?? 0);
-    if (writeLimit > 0 && isWriteSkill(tool)) {
-      const scopeKey = `${this.siteId}:${envelope.intentId ?? run.goalId}`;
-      const budgetCheck = loadGuard.tryConsumeWrite(scopeKey, writeLimit);
+    // Write rate budget (Req 9.3): write-capable tool calls are deferred at the
+    // boundary past the limit. The run is NOT failed — it is settled as a
+    // deferral (`cancelled`, `stopReason: 'deferred'`): the dispatcher re-issues
+    // reconciler work after its backoff, an interactive caller retries.
+    //
+    // Two counters, both on the shared atomic cache (consumeWriteBudgets):
+    //  - per scope (the intent, or the run's goal without one), at the
+    //    declared `maxWritesPerMinute` capped by AGENT_MAX_WRITES_PER_MINUTE —
+    //    a missing or invalid value is the ceiling, never unlimited;
+    //  - per site (AGENT_SITE_MAX_WRITES_PER_MINUTE), because a run without an
+    //    intent gets a new goal per request and its scope never accumulates.
+    // A declared budget fails closed without a counter, as before. The platform
+    // ceilings alone apply only where a counter is wired (every runtime entry
+    // point passes a `cache` with `increment`); without one there is nothing to
+    // count against. A wired counter that errors still fails closed.
+    if (isWriteSkill(tool)) {
+      const writeBudget = resolveWriteBudget(envelope.budget, this.writeCeilings);
+      const hasCounter = typeof this.cache?.increment === 'function';
+      const budgetCheck = hasCounter || writeBudget.declared
+        ? await consumeWriteBudgets(this.cache, this.siteId, [
+          { scope: envelope.intentId ?? run.goalId, limit: writeBudget.perScope },
+          { scope: SITE_WRITE_SCOPE, limit: writeBudget.perSite },
+        ])
+        : { allowed: true, retryAfterMs: 0 };
       if (!budgetCheck.allowed) {
         const message = `write_budget_exceeded: retry in ${Math.ceil(budgetCheck.retryAfterMs / 1000)}s`;
         await this.runService.finishToolCall(toolCallId, {
@@ -3502,6 +3623,12 @@ export class AISecureHarness {
           error: message,
           latencyMs: Date.now() - startedAt,
         });
+        // Settled here, on every path: left `running`, a synchronous run sat
+        // until the 15-minute stale sweep and counted toward `agent.runs` the
+        // whole time. Same terminal state the queue worker gives a deferral
+        // (`cancelled`, `stopReason: 'deferred'`), so the worker's own settle is
+        // a no-op and the dispatcher reads it as a deferral either way.
+        await this.runService.cancelRun(run.runId, DEFERRED_STOP_REASON_VALUE);
         return { status: 'denied', message, ...run, toolCallId };
       }
     }
@@ -4513,7 +4640,11 @@ export class AISecureHarness {
         agentName: record.agentName,
         title: `Approved ${record.skillName}`,
         contextMessage: record.context ?? undefined,
+      }).catch((err: unknown) => {
+        if (isQuotaExceededError(err)) return quotaDeniedResult(err, {});
+        throw err;
       });
+    if ('status' in run) return run;
     if (existingAgentApproval) {
       if (existingAgentApproval.expiresAt && existingAgentApproval.expiresAt <= new Date()) {
         return { status: 'denied', message: 'Approval expired', runId: run.runId };

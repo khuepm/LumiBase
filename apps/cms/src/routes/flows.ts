@@ -1,4 +1,5 @@
 import { patchSchema } from '../utils/patch-schema';
+import { admitFlowRun } from '../services/flow-run-quota';
 /**
  * Flows routes — POST-GA3.
  *
@@ -85,6 +86,17 @@ flowsRouter.post('/:id/trigger', async (c) => {
     return c.json({ errors: [{ code: 'UNAUTHENTICATED', message: 'Invalid webhook token.' }] }, 401);
   }
 
+  // Same hard cap as event runs (flow-run-quota.ts): a webhook flow that
+  // calls its own trigger URL stalls instead of recursing without end.
+  const admission = await admitFlowRun(c.get('runtime')?.cache, siteId, id, c.env as unknown as Record<string, string | undefined>);
+  if (!admission.admitted) {
+    if (admission.retryAfterSeconds !== undefined) c.header('Retry-After', String(admission.retryAfterSeconds));
+    return c.json(
+      { errors: [{ code: admission.code, message: admission.message }] },
+      admission.code === 'FLOW_RUN_QUOTA_UNAVAILABLE' ? 503 : 429,
+    );
+  }
+
   const body = await c.req.json().catch(() => ({}));
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(c.req.header())) {
@@ -100,7 +112,11 @@ flowsRouter.post('/:id/trigger', async (c) => {
     .returning();
 
   const { executeFlowGraph } = await import('../services/flow-run-service');
-  const result = await executeFlowGraph(db, siteId, id, input, c.get('runtime').keys, run!.id);
+  // `processEnv`: on Workers the bindings are not in process.env; the run's
+  // ai:decision / automation nodes read their configuration from it.
+  const result = await executeFlowGraph(db, siteId, id, input, c.get('runtime').keys, run!.id, undefined, {
+    processEnv: c.env as unknown as Record<string, string | undefined>,
+  });
 
   await db
     .update(flowRuns)

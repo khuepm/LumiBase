@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-12T20:29:50.837Z
+version: 12
+lastUpdated: 2026-12-19T07:33:20.363Z
 sourceLang: vi
-contentHash: db4d21ffdc5c2f23
-codeVerified: 2026-12-12T20:29:50.837Z
-codeVerifiedHash: db4d21ffdc5c2f23
+contentHash: 4a83020745e09d81
+codeVerified: 2026-12-19T07:33:20.363Z
+codeVerifiedHash: 4a83020745e09d81
 codeVerifiedClaims: 16
 translatedFrom: en
 sourceHash: a3fe5733ba13b42f
@@ -32,7 +32,7 @@ Status flow: `active` / `inactive` / `draft`. Status run: `pending` / `running` 
 |------|-----------------|
 | `webhook` | HTTP POST đến URL public của flow |
 | `event` | Item lifecycle: `item.create` / `item.update` / `item.delete` (cấu hình collection trong `triggerOptions`) |
-| `event` (auth) | Sự kiện auth: `user.created`, `user.verified`, `user.login`, `user.login_failed`, `session.revoked`, `mfa.enrolled`. Đặt `authEvent` trong `triggerOptions`; khi đó flow không bao giờ chạy vì thay đổi item. Lượt chạy thấy `event.type` và `event.userId` |
+| `event` (auth) | Sự kiện auth: `user.created`, `user.verified`, `user.login`, `user.login_failed`, `session.revoked`, `session.refresh_grace`, `mfa.enrolled`. Đặt `authEvent` trong `triggerOptions`; khi đó flow không bao giờ chạy vì thay đổi item. Lượt chạy thấy `event.type` và `event.userId` |
 | `schedule` | Cron expression — `nextRunAt` được tính sẵn |
 | `manual` | Admin click "Run" trong Studio hoặc gọi `POST /api/v1/flows/:id/run` |
 
@@ -49,6 +49,7 @@ Khai báo trong cột `operations.type`:
 - **`run-extension`** — gọi extension đã mount.
 - **`item.create`** / **`item.update`** / **`item.delete`** — CRUD vào CMS data.
 - **`notify`** — push notification tới user/team.
+- **`translate`** — dịch các field `translatable` của một item sang các ngôn ngữ khác của site và trả về `translations` theo từng ngôn ngữ làm output của bước; không bao giờ ghi item. Tùy chọn: `collection`, `itemId`, `from`, `to`, `fields`, `provider`. Xem [Translations & i18n](./translations-i18n.md).
 - **`ai:decision`** — quyết định có governance trên một item, chọn nhánh `true`/`false`/`unknown`/`error` (xem bên dưới).
 - **`ai:apply-tags`** / **`editorial:route`** — đọc một `ai:decision` phía trước và đề xuất một tag hoặc một hàng chờ duyệt cho item; mặc định là shadow (chỉ ghi lại), và một đề xuất live thành approval (xem [Tự động hoá Jev](./jev-automation.md)).
 - **`drift-scan`** — một chu kỳ reconciliation của Content OS cho một intent (`options.intentId`): quét drift theo rules của `content_intents` (tôn trọng pinned fields, time-box qua `options.timeBudgetMs`, cursor resume), rồi sinh reconciler goals trong budget `maxGoalsPerCycle`. Lên lịch một flow trigger `schedule` per intent theo cron của intent.

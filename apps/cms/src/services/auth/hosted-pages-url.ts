@@ -88,6 +88,12 @@ export async function resolveHostedAuthOrigin(
  */
 export async function hostedAuthLink(opts: {
   db: Database;
+  /**
+   * Where `site_domains` lives: the default database (it is control plane,
+   * `CONTROL_PLANE_TABLES`). Defaults to `db`, which is the same database
+   * unless the deployment routes sites to their own (#1110).
+   */
+  domainsDb?: Database;
   siteId: string;
   env: PlatformHostEnv | undefined;
   page: HostedAuthPage;
@@ -95,6 +101,6 @@ export async function hostedAuthLink(opts: {
 }): Promise<string | null> {
   const policy = await loadHostedPagesPolicy(opts.db, opts.siteId);
   if (!policy.enabled) return null;
-  const origin = await resolveHostedAuthOrigin(opts.db, opts.siteId, opts.env);
+  const origin = await resolveHostedAuthOrigin(opts.domainsDb ?? opts.db, opts.siteId, opts.env);
   return origin ? buildHostedAuthUrl(origin, opts.page, opts.siteId, opts.token) : null;
 }

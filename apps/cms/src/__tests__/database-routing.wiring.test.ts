@@ -108,6 +108,8 @@ const SITE_DATA_SYSTEM_CALLERS: Record<string, string> = {
   'routes/files.ts': 'systemDbForSite(c, payload.siteId)',
   'modules/security-history/routes.ts': 'systemDbsForSites(c, [...ids])',
   'services/auth/session-databases.ts': 'systemDbsForSites(c, [siteId,',
+  // Count dimensions (#1113): the gate's lock, count and write are site data.
+  'platform/quota.ts': 'systemDbForSite(c, siteId)',
 };
 
 describe('request path — system-role statements on site data are routed (B249)', () => {
@@ -413,6 +415,7 @@ describe('cron path — every sweep runs once per database (B247)', () => {
       'runScheduledRotation',
       'runScheduledRefreshTokenPrune',
       'runScheduledOrphanSweep',
+      'runScheduledPreviewSweep',
       'runWeeklyContentDigest',
       'runScheduledReviewRunPurge',
       'runImportTick',
@@ -420,9 +423,13 @@ describe('cron path — every sweep runs once per database (B247)', () => {
       'runEnvironmentForkTick',
       'runActivityPubTick',
     ]) {
-      expect(src, fn).toMatch(new RegExp(`${fn}\\(\\s*(?:\\{\\s*)?(?:db: )?pass\\.db|${fn}\\(localeJobDeps\\(pass\\.db`));
+      expect(src, fn).toMatch(new RegExp(`${fn}\\(\\s*(?:\\{\\s*)?(?:db: )?pass\\.db|${fn}\\((?:\\{ \\.\\.\\.)?localeJobDeps\\(pass\\.db`));
     }
-    expect(src).toContain('runMembersTick({ ...membersTickDeps(pass.db, env, runtime.keys), scope: pass.scope }');
+    // The pass scope, narrowed to the sites accepting writes when a tenant
+    // state guard is registered (#1106); `pass.scope` itself otherwise.
+    expect(src).toMatch(
+      /runMembersTick\(\s*\{ \.\.\.membersTickDeps\(pass\.db, env, runtime\.keys\), scope: await openSiteScope\(tenantGate, 'write', db, pass\.scope\) \}/,
+    );
     // Only control-plane work runs on the bare default db.
     const bare = [...src.matchAll(/(\w+)\(\{?\s*(?:db,|db\))/g)].map((m) => m[1]!);
     expect(bare.filter((fn) => fn !== 'attachSiteDatabases' && !(fn in CONTROL_PLANE_CRON_WORK))).toEqual([]);

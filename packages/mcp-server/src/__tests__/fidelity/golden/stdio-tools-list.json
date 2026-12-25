@@ -604,6 +604,14 @@
                   "type": "array",
                   "items": {}
                 },
+                "translations": {
+                  "description": "Label, note and placeholder per interface language: `{ \"<code>\": { \"label\": \"…\", \"note\": \"…\" } }`. The API name does not change.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
                 "required": {
                   "type": "boolean"
                 },
@@ -614,6 +622,10 @@
                   "type": "boolean"
                 },
                 "encrypted": {
+                  "type": "boolean"
+                },
+                "translatable": {
+                  "description": "Store one value per site language (`{ \"<code>\": value }`). Refused for system, relation, slug, encrypted and pii/phi fields.",
                   "type": "boolean"
                 },
                 "classification": {
@@ -1041,6 +1053,14 @@
                   "type": "array",
                   "items": {}
                 },
+                "translations": {
+                  "description": "Label, note and placeholder per interface language: `{ \"<code>\": { \"label\": \"…\", \"note\": \"…\" } }`. The API name does not change.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
                 "required": {
                   "type": "boolean"
                 },
@@ -1051,6 +1071,10 @@
                   "type": "boolean"
                 },
                 "encrypted": {
+                  "type": "boolean"
+                },
+                "translatable": {
+                  "description": "Store one value per site language (`{ \"<code>\": value }`). Refused for system, relation, slug, encrypted and pii/phi fields.",
                   "type": "boolean"
                 },
                 "classification": {
@@ -1371,6 +1395,14 @@
             "type": "array",
             "items": {}
           },
+          "translations": {
+            "description": "Label, note and placeholder per interface language: `{ \"<code>\": { \"label\": \"…\", \"note\": \"…\" } }`. The API name does not change.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
           "required": {
             "type": "boolean"
           },
@@ -1381,6 +1413,10 @@
             "type": "boolean"
           },
           "encrypted": {
+            "type": "boolean"
+          },
+          "translatable": {
+            "description": "Store one value per site language (`{ \"<code>\": value }`). Refused for system, relation, slug, encrypted and pii/phi fields.",
             "type": "boolean"
           },
           "classification": {
@@ -3733,6 +3769,23 @@
             "items": {
               "type": "string"
             }
+          },
+          "locales": {
+            "description": "Languages writable in translatable fields; null or absent = every language. Checked on create and update rows.",
+            "anyOf": [
+              {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 35
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3800,6 +3853,23 @@
             "items": {
               "type": "string"
             }
+          },
+          "locales": {
+            "description": "Languages writable in translatable fields; null or absent = every language. Checked on create and update rows.",
+            "anyOf": [
+              {
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 35
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

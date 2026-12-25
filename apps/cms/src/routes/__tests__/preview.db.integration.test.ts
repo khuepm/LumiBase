@@ -171,6 +171,9 @@ describe.skipIf(!hasDbIntegrationUrl)('preview tokens (DB integration)', () => {
 
   describe('V01 — mint', () => {
     it('mints a token, stores only its hash, builds the URL and audits', async () => {
+      await db.execute(
+        sql`INSERT INTO lumibase_settings (id, site_id, key, value) VALUES ('set_prev_mint_loc', ${SITE_A}, 'locales', ${JSON.stringify({ supported: ['en', 'vi'] })}::jsonb)`,
+      );
       const minted = await mintToken({ collection: 'articles', itemId: draftId, locale: 'vi' });
       expect(minted.token.split('.')).toHaveLength(3);
       expect(minted).not.toHaveProperty('tokenHash');

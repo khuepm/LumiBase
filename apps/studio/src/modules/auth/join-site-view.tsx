@@ -1,7 +1,9 @@
 import { CheckCircle2, LogIn, UserPlus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { getActiveSite } from '@/lib/api';
 import { getApiBaseUrl } from '@/lib/api-base';
+import { inviteTokenSite } from './invite-site';
 
 /**
  * Consent view of the public "Accept invitation" page
@@ -30,7 +32,7 @@ function errorMessage(body: unknown, fallback: string): string {
 async function call(token: string, action: 'preview' | 'accept'): Promise<{ ok: boolean; body: unknown }> {
   const response = await fetch(`${getApiBaseUrl()}/api/v1/auth/site-invite`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'X-Lumi-Site': inviteTokenSite(token) ?? getActiveSite() },
     body: JSON.stringify({ token, action }),
   });
   return { ok: response.ok, body: await response.json().catch(() => null) };

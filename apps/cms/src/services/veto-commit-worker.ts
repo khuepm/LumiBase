@@ -1,11 +1,12 @@
 import { agentApprovals, type Database } from '@lumibase/database';
-import { and, asc, eq, lte } from 'drizzle-orm';
+import { and, asc, eq, lte, notInArray } from 'drizzle-orm';
 import type { CacheProvider, QueueProvider, SearchProvider } from '@lumibase/runtime';
 import { itemServiceForSystem } from './item-service-factory';
 import { queueAccepts } from './queue-routing';
 import { jobDbFor } from '../platform/database';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 import { VETO_COMMIT_MAX_ATTEMPTS, VetoService } from './veto-service';
+import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 
 /**
  * Veto-window commit runner (Content OS task 14.2 / Req 13.3, 13.5).
@@ -32,6 +33,8 @@ export interface VetoCommitWorkerDeps {
   cache?: CacheProvider;
   search?: SearchProvider;
   queue?: QueueProvider;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   /** Sites a sweep pass may touch (#1110); `undefined` = every site, as before. */
   scope?: SiteScope;
 }
@@ -44,6 +47,9 @@ export async function processVetoCommitJob(
   deps: VetoCommitWorkerDeps,
   payload: VetoCommitJobPayload,
 ): Promise<void> {
+  // An approval skipped here stays `pending` and due, so the sweep commits it
+  // once the site accepts writes.
+  if (deps.tenantGate && !(await deps.tenantGate.allows(payload.siteId, 'write'))) return;
   // Before any statement: the site's own database, or a rejection the queue
   // retries (#1110). Never the default database by fallback.
   const db = await jobDbFor(deps.db, payload.siteId);
@@ -110,7 +116,11 @@ export function registerVetoCommitWorker(deps: VetoCommitWorkerDeps): void {
  * within its own site scope.
  */
 export async function sweepDueVetoCommits(deps: VetoCommitWorkerDeps, now = new Date()): Promise<number> {
-  const due = await deps.db
+  // A site not accepting writes keeps its approvals pending and due; left in
+  // the batch they would take the same 100 slots on every pass and starve
+  // every other site, so they are read past (`batchForOpenSites`), and each
+  // site is asked about once per pass rather than once per approval.
+  const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
     .select({ id: agentApprovals.id, siteId: agentApprovals.siteId })
     .from(agentApprovals)
     .where(
@@ -119,10 +129,11 @@ export async function sweepDueVetoCommits(deps: VetoCommitWorkerDeps, now = new 
         eq(agentApprovals.status, 'pending'),
         lte(agentApprovals.autoCommitAt, now),
         siteScopeWhere(agentApprovals.siteId, deps.scope),
+        excluded.length > 0 ? notInArray(agentApprovals.siteId, [...excluded]) : undefined,
       ),
     )
     .orderBy(asc(agentApprovals.autoCommitAt))
-    .limit(100);
+    .limit(VETO_SWEEP_BATCH));
 
   // `deps.db` is already the database of this pass and `scope` keeps the rows
   // to its sites, so each commit runs here without a second resolver lookup.
@@ -131,3 +142,6 @@ export async function sweepDueVetoCommits(deps: VetoCommitWorkerDeps, now = new 
   }
   return due.length;
 }
+
+/** Due approvals committed per sweep pass. */
+export const VETO_SWEEP_BATCH = 100;

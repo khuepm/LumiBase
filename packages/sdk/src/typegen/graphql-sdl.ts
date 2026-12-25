@@ -35,8 +35,8 @@ export function generateGraphQLSdl(manifest: TypegenManifest): string {
     const name = collection.name;
     const type = typeNames.get(name) as string;
     query.push(
-      `${name}(filter: JSON, sort: [String!], limit: Int, offset: Int, status: String, publicationState: PublicationState, modifiedSincePublish: Boolean): [${type}!]!`,
-      `${name}_by_id(id: ID!, publicationState: PublicationState): ${type}`,
+      `${name}(filter: JSON, sort: [String!], limit: Int, offset: Int, status: String, publicationState: PublicationState, modifiedSincePublish: Boolean, locale: String, fallback: String): [${type}!]!`,
+      `${name}_by_id(id: ID!, publicationState: PublicationState, locale: String, fallback: String): ${type}`,
     );
     mutation.push(
       `create_${name}(data: JSON!, status: String, sort: Int): ${type}!`,
@@ -76,6 +76,8 @@ const STRUCTURAL: ReadonlyArray<[string, string]> = [
   ['userCreated', 'String'],
   ['userUpdated', 'String'],
   ['_data', 'JSON'],
+  // Locale resolution (#1164 LM6): null unless the query passed `locale`.
+  ['_locale', 'JSON'],
   // Publication state (#687), underscored so a content field keeps its name.
   ['_firstPublishedAt', 'DateTime'],
   ['_publishedAt', 'DateTime'],
@@ -96,6 +98,7 @@ const RESERVED: ReadonlySet<string> = new Set([
   'user_created',
   'user_updated',
   '_data',
+  '_locale',
   '_firstPublishedAt',
   '_publishedAt',
   '_hasUnpublishedChanges',
@@ -108,7 +111,8 @@ function itemFields(collection: TypegenCollection, typeNames: ReadonlyMap<string
 
   for (const field of collection.fields) {
     if (field.system || RESERVED.has(field.name) || !GRAPHQL_NAME.test(field.name)) continue;
-    fields.set(field.name, scalarFor(field.type));
+    // A translatable field is a language map, or one value with `locale`: JSON (#1164).
+    fields.set(field.name, field.translatable === true ? 'JSON' : scalarFor(field.type));
   }
 
   for (const relation of relationsOf(collection)) {

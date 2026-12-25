@@ -1,4 +1,4 @@
-import { siteDomains } from '@lumibase/database';
+import { siteDomains, type Database } from '@lumibase/database';
 import {
   DomainCreateSchema,
   FREE_DOMAIN_SUFFIX,
@@ -6,8 +6,11 @@ import {
   type DomainVerificationRecord,
 } from '@lumibase/contracts/schemas';
 import { and, eq } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
+import { ENTITLEMENT_DIMENSIONS } from '@lumibase/contracts/platform';
+import { quotaGateFor } from '../platform/quota';
+import { countHostnames } from '../platform/quota-usage';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import {
   CloudflareSaaSClient,
@@ -15,6 +18,8 @@ import {
   isHostnameLive,
 } from '../services/domains/cloudflare-saas';
 import { deleteHostMapping, putHostMapping } from '../services/domains/host-cache';
+import { insertSiteDomain } from '../services/domains/site-domain-rows';
+import { systemDbFor } from '../middleware/db';
 import { isPlatformHost } from '../services/domains/platform-hosts';
 
 /**
@@ -33,6 +38,19 @@ import { isPlatformHost } from '../services/domains/platform-hosts';
  */
 export const domainsRouter = new Hono<AppEnv>();
 domainsRouter.use('*', requireSiteAdmin());
+
+/**
+ * `site_domains` is the hostname → site registry, read before the request's
+ * site is known (tenant middleware, hosted auth pages), so it is CONTROL PLANE
+ * (`CONTROL_PLANE_TABLES`): one copy, on the default database, for every site.
+ * Writing it through the request db would put a routed site's (#1110) domains
+ * in that site's own database, where the hostname lookup never sees them, and
+ * would let two databases each hold the same hostname. Every statement below
+ * still names the request's site explicitly.
+ */
+function domainsDb(c: Context<AppEnv>): Database {
+  return systemDbFor(c);
+}
 
 type DomainRow = typeof siteDomains.$inferSelect;
 
@@ -60,14 +78,14 @@ function freeSuffix(c: { env: AppEnv['Bindings'] }): string {
 
 domainsRouter.get('/', async (c) => {
   const siteId = c.get('siteId');
-  const db = c.get('db');
+  const db = domainsDb(c);
   const rows = await db.select().from(siteDomains).where(eq(siteDomains.siteId, siteId));
   return c.json({ data: rows.map(toResource) });
 });
 
 domainsRouter.post('/', async (c) => {
   const siteId = c.get('siteId');
-  const db = c.get('db');
+  const db = domainsDb(c);
   const cache = c.get('runtime')?.cache;
 
   const body = await c.req.json().catch(() => ({}));
@@ -94,69 +112,80 @@ domainsRouter.post('/', async (c) => {
     );
   }
 
-  // Build the insert. Free subdomains are live immediately; custom domains
-  // either provision via Cloudflare or fall back to manual DNS instructions.
-  let status: DomainRow['status'] = 'active';
-  let sslStatus: string | null = null;
-  let cfHostnameId: string | null = null;
-  let records: DomainVerificationRecord[] = [];
-  let statusReason: string | null = null;
+  const taken = () =>
+    c.json({ errors: [{ code: 'DOMAIN_TAKEN', message: 'That domain is already in use.' }] }, 409);
 
-  if (input.kind === 'custom') {
-    const cfg = cloudflareSaaSConfig(c.env);
-    if (cfg) {
-      try {
-        const state = await new CloudflareSaaSClient(cfg).createCustomHostname(hostname);
-        cfHostnameId = state.cfHostnameId;
-        sslStatus = state.sslStatus;
-        records = state.records;
-        status = isHostnameLive(state) ? 'active' : 'verifying';
-      } catch (err) {
-        status = 'failed';
-        statusReason = err instanceof Error ? err.message : 'Cloudflare provisioning failed.';
+  // Count dimension (#1113): with an entitlement resolver registered, the
+  // organization's hostnames are counted and the resolver asked under a lock
+  // held until this insert commits — before Cloudflare is asked for anything.
+  // Without one, `admit` only runs the creation on the request's handle.
+  const created = await quotaGateFor(c, 'rest').admit(
+    { dimension: ENTITLEMENT_DIMENSIONS.hostnames, siteId, count: countHostnames },
+    async (tx): Promise<DomainRow | Response> => {
+      const insertDb = tx ?? db;
+      // Build the insert. Free subdomains are live immediately; custom domains
+      // either provision via Cloudflare or fall back to manual DNS instructions.
+      let status: DomainRow['status'] = 'active';
+      let sslStatus: string | null = null;
+      let cfHostnameId: string | null = null;
+      let records: DomainVerificationRecord[] = [];
+      let statusReason: string | null = null;
+
+      if (input.kind === 'custom') {
+        const cfg = cloudflareSaaSConfig(c.env);
+        if (cfg) {
+          try {
+            const state = await new CloudflareSaaSClient(cfg).createCustomHostname(hostname);
+            cfHostnameId = state.cfHostnameId;
+            sslStatus = state.sslStatus;
+            records = state.records;
+            status = isHostnameLive(state) ? 'active' : 'verifying';
+          } catch (err) {
+            status = 'failed';
+            statusReason = err instanceof Error ? err.message : 'Cloudflare provisioning failed.';
+          }
+        } else {
+          // Self-hosted: hand the operator manual DNS instructions.
+          status = 'pending_dns';
+          records = [
+            {
+              type: 'CNAME',
+              name: hostname,
+              value: c.env.LUMIBASE_SAAS_FALLBACK ?? `cname.${freeSuffix(c)}`,
+              purpose: 'Point your domain at this LumiBase instance.',
+            },
+          ];
+        }
       }
-    } else {
-      // Self-hosted: hand the operator manual DNS instructions.
-      status = 'pending_dns';
-      records = [
-        {
-          type: 'CNAME',
-          name: hostname,
-          value: c.env.LUMIBASE_SAAS_FALLBACK ?? `cname.${freeSuffix(c)}`,
-          purpose: 'Point your domain at this LumiBase instance.',
-        },
-      ];
-    }
-  }
 
-  let row: DomainRow | undefined;
-  try {
-    [row] = await db
-      .insert(siteDomains)
-      .values({
-        siteId,
-        hostname,
-        kind: input.kind,
-        status,
-        statusReason,
-        sslStatus,
-        cfHostnameId,
-        verification: { records },
-        verifiedAt: status === 'active' ? new Date() : null,
-      })
-      .returning();
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      return c.json(
-        { errors: [{ code: 'DOMAIN_TAKEN', message: 'That domain is already in use.' }] },
-        409,
-      );
-    }
-    throw err;
-  }
-  if (!row) {
-    return c.json({ errors: [{ code: 'INTERNAL', message: 'Insert failed.' }] }, 500);
-  }
+      let row: DomainRow | undefined;
+      try {
+        // Inside the quota transaction a unique violation would abort it, so a
+        // taken hostname is detected with ON CONFLICT instead (same 409).
+        row = await insertSiteDomain(insertDb, {
+          siteId,
+          hostname,
+          kind: input.kind,
+          status,
+          statusReason,
+          sslStatus,
+          cfHostnameId,
+          verification: { records },
+          verifiedAt: status === 'active' ? new Date() : null,
+        }, { ignoreConflict: Boolean(tx) });
+        if (tx && !row) return taken();
+      } catch (err) {
+        if (isUniqueViolation(err)) return taken();
+        throw err;
+      }
+      if (!row) {
+        return c.json({ errors: [{ code: 'INTERNAL', message: 'Insert failed.' }] }, 500);
+      }
+      return row;
+    },
+  );
+  if (created instanceof Response) return created;
+  const row = created;
 
   if (row.status === 'active' && cache) {
     await putHostMapping(cache, row.hostname, siteId);
@@ -168,7 +197,7 @@ domainsRouter.post('/', async (c) => {
 /** Poll Cloudflare and advance the domain's status; write KV when it goes live. */
 domainsRouter.post('/:id/verify', async (c) => {
   const siteId = c.get('siteId');
-  const db = c.get('db');
+  const db = domainsDb(c);
   const cache = c.get('runtime')?.cache;
   const id = c.req.param('id');
 
@@ -220,7 +249,7 @@ domainsRouter.post('/:id/verify', async (c) => {
 /** Promote a domain to the site's canonical (primary) hostname. */
 domainsRouter.post('/:id/primary', async (c) => {
   const siteId = c.get('siteId');
-  const db = c.get('db');
+  const db = domainsDb(c);
   const id = c.req.param('id');
 
   const row = await loadDomain(db, siteId, id);
@@ -248,7 +277,7 @@ domainsRouter.post('/:id/primary', async (c) => {
 
 domainsRouter.delete('/:id', async (c) => {
   const siteId = c.get('siteId');
-  const db = c.get('db');
+  const db = domainsDb(c);
   const cache = c.get('runtime')?.cache;
   const id = c.req.param('id');
 

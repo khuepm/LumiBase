@@ -9,10 +9,11 @@ export interface LumiClientOptions {
   /** Base URL of the API, e.g. `http://127.0.0.1:1989` or `https://api.lumibase.dev`. */
   url: string;
   /**
-   * Bearer token: a session JWT, an API key (`lbk_…`), or `dev:<logtoId>` in
-   * dev mode. Pass `""` for a client that has no session yet (an app before
-   * its user signs in): no `Authorization` header is sent until
-   * {@link LumiClient.setSession} gives it one.
+   * Bearer token: a session JWT, an API key (`lbk_…`), or `dev:<email>:<role>`
+   * in dev mode (`LUMIBASE_DEV_AUTH=true`). Pass `""` for a client that has no
+   * session yet (an app before its user signs in): no `Authorization` header
+   * is sent until {@link LumiClient.setSession} gives it one — or use
+   * `fetcher: auth.fetch` from `createAuthClient` to let it manage the session.
    */
   token: string;
   /** Active tenant id. Sent as `X-Lumi-Site`. */

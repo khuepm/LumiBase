@@ -40,6 +40,12 @@ export interface ShareServiceDeps {
    * without a resolver tokens are unchanged.
    */
   siteBoundTokens?: boolean;
+  /**
+   * Whether the share's site may be served publicly (tenant state, platform
+   * extension point). A share of a site it refuses is answered exactly like an
+   * unknown token. Defaults to always.
+   */
+  siteServed?: (siteId: string) => Promise<boolean>;
 }
 
 export interface CreateShareInput {
@@ -260,7 +266,9 @@ export class ShareService {
       .from(shares)
       .where(eq(shares.tokenHash, tokenHash))
       .limit(1);
-    if (!share) throw new ShareServiceError('NOT_FOUND', 'Share link not found.', 404);
+    if (!share || (this.deps.siteServed && !(await this.deps.siteServed(share.siteId)))) {
+      throw new ShareServiceError('NOT_FOUND', 'Share link not found.', 404);
+    }
     // `lumibase_shares` is not site-isolated; everything after the token
     // lookup is, so it runs scoped to the share's site (B130).
     const db = (await this.deps.scopedDb?.(share.siteId)) ?? this.deps.db;
@@ -348,9 +356,8 @@ export class ShareService {
       .where(and(scopeSite(roles.siteId, siteId), eq(roles.id, roleId)))
       .limit(1);
     if (!role) throw new ShareServiceError('VALIDATION', 'Share role not found.', 400);
-    if (role.adminAccess || role.appAccess) {
-      throw new ShareServiceError('VALIDATION', 'Share role must not have admin or Studio access.', 400);
-    }
+    // Elevation is read from the compiled bundle below and nowhere else: the
+    // role's own flags arrive there through its managed policy (#358).
 
     const service = new PermissionService({
       db: this.deps.db,
@@ -359,7 +366,7 @@ export class ShareService {
     });
     const bundle = await service.bundle();
     if (bundle.admin || bundle.appAccess) {
-      throw new ShareServiceError('VALIDATION', 'Share role policies must not grant admin or Studio access.', 400);
+      throw new ShareServiceError('VALIDATION', 'Share role must not have admin or Studio access.', 400);
     }
     const read = await service.canAccess(collection, 'read');
     if (!read) {

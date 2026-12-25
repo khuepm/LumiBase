@@ -45,6 +45,23 @@ export function setActiveSite(siteId: string): void {
   }
 }
 
+/**
+ * Subscribe to active-site changes: this tab's `setActiveSite` and another
+ * tab's (a `storage` event). For `useSyncExternalStore` with `getActiveSite`.
+ */
+export function subscribeActiveSite(notify: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === STORAGE_KEY.site) notify();
+  };
+  window.addEventListener(ACTIVE_SITE_EVENT, notify);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(ACTIVE_SITE_EVENT, notify);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
 /** Routing hint only. The server still verifies the refresh token and its site.
  * A Studio access token can visit another owned site while its refresh family
  * remains bound to the site where the session was issued.
@@ -258,6 +275,50 @@ async function inspectTfaRequired(response: Response, sentAuthorization: string 
 }
 
 /**
+ * Whether a response body is the `403 APP_ACCESS_DENIED` that
+ * `withStudioAccess` (apps/cms/src/middleware/studio-access.ts) sends when the
+ * signed-in account may use the API but not Studio (no policy grants
+ * `appAccess`, or a frontend-audience session).
+ */
+export function isAppAccessDenied(body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false;
+  const errors = (body as { errors?: unknown }).errors;
+  return Array.isArray(errors) && errors.some(
+    (entry) => !!entry && typeof entry === 'object' && (entry as { code?: unknown }).code === 'APP_ACCESS_DENIED',
+  );
+}
+
+let appAccessRedirectInFlight = false;
+
+/**
+ * Global `403 APP_ACCESS_DENIED` handler (QA 2026-12-19 AZ-03). Sign-in is
+ * shared with the API, so an account without Studio access gets a session,
+ * and every Studio request is then refused: without this the shell rendered
+ * with an error on every panel. Send the user once to `/no-access`, which
+ * says why and offers to sign out. The session is kept: the page signs out.
+ */
+export function handleAppAccessDenied(): void {
+  if (typeof window === 'undefined' || appAccessRedirectInFlight) return;
+  const { pathname } = window.location;
+  const adminBase = getAdminBase(pathname);
+  const rest = adminBase ? pathname.slice(adminBase.length) : pathname;
+  if (rest.startsWith('/no-access') || isPublicPath(rest)) return;
+  appAccessRedirectInFlight = true;
+  window.location.assign(`${adminBase}/no-access`);
+}
+
+async function inspectAppAccessDenied(response: Response, sentAuthorization: string | null): Promise<void> {
+  if (response.status !== 403) return;
+  // A refusal for a token this tab no longer uses is not about this session.
+  if (!sentAuthorization || sentAuthorization !== `Bearer ${getActiveToken()}`) return;
+  try {
+    if (isAppAccessDenied(await response.clone().json())) handleAppAccessDenied();
+  } catch {
+    // Not JSON: not ours to handle.
+  }
+}
+
+/**
  * Whether a response body is the `404 TENANT_NOT_FOUND` that `withTenantExists`
  * (apps/cms/src/middleware/tenant-exists.ts) sends when `X-Lumi-Site` names no
  * site on this instance (#1044).
@@ -342,6 +403,7 @@ function createApiClient(token: string, site: string) {
       const sentAuthorization = headers.get('Authorization');
       return fetch(input, { ...init, headers }).then(async (response) => {
         await inspectTfaRequired(response, sentAuthorization);
+        await inspectAppAccessDenied(response, sentAuthorization);
         await inspectTenantNotFound(response, headers.get('X-Lumi-Site'));
         return response;
       });

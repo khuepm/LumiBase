@@ -32,6 +32,8 @@ export interface PasswordResetEmailResult {
 
 export async function sendPasswordResetEmail(opts: {
   db: Database;
+  /** The default database, where `site_domains` lives (control plane). Defaults to `db`. */
+  domainsDb?: Database;
   siteId: string;
   env: AppEnv['Bindings'];
   email: string;
@@ -59,7 +61,7 @@ export async function sendPasswordResetEmail(opts: {
 
   // A site that turned on the hosted pages (`auth.hostedPages`, e.g. a desktop
   // app with no web frontend) links to them; otherwise the site's own frontend.
-  const hosted = await hostedAuthLink({ db: opts.db, siteId: opts.siteId, env: opts.env, page: 'reset-password', token: opts.token })
+  const hosted = await hostedAuthLink({ db: opts.db, domainsDb: opts.domainsDb, siteId: opts.siteId, env: opts.env, page: 'reset-password', token: opts.token })
     .catch(() => null);
   const resetUrl = hosted
     ?? (siteUrl ? `${siteUrl}/reset-password?token=${encodeURIComponent(opts.token)}` : '');

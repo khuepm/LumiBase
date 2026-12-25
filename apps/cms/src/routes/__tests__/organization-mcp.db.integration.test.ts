@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, afterAll, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, afterAll, afterEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { SignJWT } from 'jose';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -16,6 +16,8 @@ import { orgsRouter } from '../orgs';
 import { mcpRouter } from '../mcp';
 import { createPlaintextToken } from '../../services/api-key-token';
 import { provisionSite } from '../../services/site-provisioning';
+import { withTenantState } from '../../middleware/tenant-state';
+import { registerPlatformSeams, resetPlatformSeamsForTests } from '../../platform/registry';
 
 const A = 'org_638_a', B = 'org_638_b', SA = 'site_638_a';
 const OWNER = 'user_638_owner', ADMIN = 'user_638_admin', OTHER = 'user_638_other', DUAL = 'user_638_dual';
@@ -217,4 +219,55 @@ describe.skipIf(!hasDbIntegrationUrl)('organization MCP and human approvals (rea
     expect((await payload(replay)).data).toEqual(original);
   });
 
+
+  describe('tenant state of the organization a tool acts on', () => {
+    let guarded: Hono<AppEnv>;
+    beforeAll(() => {
+      guarded = new Hono<AppEnv>();
+      guarded.use('*', async (c, next) => {
+        c.set('db', db); c.set('runtime', { cache: new MemoryCacheProvider() } as never);
+        c.set('requestId', 'req_638_state'); await next();
+      });
+      guarded.use('*', withTenant(), withAuth(), withSiteMembership(), withTenantState(), withStudioAccess(), withControlPlaneAccessGuard());
+      guarded.route('/api/v1/mcp', mcpRouter);
+    });
+    afterEach(() => resetPlatformSeamsForTests());
+    async function orgTool(organizationId: string) {
+      // A session on an active site of organization A, naming organization B
+      // in the tool call: the request chain only ever saw site SA.
+      const response = await guarded.request('/api/v1/mcp', { method: 'POST',
+        headers: { authorization: `Bearer ${dual}`, 'content-type': 'application/json', 'X-Lumi-Site': SA },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'org:get_organization', arguments: { organizationId } } }) },
+      { JWT_SECRET: secret } as AppEnv['Bindings']);
+      return { status: response.status, body: await response.json() as any };
+    }
+
+    it('an org tool on a suspended organization is refused even when the request names an active site', async () => {
+      const asked: unknown[] = [];
+      registerPlatformSeams({ tenantState: { getState: async (_ctx, tenant) => {
+        asked.push(tenant);
+        return tenant.siteId === null && tenant.organizationId === B ? { mode: 'suspended', reasonCode: 'abuse' } : { mode: 'active' };
+      } } });
+      const refused = await orgTool(B);
+      expect(refused.status).toBe(403);
+      expect(refused.body).toEqual({ errors: [{ code: 'TENANT_SUSPENDED', message: 'This site is suspended.', reasonCode: 'abuse' }] });
+      expect(asked).toContainEqual({ siteId: null, organizationId: B });
+      // The site's own organization is untouched.
+      expect((await orgTool(A)).status).toBe(200);
+    });
+
+    it('a read_only organization refuses its org tools (POST), like the organization plane', async () => {
+      registerPlatformSeams({ tenantState: { getState: async (_ctx, tenant) =>
+        (tenant.siteId === null && tenant.organizationId === B ? { mode: 'read_only' } : { mode: 'active' }) } });
+      const refused = await orgTool(B);
+      expect(refused.status).toBe(403);
+      expect(refused.body.errors[0].code).toBe('TENANT_READ_ONLY');
+    });
+
+    it('with no guard registered the same call is served', async () => {
+      const served = await orgTool(B);
+      expect(served.status).toBe(200);
+      expect(served.body.result.structuredContent).toMatchObject({ status: 'executed', organizationId: B });
+    });
+  });
 });

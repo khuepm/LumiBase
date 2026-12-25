@@ -1,6 +1,17 @@
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../env';
 import { siteExists } from '../services/domains/site-exists-cache';
+
+/**
+ * The one response for a site that is not there. Shared with
+ * `withDeliveryTenantState`, which answers a suspended site with it.
+ */
+export function tenantNotFound(c: Context<AppEnv>): Response {
+  return c.json(
+    { errors: [{ code: 'TENANT_NOT_FOUND', message: 'Unknown site.' }] },
+    404,
+  );
+}
 
 /**
  * Reject a request whose resolved `siteId` does not name a real tenant.
@@ -26,8 +37,5 @@ export const withTenantExists = (): MiddlewareHandler<AppEnv> => async (c, next)
     return next();
   }
 
-  return c.json(
-    { errors: [{ code: 'TENANT_NOT_FOUND', message: 'Unknown site.' }] },
-    404,
-  );
+  return tenantNotFound(c);
 };

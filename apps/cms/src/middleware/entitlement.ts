@@ -1,5 +1,10 @@
 import type { Context, MiddlewareHandler } from 'hono';
-import { entitlementDenialBody, type EntitlementSurface } from '@lumibase/contracts/platform';
+import {
+  ENTITLEMENT_WARNING_HEADER,
+  entitlementDenialBody,
+  entitlementWarningHeader,
+  type EntitlementSurface,
+} from '@lumibase/contracts/platform';
 import type { AppEnv } from '../env';
 import { authorizeEntitlement } from '../platform/request';
 import { isPlatformSeamRegistered } from '../platform/registry';
@@ -50,5 +55,29 @@ export function withEntitlement(options: EntitlementOptions): MiddlewareHandler<
     });
     if (decision.allowed) return next();
     return c.json(entitlementDenialBody(decision), 429);
+  };
+}
+
+/**
+ * Sends the soft-limit warnings that count-dimension checks of this request
+ * collected (`platform/quota.ts`) in `X-Lumi-Entitlement-Warning`, on every
+ * surface of the chain. A pass-through with no resolver registered; with one,
+ * a response without warnings is left untouched.
+ */
+export function withEntitlementWarnings(): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (!isPlatformSeamRegistered('entitlements')) return next();
+    await next();
+    const warnings = c.get('entitlementWarnings');
+    if (!warnings || warnings.length === 0) return;
+    const value = entitlementWarningHeader(warnings);
+    if (!value) return;
+    try {
+      c.res.headers.set(ENTITLEMENT_WARNING_HEADER, value);
+    } catch {
+      // Immutable headers (a response passed through from fetch): copy it.
+      c.res = new Response(c.res.body, c.res);
+      c.res.headers.set(ENTITLEMENT_WARNING_HEADER, value);
+    }
   };
 }

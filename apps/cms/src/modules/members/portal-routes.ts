@@ -21,6 +21,7 @@ import { Hono, type Context } from 'hono';
 import { resolveSignupCopy } from '@lumibase/contracts/members';
 import { noteRequestMembers } from '../account-filter/service';
 import type { AppEnv } from '../../env';
+import { systemDbFor } from '../../middleware/db';
 import { checkAuthFlowRate } from '../auth/registration-guard';
 import { AuditLogger } from '../audit/logger';
 import { extractClientIp } from '../login-guard/ip-extract';
@@ -172,7 +173,7 @@ portalRouter.post(
         }
       : undefined;
     const result = await verifyMagicLink(
-      { ...deps(c), emailService: null, ...(beforeSignUp ? { beforeSignUp } : {}) },
+      { ...deps(c), systemDb: systemDbFor(c), emailService: null, ...(beforeSignUp ? { beforeSignUp } : {}) },
       typeof token === 'string' ? token : '',
     );
     if (result.accessChanged) await bumpPermissionVersion(c);

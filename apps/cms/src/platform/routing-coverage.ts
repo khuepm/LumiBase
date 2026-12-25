@@ -40,6 +40,9 @@ export const CONTROL_PLANE_TABLES: readonly string[] = Object.freeze([
   'lumibase_policies',
   'lumibase_role_policies',
   'lumibase_api_keys',
+  // The hostname → site registry: read to decide which site a request is for
+  // (tenant middleware, hosted auth pages), so one copy for every site.
+  'lumibase_site_domains',
 ]);
 
 /**
@@ -92,6 +95,7 @@ export const CONTROL_PLANE_CRON_TASKS: readonly string[] = Object.freeze(['relea
 export const CONTROL_PLANE_CRON_WORK: Readonly<Record<string, string>> = Object.freeze({
   runScheduledTelemetry: 'anonymous usage report; counts the default database only',
   runScheduledReleasePull: 'pulls the release manifest, one per instance',
+  runScheduledAnonymousCleanup: 'deletes expired guest accounts in lumibase_users (a control-plane table)',
 });
 
 export type RoutingCoverageRuntime = 'docker' | 'cloudflare';

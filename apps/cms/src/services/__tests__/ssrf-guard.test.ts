@@ -53,11 +53,12 @@ describe('resolveAndValidateOutboundUrl (DNS-rebinding, CWE-918)', () => {
     expect(result.allowed).toBe(false);
   });
 
-  it('is best-effort by default when resolution fails', async () => {
+  it('is best-effort only when a caller opts in with requireDnsResolution: false', async () => {
+    // The default became fail-closed (B2): see outbound-bounds.test.ts.
     const resolve = async () => {
       throw new Error('ENOTFOUND');
     };
-    const result = await resolveAndValidateOutboundUrl('https://example.com/x', { resolve });
+    const result = await resolveAndValidateOutboundUrl('https://example.com/x', { resolve, requireDnsResolution: false });
     expect(result.allowed).toBe(true); // sync verdict preserved
   });
 

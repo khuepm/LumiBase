@@ -1,7 +1,8 @@
 import { flows, type Database } from '@lumibase/database';
 import type { QueueProvider } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
-import { and, eq, isNotNull, lte } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, lte } from 'drizzle-orm';
+import { sitePass, type SiteWorkGate } from '../platform/tenant-state';
 import { FLOW_EVENTS_QUEUE, type FlowEventJob } from './flow-dispatch';
 import { queueAccepts } from './queue-routing';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
@@ -133,6 +134,8 @@ export function nextCronRun(expr: string, from: Date): Date | null {
 export interface FlowSchedulerDeps {
   db: Database;
   queue?: QueueProvider;
+  /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
+  tenantGate?: SiteWorkGate;
   /** Sites this pass may touch (#1110); `undefined` = every site, as before. */
   scope?: SiteScope;
 }
@@ -162,7 +165,11 @@ export async function runDueScheduledFlows(deps: FlowSchedulerDeps, now = new Da
     );
 
   let enqueued = 0;
+  // A flow skipped here keeps its `next_run_at`, so it fires on the first tick
+  // after the site accepts writes again — once, not once per missed slot.
+  const open = sitePass(deps.tenantGate, 'write');
   for (const flow of due) {
+    if (!(await open(flow.siteId))) continue;
     try {
       const cron = (flow.triggerOptions as { cron?: string } | null)?.cron;
       // Advance next_run_at first (idempotency guard); invalid/missing cron →
@@ -186,11 +193,32 @@ export async function runDueScheduledFlows(deps: FlowSchedulerDeps, now = new Da
         .returning({ id: flows.id });
       if (advanced.length === 0) continue;
 
-      await queue.enqueue<FlowEventJob>(FLOW_EVENTS_QUEUE, 'flow:scheduled', {
-        siteId: flow.siteId,
-        flowId: flow.id,
-        input: { trigger: 'schedule', scheduledAt: now.toISOString() },
-      });
+      try {
+        await queue.enqueue<FlowEventJob>(FLOW_EVENTS_QUEUE, 'flow:scheduled', {
+          siteId: flow.siteId,
+          flowId: flow.id,
+          input: { trigger: 'schedule', scheduledAt: now.toISOString() },
+        });
+      } catch (err) {
+        // The slot was claimed but the run never reached the queue: give the
+        // slot back (only if no other sweep moved it since), so the next tick
+        // fires it instead of the schedule silently skipping a run.
+        try {
+          await db
+            .update(flows)
+            .set({ nextRunAt: flow.nextRunAt, updatedAt: new Date() })
+            .where(
+              and(
+                eq(flows.id, flow.id),
+                eq(flows.siteId, flow.siteId),
+                next ? eq(flows.nextRunAt, next) : isNull(flows.nextRunAt),
+              ),
+            );
+        } catch (restoreErr) {
+          console.error('[flow-scheduler] could not restore the schedule slot', { flowId: flow.id, err: formatSafeError(restoreErr) });
+        }
+        throw err;
+      }
       enqueued += 1;
     } catch (err) {
       console.error('[flow-scheduler] enqueue failed', { flowId: flow.id, err: formatSafeError(err) });

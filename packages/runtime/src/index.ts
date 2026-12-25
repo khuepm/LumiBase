@@ -46,6 +46,19 @@ export {
 } from './adapters/shared-signing-keys';
 // Worker-safe: `scoped-sql` imports `postgres` as a type only.
 export { createSiteScopedSql, isSiteScopedSql, scopedSiteIdOf, unscopedSqlOf, SITE_SCOPED_SQL } from './scoped-sql';
+export {
+  CAPTCHA_SECRET_ENV_PREFIX,
+  NoopCaptchaVerifier,
+  StaticCaptchaVerifier,
+  TURNSTILE_SITEVERIFY_URL,
+  TurnstileCaptchaVerifier,
+  cacheTokenClaim,
+  captchaSecretResolver,
+  createCaptchaVerifier,
+  isCaptchaSecretBoundToSite,
+  isCaptchaSecretRef,
+  type TurnstileVerifierOptions,
+} from './adapters/captcha';
 export { MemoryCacheProvider } from './memory-cache';
 export { MemoryRateLimiter } from './memory-rate-limiter';
 export { RedisRateLimiter } from './adapters/redis-rate-limiter';

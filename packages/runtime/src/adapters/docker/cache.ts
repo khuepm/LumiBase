@@ -31,6 +31,8 @@ const INVALIDATE_CHUNK = 500;
 export class RedisCacheProvider implements CacheProvider, UniqueCounterProvider, MemberSetProvider {
   readonly strongReads = true;
   private client: Redis;
+  /** The first connection while it is being opened, shared by every caller. */
+  private connecting: Promise<void> | null = null;
 
   onEvent?: (e: CacheEvent) => void;
 
@@ -58,9 +60,15 @@ export class RedisCacheProvider implements CacheProvider, UniqueCounterProvider,
   }
 
   private async ensureConnected(): Promise<void> {
+    // The client is lazy and has no offline queue: a command issued while the
+    // first connection is still opening would fail at once. Every caller waits
+    // for that one attempt instead, and shares its outcome (#1252).
     if (this.client.status === 'wait') {
-      await this.client.connect();
+      this.connecting = this.client.connect().finally(() => {
+        this.connecting = null;
+      });
     }
+    if (this.connecting) await this.connecting;
   }
 
   async getEntry<T>(key: string): Promise<CacheEntry<T>> {

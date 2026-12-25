@@ -8,6 +8,7 @@ import { CloudflareSearchProvider } from './search';
 import { CloudflareQueueProvider, type CloudflareQueue } from './queue';
 import { CloudflareMediaProcessor } from './media';
 import { createCloudflareKeyProvider, createCloudflareSigningKeyProvider } from './keys';
+import { createCaptchaVerifier } from '../captcha';
 import { CloudflareRealtimeProvider, type DurableObjectNamespaceLike } from './realtime';
 import { CacheBackedRateLimiter } from '../cache-rate-limiter';
 import { MemoryRateLimiter } from '../../memory-rate-limiter';
@@ -151,6 +152,7 @@ export function createCloudflareRuntime(env: Record<string, unknown>): RuntimeCo
     keys: createCloudflareKeyProvider(env),
     signingKeys: createCloudflareSigningKeyProvider(env),
     realtime: new CloudflareRealtimeProvider(cfEnv.SITE_ROOM),
+    captcha: createCaptchaVerifier(env, cache),
     ...(cfEnv.MEMBERSHIP_FILTER
       ? { membershipFilter: new CloudflareMembershipFilter(cfEnv.MEMBERSHIP_FILTER) }
       : {}),

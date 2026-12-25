@@ -35,7 +35,12 @@ import {
   type LocaleJobDeps,
   type ReviewItemAccess,
 } from '../services/locale-generation-service';
-import { buildProviders } from './translation-memory';
+import { requestMtProviders } from './translation-memory';
+import { buildMtProviders, llmModelId } from '../services/machine-translation';
+import { backgroundAiScope, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
+import { generationBudgetForJob } from '../services/generation-quota';
+import { mtBudgetForJob } from '../services/mt-quota';
+import type { CacheProvider } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
 
 export const localeGenerationRouter = new Hono<AppEnv>();
@@ -44,12 +49,29 @@ export const localeGenerationRouter = new Hono<AppEnv>();
 const FIRST_RUN_BUDGET_MS = 20_000;
 export const BULK_DECIDE_MAX = 200;
 
-export function localeJobDeps(db: LocaleJobDeps['db'], env: AppEnv['Bindings']): LocaleJobDeps {
-  const providers = buildProviders(env);
+/**
+ * Providers a background job can use (#1164 LM11): the site's language model,
+ * charged to the site's generation quota, and DeepL. No stand-in provider.
+ */
+export function localeJobDeps(db: LocaleJobDeps['db'], env: AppEnv['Bindings'], cache?: CacheProvider): LocaleJobDeps {
+  const envRecord = env as unknown as Record<string, unknown>;
   return {
     db,
-    providers,
-    defaultProvider: providers.has('workers-ai') ? 'workers-ai' : [...providers.keys()][0]!,
+    // Fallback only (providersForSite is always set): no site, so no DeepL.
+    providers: buildMtProviders({ env: envRecord, llm: null, mtBudget: null }),
+    defaultProvider: 'llm',
+    providersForSite: async (siteId) => {
+      const configured = await resolveBudgetedConfiguredLLM(
+        backgroundAiScope({ runtime: { cache }, env: envRecord, siteId, db }),
+        generationBudgetForJob({ db, siteId, cache, principal: null, env: envRecord as never }),
+      );
+      return buildMtProviders({
+        env: envRecord,
+        llm: configured?.provider ?? null,
+        llmModel: llmModelId(configured),
+        mtBudget: mtBudgetForJob({ db, siteId, cache, principal: null, env: envRecord }),
+      });
+    },
   };
 }
 
@@ -86,15 +108,18 @@ localeGenerationRouter.post('/jobs', async (c) => {
   const parsed = createSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return validation(c, parsed.error);
   const db = c.get('db');
-  const deps = localeJobDeps(db, c.env);
-  if (parsed.data.provider && !deps.providers.has(parsed.data.provider)) {
+  const available = await requestMtProviders(c);
+  const deps: LocaleJobDeps = {
+    ...localeJobDeps(db, c.env, c.get('runtime')?.cache),
+    defaultProvider: available.has('llm') ? 'llm' : ([...available.keys()][0] ?? 'llm'),
+  };
+  if (parsed.data.provider && !available.has(parsed.data.provider)) {
     return c.json({ errors: [{ code: 'PROVIDER_UNAVAILABLE', message: `MT provider not configured: ${parsed.data.provider}` }] }, 400);
   }
-  // The `echo` fallback exists so developers can exercise the pipeline; it is
-  // never chosen implicitly, or a site without MT would queue placeholders.
-  if (!parsed.data.provider && deps.defaultProvider === 'echo') {
+  // A site without a translation provider must not queue a job that can only fail.
+  if (available.size === 0) {
     return c.json(
-      { errors: [{ code: 'PROVIDER_UNAVAILABLE', message: 'No MT provider is configured (DEEPL_API_KEY, OPENAI_API_KEY or the Workers AI binding). Pass provider "echo" to test the pipeline.' }] },
+      { errors: [{ code: 'PROVIDER_UNAVAILABLE', message: 'No translation provider is configured. Configure an AI provider for this site, or set DEEPL_API_KEY on the instance.' }] },
       400,
     );
   }
@@ -135,7 +160,7 @@ localeGenerationRouter.post('/jobs/:id/resume', async (c) => {
     const job = await resumeLocaleJob(c.get('db'), c.get('siteId'), c.req.param('id'));
     runDetached(
       c,
-      driveLocaleJob(localeJobDeps(c.get('db'), c.env), job.id, FIRST_RUN_BUDGET_MS).catch((err) =>
+      driveLocaleJob(localeJobDeps(c.get('db'), c.env, c.get('runtime')?.cache), job.id, FIRST_RUN_BUDGET_MS).catch((err) =>
         console.error('[locale-generation] resume failed', { jobId: job.id, err: formatSafeError(err) }),
       ),
     );
@@ -214,7 +239,7 @@ localeGenerationRouter.post('/suggestions/decide-bulk', async (c) => {
   const failures: Array<{ id: string; code: string; message: string }> = [];
   for (const id of ids) {
     try {
-      const result = await decideSuggestion(db, siteId, id, { decision: input.decision }, reviewer, access);
+      const result = await decideSuggestion(db, siteId, id, { decision: input.decision }, reviewer, access, { bulk: true });
       summary[result.status] += 1;
     } catch (err) {
       summary.failed += 1;

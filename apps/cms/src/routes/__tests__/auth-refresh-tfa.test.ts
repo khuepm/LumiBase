@@ -12,11 +12,11 @@ import { isSessionTfaVerified } from '../../middleware/studio-access';
  * enrolled user as soon as the first access token expired.
  */
 
-const h = vi.hoisted(() => ({ rotate: vi.fn() }));
+const h = vi.hoisted(() => ({ rotate: vi.fn(), revoke: vi.fn() }));
 
 vi.mock('../../services/auth/refresh-token', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/auth/refresh-token')>();
-  return { ...actual, rotateRefreshToken: h.rotate };
+  return { ...actual, rotateRefreshToken: h.rotate, revokeRefreshToken: h.revoke };
 });
 
 vi.mock('../../modules/audit/logger', () => ({
@@ -54,12 +54,16 @@ function buildApp(): Hono<AppEnv> {
   return app;
 }
 
-async function refresh() {
-  const res = await buildApp().request(
+function request() {
+  return buildApp().request(
     '/api/v1/auth/refresh',
     { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refreshToken: 'rt_1' }) },
     { JWT_SECRET } as never,
   );
+}
+
+async function refresh() {
+  const res = await request();
   expect(res.status).toBe(200);
   const body = (await res.json()) as { data: { token: string } };
   return decodeJwt(body.data.token);
@@ -77,7 +81,11 @@ function outcome(amr: string[] | null) {
   };
 }
 
-beforeEach(() => h.rotate.mockReset());
+beforeEach(() => {
+  h.rotate.mockReset();
+  h.revoke.mockReset();
+  h.revoke.mockResolvedValue(true);
+});
 
 describe('POST /auth/refresh keeps the second factor', () => {
   it.each([
@@ -91,21 +99,11 @@ describe('POST /auth/refresh keeps the second factor', () => {
     expect(isSessionTfaVerified({ raw: claims } as AuthPrincipal)).toBe(true);
   });
 
-  it.each([
-    [['pwd', 'otp']],
-    [['webauthn']],
-  ])('a frontend family upgraded to the Studio on renewal drops its factor (%j)', async (amr) => {
-    h.rotate.mockResolvedValue({ ...outcome(amr), audience: 'frontend' });
-    const claims = await refresh();
-    expect(claims.aud).toBe('studio');
-    expect(claims.tfaVerified).toBeUndefined();
-    expect(isSessionTfaVerified({ raw: claims } as AuthPrincipal)).toBe(false);
-  });
-
-  it('does not invent a second factor for a password-only family', async () => {
+  it('does not invent a second factor for a password-only family; it renews with amr [pwd] (#1250, item 12)', async () => {
     h.rotate.mockResolvedValue(outcome(['pwd']));
     const claims = await refresh();
     expect(claims.tfaVerified).toBeUndefined();
+    expect(claims.amr).toEqual(['pwd']);
     expect(isSessionTfaVerified({ raw: claims } as AuthPrincipal)).toBe(false);
   });
 
@@ -114,5 +112,38 @@ describe('POST /auth/refresh keeps the second factor', () => {
     const claims = await refresh();
     expect(claims.tfaVerified).toBeUndefined();
     expect(claims.amr).toBeUndefined();
+  });
+});
+
+/**
+ * A `frontend` family is opened by a sign-in that challenges no staff factor:
+ * social login (`amr: ['fed']`, recorded as NULL), an emailed code, a magic
+ * link, a site passkey. Renewing one as `studio` gave a staff account Studio
+ * access without its second factor, on every site without `enforceTfa`.
+ * Renewal may narrow the realm, never widen it.
+ */
+describe('POST /auth/refresh never widens a frontend family to the Studio', () => {
+  it.each([
+    ['social login', null],
+    ['emailed code', ['pwd', 'otp']],
+    ['site passkey', ['webauthn']],
+    ['password, frontend realm', ['pwd']],
+  ])('ends a frontend family (%s) of an account that now has Studio access', async (_label, amr) => {
+    h.rotate.mockResolvedValue({ ...outcome(amr), audience: 'frontend' });
+    const res = await request();
+    expect(res.status).toBe(401);
+    const body = (await res.json()) as { errors: Array<{ code: string }>; data?: unknown };
+    expect(body.errors[0]!.code).toBe('SIGN_IN_REQUIRED');
+    expect(body.data).toBeUndefined();
+    // The just-rotated token is revoked, which ends the whole family.
+    expect(h.revoke).toHaveBeenCalledWith(expect.anything(), 'rt_2', 'site-a');
+    expect(res.headers.get('set-cookie') ?? '').toMatch(/lumibase_refresh=;/);
+  });
+
+  it('still renews a Studio family as Studio', async () => {
+    h.rotate.mockResolvedValue(outcome(['pwd', 'totp']));
+    const claims = await refresh();
+    expect(claims.aud).toBe('studio');
+    expect(h.revoke).not.toHaveBeenCalled();
   });
 });

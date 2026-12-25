@@ -12,7 +12,7 @@ import { BackendTemplateInstaller } from '../installer';
 import { createSeedWriter } from '../seed-writer';
 
 /**
- * #907 (BT07) — the official `wordpress-alike` 1.0.0 template, installed for
+ * #907 (BT07) — the official `wordpress-alike` 1.0.1 template, installed for
  * real (official catalog → plan → install, with and without the demo pack)
  * into fresh sites on REAL PostgreSQL.
  */
@@ -53,7 +53,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#907 wordpress-alike — DB integration',
   async function install(siteId: string, seedPack: string | null) {
     const planner = new BackendTemplatePlanner({ db, siteId, cmsVersion: '2.2.0' });
     const { plan } = await planner.plan({
-      template: { source: 'official', slug: 'wordpress-alike', version: '1.0.0' } as never,
+      template: { source: 'official', slug: 'wordpress-alike', version: '1.0.1' } as never,
       targetSiteId: siteId,
       ...(seedPack ? { seedMode: 'pack', seedPack } : {}),
     });
@@ -70,7 +70,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#907 wordpress-alike — DB integration',
   };
 
   it('ships as a valid official template whose compatibility range is real', () => {
-    expect(wordpress).toMatchObject({ slug: 'wordpress-alike', templateVersion: '1.0.0', compatibility: { cmsVersionRange: '>=2.1.0 <3.0.0' } });
+    expect(wordpress).toMatchObject({ slug: 'wordpress-alike', templateVersion: '1.0.1', compatibility: { cmsVersionRange: '>=2.1.0 <3.0.0' } });
     expect(wordpress.config.collections.map((c) => c.name).sort()).toEqual(COLLECTIONS);
     expect(wordpressJson.description).toMatch(/no WordPress REST API compatibility/);
   });
@@ -84,10 +84,22 @@ describe.skipIf(!hasDbIntegrationUrl)('#907 wordpress-alike — DB integration',
     for (const declared of wordpress.config.fields) {
       const got = live.fields.find((f) => key(f) === key(declared))!;
       expect(got, key(declared)).toMatchObject({ type: declared.type, interface: declared.interface });
+      // The picker's target collection and label field travel with the field.
+      // A field without options is stored with an empty bag.
+      expect(got.options ?? {}, key(declared)).toEqual(declared.options ?? {});
+      expect(got.display ?? null, key(declared)).toEqual(declared.display ?? null);
+      expect(got.displayOptions ?? {}, key(declared)).toEqual(declared.displayOptions ?? {});
       if (declared.required) expect(got.required, key(declared)).toBe(true);
     }
     const rel = (r: { manyCollection: string; manyField: string; oneCollection: string }) => `${r.manyCollection}.${r.manyField}>${r.oneCollection}`;
     expect(live.relations.map(rel).sort()).toEqual(wordpress.config.relations.map(rel).sort());
+    // Every m2o relation is edited through a picker that points at its target.
+    for (const r of wordpress.config.relations.filter((x) => x.type === 'm2o')) {
+      const got = live.fields.find((f) => key(f) === `${r.manyCollection}.${r.manyField}`)!;
+      expect(got.interface, rel(r)).toBe('relation-m2o');
+      expect((got.options as { collection?: string }).collection, rel(r)).toBe(r.oneCollection);
+      expect((got.displayOptions as { collection?: string }).collection, rel(r)).toBe(r.oneCollection);
+    }
   });
 
   it('BT07-AC02 — relations: author, page parent, comment post/author/parent and taxonomy joins resolve to the right records', async () => {

@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-11-16T15:44:56.235Z
+version: 5
+lastUpdated: 2026-12-20T08:54:32.903Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f09ac8ab62f698ae
+sourceHash: fb4edf6b5266ab41
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-16T15:44:56.235Z
-codeVerifiedHash: f09ac8ab62f698ae
-codeVerifiedClaims: 8
+codeVerified: 2026-12-20T08:54:32.903Z
+codeVerifiedHash: fb4edf6b5266ab41
+codeVerifiedClaims: 14
 ---
 
 # GraphQL API Specification
@@ -29,7 +29,7 @@ header như REST:
 
 | Header | Required | Notes |
 |---|---|---|
-| `Authorization: Bearer <token>` | yes | Cùng loại token như REST (dev token, CF Access JWT, API key, custom JWT). |
+| `Authorization: Bearer <token>` | yes, trừ khi site phục vụ [realm public](#realm-public-ẩn-danh) | Cùng loại token như REST (dev token, CF Access JWT, API key, custom JWT). |
 | `X-Lumi-Site: <siteId>` | yes (unless resolved by subdomain) | Phạm vi tenant. |
 | `Content-Type: application/json` | yes for POST | Body GraphQL-over-HTTP chuẩn. |
 
@@ -138,6 +138,34 @@ bị tắt ngoài môi trường development.
 > vì gây tràn. Vì chi phí là tĩnh, một `limit` truyền qua variable (`$n`) được
 > tính theo *cỡ list mặc định*, không phải giá trị runtime của nó — một ước lượng
 > bảo thủ có chủ đích. Tăng `LUMIBASE_GQL_MAX_COST` nếu một query hợp lệ bị từ chối.
+
+## Realm public (ẩn danh)
+
+Khi một site đã bật truy cập công khai (site có role `public`), một request
+**hoàn toàn không có credential** tới được `/api/v1/graphql` (`GET` hoặc `POST`)
+với principal ẩn danh, cũng là principal mà các đường đọc REST dùng (#356). Nó nhận được:
+
+- **Một schema chỉ đọc.** Schema không có type `Mutation` và `Subscription`, nên
+  không thể diễn đạt một thao tác ghi. Thêm một lớp chặn: mọi operation không
+  phải query bị từ chối ở bước validate với `PUBLIC_READ_ONLY`, trước khi resolver chạy.
+- **Chỉ các collection đọc được.** Schema chỉ nêu tên các collection mà role
+  `public` được `read`; field quan hệ tới collection khác bị bỏ, và
+  `_collections` chỉ liệt kê những collection đó. Mỗi kiểu collection chỉ nêu
+  các field mà role được đọc, nên hỏi một field bị ẩn sẽ lỗi validate
+  `Cannot query field`, y như một field không tồn tại. Một lần cấp hay thu hồi quyền
+  có hiệu lực ngay request kế tiếp, không phải đợi cache schema 60 giây.
+- **Luật REST cho mọi lần đọc.** Resolver đi qua `ItemService` với role
+  `public`: scope theo site, bộ lọc dòng (mặc định chỉ dòng đã publish), mask
+  field, lọc soft-delete, và cohort publish `live` bất kể `publicationState` yêu cầu gì.
+- **Tắt introspection** ở mọi môi trường, trừ khi site đã mở mô tả API cho realm
+  public (`PUT /api/v1/openapi/config` với `{ "enabled": true, "realms": ["public", …] }`).
+  GraphiQL không bao giờ được phục vụ cho caller ẩn danh. Gợi ý "Did you mean …?"
+  bị bỏ khỏi lỗi validate, để không đoán được tên field và type qua từng gợi ý.
+- **Giới hạn chặt hơn**: độ sâu 8 (`LUMIBASE_GQL_PUBLIC_MAX_DEPTH`) và chi phí 300
+  (`LUMIBASE_GQL_PUBLIC_MAX_COST`); cỡ list và hệ số nhân như trên.
+
+Site chưa bật truy cập công khai vẫn trả `401 UNAUTHENTICATED`. Caller đã đăng
+nhập và API key không đổi.
 
 ## Examples
 

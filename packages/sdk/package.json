@@ -1,7 +1,7 @@
 {
   "name": "@lumibase/sdk",
-  "version": "2.5.0",
-  "description": "LumiBase JS SDK (REST + WebSocket) + typegen core. Isomorphic ESM.",
+  "version": "2.6.0",
+  "description": "LumiBase JS SDK (REST + WebSocket + auth) + typegen core. Isomorphic ESM.",
   "license": "Apache-2.0",
   "type": "module",
   "repository": {
@@ -12,7 +12,12 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./auth": "./src/auth/index.ts",
+    "./server": "./src/server.ts",
+    "./react": "./src/react.ts",
+    "./next": "./src/next.ts",
+    "./oidc": "./src/oidc.ts"
   },
   "publishConfig": {
     "access": "public",
@@ -24,11 +29,36 @@
         "types": "./dist/index.d.ts",
         "import": "./dist/index.js",
         "require": "./dist/index.cjs"
+      },
+      "./auth": {
+        "types": "./dist/auth.d.ts",
+        "import": "./dist/auth.js",
+        "require": "./dist/auth.cjs"
+      },
+      "./server": {
+        "types": "./dist/server.d.ts",
+        "import": "./dist/server.js",
+        "require": "./dist/server.cjs"
+      },
+      "./react": {
+        "types": "./dist/react.d.ts",
+        "import": "./dist/react.js",
+        "require": "./dist/react.cjs"
+      },
+      "./next": {
+        "types": "./dist/next.d.ts",
+        "import": "./dist/next.js",
+        "require": "./dist/next.cjs"
+      },
+      "./oidc": {
+        "types": "./dist/oidc.d.ts",
+        "import": "./dist/oidc.js",
+        "require": "./dist/oidc.cjs"
       }
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts --format cjs,esm --dts --clean",
+    "build": "tsup",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && pnpm run typecheck:examples",
     "typecheck:examples": "tsc -p tsconfig.examples.json",
@@ -37,11 +67,30 @@
   "devDependencies": {
     "@lumibase/contracts": "workspace:*",
     "@seriousme/openapi-schema-validator": "^2.12.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19",
+    "axe-core": "^4.14.1",
     "graphql": "^17.1.0",
+    "jsdom": "^31.3.0",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "tsup": "^9.0.0",
     "typescript": "^5.6.2",
     "vitest": "^5.1.2",
     "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "next": ">=14",
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
   },
   "files": [
     "dist"
@@ -59,6 +108,12 @@
     "rest",
     "graphql",
     "realtime",
-    "typegen"
+    "typegen",
+    "auth",
+    "authentication",
+    "passkeys",
+    "jwt",
+    "oidc",
+    "pkce"
   ]
 }

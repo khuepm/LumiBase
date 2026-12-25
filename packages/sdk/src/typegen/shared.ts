@@ -1,7 +1,11 @@
+import { TRANSLATABLE_TEXT_INTERFACE, resolveTranslatableFlag } from '@lumibase/contracts/field';
 import type { TypegenCollection, TypegenField, TypegenManifest, TypegenRelation } from './types';
 
-/** Interface id of a per-locale text map (`{ en: 'Hi', vi: 'Chào' }`). */
-export const TRANSLATABLE_INTERFACE = 'translatable-text';
+/** Interface id of a per-locale text map (`{ en: 'Hi', vi: 'Chào' }`). Fields using it predate the `translatable` flag. */
+export const TRANSLATABLE_INTERFACE = TRANSLATABLE_TEXT_INTERFACE;
+
+/** What one language of a translatable field holds. */
+export type LocalizedValue = 'string' | 'richtext' | 'json';
 /** Interface id of a single file reference (a file id). */
 export const FILE_INTERFACE = 'file';
 /** Interface id of a multi-file reference (an array of file ids). */
@@ -12,7 +16,7 @@ export type FieldShape =
   | { kind: 'm2o' }
   | { kind: 'to-many'; target: string }
   | { kind: 'm2a' }
-  | { kind: 'localized' }
+  | { kind: 'localized'; value: LocalizedValue }
   | { kind: 'file' }
   | { kind: 'files' }
   | { kind: 'enum'; values: string[] }
@@ -30,12 +34,28 @@ export function fieldShape(field: TypegenField): FieldShape {
     return { kind: 'to-many', target: field.target || 'unknown' };
   }
   if (field.kind === 'm2a') return { kind: 'm2a' };
-  if (field.interface === TRANSLATABLE_INTERFACE) return { kind: 'localized' };
+  if (isTranslatable(field)) return { kind: 'localized', value: localizedValue(field) };
   if (field.interface === FILES_INTERFACE || field.type === 'files') return { kind: 'files' };
   if (field.interface === FILE_INTERFACE) return { kind: 'file' };
   if (field.enum && field.enum.length > 0) return { kind: 'enum', values: field.enum };
   if (field.primaryKey) return { kind: 'primary-key' };
   return { kind: 'scalar' };
+}
+
+/**
+ * True when the field stores a per-language map. The manifest flag decides;
+ * a manifest from an older server has no flag, so the `translatable-text`
+ * interface still counts there.
+ */
+export function isTranslatable(field: Pick<TypegenField, 'translatable' | 'interface'>): boolean {
+  return resolveTranslatableFlag(field);
+}
+
+function localizedValue(field: TypegenField): LocalizedValue {
+  if (field.type === 'richtext') return 'richtext';
+  // A `translatable-text` field is typed `json` in storage but holds one string per language.
+  if (field.type === 'json' && field.interface !== TRANSLATABLE_INTERFACE) return 'json';
+  return 'string';
 }
 
 /** Optional (`?`) when not required — mirrors the TS generator. */

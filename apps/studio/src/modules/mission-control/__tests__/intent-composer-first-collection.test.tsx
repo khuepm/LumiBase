@@ -50,6 +50,17 @@ const queryPanel = () => screen.queryByRole('dialog', { name: /new collection/i 
 const describeBox = () => screen.getByLabelText(/describe the desired state/i);
 const reopenButton = () => screen.findByRole('button', { name: /^create a collection$/i });
 
+/**
+ * The panel's key handler and its initial focus are both set in effects, which
+ * may land after the dialog is in the DOM (slower on Node 22). Focus inside the
+ * panel is the signal that they have, so wait for it before pressing a key.
+ */
+async function findFocusedPanel() {
+  const panel = await findPanel();
+  await waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
+  return panel;
+}
+
 /** Lets pending queries and effects settle before asserting an absence. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -139,7 +150,7 @@ describe('IntentComposer on a site without collections', () => {
 
   it('preselects the created collection and keeps the typed text', async () => {
     renderComposer();
-    await findPanel();
+    await findFocusedPanel();
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     fireEvent.change(describeBox(), { target: { value: 'posts stay fresh' } });
     fireEvent.click(await reopenButton());
@@ -174,7 +185,7 @@ describe('IntentComposer on a site without collections', () => {
     ['a backdrop click', (panel: HTMLElement) => fireEvent.mouseDown(panel.parentElement!)],
   ])('closes only the panel with %s, then offers to reopen it', async (_how, dismiss) => {
     renderComposer();
-    dismiss(await findPanel());
+    dismiss(await findFocusedPanel());
 
     const reopen = await reopenButton();
     await settle();
@@ -231,7 +242,7 @@ describe('IntentComposer on a site without collections', () => {
 
   it('fills the new collection into raw JSON and leaves the rest alone', async () => {
     renderComposer();
-    await findPanel();
+    await findFocusedPanel();
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     fireEvent.click(await screen.findByRole('button', { name: /raw json/i }));
     const raw = () => screen.getByLabelText(/raw intent json/i) as HTMLTextAreaElement;
@@ -249,7 +260,7 @@ describe('IntentComposer on a site without collections', () => {
 
   it('keeps unfinished raw JSON untouched when a collection is created', async () => {
     renderComposer();
-    await findPanel();
+    await findFocusedPanel();
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     fireEvent.click(await screen.findByRole('button', { name: /raw json/i }));
     fireEvent.change(screen.getByLabelText(/raw intent json/i), { target: { value: '{ "name": ' } });

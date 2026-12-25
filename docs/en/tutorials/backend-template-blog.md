@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-11-19T09:00:27.434Z
-contentHash: 4a73874cf7ffed05
-codeVerified: 2026-11-19T09:00:27.434Z
-codeVerifiedHash: 4a73874cf7ffed05
+version: 2
+lastUpdated: 2026-12-17T04:39:20.027Z
+contentHash: 468944b3c7a2a190
+codeVerified: 2026-12-17T04:39:20.027Z
+codeVerifiedHash: 468944b3c7a2a190
 codeVerifiedClaims: 12
 ---
 
@@ -43,7 +43,7 @@ curl -s "$CMS/api/v1/backend-templates/official" \
   -H "Authorization: Bearer $TOKEN" -H "X-Lumi-Site: $SITE"
 ```
 
-The response lists `wordpress-alike` with version `1.0.0`.
+The response lists `wordpress-alike` with version `1.0.1`.
 
 ## 2. Preview the install (plan)
 
@@ -56,7 +56,7 @@ curl -s -X POST "$CMS/api/v1/backend-templates/plans" \
   -H "Authorization: Bearer $TOKEN" -H "X-Lumi-Site: $SITE" \
   -H "Content-Type: application/json" \
   -d '{
-    "template": { "source": "official", "slug": "wordpress-alike", "version": "1.0.0" },
+    "template": { "source": "official", "slug": "wordpress-alike", "version": "1.0.1" },
     "targetSiteId": "'"$SITE"'"
   }'
 ```
@@ -106,7 +106,7 @@ result with `getBackendTemplateInstallation` and `{ "installationId": "<planId>"
 ## 5. The same in Studio
 
 Open **Data model → Backend templates** and pick **WordPress alike** and
-revision **1.0.0**. Choose the target site; there is no default. Leave the
+revision **1.0.1**. Choose the target site; there is no default. Leave the
 demo content off. Press **Preview**, check the counts and the collection
 list, then press **Install**. Changing any choice after the preview disables
 **Install** until you preview again.

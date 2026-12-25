@@ -3,6 +3,10 @@ import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import type { TmEntry, TmSource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
+import { usePermissions } from '@/lib/use-permissions';
+
+const TM = 'lumibase_translation_memory';
+const MT = 'lumibase_machine_translation';
 
 /**
  * Translation memory manager (translation-memory-ui Req 1–2).
@@ -89,7 +93,7 @@ function LookupPanel() {
   const [targetLang, setTargetLang] = useState('vi');
 
   const mutation = useMutation({
-    mutationFn: () => client.tm.lookup({ query, sourceLang, targetLang }),
+    mutationFn: () => client.tm.lookupWithMeta({ query, sourceLang, targetLang }),
   });
 
   return (
@@ -123,14 +127,19 @@ function LookupPanel() {
           </p>
         )}
         {mutation.isSuccess &&
-          (mutation.data ? (
+          (mutation.data.match ? (
             <div className="rounded-md border bg-muted/30 p-2 text-xs">
-              <p className="font-medium">{mutation.data.targetText}</p>
-              <p className="text-muted-foreground">similarity {mutation.data.similarity}%</p>
+              <p className="font-medium">{mutation.data.match.targetText}</p>
+              <p className="text-muted-foreground">similarity {mutation.data.match.similarity}%</p>
             </div>
           ) : (
             <p className="text-xs text-muted-foreground">No match above threshold.</p>
           ))}
+        {mutation.isSuccess && mutation.data.limited && (
+          <p className="text-xs text-muted-foreground" data-testid="tm-lookup-limited">
+            Only part of the memory was searched (work limit), so a closer match may exist.
+          </p>
+        )}
       </div>
     </section>
   );
@@ -194,7 +203,7 @@ function SourceBadge({ source }: { source: string }) {
   );
 }
 
-function EntryRow({ row }: { row: TmEntry }) {
+function EntryRow({ row, mayUpdate, mayDelete }: { row: TmEntry; mayUpdate: boolean; mayDelete: boolean }) {
   const client = getApiClient();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -268,22 +277,26 @@ function EntryRow({ row }: { row: TmEntry }) {
           </div>
         ) : (
           <div className="flex justify-end gap-1">
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              aria-label={`Edit TM entry ${row.id}`}
-              className="rounded p-1 text-muted-foreground hover:text-foreground"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => deleteMutation.mutate()}
-              aria-label={`Delete TM entry ${row.id}`}
-              className="rounded p-1 text-muted-foreground hover:text-destructive"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            {mayUpdate && (
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                aria-label={`Edit TM entry ${row.id}`}
+                className="rounded p-1 text-muted-foreground hover:text-foreground"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {mayDelete && (
+              <button
+                type="button"
+                onClick={() => deleteMutation.mutate()}
+                aria-label={`Delete TM entry ${row.id}`}
+                className="rounded p-1 text-muted-foreground hover:text-destructive"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         )}
       </td>
@@ -292,6 +305,35 @@ function EntryRow({ row }: { row: TmEntry }) {
 }
 
 export function TranslationMemoryPage() {
+  const permissions = usePermissions();
+  if (permissions.isLoading) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>;
+  if (!permissions.can(TM, 'read')) {
+    return (
+      <div className="space-y-2 p-6" data-testid="tm-page-forbidden">
+        <h1 className="text-xl font-semibold">Translation memory</h1>
+        <p className="text-sm text-muted-foreground">
+          You do not have permission to use translation memory. An administrator can grant
+          “Translation memory” (and “Machine translation” to translate) in Settings → Access.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <TranslationMemoryManager
+      mayCreate={permissions.can(TM, 'create')}
+      mayUpdate={permissions.can(TM, 'update')}
+      mayDelete={permissions.can(TM, 'delete')}
+      mayTranslate={permissions.can(MT, 'create')}
+    />
+  );
+}
+
+function TranslationMemoryManager({ mayCreate, mayUpdate, mayDelete, mayTranslate }: {
+  mayCreate: boolean;
+  mayUpdate: boolean;
+  mayDelete: boolean;
+  mayTranslate: boolean;
+}) {
   const client = getApiClient();
   const [adding, setAdding] = useState(false);
   const [sourceFilter, setSourceFilter] = useState('');
@@ -330,7 +372,7 @@ export function TranslationMemoryPage() {
             translating content.
           </p>
         </div>
-        {!adding && (
+        {!adding && mayCreate && (
           <button
             type="button"
             onClick={() => setAdding(true)}
@@ -345,7 +387,7 @@ export function TranslationMemoryPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <LookupPanel />
-        <TranslatePanel />
+        {mayTranslate && <TranslatePanel />}
       </div>
 
       <div className="rounded-lg border bg-background p-4">
@@ -402,7 +444,7 @@ export function TranslationMemoryPage() {
               </thead>
               <tbody>
                 {entries.map((row) => (
-                  <EntryRow key={row.id} row={row} />
+                  <EntryRow key={row.id} row={row} mayUpdate={mayUpdate} mayDelete={mayDelete} />
                 ))}
               </tbody>
             </table>
