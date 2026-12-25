@@ -1,6 +1,6 @@
 # Tasks — `agent-run-contract` (epic E03, issue #1116)
 
-> Status: **Đã qua phản biện vòng 1** ([review-log.md](review-log.md)); implementer đang làm. Requirements: [requirements.md](requirements.md). Design: [design.md](design.md).
+> Status: **S1–S10 đã ship trong v2.7.0** (verdict `accepted`, [review-verdict.md](review-verdict.md)); S11–S13 không xây, xem "Dưới vạch cắt". Requirements: [requirements.md](requirements.md). Design: [design.md](design.md).
 > Nhánh implementer: `claude/v270-agent-run-contract`. Migration `0096`. Setup Impact 580–589. Backlog B320–B329.
 
 ## Quy ước cho mọi slice
@@ -24,9 +24,9 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Files:** `packages/database/src/schema/access.ts` (`agentScope` + CHECK), `packages/database/src/schema/ai.ts` (`ownerAgent`, `dispatchKey`, `principalAgentScope`, ba index), `packages/database/drizzle/0096_agent_run_contract.sql`, `packages/database/drizzle/meta/_journal.json`.
 
-- [ ] 1.1 Thêm cột/index/CHECK đúng design §3.1. Viết migration **bằng tay**, idempotent (`IF NOT EXISTS`), không snapshot (C12: `meta/` chỉ có `0000_snapshot.json`, `db:generate` sẽ sinh lại toàn bộ schema).
-- [ ] 1.2 Đầu file SQL có chú thích khoá và thời lượng (mẫu `0080_identity_pools.sql:50-58`): `agent_runs_site_created_idx` quét toàn bảng.
-- [ ] 1.3 Xác nhận `lumibase_agent_goals`/`_runs`/`_tool_calls` không có trong `rls-policies.sql` (design §3.1) và ghi backlog B320.
+- [x] 1.1 Thêm cột/index/CHECK đúng design §3.1. Viết migration **bằng tay**, idempotent (`IF NOT EXISTS`), không snapshot (C12: `meta/` chỉ có `0000_snapshot.json`, `db:generate` sẽ sinh lại toàn bộ schema).
+- [x] 1.2 Đầu file SQL có chú thích khoá và thời lượng (mẫu `0080_identity_pools.sql:50-58`): `agent_runs_site_created_idx` quét toàn bảng.
+- [x] 1.3 Xác nhận `lumibase_agent_goals`/`_runs`/`_tool_calls` không có trong `rls-policies.sql` (design §3.1) và ghi backlog B320.
 
 **Tests:**
 - `packages/database` — test migration sẵn có: `migration-journal.test.ts` **sẽ đỏ trên nhánh này** vì `idx` nhảy từ 0093 sang 0096 (C13). Giữ 0096, không sửa test, báo đỏ có lý do; điều phối dồn số lúc tích hợp.
@@ -38,10 +38,10 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Files:** `packages/contracts/src/agent-runs.ts` (+ export ở `index.ts`), `services/agent-run-read-service.ts`, `routes/agent.ts` (thêm `GET /runs/:id`, `GET /goals/:id`; `GET /runs`, `GET /goals` đọc query), `services/agent-run-service.ts` (`listRuns` uỷ quyền sang service mới hoặc bị xoá nếu không còn nơi gọi).
 
-- [ ] 2.1 Zod: `RunListQuery`, `GoalListQuery`, `RunSummary`, cursor codec (`encodeCursor`/`decodeCursor`, base64url của `{v:1,id}`; giải mã lỗi ⇒ `null`).
-- [ ] 2.2 `AgentRunReadService` nhận `(db, siteId)`; mọi method nhận `access: RunAccess`. Ở slice này chỉ nhánh `admin` có người gọi, nhưng **chữ ký đã có `access`** và nhánh `agent` đã thêm điều kiện `owner_agent` — để S6 không phải mở lại SQL.
-- [ ] 2.3 Keyset bằng subquery theo dòng cursor (design §4.2). Tra dòng cursor trước; không thấy ⇒ ném `InvalidCursorError`.
-- [ ] 2.4 Route: không tham số ⇒ `data` y như hôm nay + `meta` (Req 1.5, 2.3).
+- [x] 2.1 Zod: `RunListQuery`, `GoalListQuery`, `RunSummary`, cursor codec (`encodeCursor`/`decodeCursor`, base64url của `{v:1,id}`; giải mã lỗi ⇒ `null`).
+- [x] 2.2 `AgentRunReadService` nhận `(db, siteId)`; mọi method nhận `access: RunAccess`. Ở slice này chỉ nhánh `admin` có người gọi, nhưng **chữ ký đã có `access`** và nhánh `agent` đã thêm điều kiện `owner_agent` — để S6 không phải mở lại SQL.
+- [x] 2.3 Keyset bằng subquery theo dòng cursor (design §4.2). Tra dòng cursor trước; không thấy ⇒ ném `InvalidCursorError`.
+- [x] 2.4 Route: không tham số ⇒ `data` y như hôm nay + `meta` (Req 1.5, 2.3).
 
 **Tests** (`__tests__/agent-run-read.db.integration.test.ts`):
 - `GET /runs/:id` đúng site ⇒ 200; id site khác ⇒ 404 🔒 *(gỡ `eq(siteId)` trong `getRun`)*.
@@ -58,11 +58,11 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Files:** `packages/contracts/src/agent-runs.ts` (`RunResultV1`), `services/agent-run-read-service.ts` (`runResult`), `routes/agent.ts` (`GET /runs/:id/result`).
 
-- [ ] 3.1 Dựng payload theo design §4.3; **đọc run sau cùng** (design §7.5).
-- [ ] 3.2 `maskSecrets` lúc đọc; giới hạn 64 KiB ⇒ `{truncated:true,bytes}`; 200 tool call / 100 artifact ⇒ `truncated.*`.
-- [ ] 3.3 `?schemaVersion=`; phiên bản lạ ⇒ `400 UNSUPPORTED_SCHEMA_VERSION` kèm `supported`.
-- [ ] 3.4 Tách approvals / questions theo `QUESTION_KIND`.
-- [ ] 3.5 Quy tắc che theo `access` (design §8) viết ngay ở đây dù người gọi `agent` chưa tồn tại: `access.kind==='agent' && run.principalAgentScope !== access.scope` ⇒ withheld.
+- [x] 3.1 Dựng payload theo design §4.3; **đọc run sau cùng** (design §7.5).
+- [x] 3.2 `maskSecrets` lúc đọc; giới hạn 64 KiB ⇒ `{truncated:true,bytes}`; 200 tool call / 100 artifact ⇒ `truncated.*`.
+- [x] 3.3 `?schemaVersion=`; phiên bản lạ ⇒ `400 UNSUPPORTED_SCHEMA_VERSION` kèm `supported`.
+- [x] 3.4 Tách approvals / questions theo `QUESTION_KIND`.
+- [x] 3.5 Quy tắc che theo `access` (design §8) viết ngay ở đây dù người gọi `agent` chưa tồn tại: `access.kind==='agent' && run.principalAgentScope !== access.scope` ⇒ withheld.
 
 **Tests** (`__tests__/agent-run-result.db.integration.test.ts`):
 - Run kết thúc: payload khớp `RunResultV1.parse`, `complete: true`, tool call theo thứ tự thời gian.
@@ -80,9 +80,9 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Files:** `services/agent-run-usage-meter.ts`, `services/agent-run-worker.ts` (bọc `llm`, ghi trong `finally`), `services/agent-run-service.ts` (`recordMeteredUsage`).
 
-- [ ] 4.1 `meterLLM` theo design §6.
-- [ ] 4.2 Worker ghi `metrics.usage` trong `finally`; lỗi ghi ⇒ `console.warn`, không ném.
-- [ ] 4.3 (C8 rút lại) `cancelRun` giữ nguyên; meter ghi sau mỗi lời gọi model và lần cuối trong `finally` (design §6). Test cho đúng cuộc đua cancel/usage.
+- [x] 4.1 `meterLLM` theo design §6.
+- [x] 4.2 Worker ghi `metrics.usage` trong `finally`; lỗi ghi ⇒ `console.warn`, không ném.
+- [x] 4.3 (C8 rút lại) `cancelRun` giữ nguyên; meter ghi sau mỗi lời gọi model và lần cuối trong `finally` (design §6). Test cho đúng cuộc đua cancel/usage.
 
 **Tests:**
 - Unit `services/__tests__/agent-run-usage-meter.test.ts`: hai lời gọi có usage + một không ⇒ `{modelCalls:3, inputTokens, outputTokens, unreportedCalls:1}`; lời gọi ném ⇒ không đếm; `llm=null` ⇒ số không.
@@ -99,11 +99,11 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Files:** `modules/release-flags/registry.ts` (một định nghĩa), `middleware/auth.ts` (`agentScope` trong `apiKeySnapshot`), `services/agent-scoped-credential.ts`, `middleware/studio-access.ts` (một dòng), `middleware/control-plane-access-guard.ts` (một dòng), `routes/agent.ts` (cổng 2 ở đầu router), `__tests__/security-guards.wiring.test.ts`.
 
-- [ ] 5.1 Flag `agent-runs.scoped-credentials`: `stage:'dark'`, `siteToggle:true`, `siteDefault:false`, `owner:'#1116'`, `removeBy:'2027-12-31'`.
-- [ ] 5.2 `agentScopeOf`, `matchAgentScopedRoute`, `agentScopeAdmission(c,{requireRoute})`, `admitsAgentScopedRequest`, `runAccessFor`, `runAccessForTransport` (design §3.3, §5.2, §5.3).
-- [ ] 5.3 Hai dòng admit, đúng vị trí design §5.2.
-- [ ] 5.4 Cổng 2: principal có `apiKey.agentScope != null` mà không qua admission ⇒ `403 AGENT_SCOPE_FORBIDDEN`.
-- [ ] 5.5 Kiểm **[Giả định]** `attachAccessBundle` luôn đặt `access` cho API key; nếu sai, ghi vào `review-log.md` trước khi tiếp.
+- [x] 5.1 Flag `agent-runs.scoped-credentials`: `stage:'dark'`, `siteToggle:true`, `siteDefault:false`, `owner:'#1116'`, `removeBy:'2027-12-31'`.
+- [x] 5.2 `agentScopeOf`, `matchAgentScopedRoute`, `agentScopeAdmission(c,{requireRoute})`, `admitsAgentScopedRequest`, `runAccessFor`, `runAccessForTransport` (design §3.3, §5.2, §5.3).
+- [x] 5.3 Hai dòng admit, đúng vị trí design §5.2.
+- [x] 5.4 Cổng 2: principal có `apiKey.agentScope != null` mà không qua admission ⇒ `403 AGENT_SCOPE_FORBIDDEN`.
+- [x] 5.5 Kiểm **[Giả định]** `attachAccessBundle` luôn đặt `access` cho API key; nếu sai, ghi vào `review-log.md` trước khi tiếp.
 
 **Tests:**
 - Unit `services/__tests__/agent-scoped-credential.test.ts` (bảng): `agentScopeOf` trả null cho user, anonymous, key org, key publishable, key không scope, scope sai mẫu, principal có cả `userId` 🔒 *(gỡ từng điều kiện, mỗi điều kiện một ca)*. `matchAgentScopedRoute` (dùng bảng tạm trong test) từ chối `/runs/`, `/runs/x/retry`, `//runs`, `/runs/a%2Fb`, `/runs/..`, method chữ thường, `HEAD`.
@@ -124,11 +124,11 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Files:** `routes/agent.ts` (`POST /goals`), `services/agent-run-service.ts` (`AgentRunEnvelope.principalAgentScope`, `createRun` ghi cột; xuất `isUniqueViolation` kèm tên constraint), `services/agent-scoped-credential.ts` (thêm dòng `goal.submit` vào allow-list), `packages/contracts/src/agent-runs.ts` (`dispatchKey`).
 
-- [ ] 6.1 `dispatchKey` cho **mọi** người gọi: tra → replay / `DISPATCH_KEY_CONFLICT`; unique violation ⇒ tra lại (design §4.4). Vân tay = toàn bộ thân trừ `dispatchKey`, tính trước `maskSecrets`, chỉ lưu hash, gỡ khỏi mọi response (C2). Goal + run trong **một** transaction kể cả khi `admit` trả `tx` null (C1). Thứ tự kiểm theo design §7.1 bước 2 (C3). Replay trả `stopReason` (C4).
-- [ ] 6.2 Scoped key: `async` bắt buộc; ép `assigneeAgent`, `source`; allow-list khoá `budget` (C5); ghi `owner_agent`, `principal_agent_scope`.
-- [ ] 6.3 Giới hạn 20 in-flight theo scope ⇒ `429 AGENT_RUN_LIMIT` (design §7.4).
-- [ ] 6.4 `EffectiveCapabilityService.resolveApiKey`: key có `agent_scope` + bundle admin ⇒ deny `AGENT_SCOPE_ADMIN_FORBIDDEN` (design §7.3, C6). Không thêm code ở worker.
-- [ ] 6.5 Kiểm **[Giả định]** design §3.4: không nơi nào từ chối `agent_name` chứa `:`.
+- [x] 6.1 `dispatchKey` cho **mọi** người gọi: tra → replay / `DISPATCH_KEY_CONFLICT`; unique violation ⇒ tra lại (design §4.4). Vân tay = toàn bộ thân trừ `dispatchKey`, tính trước `maskSecrets`, chỉ lưu hash, gỡ khỏi mọi response (C2). Goal + run trong **một** transaction kể cả khi `admit` trả `tx` null (C1). Thứ tự kiểm theo design §7.1 bước 2 (C3). Replay trả `stopReason` (C4).
+- [x] 6.2 Scoped key: `async` bắt buộc; ép `assigneeAgent`, `source`; allow-list khoá `budget` (C5); ghi `owner_agent`, `principal_agent_scope`.
+- [x] 6.3 Giới hạn 20 in-flight theo scope ⇒ `429 AGENT_RUN_LIMIT` (design §7.4).
+- [x] 6.4 `EffectiveCapabilityService.resolveApiKey`: key có `agent_scope` + bundle admin ⇒ deny `AGENT_SCOPE_ADMIN_FORBIDDEN` (design §7.3, C6). Không thêm code ở worker.
+- [x] 6.5 Kiểm **[Giả định]** design §3.4: không nơi nào từ chối `agent_name` chứa `:`.
 
 **Tests** (`__tests__/agent-scoped-submit.db.integration.test.ts`):
 - Scoped key nộp `{assigneeAgent:'lumibase-copilot', source:'user'}` ⇒ dòng goal có `assignee_agent='ext:orchestra'`, `source='api'`, `owner_agent='orchestra'`; dòng run có `agent_name='ext:orchestra'`, `principal_agent_scope='orchestra'` 🔒 *(gỡ phép ghi đè `assigneeAgent`)*.
@@ -151,10 +151,10 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Files:** `routes/agent.ts` (`GET /goals`, `GET /goals/:id`, `GET /runs`, `GET /runs/:id`, `GET /runs/:id/result`, `POST /runs/:id/cancel` dùng `runAccessFor`), `services/agent-run-service.ts` (`cancelRun(…, access?)`), `services/agent-scoped-credential.ts` (thêm sáu dòng allow-list).
 
-- [ ] 7.1 Mỗi handler: `const access = await runAccessFor(c); if (!access) → 403 FORBIDDEN`.
-- [ ] 7.2 `cancelRun` thêm điều kiện owner ở **cả** lần đọc lẫn `UPDATE` (design §7.2).
-- [ ] 7.3 Hình dạng cho scoped key: `RunSummary` không `metrics`/`budget`; goal rút gọn (design §4.1, §4.4).
-- [ ] 7.4 Tool call đã duyệt (design §8 dòng 2, C10): với scoped key, chỉ trả input/output khi `toolName` thuộc danh sách tên core skill; khác ⇒ `outputWithheld:'approved_non_core_tool'`. Danh sách lấy từ registry core (không chép tay). Test: core skill đã duyệt ⇒ có output và output không chứa field ngoài quyền của key; tool call đã duyệt với tên external/tên lạ ⇒ withheld 🔒 *(gỡ phép kiểm tên)*; admin vẫn thấy.
+- [x] 7.1 Mỗi handler: `const access = await runAccessFor(c); if (!access) → 403 FORBIDDEN`.
+- [x] 7.2 `cancelRun` thêm điều kiện owner ở **cả** lần đọc lẫn `UPDATE` (design §7.2).
+- [x] 7.3 Hình dạng cho scoped key: `RunSummary` không `metrics`/`budget`; goal rút gọn (design §4.1, §4.4).
+- [x] 7.4 Tool call đã duyệt (design §8 dòng 2, C10): với scoped key, chỉ trả input/output khi `toolName` thuộc danh sách tên core skill; khác ⇒ `outputWithheld:'approved_non_core_tool'`. Danh sách lấy từ registry core (không chép tay). Test: core skill đã duyệt ⇒ có output và output không chứa field ngoài quyền của key; tool call đã duyệt với tên external/tên lạ ⇒ withheld 🔒 *(gỡ phép kiểm tên)*; admin vẫn thấy.
 
 **Tests** (`__tests__/agent-scoped-isolation.db.integration.test.ts`) — dựng: site A có scoped key `a1`, `a2` (scope khác nhau), một admin; site B có scoped key `b1` **cùng scope với `a1`**:
 - `a1` đọc run của `a2`, run của admin, run transient của harness (`owner_agent` null, `assignee_agent='ext:<scope a1>'` ghi tay) ⇒ 404, và thân **bằng** thân của id không tồn tại 🔒 *(gỡ `owner_agent` khỏi `getRun`; ca "ghi tay assignee" bắt mutation đổi sang lọc theo `assignee_agent`)*.
@@ -174,10 +174,10 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Files:** `__tests__/agent-scoped-route-matrix.db.integration.test.ts`, `services/agent-scoped-credential.ts` (xuất `AGENT_SCOPE_DENIED_ROUTES` — danh sách tường minh các route đã phân loại là từ chối).
 
-- [ ] 8.1 Test đọc `routes/agent.ts`, trích mọi `agentRouter.<method>('<path>'`. Mỗi route phải thuộc **đúng một** trong hai danh sách: allow-list hoặc denied-list. Route không thuộc danh sách nào ⇒ đỏ với thông báo "phân loại route mới cho scoped key".
-- [ ] 8.2 Với mỗi route trong denied-list: gửi request thật bằng scoped key, Flag bật ⇒ status 403, và **không dòng nào** trong `agent_goals`, `agent_runs`, `agent_approvals`, `kill_switch`, `settings` thay đổi (đếm trước/sau).
-- [ ] 8.3 Với mỗi tiền tố trong `CONTROL_PLANE_PATHS` trừ `/api/v1/agent`: `GET` và `POST` bằng scoped key ⇒ 403.
-- [ ] 8.4 `GET /api/v1/permissions/me` bằng scoped key ⇒ đúng phản hồi của API key site thường (không đổi).
+- [x] 8.1 Test đọc `routes/agent.ts`, trích mọi `agentRouter.<method>('<path>'`. Mỗi route phải thuộc **đúng một** trong hai danh sách: allow-list hoặc denied-list. Route không thuộc danh sách nào ⇒ đỏ với thông báo "phân loại route mới cho scoped key".
+- [x] 8.2 Với mỗi route trong denied-list: gửi request thật bằng scoped key, Flag bật ⇒ status 403, và **không dòng nào** trong `agent_goals`, `agent_runs`, `agent_approvals`, `kill_switch`, `settings` thay đổi (đếm trước/sau).
+- [x] 8.3 Với mỗi tiền tố trong `CONTROL_PLANE_PATHS` trừ `/api/v1/agent`: `GET` và `POST` bằng scoped key ⇒ 403.
+- [x] 8.4 `GET /api/v1/permissions/me` bằng scoped key ⇒ đúng phản hồi của API key site thường (không đổi).
 
 🔒 *(thêm một route giả `agentRouter.get('/__probe'` trong bản sao nguồn mà test đọc ⇒ đỏ; đổi một `pattern` allow-list bỏ `$` ⇒ ca 8.2 của `/runs/:id/retry` đỏ)*.
 
@@ -187,11 +187,11 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Files:** `routes/api-keys.ts`, `services/access-service.ts`, `packages/contracts/src/agent-tools/schemas.ts` (`agentScope` trong `createApiKey`), `routes/agent.ts` (`GET /run-contract`, thêm dòng allow-list cuối), `docs/{en,vi}/features/agent-run-contract.md`, `docs/{en,vi}/api/hono-api-spec.md`, `docs/{en,vi}/data-model.md`, `docs/{en,vi}/security/route-guards.md`, `apps/cms/openapi.yaml`, `CHANGELOG.md`, `.kiro/specs/admin-setup-wizard/setup-impact.md`, `.kiro/steering/out-of-scope-backlog.md`.
 
-- [ ] 9.1 `validateAgentScopeInput({ agentScope, publishable, scope, flagEnabled })` dùng chung cho route và `AccessService.createApiKey`. `AccessServiceDeps` thêm `agentScopesEnabled?: () => Promise<boolean>`, truyền từ `routes/ai.ts` và `routes/mcp.ts`; vắng ⇒ từ chối (C11). Flag tắt ⇒ `VALIDATION` "Unrecognized key"; publishable/org ⇒ `AGENT_SCOPE_INVALID`.
-- [ ] 9.2 `publicApiKey` (cả hai bản: `routes/api-keys.ts:188` và `access-service.ts`) trả `agentScope`; audit `api_key_created` có `agentScope`.
-- [ ] 9.3 `POST /api-keys/:id/roles` **và** `/:id/policies` (C7; mẫu `screenPublishableAttachment`, `routes/api-keys.ts:97`): quyền admin + key có `agent_scope` ⇒ `409 AGENT_SCOPE_ADMIN_ROLE`. Rotate không đổi `agent_scope` (test).
-- [ ] 9.4 `GET /run-contract` theo design §4.5 (check `migration` qua `information_schema`, C14). Upgrade note: migration trước, code sau.
-- [ ] 9.5 Docs feature (en + vi cùng commit; nêu `maskSecrets` che cả `email`/`phone`/`address`, và cách xử lý run `enqueue_failed`): tổng quan, ví dụ request/response, bảng mã lỗi, "payload là dữ liệu không tin cậy", giới hạn của meter, Multi-tenancy (shared vs isolated + cách verify), Upgrade, **Agent runbook** bảy dòng:
+- [x] 9.1 `validateAgentScopeInput({ agentScope, publishable, scope, flagEnabled })` dùng chung cho route và `AccessService.createApiKey`. `AccessServiceDeps` thêm `agentScopesEnabled?: () => Promise<boolean>`, truyền từ `routes/ai.ts` và `routes/mcp.ts`; vắng ⇒ từ chối (C11). Flag tắt ⇒ `VALIDATION` "Unrecognized key"; publishable/org ⇒ `AGENT_SCOPE_INVALID`.
+- [x] 9.2 `publicApiKey` (cả hai bản: `routes/api-keys.ts:188` và `access-service.ts`) trả `agentScope`; audit `api_key_created` có `agentScope`.
+- [x] 9.3 `POST /api-keys/:id/roles` **và** `/:id/policies` (C7; mẫu `screenPublishableAttachment`, `routes/api-keys.ts:97`): quyền admin + key có `agent_scope` ⇒ `409 AGENT_SCOPE_ADMIN_ROLE`. Rotate không đổi `agent_scope` (test).
+- [x] 9.4 `GET /run-contract` theo design §4.5 (check `migration` qua `information_schema`, C14). Upgrade note: migration trước, code sau.
+- [x] 9.5 Docs feature (en + vi cùng commit; nêu `maskSecrets` che cả `email`/`phone`/`address`, và cách xử lý run `enqueue_failed`): tổng quan, ví dụ request/response, bảng mã lỗi, "payload là dữ liệu không tin cậy", giới hạn của meter, Multi-tenancy (shared vs isolated + cách verify), Upgrade, **Agent runbook** bảy dòng:
 
   | Năng lực | Lệnh / tool |
   |---|---|
@@ -202,11 +202,11 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
   | Upgrade | `resultSchemaVersions`; mục Upgrade của docs; migration `0096` |
   | Verify | `GET /run-contract` bằng scoped key ⇒ `principal.kind='agent'`; skill `getAgentRun` |
   | Roll back | tắt Flag; `revokeApiKey` (cách duy nhất dừng **mọi** đường, kể cả MCP — ở đó key chạy dưới tên `lumibase-copilot`); dữ liệu giữ nguyên |
-- [ ] 9.6 Docs i18n: chạy đủ quy trình CLAUDE.md (`docs:i18n:parity` → `verify` → `stamp-pair … --verified` → `detect` → bỏ artefact).
-- [ ] 9.7 Setup Impact: một dòng (số lấy bằng `pnpm registry:check` ngay trước khi merge; khoảng 580–589), kết quả dự kiến `n/a` kèm lý do.
-- [ ] 9.8 Ghi backlog (xem dưới). CHANGELOG mục Added + upgrade note về index trên `lumibase_agent_runs`.
-- [ ] 9.9 DoD §2d: đối chiếu `apps/studio/NATIVE_HOST_CONTRACT.md`, ghi kết quả.
-- [ ] 9.10 Ghi chú tích hợp cho E01 trong `review-log.md`: flag này phải nằm trong danh sách "chỉ người đổi" (D4, design T16); catalog mục `agent-runs` đọc `GET /run-contract`.
+- [x] 9.6 Docs i18n: chạy đủ quy trình CLAUDE.md (`docs:i18n:parity` → `verify` → `stamp-pair … --verified` → `detect` → bỏ artefact).
+- [x] 9.7 Setup Impact: một dòng (số lấy bằng `pnpm registry:check` ngay trước khi merge; khoảng 580–589), kết quả dự kiến `n/a` kèm lý do.
+- [x] 9.8 Ghi backlog (xem dưới). CHANGELOG mục Added + upgrade note về index trên `lumibase_agent_runs`.
+- [x] 9.9 DoD §2d: đối chiếu `apps/studio/NATIVE_HOST_CONTRACT.md`, ghi kết quả.
+- [x] 9.10 Ghi chú tích hợp cho E01 trong `review-log.md`: flag này phải nằm trong danh sách "chỉ người đổi" (D4, design T16); catalog mục `agent-runs` đọc `GET /run-contract`.
 
 **Tests** (`__tests__/agent-scoped-keys.db.integration.test.ts`):
 - Flag tắt: `POST /api-keys {agentScope}` ⇒ 400, không key nào được tạo 🔒 *(gỡ nhánh flag ⇒ key được tạo)*. Skill `createApiKey {agentScope}` qua `executeApproved` khi Flag tắt ⇒ lỗi, không key.
@@ -223,7 +223,14 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 ## Dưới vạch cắt
 
-## S10 — Skill đọc `getAgentRun`, `listAgentRuns`
+> **Trạng thái khi phát hành v2.7.0 (rà 2026-12-25, phiên quality):** S1–S9 đã ship và đã được tick ở trên; mỗi
+> acceptance criterion có test trong [`test-catalog.json`](test-catalog.json) (`pnpm test:catalog E03`).
+> **S10 đã ship** (`7eaf3164`: `getAgentRun`, `listAgentRuns`; Req 12.3). **S11, S12, S13 không được xây**:
+> Req 11.2–11.4 (`POST /runs/:id/settle`, bộ lọc và nút "Settle & retry" trong Studio) còn mở ở **B329** (gốc: B82), đo usage
+> ở đoạn resume sau duyệt còn mở ở **B322**. Không docs, CHANGELOG hay descriptor nào nói các phần này đã có.
+
+
+## S10 — Skill đọc `getAgentRun`, `listAgentRuns` — **đã ship**
 
 **Files:** `services/agent-run-tools.ts`, `services/ai-harness.ts` (một field + một dòng, design §12 — **thống nhất với E02 trước**), `routes/mcp.ts` (dựng `agentRuns` context bằng `runAccessForTransport`), `packages/contracts/src/agent-tools/schemas.ts` + `packages/ai-skills/src/skills.ts` (khối cuối file), fixture `packages/mcp-server` nếu test đồng bộ registry yêu cầu.
 
@@ -231,19 +238,19 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Done:** docs ghi cảnh báo "mỗi tools/call tạo một run" (design §4.7).
 
-## S11 — Settle run `stale_unverified` (API)
+## S11 — Settle run `stale_unverified` (API) — **không xây trong v2.7.0 (B329)**
 
 **Files:** `services/agent-run-service.ts` (`settleUnknownExecution`), `routes/agent.ts` (`POST /runs/:id/settle`), denied-list của S8.
 
 **Tests:** run `failed` + tool call `running` ⇒ retry `RUN_OUTCOME_UNKNOWN`; settle bằng phiên admin ⇒ tool call `failed`, `metrics.outcomeUnknown=false`, `activity` có `agent_run.settled`; retry sau đó 201. API key org (admin) ⇒ `403 HUMAN_REQUIRED` 🔒 *(đổi sang kiểm `controlPlaneAdmin`)*; scoped key ⇒ 403 ở guard; run đang chạy ⇒ `409 RUN_ACTIVE` 🔒; hai settle đồng thời ⇒ một dòng activity.
 
-## S12 — Studio: lọc `stale_unverified`, "Settle & retry"
+## S12 — Studio: lọc `stale_unverified`, "Settle & retry" — **không xây trong v2.7.0 (B329)**
 
 **Files:** `apps/studio/src/modules/mission-control/api.ts`, trang hiển thị run (implementer xác định: `activity-feed.tsx` hoặc `goals-page.tsx`), `apps/studio/src/locales/*` (chỉ khoá trong namespace mission-control).
 
 **Tests:** component test: bộ lọc gọi `?stopReason=stale_unverified`; danh sách rỗng có empty state thiết kế (rule #10 — bộ lọc là select); nút cần xác nhận; lỗi `HUMAN_REQUIRED` hiển thị thông báo.
 
-## S13 — Đo usage ở đoạn resume sau duyệt
+## S13 — Đo usage ở đoạn resume sau duyệt — **không xây trong v2.7.0 (B322)**
 
 **Files:** handler `POST /approvals/:id/decide` trong `routes/agent.ts` (**vùng của E02** — chỉ làm khi E02 đã merge và đồng ý vùng dòng).
 

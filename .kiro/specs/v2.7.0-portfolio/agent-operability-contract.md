@@ -12,7 +12,7 @@ Epic nào thiếu một mục dưới đây thì chưa xong.
 | Enable / disable | Bật, tắt cho một site qua đường có quản trị | Test chạy cả ON lẫn OFF; OFF thì route trả `404` như không tồn tại |
 | Modify | Đổi cấu hình qua skill hoặc MCP tool, không sửa DB tay | Skill có tên, `requiredCapabilities` đúng, schema trong `@lumibase/contracts`, có test |
 | Upgrade | Biết phiên bản mới đổi gì với tính năng này | Migration chỉ thêm, an toàn khi cờ tắt và khi chạy code N-1; mục "Upgrade" trong docs |
-| Verify | Tự xác nhận tính năng chạy đúng sau khi bật | Một phép kiểm chỉ đọc có kết quả máy đọc được |
+| Verify | Tự xác nhận tính năng chạy đúng sau khi bật | Một phép kiểm chỉ đọc có kết quả máy đọc được. Agent đọc cả `findings`, không chỉ `ok`: một Finding `warning` (ví dụ sweep hết hạn duyệt không chạy) vẫn đi cùng `ok: true` |
 | Roll back | Tắt mà không mất dữ liệu | Test: bật → ghi → tắt → bật lại, dữ liệu còn nguyên |
 
 Mỗi epic có một runbook cho agent trong docs của tính năng (en và vi), mục **"Agent runbook"**, đủ 7 dòng trên với lệnh hoặc tool cụ thể.

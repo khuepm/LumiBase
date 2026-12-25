@@ -104,6 +104,36 @@ pnpm lint                          # ESLint
 
 All tests use **Vitest**. Property-based tests use **fast-check**. Integration tests use Hono's `testClient`.
 
+### Test case catalog
+
+Which tests prove which requirement of a spec is recorded next to the spec, in
+`.kiro/specs/<epic>/test-catalog.json`, and read with one command:
+
+```bash
+pnpm test:catalog                    # epics and their coverage
+pnpm test:catalog flows-reliability  # an epic, by slug or id (E06)
+pnpm test:catalog E06 2.4            # a requirement (2) or acceptance criterion (2.4)
+pnpm test:catalog B166               # a backlog id
+pnpm test:catalog flows.mail         # a release flag or feature catalog key
+pnpm test:catalog apps/cms/src/services/flow-mail.ts   # a source or test file: what concerns it
+pnpm test:catalog E06 --gaps         # what no test proves yet
+pnpm test:catalog E06 2 --commands   # the commands that run just those tests
+pnpm test:catalog:check              # part of check:all
+```
+
+Add `--json` for machine-readable output. Requirement text, tasks, backlog rows,
+test names and run commands are read from their sources; only the link from an
+acceptance criterion to its tests is kept by hand. When you add or rename a test
+for a spec, either edit that link in `test-catalog.json` or put
+`// @covers <epic-slug> <criterion>[, <criterion>]` above the test. A criterion
+with no test needs a `noTest` reason or a `gaps` entry; every gap names a backlog
+id or `[owner: …]`. Until an epic ships (`status` other than `shipped`), the tests
+its `tasks.md` asks for count as its planned cases, and `planned` adds more.
+Before you change a file, ask the catalog for it: the answer lists the criteria
+whose tests import that file or whose task names it. The check fails on a listed test that no
+longer exists and on a criterion with none of these. Write gaps as the behaviour
+that is required, never as a way to break released code: the repository is public.
+
 ## Environment setup
 
 ```bash

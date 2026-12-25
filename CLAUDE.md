@@ -101,6 +101,15 @@ pnpm -F @lumibase/cms test
 pnpm test           # all packages
 ```
 
+### Find the tests of a feature, epic or requirement
+```bash
+pnpm test:catalog                 # epics that have a catalog
+pnpm test:catalog E06 2.4         # requirement text, its tests, how to run them, known gaps
+pnpm test:catalog:check           # fails on a stale or incomplete catalog (in check:all)
+```
+The link from requirement to test lives in `.kiro/specs/<epic>/test-catalog.json`; keep it
+current when you add, rename or remove a test for a spec (`AGENTS.md` → Test case catalog).
+
 ### Add a migration
 ```bash
 pnpm db:generate    # root scripts; the package itself defines `generate`/`migrate`,
