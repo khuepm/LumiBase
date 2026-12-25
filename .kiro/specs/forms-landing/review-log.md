@@ -287,3 +287,80 @@ database chạy trước, thì không được routing ngay mà chờ lượt qu
 | bỏ audit đổi trạng thái | đỏ |
 | trả lỗi mail cho mọi người | đỏ |
 | nhận mọi collection `form_embed` | đỏ |
+
+## Báo cáo bàn giao (S9)
+
+Commit đầu của implementer trên nhánh: `97f1ed68f` (merge S1). Diff để review: `0cdb5556d..HEAD`, trong đó có
+hai slice của epic khác được merge vào: E01 slice 0 (`df04169e7`) và E02 slice 1 (`ddb23af17`).
+Commit `df04169e7` mang author sai do cấu hình git của container bị đổi; sửa cần force-push nên tôi để nguyên và đã báo điều phối.
+
+### DoD §2b — multi-tenant
+
+| Mục | Kết quả | Chứng minh |
+|---|---|---|
+| Dùng chung / cô lập | Dùng chung: khoá mã hoá, cấu hình challenge, SMTP, trần theo env, bucket IP `rl:forms:ip:*` và `rl:forms:read:*` (cố ý, SEC-12). Theo site: ba bảng, cờ, quyền, trần ngày, trần theo form, trần email | `docs/en/features/forms.md` §8, §12 |
+| Query mang `site_id`, có trong `rls-policies.sql` | Có; S11 thêm `site_id` vào ba `JOIN` còn thiếu | `rls-policies.db.integration.test.ts`, `rls-scope.wiring.test.ts` |
+| Hai site | Form, submission, đếm và cache không lẫn | `forms-admin`, `forms-submit`, `forms-cache`, `forms-status` ("counts this site only"), `forms-agent-tools` |
+| Cache purge sau ghi | Có, cả ở đường skill và config import | `forms-cache`, `forms-agent-tools` |
+| Cron / queue đủ provider, parity Workers | Sweep nhận limiter và bộ đọc cờ trên cả hai runtime | `cloudflare-cron-parity.test.ts`, `forms-flag-data-rights` |
+| DB routing | Không thêm nơi dựng db | `database-routing.wiring.test.ts` |
+
+### DoD §2c — route guard
+
+| Mục | Kết quả | Chứng minh |
+|---|---|---|
+| Phân loại surface | `/api/v1/forms` thuộc Studio plane, có trong `ADMIN_CHANGE_AUDIT_PREFIXES`; hai route công khai mount riêng | `security-guards.wiring.test.ts`, `admin-change-audit.test.ts`, `platform-seams.wiring.test.ts` |
+| Cờ trước mọi route, trừ `/status` | Có; `/status` đòi Released rồi site admin | `security-guards.wiring.test.ts` (khối "forms release flag"), `forms-flag`, `forms-status` |
+| Skill mang quyền của người yêu cầu | Site admin, kiểm lại người yêu cầu khi thực thi approval | `forms-agent-tools` |
+| Client credential, AI trả phí, external action, preview | Không áp dụng | — |
+
+### DoD §2d — native host
+
+C1, C2: Forms gọi qua `getApiClient()`, tải tệp qua `rawFetch`, không đụng token store. C6: endpoint nằm dưới
+`/api/v1`, cùng CORS với phần còn lại. C3, C4, C5, C7, C8, C10: không đổi. Trạng thái cờ đọc bằng hook sẵn có.
+Chưa thử trong một native host thật.
+
+### Lệnh đã chạy và kết quả
+
+Máy 4 lõi, Postgres 16 và Redis dùng tạm. Bộ CMS chạy theo hai chế độ của CI, chia 4 database.
+`pnpm typecheck` và bộ CMS chạy trên `8a2e2bb78` (commit mã cuối); các dòng khác chạy trước bản sửa F1, vốn chỉ
+đụng `apps/cms/src/modules/forms`.
+
+| Lệnh | Kết quả |
+|---|---|
+| `pnpm typecheck` | 26/26 task đạt |
+| `pnpm check:all` | đạt |
+| `pnpm build` | 16/16 task đạt |
+| CMS, 266 file `integration`, env như job DB của CI | 3748 đạt, 0 đỏ, 18 bỏ qua |
+| CMS, 692 file còn lại, chỉ có `DATABASE_URL` | 8437 đạt, 3 đỏ, 14 bỏ qua; ba ca đỏ ở dưới |
+| `packages/`: contracts, sdk, vue, svelte, astro, cli, mcp-server, database | 433, 329, 30, 13, 14, 181 (1 bỏ qua), 394, 55: đạt |
+| `apps/studio` / `apps/docs` | 1694 đạt / 166 đạt |
+| Ngân sách bundle Studio, `pnpm verify:worker-startup` | đạt, còn sát: JS ban đầu 201,4 / 202,1 kB gzip; Worker khởi động, `/health` trả 200 |
+| `pnpm docs:i18n:detect`, `pnpm registry:check` | 243/243 up-to-date; id không trùng |
+
+Ba ca đỏ, không ca nào do nhánh này:
+
+- `eval/jev-benchmark/.../guards.test.ts`: bản sao để chạy test không có `.git`; trong checkout thật đạt 26/26.
+- `golden-path.e2e.test.ts`: cần env của job e2e trong CI; có env đó thì đạt (10/10 cùng hai bộ e2e khác).
+- `config/__tests__/production.test.ts` ("path traversal"): đỏ y hệt trên merge-base của `main` trong container này.
+
+Một lượt trước đó cho cả bộ dùng thêm env của CI ra 46 ca đỏ. 45 ca do env đó (test đơn vị với database giả;
+chỉ có `DATABASE_URL` thì đạt, 43 ca cũng đỏ trên merge-base). Ca còn lại là lỗi thật của tôi từ S4: lượt quét
+Workers đưa `tenantGate` qua một biến nên guard của #1106 không thấy. Đã sửa ở mã, không sửa guard đó. Khẳng
+định cùng dòng trong khối test "forms release flag" (tôi viết ở S4) được đổi theo cú pháp mới, cùng độ chặt.
+
+### Trả lời review Phase 3
+
+- **F1 (đã sửa, `8a2e2bb78`)**: validator từ chối chuỗi có U+0000 hoặc nửa cặp surrogate bằng `422`, trước khi trừ
+  trần ngày. Test 🔒 trong `forms-limits` gửi ba chuỗi hỏng trên cả ba field: `422`, không có row, không khoá
+  `site-day` nào bị trừ. Bỏ phép kiểm → đỏ.
+- Cùng loại lỗi, tôi tìm thêm: `%00` trong `:formId` ở hai route công khai trả `500`. Nay là `404`; bỏ phép kiểm → đỏ.
+- Ba điểm Low không chặn, để nguyên theo reviewer: (a) người ẩn danh phân biệt được site đang bật hay tắt Forms qua
+  thân `404`/`401`, không lộ việc một form có tồn tại; (b) khoá `__proto__` trong `data` bị bỏ im lặng thay vì `422`,
+  không gây pollution; (c) field đã lưu dạng rõ, sau đó phân loại `pii` rồi bị gỡ khỏi form, thì câu trả lời cũ hiện lại.
+
+### Chưa làm, và để lại có chủ ý
+
+- B300 (hợp nhất captcha), B301 (đo usage email từ sweep), B302 (quyền `form:<key>` trên feed), B303 (bản sao ngoài tầm erasure, O4).
+- Chưa thử trên Workers thật, với Turnstile/hCaptcha thật hay mail server thật: chỉ fake.
+- P13, P14, P15 là điểm phát sinh sau vòng 1, reviewer chưa trả lời.

@@ -106,13 +106,13 @@ bất cứ thứ gì trong S1–S9. Trong S3, thứ tự ưu tiên nếu phải 
   - [x] 8.4 `CHANGELOG.md`: Forms `dark`, biến môi trường, ghi chú §8.4 của design.
   - [x] 8.5 Setup Impact row 566+ (cờ, status, skill, trần); `pnpm registry:check`.
   - [x] 8.6 Backlog: B300 (hợp nhất captcha), B301 (usage của email từ sweep), B302 (quyền `form:<key>` trên Change Feed), và mọi finding ngoài phạm vi phát sinh.
-  - [ ] 8.7 DoD §2b, §2c, §2d: điền checklist vào báo cáo, kèm tên test chứng minh từng dòng.
+  - [x] 8.7 DoD §2b, §2c, §2d: điền checklist vào báo cáo, kèm tên test chứng minh từng dòng.
   - Done: R9.1–R9.6; `pnpm docs:i18n:detect` báo các cặp đã chạm là up-to-date.
 
-- [ ] **S9. Bàn giao cho security review (Phase 3)**
-  - [ ] 9.1 Chạy lại toàn bộ: `pnpm typecheck`, `pnpm test`, `pnpm build`; ghi kết quả thật.
-  - [ ] 9.2 Viết vào `review-log.md`: commit đầu nhánh, bảng đột biến của S2–S6, phần chưa làm.
-  - [ ] 9.3 Báo cho phiên research. Implementer không tự nghiệm thu.
+- [x] **S9. Bàn giao cho security review (Phase 3)**
+  - [x] 9.1 Chạy lại toàn bộ: `pnpm typecheck`, `pnpm test`, `pnpm build`; ghi kết quả thật.
+  - [x] 9.2 Viết vào `review-log.md`: commit đầu nhánh, bảng đột biến của S2–S6, phần chưa làm.
+  - [x] 9.3 Báo cho phiên research. Implementer không tự nghiệm thu.
   - Done: phiên research nhận được commit hash và báo cáo.
 
 ══════════════════════════ CUT LINE ══════════════════════════
