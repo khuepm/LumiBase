@@ -219,7 +219,9 @@ item của nó không còn, kể cả những tài liệu có từ trước nân
    (Meilisearch: `pagination.maxTotalHits`, mặc định 1000).
 3. Công việc của mỗi request SHALL có giới hạn: pha dọn được chia trang qua cùng cơ chế
    `nextCursor` của reindex; client gọi tiếp tới khi `nextCursor` là `null`.
-4. Tài liệu của một Live row SHALL NOT bao giờ bị gỡ, kể cả khi engine áp dụng lệnh xoá trễ.
+4. Tài liệu của một Live row SHALL NOT bao giờ bị gỡ, và tài liệu mồ côi SHALL NOT bị bỏ sót,
+   kể cả khi engine áp dụng lệnh xoá trễ: phép quét chỉ được báo là xong sau một lượt không gỡ
+   gì (hoặc khi cả index nằm trong một lần đọc).
 5. Response SHALL cho biết số tài liệu đã gỡ (`removed`). IF phép quét không đi hết được THEN
    response SHALL nói rõ điều đó bằng một trường máy đọc được; im lặng coi như xong là không
    được phép.
