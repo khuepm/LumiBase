@@ -59,6 +59,7 @@ export const UNROUTED_QUEUE_CONSUMERS: Readonly<Record<string, { file: string; w
  * runs the same sweeps through `cloudflare-cron-parity.ts` `perDatabase`.
  */
 export const ROUTED_DOCKER_CRON_TASKS: readonly string[] = Object.freeze([
+  'form-routing',
   'audit-rotation',
   'pageview-flush',
   'veto-sweep',

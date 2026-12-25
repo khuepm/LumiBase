@@ -256,7 +256,7 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only gate — DB integration', () =
     const declared = Object.entries(CORE_SKILLS)
       .filter(([name, skill]) => name !== PROBE && skill.humanOnly === true)
       .map(([name]) => name);
-    expect(declared.sort()).toEqual(['createCdcSubscription', 'createIntent', 'revertFlow', 'setApprovalTtl', 'updateFlow']);
+    expect(declared.sort()).toEqual(['createCdcSubscription', 'createForm', 'createIntent', 'revertFlow', 'setApprovalTtl', 'updateFlow', 'updateForm']);
   });
 
   // ── Who releases it ──────────────────────────────────────────────────────

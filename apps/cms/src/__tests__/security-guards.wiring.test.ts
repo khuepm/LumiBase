@@ -323,3 +323,36 @@ describe('security guard wiring — agent-scoped API keys (#1116)', () => {
     }
   });
 });
+
+describe('security guard wiring — forms release flag (#870, E07)', () => {
+  const publicRoutes = read('modules/forms/public-routes.ts');
+  const staffRoutes = read('modules/forms/routes.ts');
+
+  it('both anonymous handlers carry the flag themselves, and only they are mounted', () => {
+    expect(publicRoutes).toContain("const formsReleased = requireReleaseFlag('forms');");
+    expect(publicRoutes).toMatch(/const refused = await formsReleased\(c, async \(\) => \{/);
+    const handlers = [...publicRoutes.matchAll(/^export const (\w+): Handler<AppEnv> = (\w+)\(/gm)].map((m) => [m[1], m[2]]);
+    expect(handlers).toEqual([['getPublicForm', 'released'], ['postSubmission', 'released']]);
+    expect(read('index.ts')).toContain("import { getPublicForm, postSubmission } from './modules/forms/public-routes';");
+  });
+
+  it('the staff router checks the flag before every route except the status check', () => {
+    const gate = staffRoutes.indexOf("formsRouter.use('*', requireReleaseFlag('forms'));");
+    expect(gate).toBeGreaterThan(-1);
+    const early = [...staffRoutes.slice(0, gate).matchAll(/formsRouter\.\w+\([^)]*/g)].map((m) => m[0].replace(/\s+/g, ' '));
+    expect(early).toEqual([expect.stringMatching(/^formsRouter\.get\( '\/status', async \(c, next$/)]);
+    expect(staffRoutes.slice(0, gate)).toMatch(/released === true\) return next\(\);[\s\S]*requireSiteAdmin\(\),/);
+  });
+
+  it('data rights do not depend on the flag (R3.5)', () => {
+    for (const file of ['modules/forms/privacy.ts', 'services/erasure-service.ts', 'routes/admin-sar.ts', 'services/rewrap-worker.ts', 'services/scheduler-worker.ts']) {
+      expect(read(file), file).not.toMatch(/release-flags|formsRoutingEnabled|requireReleaseFlag|forms\/flag|'\.\/flag'/);
+    }
+  });
+
+  it('the sweep reads the flag from the control plane on both runtimes', () => {
+    expect(read('serve.ts')).toMatch(/sweepFormRouting\(\{ tenantGate, db: pass\.db, systemDb: rotatorDb,/);
+    expect(read('cloudflare-cron-parity.ts')).toMatch(/systemDb: deps\.systemDb \?\? deps\.db, db: pass\.db/);
+    expect(read('cloudflare-cron-parity.ts')).toMatch(/sweepFormRouting\(\{\s*tenantGate, db, systemDb, emailService/);
+  });
+});

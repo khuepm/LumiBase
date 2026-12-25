@@ -4,6 +4,7 @@ import { CdcOperationSchema, CdcSubscriptionKindSchema } from '../schemas/cdc-fe
 import { CONDITION_UPGRADE_ACTIONS } from '../schemas/flow-upgrade';
 import { DeploymentStatusSchema } from '../schemas/deployment';
 import { BackendTemplateToolSchemas } from '../backend-templates/tools';
+import { FormToolSchemas } from './forms';
 import { ThemeOverridesSchema } from '../schemas/site-config';
 
 /**
@@ -665,6 +666,8 @@ export const AgentToolSchemas = {
 
   // ── Agent runs (#1116) ───────────────────────────────────────────────────
   ...AgentRunToolSchemas,
+  // ── forms (#870) ─────────────────────────────────────────────────────────
+  ...FormToolSchemas,
 } as const satisfies Record<string, z.ZodType>;
 
 export type AgentToolName = keyof typeof AgentToolSchemas;

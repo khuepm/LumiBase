@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { buildAgentNotifier } from '../modules/notifications/notify-context';
 import { backendTemplateToolsFor } from './backend-templates';
+import { formToolsFor } from '../modules/forms/routes';
 import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { AISecureHarness } from '../services/ai-harness';
 import { systemDbFor } from '../middleware/db';
@@ -236,6 +237,8 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     env: c.env as unknown as Record<string, unknown>,
     // An approved `instantiateBackendTemplate` (#906) executes here.
     backendTemplates: backendTemplateToolsFor(c),
+    // Approved `createForm` / `updateForm` (#870) execute here.
+    forms: formToolsFor(c),
   });
 }
 

@@ -1992,7 +1992,7 @@ hard-deletes `items` + `revisions` while **preserving** the tamper-evident
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET`  | `/api/v1/admin/field-access-log` | Query decrypted-read audit of `pii`/`phi` fields (never values). |
-| `POST` | `/api/v1/admin/sar/export` | Subject Access Request: export one subject's decrypted records + provenance. Forces a `field_access_log` entry (Req 13.2). |
+| `POST` | `/api/v1/admin/sar/export` | Subject Access Request: export one subject's decrypted records + provenance. Forces a `field_access_log` entry (Req 13.2). The scope `forms:submissions` is paged: send `nextCursor` back as `cursor`. |
 
 ---
 
@@ -2074,6 +2074,26 @@ Site-admin scope (`requireSiteAdmin`). Backed by the shared EmailService
 exactly one of `templateKey` or `inline: { subject, html?, text? }` `}`.
 Returns `502 DELIVERY_FAILED`, `404 NOT_FOUND` (template), or
 `503 EMAIL_NOT_CONFIGURED` (degraded mode).
+
+### Forms (epic #870)
+
+Guide: [features/forms.md](../features/forms.md). `:formId` is the id or the key. The two public routes never read a token; staff routes check the rights `lumibase_forms` and `lumibase_form_submissions`. While the release flag `forms` is off, all of them answer `404 NOT_FOUND`, except the status check once forms are released.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/forms/:formId/public` | public | The form as a visitor may see it: fields, consent text and version, thank-you text, human check. No recipients, retention or spam settings. Cacheable when `?site=` names the site. `404` for a draft, `410 FORM_CLOSED`, `429 RATE_LIMITED` |
+| `POST` | `/api/v1/forms/:formId/submissions` | public | Send an answer: `{ data, consent?, challengeToken?, idempotencyKey?, elapsedMs?, website? }`. `201 { id }`; `422 VALIDATION` with `field` = `data.<name>`; `422 CONSENT_OUTDATED`, `CHALLENGE_FAILED`; `403 ORIGIN_NOT_ALLOWED`; `413 PAYLOAD_TOO_LARGE`; `429 RATE_LIMITED` (per IP, per form, or per site and day); `503 RATE_LIMIT_UNAVAILABLE`, `CHALLENGE_UNAVAILABLE` |
+| `GET` | `/api/v1/forms/status` | site admin | Whether forms work here: `released`, `enabled`, the worst `status`, `checks` with a `code` each, and `counts`. Answers while forms are off for the site |
+| `GET` | `/api/v1/forms` | staff | Forms, with the number of answers per status in `meta.counts` |
+| `POST` | `/api/v1/forms` | staff | Create a form. `409 KEY_TAKEN`; `422 ENCRYPTION_UNAVAILABLE` when it opens with personal questions and no key is configured |
+| `GET` | `/api/v1/forms/:id` | staff | One form |
+| `PATCH` | `/api/v1/forms/:id` | staff | Change a form. A changed consent text becomes a new version |
+| `DELETE` | `/api/v1/forms/:id` | staff | Delete a form and its answers (audited) |
+| `GET` | `/api/v1/forms/:id/submissions` | staff | Answers, newest first: `?status=&from=&to=&cursor=&limit=`. Personal data is `[masked]`; `?reveal=true` needs `read_decrypted` and is audited |
+| `GET` | `/api/v1/forms/:id/submissions/export` | staff | `?format=csv` or `json`, same filters and masking (audited). A large export stops early; continue with `?cursor=` from the header `X-LumiBase-Next-Cursor` |
+| `PATCH` | `/api/v1/forms/:id/submissions/:submissionId` | staff | `{ status }`: `received`, `processed` or `spam` (audited) |
+| `DELETE` | `/api/v1/forms/:id/submissions/:submissionId` | staff | Delete one answer (audited) |
+| `POST` | `/api/v1/forms/block/install` | site admin | Add the `form_embed` block collection (idempotent). `409 COLLECTION_EXISTS` when the site has its own collection of that name |
 
 ### Memberships & newsletters (epic #672)
 

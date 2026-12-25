@@ -1,10 +1,10 @@
 ---
-version: 5
-lastUpdated: 2026-12-19T02:42:16.187Z
+version: 6
+lastUpdated: 2026-12-24T22:03:51.496Z
 sourceLang: en
-contentHash: 94f1ce4331ae971a
-codeVerified: 2026-12-19T02:42:16.187Z
-codeVerifiedHash: 94f1ce4331ae971a
+contentHash: 2d96a4c44711032e
+codeVerified: 2026-12-24T22:03:51.496Z
+codeVerifiedHash: 2d96a4c44711032e
 codeVerifiedClaims: 16
 ---
 
@@ -57,6 +57,7 @@ ItemService mutation ──(same request)──▶ lumibase_cdc_change_events (o
 - **Resource kinds**: `items.*` are content-row changes (the default). Schema DDL emits `collections.*` (with `collection`/`itemId` = the collection name) and `fields.*` (`collection` = owning collection, `itemId` = field name); their `data` is the definition, stored verbatim (schema metadata carries no per-field pii/phi classification, so masking is item-only). A consumer that only wants content changes filters on the `items.` prefix.
 - **Settings events**: a write to a site setting emits `settings.create`, `settings.update` or `settings.delete`, with `collection` = `settings:site` and `itemId` = the setting key. They come from `POST`/`DELETE /api/v1/settings`, the `upsertSetting`/`deleteSetting` agent skills, and the dedicated config endpoints for upload policy, DAM, OpenAPI, preview and envelope encryption. `data` is `{ key, scope, value }`, and **the value never carries a secret**: before the event is stored, every field whose name suggests one (`secret`, `token`, `password`, any name containing `key`, hashes, salts, signatures, certificates, connection strings) is replaced by `[redacted]`, and so is any string that looks like a PEM block or a URL with embedded credentials. This is stricter than the settings read API on purpose: an event is stored for the retention window and sent to webhooks. Platform-owned keys (`environment.*`) emit the key alone. To get the current value, read `GET /api/v1/settings/:key`. An empty `collections` filter includes settings events; name `settings:site` to receive only them. Not emitted: settings written by setup, by forking a Content Environment, by a restore, and the instance-wide password policy.
 - **Auth events** (`auth.user.created`, `auth.user.login`, `auth.session.revoked`, …) have `collection` = `auth:<event>` and `itemId` = the user id; `data` carries ids only, never an address or a token. They are opt-in: an empty `collections` filter means all content and schema, not these. A consumer receives them only by listing them, e.g. `collections: ["auth:user.created"]`. See [Auth events](../architecture/platform-extension-points.md#auth-events).
+- **Form submissions** (`form.submission.created`) have `collection` = `form:<key>` and `itemId` = the submission id; personal data in `data` is `[masked]`. Same rule as auth events: a consumer receives them only by listing them, e.g. `collections: ["form:contact"]`. See [Forms](./forms.md).
 - Versioning: additive fields keep `schemaVersion: 1`; renames/removals bump it, and the previous version stays serializable for at least one minor release. `EventEnvelopeSchema` in `@lumibase/contracts/schemas` is the source of truth.
 
 ## 3. Pull consumers

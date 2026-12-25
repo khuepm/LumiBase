@@ -3,6 +3,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  DefaultGlobalNotFound,
   Outlet,
   redirect,
   useNavigate,
@@ -12,6 +13,7 @@ import { AppShell } from './components/app-shell';
 import { adminBaseRewrite } from './lib/admin-base';
 import { validateEditorIntentSearch } from './modules/content/editor-intent-search';
 import { BareLayout } from './components/bare-layout';
+import { useReleaseFlag } from './lib/release-flags';
 import { AdminReadyGate } from './modules/setup/admin-ready-gate';
 import { resolveAutoAdminPath } from './modules/setup/setup-environment';
 import { ShellServerSwitcher } from './components/shell-server-switcher';
@@ -73,6 +75,7 @@ const KeyboardSettingsPage = lazy(() => import('./modules/settings/keyboard-page
 const DateTimeSettingsPage = lazy(() => import('./modules/settings/date-time-page').then((m) => ({ default: m.DateTimeSettingsPage })));
 const MaterializePage = lazy(() => import('./modules/settings/materialize-page').then((m) => ({ default: m.MaterializePage })));
 const TranslationMemoryPage = lazy(() => import('./modules/translations/tm-page').then((m) => ({ default: m.TranslationMemoryPage })));
+const FormsPage = lazy(() => import('./modules/forms/forms-page').then((m) => ({ default: m.FormsPage })));
 const AudiencePage = lazy(() => import('./modules/audience/audience-page').then((m) => ({ default: m.AudiencePage })));
 const LocaleGeneratorPage = lazy(() => import('./modules/translations/locale-generator-page').then((m) => ({ default: m.LocaleGeneratorPage })));
 const ActivityPage = lazy(() => import('./modules/settings/activity-page').then((m) => ({ default: m.ActivityPage })));
@@ -873,6 +876,20 @@ const localeGeneratorRoute = createRoute({
   component: withSuspense(LocaleGeneratorPage),
 });
 
+// Public forms (epic #870).
+const LoadedFormsPage = withSuspense(FormsPage);
+/** While the release flag is off the address does not exist, as on the server. */
+function GatedFormsPage() {
+  const on = useReleaseFlag('forms');
+  if (on === undefined) return <PageLoader />;
+  return on ? <LoadedFormsPage /> : <DefaultGlobalNotFound />;
+}
+const formsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'forms',
+  component: GatedFormsPage,
+});
+
 // Memberships & newsletters (epic #672).
 const audienceRoute = createRoute({
   getParentRoute: () => settingsRoute,
@@ -1087,6 +1104,12 @@ const adminPathLocaleGeneratorRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'locale-generator',
   component: withSuspense(LocaleGeneratorPage),
+});
+
+const adminPathFormsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'forms',
+  component: GatedFormsPage,
 });
 
 const adminPathAudienceRoute = createRoute({
@@ -1635,6 +1658,7 @@ const routeTree = rootRoute.addChildren([
       translationMemoryRoute,
       localeGeneratorRoute,
       audienceRoute,
+      formsRoute,
       activityRoute,
       encryptionSettingsRoute,
       securitySettingsRoute,
@@ -1731,6 +1755,7 @@ const routeTree = rootRoute.addChildren([
       adminPathTranslationMemoryRoute,
       adminPathLocaleGeneratorRoute,
       adminPathAudienceRoute,
+      adminPathFormsRoute,
       adminPathActivityRoute,
       adminPathEncryptionSettingsRoute,
       adminPathSecuritySettingsRoute,

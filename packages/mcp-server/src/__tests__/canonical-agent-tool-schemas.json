@@ -179,6 +179,20 @@
       "triggerType"
     ]
   },
+  "createForm": {
+    "properties": [
+      "consent",
+      "fields",
+      "key",
+      "name",
+      "settings",
+      "status"
+    ],
+    "required": [
+      "key",
+      "name"
+    ]
+  },
   "createIntent": {
     "properties": [
       "autonomyCap",
@@ -647,6 +661,21 @@
     "properties": [],
     "required": []
   },
+  "listFormSubmissions": {
+    "properties": [
+      "cursor",
+      "form",
+      "limit",
+      "status"
+    ],
+    "required": [
+      "form"
+    ]
+  },
+  "listForms": {
+    "properties": [],
+    "required": []
+  },
   "listIntents": {
     "properties": [],
     "required": []
@@ -941,6 +970,18 @@
       "baseUpdatedAt",
       "change",
       "id"
+    ]
+  },
+  "updateForm": {
+    "properties": [
+      "expectedUpdatedAt",
+      "form",
+      "patch"
+    ],
+    "required": [
+      "expectedUpdatedAt",
+      "form",
+      "patch"
     ]
   },
   "updateItem": {

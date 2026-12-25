@@ -1,3 +1,4 @@
+import type { Bindings } from './env';
 import type { Database } from '@lumibase/database';
 import type { RuntimeContext } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
@@ -42,6 +43,8 @@ import type { SiteScope } from './platform/site-scope';
 
 export interface WorkerSweepDeps {
   db: Database;
+  /** The control-plane database. Set by `perDatabase`; differs from `db` in the pass of a routed database (#1110). */
+  systemDb?: Database;
   runtime: RuntimeContext;
   /** Worker bindings; sweeps that read deployment config (scanner URL, video provider) need them. */
   env?: Record<string, unknown>;
@@ -173,12 +176,29 @@ const revisionRetention: Sweep = async ({ db, scope, tenantGate }) => {
   return sweepRevisionRetention({ db, scope, tenantGate });
 };
 
+/**
+ * Form submissions whose request could not finish routing, and due email
+ * retries (#922). Docker runs it every minute. Overlap is safe: each row is
+ * claimed with a lease.
+ */
+const formRouting: Sweep = async ({ db, systemDb, runtime, env, scope, tenantGate }) => {
+  const { sweepFormRouting } = await import('./modules/forms/routing');
+  const { EmailService } = await import('./services/email/email-service');
+  const emailService = EmailService.fromEnv((env ?? {}) as unknown as Bindings);
+  const { notifyHourlyLimit } = await import('./modules/forms/limits');
+  return sweepFormRouting({
+    tenantGate, db, systemDb, emailService, queue: runtime.queue, cache: runtime.cache, scope,
+    rateLimiter: runtime.rateLimiter, notifyHourlyLimit: notifyHourlyLimit((env ?? {}) as unknown as Bindings),
+  });
+};
+
 /** Sweeps Docker runs every minute or faster. */
 export const MINUTE_SWEEPS: Record<string, Sweep> = {
   'content-scheduler': contentScheduler,
   'goal-dispatch': goalDispatch,
   'deployment-poll': deploymentPoll,
   'cdc-dispatch': cdcDispatch,
+  'form-routing': formRouting,
 };
 
 /** Sweeps Docker runs every five minutes. */
@@ -239,5 +259,5 @@ export async function runWorkerSweeps(sweeps: Record<string, Sweep>, deps: Worke
 
 /** One sweep over every database `deps.db` routes to; one plain call without a resolver. */
 export function perDatabase<T>(tag: string, sweep: (deps: WorkerSweepDeps) => Promise<T>, deps: WorkerSweepDeps): Promise<T[]> {
-  return forEachSiteDatabase(deps.db, (pass) => sweep({ ...deps, db: pass.db, scope: pass.scope }), { tag });
+  return forEachSiteDatabase(deps.db, (pass) => sweep({ ...deps, systemDb: deps.systemDb ?? deps.db, db: pass.db, scope: pass.scope }), { tag });
 }

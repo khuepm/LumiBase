@@ -12,6 +12,7 @@
  * the component's destroy. Realtime work only ever starts in the browser, so
  * SSR renders never open a socket. Importing touches no browser global.
  */
+export * from "./form";
 import { getContext, setContext } from "svelte";
 import { readable, type Readable } from "svelte/store";
 import type { Action } from "svelte/action";

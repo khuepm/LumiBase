@@ -117,6 +117,16 @@ const DEFINITIONS = [
     removeBy: '2027-12-31',
     humanOnly: true,
   },
+  {
+    key: 'forms',
+    description:
+      'Forms that anonymous website visitors can send, with an inbox, export, notifications and data-subject rights.',
+    stage: 'dark',
+    siteToggle: true,
+    siteDefault: false,
+    owner: '#870',
+    removeBy: '2027-12-31',
+  },
   // ── Switches that predate the registry (#896) ──────────────────────────────
   // Each keeps its existing storage and its OFF site default; declaring it
   // `ga` keeps every existing site's behaviour while letting a manifest or

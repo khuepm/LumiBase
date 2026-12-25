@@ -107,19 +107,27 @@ async function runExport(): Promise<void> {
 interface ResourceDiff { create: number; update: number; unchanged: number; delete: number }
 interface ConfigDiff {
   collections: ResourceDiff; fields: ResourceDiff; relations: ResourceDiff;
-  webhooks: ResourceDiff; settings: ResourceDiff; risk: string; clean: boolean;
+  webhooks: ResourceDiff; settings: ResourceDiff; forms?: ResourceDiff; risk: string; clean: boolean;
 }
+
+interface ConfigWarning { code: string; key: string; message: string }
 
 function printDiff(diff: ConfigDiff): void {
   const rows: Array<[string, ResourceDiff]> = [
     ['collections', diff.collections], ['fields', diff.fields], ['relations', diff.relations],
     ['webhooks', diff.webhooks], ['settings', diff.settings],
+    ...(diff.forms ? ([['forms', diff.forms]] as Array<[string, ResourceDiff]>) : []),
   ];
   console.log('  resource     + create  ~ update   = same   - delete');
   for (const [name, r] of rows) {
     console.log(`  ${name.padEnd(12)} ${String(r.create).padStart(6)}   ${String(r.update).padStart(6)}  ${String(r.unchanged).padStart(6)}   ${String(r.delete).padStart(6)}`);
   }
   console.log(`  risk: ${diff.risk}`);
+}
+
+/** What the manifest carried and the server left out, such as forms while they are off. */
+function printWarnings(warnings: ConfigWarning[] | undefined): void {
+  for (const w of warnings ?? []) console.warn(`⚠ ${w.code} (${w.key}): ${w.message}`);
 }
 
 function loadManifest(file: string): unknown {
@@ -134,7 +142,7 @@ async function runDiff(): Promise<void> {
 
   const manifest = loadManifest(file);
   const { status, json } = await apiPost(`/api/v1/config/import?dryRun=true&mode=${mode}`, manifest);
-  const data = (json as { data?: { valid: boolean; errors?: Array<{ code: string; message: string }>; diff: ConfigDiff | null } }).data;
+  const data = (json as { data?: { valid: boolean; errors?: Array<{ code: string; message: string }>; warnings?: ConfigWarning[]; diff: ConfigDiff | null } }).data;
 
   if (!data || status >= 400 || !data.valid) {
     console.error('❌ Manifest invalid:');
@@ -142,6 +150,7 @@ async function runDiff(): Promise<void> {
     process.exit(2);
   }
 
+  printWarnings(data.warnings);
   printDiff(data.diff!);
   if (data.diff!.clean) {
     console.log('✅ No changes.');
@@ -167,8 +176,9 @@ async function runApply(): Promise<void> {
   if (allowDestructive) qs.set('allowDestructive', 'true');
 
   const { status, json } = await apiPost(`/api/v1/config/import?${qs.toString()}`, manifest);
-  const data = (json as { data?: { valid: boolean; errors?: Array<{ code: string; message: string }>; diff: ConfigDiff | null; applied?: { created: number; updated: number; deleted: number } } }).data;
+  const data = (json as { data?: { valid: boolean; errors?: Array<{ code: string; message: string }>; warnings?: ConfigWarning[]; diff: ConfigDiff | null; applied?: { created: number; updated: number; deleted: number } } }).data;
 
+  printWarnings(data?.warnings);
   if (dryRun) {
     if (data?.diff) printDiff(data.diff);
     console.log('ℹ Dry-run only; nothing written.');

@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-11-15T18:17:20.023Z
+version: 3
+lastUpdated: 2026-12-15T21:15:47.345Z
 translatedFrom: en
-sourceHash: 6655f6a1e5149cef
+sourceHash: 9642742887810206
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T18:17:20.023Z
-codeVerifiedHash: 6655f6a1e5149cef
-codeVerifiedClaims: 18
+codeVerified: 2026-12-24T22:03:52.961Z
+codeVerifiedHash: 9642742887810206
+codeVerifiedClaims: 20
 ---
 
 # Adapter cho framework: Vue/Nuxt, Svelte/SvelteKit, Astro
@@ -165,6 +165,10 @@ Loader lật trang qua `readItems` (`pageSize` mặc định 100) và lưu từn
 ### Realtime trong client script
 
 `watchCollection(realtime, collection, handler)` từ `@lumibase/astro/client` subscribe từ một `<script>`. Nó tự dọn khi gọi hàm stop trả về, khi có `pagehide` và khi có `astro:before-swap`, vì view transition giữ nguyên document. Bên trong framework island, hãy dùng adapter Vue hoặc Svelte.
+
+## Biểu mẫu
+
+`LumiForm` (Vue), `use:lumiForm` (Svelte) và `<lumi-form>` (Astro, sau khi gọi `defineLumiForm()` từ `@lumibase/astro/form`) dựng biểu mẫu đã tạo trong Studio. Cả ba đều bọc `mountForm` của `@lumibase/sdk`, nên biểu mẫu hoạt động giống nhau ở mọi nơi: nó dựng trong trình duyệt, để lại một phần tử trống trên máy chủ, không kèm kiểu dáng và không cần token. Mã nguồn: `packages/sdk/src/form-element.ts`. Ví dụ cho từng framework: [Biểu mẫu](../features/forms.md).
 
 ## Điểm mở rộng (visual editing)
 

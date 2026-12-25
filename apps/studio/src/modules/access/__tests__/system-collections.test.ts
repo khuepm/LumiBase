@@ -102,11 +102,19 @@ describe('access system collection grouping', () => {
 
   it('offers the page builder grant in the content group, after project collections (#986)', () => {
     const content = buildAccessCollectionGroups(['posts', 'articles'], false).find((group) => group.id === 'content');
-    expect(content?.options.map((option) => option.name)).toEqual(['articles', 'posts', 'lumibase_pages']);
+    expect(content?.options.map((option) => option.name)).toEqual(['articles', 'posts', 'lumibase_form_submissions', 'lumibase_forms', 'lumibase_pages']);
     expect(content?.options.at(-1)).toMatchObject({ label: 'Delivery pages (page builder)', fromSystemContract: true, sensitive: false });
   });
 
   it('returns the first visible option for dialog defaults', () => {
     expect(firstCollectionOption(buildAccessCollectionGroups(['posts'], false))).toBe('posts');
+  });
+
+  it('offers the two form rights only while forms are on', () => {
+    const names = (forms?: boolean) => buildAccessCollectionGroups(['posts'], true, forms).flatMap((g) => g.options.map((o) => o.name));
+    expect(names(true)).toEqual(expect.arrayContaining(['lumibase_forms', 'lumibase_form_submissions']));
+    const off = names(false);
+    expect(off.filter((n) => n.startsWith('lumibase_form'))).toEqual([]);
+    expect(names(true)).toHaveLength(off.length + 2);
   });
 });

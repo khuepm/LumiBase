@@ -7,6 +7,7 @@ import { validateGroundedContent, type GroundingSource } from './grounded-conten
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
 import { flowSkills, type FlowToolAccess } from './flow-agent-tools';
+import { formSkills, type FormToolContext } from '../modules/forms/agent-tools';
 import { SkillError } from './skill-error';
 import {
   agentApprovals,
@@ -273,6 +274,8 @@ export interface AISecureHarnessConfig {
   flowAccess?: FlowToolAccess;
   /** Agent run tools (#1116), built per request: they need the request's principal. */
   agentRuns?: AgentRunToolContext;
+  /** Forms tools (#870), built per request by the route (`formToolsFor`). */
+  forms?: FormToolContext;
 }
 
 // ---------------------------------------------------------------------------
@@ -340,6 +343,8 @@ interface SkillServices {
   flowAccess?: FlowToolAccess;
   /** Agent run tools (#1116); absent, they refuse with NOT_CONFIGURED. */
   agentRuns?: AgentRunToolContext;
+  /** Forms tools (#870); absent, they refuse with NOT_CONFIGURED. */
+  forms?: FormToolContext;
   /** The approval requester while an approval executes; null on a direct call. */
   requester?: () => MagicContext | null;
   /** Deployment bindings, for tools that report configuration (never values). */
@@ -2704,6 +2709,8 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
     }),
   );
   Object.assign(skills, agentRunSkills(services.agentRuns));
+  // Forms (#870, E07): the same services REST uses.
+  Object.assign(skills, formSkills(services.forms, services.requester ?? (() => null), () => services.markTouched?.()));
 
   // One schema source, two consumers (#454). The canonical Zod contracts in
   // `@lumibase/contracts` are what the harness validates against; deriving the
@@ -3031,6 +3038,7 @@ export class AISecureHarness {
         config.configService ||
         config.extensionsService ||
         config.backendTemplates ||
+        config.forms ||
         config.keys,
     );
     this.agentHarnessEnabled = config.enableAgentHarnessAudit ?? hasService;
@@ -3064,6 +3072,7 @@ export class AISecureHarness {
         backendTemplates: config.backendTemplates,
         flowAccess: config.flowAccess,
         agentRuns: config.agentRuns,
+        forms: config.forms,
         requester: () => this.activeRequester,
         approvedBy: () => (this.activeDecider ? { decider: this.activeDecider, approvalId: this.activeApprovalId } : null),
         registry: () => this.skills,

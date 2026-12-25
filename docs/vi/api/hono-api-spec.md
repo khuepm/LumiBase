@@ -1781,7 +1781,7 @@ Gắn tại `/api/v1/admin/erasure`. Hủy mã hóa (bỏ DEK từng bản ghi) 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `GET`  | `/api/v1/admin/field-access-log` | Truy vấn audit đọc đã giải mã của các trường `pii`/`phi` (không bao giờ lưu giá trị). |
-| `POST` | `/api/v1/admin/sar/export` | Yêu cầu truy cập của chủ thể: xuất các bản ghi đã giải mã + nguồn gốc của một chủ thể. Bắt buộc tạo một mục `field_access_log` (Req 13.2). |
+| `POST` | `/api/v1/admin/sar/export` | Yêu cầu truy cập của chủ thể: xuất các bản ghi đã giải mã + nguồn gốc của một chủ thể. Bắt buộc tạo một mục `field_access_log` (Req 13.2). Scope `forms:submissions` được phân trang: gửi lại `nextCursor` trong `cursor`. |
 
 ---
 
@@ -1833,6 +1833,26 @@ Phạm vi site-admin (`requireSiteAdmin`). Được hỗ trợ bởi EmailServic
 | `POST` | `/api/v1/email/test` | Gửi một email thử nghiệm đơn lẻ |
 
 Body `POST /api/v1/email/send`: `{ to[], cc?, replyTo?, variables?, ` và chính xác một trong `templateKey` hoặc `inline: { subject, html?, text? }` `}`. Trả về `502 DELIVERY_FAILED`, `404 NOT_FOUND` (template), hoặc `503 EMAIL_NOT_CONFIGURED` (chế độ suy giảm).
+
+### Biểu mẫu (epic #870)
+
+Hướng dẫn: [features/forms.md](../features/forms.md). `:formId` là id hoặc khoá. Hai route công khai không bao giờ đọc token; các route nhân viên kiểm tra quyền `lumibase_forms` và `lumibase_form_submissions`. Khi release flag `forms` tắt, tất cả trả `404 NOT_FOUND`, trừ route kiểm tra trạng thái sau khi biểu mẫu đã được phát hành.
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------|
+| `GET` | `/api/v1/forms/:formId/public` | public | Biểu mẫu như khách truy cập được thấy: field, nội dung và phiên bản đồng ý, lời cảm ơn, bước xác minh. Không có người nhận, thời hạn lưu giữ hay thiết lập spam. Cache được khi `?site=` ghi tên site. `404` với bản nháp, `410 FORM_CLOSED`, `429 RATE_LIMITED` |
+| `POST` | `/api/v1/forms/:formId/submissions` | public | Gửi câu trả lời: `{ data, consent?, challengeToken?, idempotencyKey?, elapsedMs?, website? }`. `201 { id }`; `422 VALIDATION` với `field` = `data.<name>`; `422 CONSENT_OUTDATED`, `CHALLENGE_FAILED`; `403 ORIGIN_NOT_ALLOWED`; `413 PAYLOAD_TOO_LARGE`; `429 RATE_LIMITED` (theo IP, theo biểu mẫu, hoặc theo site và ngày); `503 RATE_LIMIT_UNAVAILABLE`, `CHALLENGE_UNAVAILABLE` |
+| `GET` | `/api/v1/forms/status` | site admin | Biểu mẫu có chạy được ở đây không: `released`, `enabled`, `status` xấu nhất, `checks` kèm `code` từng mục, và `counts`. Vẫn trả lời khi site đang tắt biểu mẫu |
+| `GET` | `/api/v1/forms` | nhân viên | Danh sách biểu mẫu, kèm số câu trả lời theo trạng thái trong `meta.counts` |
+| `POST` | `/api/v1/forms` | nhân viên | Tạo biểu mẫu. `409 KEY_TAKEN`; `422 ENCRYPTION_UNAVAILABLE` khi mở ngay với câu hỏi cá nhân mà chưa cấu hình khoá |
+| `GET` | `/api/v1/forms/:id` | nhân viên | Một biểu mẫu |
+| `PATCH` | `/api/v1/forms/:id` | nhân viên | Sửa biểu mẫu. Nội dung đồng ý đã sửa trở thành phiên bản mới |
+| `DELETE` | `/api/v1/forms/:id` | nhân viên | Xoá biểu mẫu cùng các câu trả lời (có audit) |
+| `GET` | `/api/v1/forms/:id/submissions` | nhân viên | Câu trả lời, mới nhất trước: `?status=&from=&to=&cursor=&limit=`. Dữ liệu cá nhân là `[masked]`; `?reveal=true` cần `read_decrypted` và có audit |
+| `GET` | `/api/v1/forms/:id/submissions/export` | nhân viên | `?format=csv` hoặc `json`, cùng bộ lọc và cách che (có audit). Tệp lớn dừng sớm; lấy tiếp bằng `?cursor=` với giá trị ở header `X-LumiBase-Next-Cursor` |
+| `PATCH` | `/api/v1/forms/:id/submissions/:submissionId` | nhân viên | `{ status }`: `received`, `processed` hoặc `spam` (có audit) |
+| `DELETE` | `/api/v1/forms/:id/submissions/:submissionId` | nhân viên | Xoá một câu trả lời (có audit) |
+| `POST` | `/api/v1/forms/block/install` | site admin | Thêm collection block `form_embed` (idempotent). `409 COLLECTION_EXISTS` khi site có sẵn collection của riêng mình với tên đó |
 
 ### Memberships & newsletters (epic #672)
 

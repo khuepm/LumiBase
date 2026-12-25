@@ -242,6 +242,7 @@ async function main() {
   let localeJobTask: ScheduledTask | undefined;
   let environmentForkTask: ScheduledTask | undefined;
   let membersTask: ScheduledTask | undefined;
+  let formRoutingTask: ScheduledTask | undefined;
   let activityPubTask: ScheduledTask | undefined;
   let releasePullTask: ScheduledTask | undefined;
   let loadGuardTimer: ReturnType<typeof setInterval> | undefined;
@@ -1069,6 +1070,29 @@ async function main() {
     ),
   );
 
+  // Forms (#922): submissions whose request could not finish routing, and due
+  // email retries. Each row is also claimed with a lease.
+  const { sweepFormRouting } = await import('./modules/forms/routing');
+  const { EmailService: FormEmailService } = await import('./services/email/email-service');
+  const { notifyHourlyLimit } = await import('./modules/forms/limits');
+  const formEmail = FormEmailService.fromEnv(process.env as unknown as Bindings);
+  const formNotifyLimit = notifyHourlyLimit(process.env as unknown as Bindings);
+  formRoutingTask = cron.schedule(
+    '* * * * *',
+    leaderLockedCallback(
+      'form-routing',
+      55_000,
+      async () => {
+        await perDatabase('form-routing', (pass) =>
+          sweepFormRouting({ tenantGate, db: pass.db, systemDb: rotatorDb, emailService: formEmail, queue: runtime.queue, cache: runtime.cache, rateLimiter: runtime.rateLimiter, notifyHourlyLimit: formNotifyLimit, scope: pass.scope }, { budgetMs: 50_000 }),
+        ).catch((err) => {
+          console.error('[forms] routing tick failed', formatSafeError(err));
+        });
+      },
+      lockOpts,
+    ),
+  );
+
   // ActivityPub (#724): publish item changes to the Fediverse and deliver
   // signed activities. Leader-locked; deliveries are also claimed with a lease.
   const { runActivityPubTick } = await import('./modules/activitypub/federation');
@@ -1263,6 +1287,7 @@ async function main() {
     localeJobTask?.stop();
     environmentForkTask?.stop();
     membersTask?.stop();
+    formRoutingTask?.stop();
     activityPubTask?.stop();
     releasePullTask?.stop();
     extensionDevClient?.stop();

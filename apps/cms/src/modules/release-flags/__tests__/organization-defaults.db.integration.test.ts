@@ -121,8 +121,8 @@ describe.skipIf(!hasDbIntegrationUrl)('release flags — organization defaults (
     const { status, body } = await request(`/orgs/${A}/release-flags`, tokens.owner!);
     expect(status).toBe(200);
     const keys = (body.data as Array<{ key: string }>).map((f) => f.key);
-    // Every dark/beta flag a site may toggle (#853 content-environments, #854 co-editing, E06 flows.mail).
-    expect([...keys].sort()).toEqual(['co-editing', FLAG, 'flows.mail']);
+    // Every dark/beta flag a site may toggle (#853 content-environments, #854 co-editing, E06 flows.mail, #870 forms).
+    expect([...keys].sort()).toEqual(['co-editing', FLAG, 'flows.mail', 'forms']);
     expect((body.data as Array<{ key: string }>).find((f) => f.key === FLAG)).toMatchObject({ key: FLAG, released: true, releasedBy: 'env', siteDefault: false, organizationValue: null });
   });
 

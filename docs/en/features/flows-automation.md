@@ -35,6 +35,7 @@ Flow status: `active` / `inactive` / `draft`. Run status: `pending` / `running` 
 | `webhook` | HTTP POST to the flow's public URL |
 | `event` | Item lifecycle: `item.create` / `item.update` / `item.delete` (collection configured in `triggerOptions`) |
 | `event` (auth) | Auth events: `user.created`, `user.verified`, `user.login`, `user.login_failed`, `session.revoked`, `session.refresh_grace`, `mfa.enrolled`. Set `authEvent` in `triggerOptions`; the flow then never runs on item changes. The run sees `event.type` and `event.userId` |
+| `event` (form) | Submission of a [form](./forms.md) that is not spam. Set `formSubmission` in `triggerOptions` to a form key, several keys, or `*`; the flow then never runs on item changes. The run sees `event.form.key`, `event.submissionId` and `event.data`, with personal data as `[masked]` |
 | `schedule` | Cron expression — `nextRunAt` is precomputed |
 | `manual` | Admin clicks "Run" in Studio or calls `POST /api/v1/flows/:id/run` |
 
