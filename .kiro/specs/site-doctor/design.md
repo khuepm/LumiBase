@@ -289,7 +289,7 @@ không blocker`. `muted` chỉ là nhãn; Finding bị mute vẫn tính vào `ok
 | `cache` | probe `false` | probe `true` | `cache.get('site-doctor:probe')` | — |
 
 Ghi chú về phí của Read_Probe: `storage.list` trên R2 là một thao tác được tính tiền ở mức rất
-nhỏ. Vì `/health` đã gọi nó không cần xác thực ở mỗi lần dò (`health.ts:164-167`) và doctor
+nhỏ. Vì `/health` đã gọi nó ở mỗi lần dò (`health.ts:164-167`) và doctor
 cache 60 s cho cả instance, doctor coi nó là "không phí đáng kể". **[Giả định]** `getStatus` của
 adapter BullMQ đi tới Redis và ném khi Redis chết
 (`packages/runtime/src/adapters/docker/queue.ts:59-70` gọi `queue.getJob`); slice 3 phải chứng
