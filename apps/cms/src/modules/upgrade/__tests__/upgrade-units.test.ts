@@ -55,6 +55,27 @@ describe('resolveUpgradeConfig', () => {
 });
 
 describe('fetchLatestRelease', () => {
+  it('reads what the migrations do, and ignores a shape it does not know', async () => {
+    const schema = {
+      from: '0098_a',
+      to: '0099_b',
+      count: 2,
+      rollingSafe: true,
+      rollbackTo: '2.2.0',
+      exceptions: [{ tag: '0099_b', rule: 'CONSTRAINT_ON_EXISTING' }],
+    };
+    const read = async (value: unknown) => {
+      const body = JSON.stringify({ ...RELEASES, stable: { ...RELEASES.stable, schema: value } });
+      return fetchLatestRelease('https://x/releases.json', 'stable', async () => new Response(body));
+    };
+    expect(await read(schema)).toMatchObject({ ok: true, release: { version: '2.3.0', schema } });
+    for (const unknown of [undefined, null, { rollingSafe: 'maybe' }]) {
+      const lookup = await read(unknown);
+      expect(lookup).toMatchObject({ ok: true, release: { version: '2.3.0' } });
+      expect(lookup.ok && lookup.release.schema).toBeUndefined();
+    }
+  });
+
   it('reads the requested channel and reports failures as unknown', async () => {
     const ok = async () => new Response(JSON.stringify(RELEASES));
     expect(await fetchLatestRelease('https://x/releases.json', 'stable', ok)).toMatchObject({

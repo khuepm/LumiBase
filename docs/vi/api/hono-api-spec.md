@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 113
-lastUpdated: 2026-12-25T01:25:27.311Z
+version: 114
+lastUpdated: 2026-12-25T06:41:03.485Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fedd5aaf6925e591
+sourceHash: 8153ab6568e7d758
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:48:43.744Z
-codeVerifiedHash: fedd5aaf6925e591
+codeVerified: 2026-12-25T06:41:03.485Z
+codeVerifiedHash: 8153ab6568e7d758
 codeVerifiedClaims: 1004
 ---
 
@@ -442,7 +442,7 @@ không và nhờ deploy hook của operator triển khai bản mới. Hướng d
 
 | Method | Path | Auth | Mô tả |
 |--------|------|------|-------------|
-| `GET` | `/api/v1/system/upgrade/preflight` | bootstrap admin (không API key) | Preflight cho nâng cấp trong ứng dụng (#898): phiên bản hiện tại và đích, `minimumSafeUpgradeVersion`, migration chưa áp dụng, `migrationWarning`, ai chạy migration, cấu hình provider, `checks[]`, `canUpgrade`, yêu cầu gần nhất |
+| `GET` | `/api/v1/system/upgrade/preflight` | bootstrap admin (không API key) | Preflight cho nâng cấp trong ứng dụng (#898): phiên bản hiện tại và đích, `minimumSafeUpgradeVersion`, migration chưa áp dụng, `migrationWarning`, `schema` (migration của bản đích làm gì: `from`, `to`, `count`, `rollingSafe`, `rollbackTo`, `exceptions[]`; `null` khi manifest không nói; không ảnh hưởng `canUpgrade`), ai chạy migration, cấu hình provider, `checks[]`, `canUpgrade`, yêu cầu gần nhất |
 | `POST` | `/api/v1/system/upgrade` | bootstrap admin (không API key) | Body `{ targetVersion, backupAcknowledged: true, retry? }`. Gọi upgrade hook đã cấu hình một lần cho mỗi phiên bản đích; `202` khi tạo yêu cầu mới, `200` + `meta.idempotent` khi yêu cầu đã được ghi. `422 BACKUP_NOT_ACKNOWLEDGED`, `409 TARGET_MISMATCH` / `PREFLIGHT_FAILED` / `PREVIOUS_ATTEMPT_FAILED`, `502 UPGRADE_HOOK_FAILED`; ghi audit ở cấp instance |
 | `GET` | `/api/v1/system/upgrade` | bootstrap admin (không API key) | Yêu cầu nâng cấp gần nhất; `completed` khi deployment báo đúng phiên bản đích, `overdue` sau 30 phút |
 

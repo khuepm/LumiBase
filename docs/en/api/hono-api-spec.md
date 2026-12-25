@@ -1,10 +1,10 @@
 ---
-version: 114
-lastUpdated: 2026-12-25T01:25:27.311Z
+version: 115
+lastUpdated: 2026-12-25T06:41:03.485Z
 sourceLang: en
-contentHash: fedd5aaf6925e591
-codeVerified: 2026-12-25T01:48:43.744Z
-codeVerifiedHash: fedd5aaf6925e591
+contentHash: 8153ab6568e7d758
+codeVerified: 2026-12-25T06:41:03.485Z
+codeVerifiedHash: 8153ab6568e7d758
 codeVerifiedClaims: 1004
 ---
 
@@ -492,7 +492,7 @@ operator's deploy hook to roll the deployment. Full guide: [Upgrade operations](
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET` | `/api/v1/system/upgrade/preflight` | bootstrap admin (no API key) | In-app upgrade preflight (#898): current and target version, `minimumSafeUpgradeVersion`, pending migrations, `migrationWarning`, who runs migrations, provider configuration, `checks[]`, `canUpgrade`, latest request |
+| `GET` | `/api/v1/system/upgrade/preflight` | bootstrap admin (no API key) | In-app upgrade preflight (#898): current and target version, `minimumSafeUpgradeVersion`, pending migrations, `migrationWarning`, `schema` (what the target's migrations do: `from`, `to`, `count`, `rollingSafe`, `rollbackTo`, `exceptions[]`; `null` when the manifest does not say; does not affect `canUpgrade`), who runs migrations, provider configuration, `checks[]`, `canUpgrade`, latest request |
 | `POST` | `/api/v1/system/upgrade` | bootstrap admin (no API key) | Body `{ targetVersion, backupAcknowledged: true, retry? }`. Calls the configured upgrade hook once per target version; `202` new request, `200` + `meta.idempotent` for one already recorded. `422 BACKUP_NOT_ACKNOWLEDGED`, `409 TARGET_MISMATCH` / `PREFLIGHT_FAILED` / `PREVIOUS_ATTEMPT_FAILED`, `502 UPGRADE_HOOK_FAILED`; audited at instance scope |
 | `GET` | `/api/v1/system/upgrade` | bootstrap admin (no API key) | Latest upgrade request; `completed` once the deployment reports the target version, `overdue` after 30 minutes |
 

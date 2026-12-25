@@ -142,6 +142,31 @@ describe.skipIf(!hasDbIntegrationUrl)('/system/upgrade — DB integration (#898)
     expect(unconfigured.data).toMatchObject({ canUpgrade: false, deployment: { configured: false } });
   });
 
+  it('preflight: reports what the migrations do without deciding on it', async () => {
+    const preflight = async () => {
+      const res = await call(principals.bootstrap(), 'GET', '/system/upgrade/preflight');
+      return ((await res.json()) as { data: { schema: unknown; canUpgrade: boolean; checks: unknown[] } }).data;
+    };
+    latest = releases('2.3.0');
+    const without = await preflight();
+    expect(without).toMatchObject({ schema: null, canUpgrade: true });
+
+    const schema = {
+      from: '0098_a',
+      to: '0098_a',
+      count: 1,
+      rollingSafe: false,
+      rollbackTo: '2.2.0',
+      exceptions: [{ tag: '0098_a', rule: 'DROP_OBJECT' }],
+    };
+    const channel = { ...releases('2.3.0').stable, schema };
+    latest = { stable: channel, edge: channel };
+    const reported = await preflight();
+    expect(reported).toMatchObject({ schema, canUpgrade: true });
+    expect(reported.checks).toEqual(without.checks);
+    latest = releases('2.3.0');
+  });
+
   it('requires the backup acknowledgement and the preflight target', async () => {
     const noAck = await call(principals.bootstrap(), 'POST', '/system/upgrade', { targetVersion: '2.3.0', backupAcknowledged: false });
     expect(noAck.status).toBe(422);

@@ -9272,7 +9272,8 @@ paths:
       summary: In-app upgrade preflight (bootstrap admin, never an API key)
       description: >-
         Current and target version, `minimumSafeUpgradeVersion`, migrations of the running version that
-        are not applied, `migrationWarning`, who runs migrations (`startup` | `pipeline`), provider
+        are not applied, `migrationWarning`, `schema` (what the target's migrations do: `from`, `to`,
+        `count`, `rollingSafe`, `rollbackTo`, `exceptions[]`; `null` when unknown), who runs migrations (`startup` | `pipeline`), provider
         configuration, `checks[]`, `canUpgrade` and the latest request (#898).
       parameters:
         - { $ref: '#/components/parameters/SiteHeader' }

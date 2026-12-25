@@ -8,6 +8,18 @@ import type { ReleaseChannel } from './config';
  * fetch failure means "unknown", never "safe to upgrade".
  */
 
+/** What the release's migrations do; computed when the release is prepared (2.8.0 on). */
+const releaseSchemaInfo = z.object({
+  from: z.string().nullable(),
+  to: z.string().nullable(),
+  count: z.number().int().nonnegative(),
+  /** `rollbackTo` keeps working on the new schema, so replicas can be replaced one by one. */
+  rollingSafe: z.boolean(),
+  /** The release before it: the only version `rollingSafe` speaks about. */
+  rollbackTo: z.string(),
+  exceptions: z.array(z.object({ tag: z.string(), rule: z.string() })),
+});
+
 const channelSchema = z.object({
   version: z.string().trim().min(1),
   releaseDate: z.string().trim().min(1),
@@ -15,6 +27,9 @@ const channelSchema = z.object({
   minimumSafeUpgradeVersion: z.string().trim().min(1),
   migrationWarning: z.boolean(),
   upgradeGuideUrl: z.string().trim().min(1).optional(),
+  // Informative: a shape this version does not know reads as "unknown", and
+  // must not make the whole manifest unreadable.
+  schema: releaseSchemaInfo.optional().catch(undefined),
 });
 
 const manifestSchema = z.object({ stable: channelSchema, edge: channelSchema });

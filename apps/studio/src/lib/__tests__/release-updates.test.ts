@@ -50,6 +50,12 @@ describe('release update helpers', () => {
     vi.stubGlobal('window', { localStorage });
   });
 
+  it('reads a manifest that also describes the migrations', () => {
+    const schema = { from: null, to: null, count: 0, rollingSafe: true, rollbackTo: '1.1.0', exceptions: [] };
+    const extended = { stable: { ...manifest.stable, schema }, edge: { ...manifest.edge, schema } };
+    expect(normalizeReleaseManifest(extended)).toEqual(normalizeReleaseManifest(manifest));
+  });
+
   it('keeps manifest checks disabled until an admin opts in', () => {
     expect(isReleaseUpdateCheckEnabled()).toBe(false);
 

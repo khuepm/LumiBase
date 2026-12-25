@@ -139,6 +139,12 @@ export interface Preflight {
   readonly migrations: MigrationStatus | null;
   /** The target release warns that its migrations need care (take a backup). */
   readonly migrationWarning: boolean;
+  /**
+   * What the target release's migrations do, or null when the manifest does not
+   * say. Informative, not a check: `rollingSafe` holds only when the running
+   * version is `rollbackTo`.
+   */
+  readonly schema: ReleaseInfo['schema'] | null;
   /** Always true: the request must carry `backupAcknowledged: true`. */
   readonly backupAcknowledgementRequired: true;
   readonly checks: readonly PreflightCheck[];
@@ -234,6 +240,7 @@ export async function runPreflight(deps: UpgradeDeps): Promise<Preflight> {
     },
     migrations,
     migrationWarning: release?.migrationWarning ?? false,
+    schema: release?.schema ?? null,
     backupAcknowledgementRequired: true,
     checks,
     canUpgrade: checks.every((check) => check.ok),
