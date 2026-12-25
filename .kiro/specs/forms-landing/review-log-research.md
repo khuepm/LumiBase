@@ -33,3 +33,11 @@ Nhánh code tách từ `0cdb5556`. Sau đó spec có thêm ba commit; hãy merge
    Hai test `golden-path.e2e` và `config/production.test` đỏ trên `main` chưa sửa trong container
    của tôi; cần Redis chạy cho `sdk-auth-client`.
 3. Commit trả lời này.
+
+## Sau vòng 1 — P13, P14, P15 (tại `e6056708`)
+
+| Điểm | Trạng thái | Ghi chú |
+|---|---|---|
+| P13 | accepted | Spec viết sai cú pháp; đã sửa thành `LUMIBASE_RELEASE_FLAGS=forms=on` ở requirements và design |
+| P14 | accepted | Cờ nằm trong hai handler được export: tôi đã kiểm trên app thật (cờ tắt → `404`, kể cả có bản cache) và bằng đột biến. R2.4 không purge: chấp nhận, cờ được kiểm trước cache của origin; giới hạn 300 giây ở cache phía trước đã có trong docs. Việc thêm `forms` vào `organization-defaults` test là hệ quả đúng của một flag mới, không phải nới test |
+| P15 | accepted, là rủi ro còn lại | `agent_tool_calls.output` là thêm một bản sao của câu trả lời không phân loại, cùng lớp với SEC-06. Không sửa ở E07 (harness dùng chung, `listItems` cũng vậy). Đã thêm vào mục rủi ro còn lại của `security-review.md`; B303 |

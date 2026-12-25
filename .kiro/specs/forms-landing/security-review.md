@@ -3,7 +3,7 @@
 - Nhánh: `claude/v270-forms-landing` tại `9d802903` (đọc diff và tấn công tại `aeaa7738`; ba commit sau đó chỉ chạm `config-cli.ts`, `cloudflare-cron-parity.ts` và một wiring test, đã đọc và chạy lại).
 - Người review: phiên research của E07. Không sửa code.
 - Verdict tại `9d802903`: `changes required` (F1).
-- **Verdict cuối tại `8a2e2bb7`: `accepted`.** F1 đã sửa và được kiểm lại (mục "Kiểm lại F1"). Không còn finding High hay Medium nào mở trong code; sáu rủi ro còn lại ở cuối file là điều kiện owner ký trước khi bật Forms cho site thật.
+- **Verdict cuối tại `8a2e2bb7`: `accepted`** (giữ nguyên tại `e6056708`: sau đó chỉ có `review-log.md` và `tasks.md`). F1 đã sửa và được kiểm lại (mục "Kiểm lại F1"). Không còn finding High hay Medium nào mở trong code; sáu rủi ro còn lại ở cuối file là điều kiện owner ký trước khi bật Forms cho site thật.
 
 ## Đã chạy
 
@@ -49,7 +49,7 @@
 
 1. **SEC-02 trên Cloudflare Workers không đóng được trong epic này.** Limiter ở đó tự rơi về bộ đếm trong bộ nhớ từng isolate và không báo lỗi, nên "fail closed" chỉ có hiệu lực trên Docker. `GET /api/v1/forms/status` báo `RATE_LIMIT_NOT_SHARED`; không có gì chặn việc bật Forms khi check đó đỏ.
 2. **SEC-01 được giảm, không đóng**: mặc định cho phép khoảng 312 MiB dữ liệu thô mỗi site mỗi ngày; tấn công phân tán vẫn dùng hết trần của form không có challenge.
-3. **SEC-06**: câu trả lời không phân loại được chép sang Change Feed outbox, `flow_runs.input`, email và (khi agent đọc) nhà cung cấp model; erasure và retention của form không chạm các bản sao đó.
+3. **SEC-06**: câu trả lời không phân loại được chép sang Change Feed outbox, `flow_runs.input`, email, và khi agent đọc thì cả nhà cung cấp model lẫn `agent_tool_calls.output` (harness lưu output của mọi tool call; P15, B303); erasure và retention của form không chạm các bản sao đó.
 4. **SEC-08**: người giữ `cdc:subscribe` đọc được event `form:<key>` mà không cần quyền trên submission (B302).
 5. Tắt cờ theo site có độ trễ tới 60 giây trên instance khác (cache của release flags, có sẵn) và bản cache dùng chung của form sống tới 5 phút; submission trong lúc đó bị từ chối.
 6. Chưa thử trên Workers thật, chưa thử provider challenge thật, chưa thử Studio trong trình duyệt.

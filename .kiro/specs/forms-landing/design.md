@@ -381,7 +381,7 @@ có thể gọi sau đó vẫn qua harness, capability và approval.
 
 ### 8.2 Bật
 
-1. Operator phát hành: manifest ký hoặc `LUMIBASE_RELEASE_FLAGS=forms`. Agent không làm được.
+1. Operator phát hành: manifest ký hoặc `LUMIBASE_RELEASE_FLAGS=forms=on`. Agent không làm được.
 2. Site admin: `GET /api/v1/forms/status` (preflight) → `PUT /api/v1/release-flags/site
    { "flags": { "forms": true } }` → `GET /api/v1/forms/status` (verify, mong `status: 'ok'`).
 3. Agent: `listForms` để đọc `status`; bật theo site qua `proposeFeatureChange` của E01 khi E01
