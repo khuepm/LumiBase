@@ -1,6 +1,6 @@
 # Báo cáo implementer — `approval-integrity` (v2.7.0 · E02)
 
-Phạm vi: slice 1–7, gồm S1-T11 (C10a). Slice 1 đã được reviewer `accepted` tại `2ec046ec`; phần còn lại chờ verdict.
+Phạm vi: slice 1–7, gồm S1-T11 (C10a). Reviewer đã `accepted` slice 1 tại `2ec046ec` và phần còn lại tại `4d6ca725`.
 Lý do từng lựa chọn, bảng đột biến theo slice và các điểm lệch spec: `review-log.md`.
 
 ## Lệnh và kết quả
