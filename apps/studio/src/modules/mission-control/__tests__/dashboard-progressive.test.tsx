@@ -21,6 +21,7 @@ const RESOLVED: Record<string, unknown> = {
   approvals: [],
   questions: [],
   intents: [],
+  slo: { rows: [], summary: { health: null, unknown: 0, partial: 0 }, threshold: 90, truncated: false },
   killSwitch: { active: [{ id: 'f1' }, { id: 'f2' }] },
 };
 

@@ -13,7 +13,8 @@ import {
   useMissionControlBase,
 } from './layout';
 import { ApprovalExpiryPanel, RolloutFlagsPanel } from './rollout-flags';
-import { SloTable, sloHealthCard, sloSummary, useSloRows } from './slo-table';
+import { sloSummary } from '@lumibase/contracts/site-doctor';
+import { SloTable, sloHealthCard, useSloRows } from './slo-table';
 import { useInboxData } from './use-inbox';
 
 /**

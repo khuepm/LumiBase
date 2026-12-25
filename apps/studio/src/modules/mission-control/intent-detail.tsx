@@ -7,7 +7,8 @@ import { IntentLink } from '@/components/intent-link';
 import { missionControlApi, type ContentIntent } from './api';
 import { MissionControlLayout, useAdminBase, useMissionControlBase } from './layout';
 import { isSemanticDrift, SemanticDriftDetail, semanticRuleLabel } from './semantic-drift-detail';
-import { hasSemanticRules, IntentStatusBadge } from './slo-table';
+import { hasSemanticRules } from '@lumibase/contracts/site-doctor';
+import { IntentStatusBadge } from './slo-table';
 
 /**
  * Intent detail (content-os-ui task 6.2; Req 5.2-5.5): what the intent
@@ -196,6 +197,7 @@ function IntentDetailBody({ intentId }: { intentId: string }) {
     mutationFn: () => missionControlApi.scanIntent(intentId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['mc-drifts', intentId] });
+      void queryClient.invalidateQueries({ queryKey: ['mc-intents', 'slo'] });
       void queryClient.invalidateQueries({ queryKey: ['mc-goals'] });
     },
   });
@@ -370,7 +372,7 @@ function IntentDetailBody({ intentId }: { intentId: string }) {
           ) : driftsQuery.isError ? (
             <p className="text-sm text-destructive">Could not load drifts.</p>
           ) : drifts.length === 0 ? (
-            hasSemanticRules(intent) ? (
+            hasSemanticRules(intent.rules) ? (
               // A clean semantic answer and a semantic pass that did not run
               // (aiDecisions.drift off, or unavailable) both leave no row, so an
               // empty list is not evidence that the semantic rules pass (J12).

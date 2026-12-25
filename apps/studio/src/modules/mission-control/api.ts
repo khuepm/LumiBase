@@ -4,6 +4,7 @@ import type {
   AgentReceiptsAlertThresholds,
   AgentReceiptsExportKind,
 } from '@lumibase/contracts';
+import type { SloReport } from '@lumibase/contracts/site-doctor';
 
 export type { AgentReceipts, AgentReceiptsAlertThresholds, AgentReceiptsExportKind };
 
@@ -413,6 +414,8 @@ export const missionControlApi = {
   runs: () => agentFetch<AgentRunRow[]>('/api/v1/agent/runs'),
   goals: () => agentFetch<AgentGoalRow[]>('/api/v1/agent/goals'),
   intents: () => agentFetch<ContentIntent[]>('/api/v1/agent/intents'),
+  /** SLO health of every intent, counted by the server. */
+  slo: () => agentFetch<SloReport>('/api/v1/agent/intents/slo'),
   drifts: (intentId: string) =>
     agentFetch<ContentDrift[]>(`/api/v1/agent/intents/${intentId}/drifts`),
   /** Contract: the compile route validates `{description, collection}` (Req 11.1). */

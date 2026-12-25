@@ -15,6 +15,7 @@ import type { ReactElement, ReactNode } from 'react';
 const api = vi.hoisted(() => ({
   intents: vi.fn(),
   drifts: vi.fn(),
+  slo: vi.fn(),
   activateKillSwitch: vi.fn(),
   resumeIntent: vi.fn(),
   scanIntent: vi.fn(),
@@ -41,7 +42,9 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 import { IntentDetailPage } from '../intent-detail';
-import { SloTable, sloHealthCard, sloSummary, useSloRows, type SloRow } from '../slo-table';
+import { sloSummary, type SloRow } from '@lumibase/contracts/site-doctor';
+import { SloTable, sloHealthCard, useSloRows } from '../slo-table';
+import { sloFromDrifts } from './slo-from-drifts';
 
 function renderWithClient(ui: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -134,6 +137,7 @@ beforeEach(() => {
   routerMocks.params = { intentId: 'int_1' };
   api.intents.mockResolvedValue([INTENT]);
   api.drifts.mockResolvedValue([OPEN, UNEVALUATED, DETERMINISTIC]);
+  api.slo.mockImplementation(() => sloFromDrifts(api));
 });
 
 afterEach(() => {
@@ -243,6 +247,18 @@ describe('SloTable — unevaluated drift', () => {
     expect(screen.queryByText('100%')).toBeNull();
   });
 
+  it('asks the server once, however many intents there are', async () => {
+    const report = { rows: [], summary: { health: null, unknown: 0, partial: 0 }, threshold: 90, truncated: false };
+    api.intents.mockResolvedValue(['a', 'b', 'c'].map((id) => ({ ...INTENT, id, name: id })));
+    api.slo.mockResolvedValue(report);
+    renderWithClient(<SloHarness />);
+
+    // An intent the answer does not cover has no known health.
+    expect(await screen.findAllByText('unknown')).toHaveLength(3);
+    expect(api.slo).toHaveBeenCalledTimes(1);
+    expect(api.drifts).not.toHaveBeenCalled();
+  });
+
   it('keeps a deterministic intent with no drift at 100 %, as before', async () => {
     api.intents.mockResolvedValue([{ ...INTENT, rules: [{ type: 'required_fields', fields: ['summary'] }] }]);
     api.drifts.mockResolvedValue([]);
@@ -254,7 +270,10 @@ describe('SloTable — unevaluated drift', () => {
 
 describe('sloSummary — dashboard SLO health card', () => {
   const row = (health: number | null, status = 'active'): SloRow => ({
-    intent: { ...INTENT, status },
+    intentId: INTENT.id,
+    name: INTENT.name,
+    collection: INTENT.collection,
+    status,
     open: 0,
     total: 0,
     health,

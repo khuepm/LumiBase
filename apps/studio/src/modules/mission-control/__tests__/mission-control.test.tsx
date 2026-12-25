@@ -30,6 +30,7 @@ const api = vi.hoisted(() => ({
   decidePromotion: vi.fn().mockResolvedValue(undefined),
   intents: vi.fn().mockResolvedValue([]),
   drifts: vi.fn().mockResolvedValue([]),
+  slo: vi.fn(),
   compileIntent: vi.fn(),
   createIntent: vi.fn().mockResolvedValue({}),
   resumeIntent: vi.fn().mockResolvedValue(undefined),
@@ -59,6 +60,7 @@ vi.mock('@/lib/api', () => ({
 import { ExceptionInbox } from '../inbox';
 import { TrustLedger } from '../trust-ledger';
 import { SloTable, useSloRows } from '../slo-table';
+import { sloFromDrifts } from './slo-from-drifts';
 import { KillSwitchPanel } from '../kill-switch';
 import { IntentComposer } from '../intent-composer';
 
@@ -82,6 +84,7 @@ beforeEach(() => {
   api.staged.mockResolvedValue([]);
   api.autonomy.mockResolvedValue({ grants: [], openIncidents: [] });
   api.intents.mockResolvedValue([]);
+  api.slo.mockImplementation(() => sloFromDrifts(api));
   api.killSwitch.mockResolvedValue({ active: [], history: [] });
 });
 
