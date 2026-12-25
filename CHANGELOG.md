@@ -55,8 +55,8 @@ _No unreleased changes yet._
   relied on other fields in the response must be granted `read` on them. What is stored does not change.
 - **Editorial review, releases and publish times follow item permissions** (see Security). Check these before you upgrade:
   - *Who loses access.* Members whose policies lack `update` on an item, or `update` on its `status` field, can no longer
-    submit, decide, bundle, schedule or publish it. Users without Studio access and end-user sessions can no longer use
-    `/api/v1/editorial` and `/api/v1/releases`; API keys without a policy get nothing there. Only site admins read
+    submit, decide, bundle, schedule or publish it. Users without Studio access, end-user sessions and publishable
+    API keys can no longer use `/api/v1/editorial` and `/api/v1/releases`; API keys without a policy get nothing there. Only site admins read
     pageview statistics. Grant `update` including `status` on the collections a role publishes, and `read` to publish
     a release.
   - *Reviews.* An API key may submit an item for review but not approve or reject it. With `requireSeparateReviewer`, a
@@ -73,7 +73,8 @@ _No unreleased changes yet._
 - **Other routes that now ask for more** (see Security):
   - *Translation strings.* Creating, changing, importing and deleting them needs `lumibase_translation_memory` for that
     action in a policy. Migration `0093` gave it to the policies that could update content then (`delete` to those that
-    could delete content). Grant it to other roles that maintain interface strings.
+    could delete content). Grant it to other roles that maintain interface strings. The permission covers both translation
+    memory and interface strings, and Studio labels it so: a role that has it for one can write the other.
   - *Push notifications.* `/api/v1/push` needs Studio access, and `POST /api/v1/push/test` a site admin. A subscription
     of someone without Studio access stays stored but gets nothing until access is given back.
   - *Utilities.* `POST /api/v1/utils/render-template` needs a signed-in user or an API key, and
@@ -240,7 +241,7 @@ _No unreleased changes yet._
   needs `update` on the item; a decision needs a signed-in person, and any transition that changes `status` needs the
   right to write it. A release needs `update` including `status` on every item in it, and lists only what the caller may
   read. Setting, changing or clearing `publishAt` / `unpublishAt` needs the right to write `status`. Users without Studio
-  access and end-user sessions are refused.
+  access, end-user sessions and publishable API keys are refused.
 - **Scheduled publishing checks rights and approval when it runs.** A scheduled release publishes with the current rights
   of whoever scheduled it, and an item with a due `publishAt` in an editorial-workflow collection publishes only once
   approved. What was not published carries its reason (`statusReason`, `publishBlockedReason`), also in Studio.

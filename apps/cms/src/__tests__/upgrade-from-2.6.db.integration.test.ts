@@ -7,13 +7,15 @@ import postgres from 'postgres';
 import { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryCacheProvider } from '@lumibase/runtime';
-import { agentApprovals, agentGoals, agentRuns, aiApprovals, apiKeys, flowRuns, items, type Database } from '@lumibase/database';
+import { agentApprovals, agentGoals, agentRuns, aiApprovals, apiKeys, flowRuns, flows, items, releases, type Database } from '@lumibase/database';
 import type { AppEnv } from '../env';
 import { featureCatalogRouter } from '../modules/feature-catalog';
 import { getPublicForm } from '../modules/forms/public-routes';
 import { formsRouter } from '../modules/forms/routes';
 import { itemsRouter } from '../routes/items';
+import { releasesRouter } from '../routes/releases';
 import { sweepExpiredApprovals } from '../services/approval-claim-sweeper';
+import { sweepDueReleases } from '../services/release-service';
 import { processFlowRunJob, sweepInterruptedFlowRuns } from '../services/flow-run-service';
 import { contractFixture, type Caller, type ContractFixture } from './helpers/agent-run-contract';
 import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl, withDatabaseName } from './helpers/db-harness';
@@ -112,6 +114,8 @@ const FLOWS = {
 const PARKED = {
   mint: { skill: 'createApiKey', args: { name: 'minted' } },
   edit: { skill: 'updateItem', args: { collection: 'posts', id: 'itm_2', data: { title: 'Approved title' } } },
+  // Not reserved for a person until 2.7.
+  drop: { skill: 'deleteFlow', args: { id: 'flow_unwanted' } },
 };
 
 async function seed(sql: postgres.Sql): Promise<void> {
@@ -133,9 +137,13 @@ async function seed(sql: postgres.Sql): Promise<void> {
     ('fld_internal', ${SITE}, 'col_posts', 'internal', 'string', 'input')`;
   await sql`INSERT INTO lumibase_items (id, site_id, collection_id, status, data, published_at) VALUES
     ('itm_1', ${SITE}, 'col_posts', 'published', ${json({ title: 'First', internal: 'hidden' })}, '2026-10-01 08:00:00'),
-    ('itm_2', ${SITE}, 'col_posts', 'draft', ${json({ title: 'Second', internal: 'hidden' })}, NULL)`;
+    ('itm_2', ${SITE}, 'col_posts', 'draft', ${json({ title: 'Second', internal: 'hidden' })}, NULL),
+    ('itm_3', ${SITE}, 'col_posts', 'draft', ${json({ title: 'Third', internal: 'hidden' })}, NULL)`;
   await sql`INSERT INTO lumibase_releases (id, site_id, name, status, publish_at) VALUES
-    ('rel_1', ${SITE}, 'Autumn', 'draft', '2027-01-01 08:00:00')`;
+    ('rel_1', ${SITE}, 'Autumn', 'draft', '2027-01-01 08:00:00'),
+    ('rel_due', ${SITE}, 'Due during the upgrade', 'scheduled', '2026-10-01 08:00:00')`;
+  await sql`INSERT INTO lumibase_release_items (id, site_id, release_id, collection, item_id) VALUES
+    ('rli_1', ${SITE}, 'rel_due', 'posts', 'itm_3')`;
 
   await sql`INSERT INTO lumibase_policies (id, site_id, key, name) VALUES ('pol_read', ${SITE}, 'read_posts', 'Read posts')`;
   await sql`INSERT INTO lumibase_permissions (id, site_id, policy_id, collection, action, fields)
@@ -194,6 +202,8 @@ async function seed(sql: postgres.Sql): Promise<void> {
     await sql`INSERT INTO lumibase_flow_runs (id, site_id, flow_id, status, input)
       VALUES (${`run_${id}`}, ${SITE}, ${id}, 'pending', ${json({ vip: false })})`;
   }
+  await sql`INSERT INTO lumibase_flows (id, site_id, name, status, trigger_type, graph)
+    VALUES ('flow_unwanted', ${SITE}, 'Unwanted', 'inactive', 'manual', ${json(FLOWS.flow_branched)})`;
   await sql`INSERT INTO lumibase_flow_runs (id, site_id, flow_id, status, input) VALUES
     ('run_flow_no_edge_true', ${SITE}, 'flow_no_edge', 'pending', ${json({ vip: true })})`;
   // Its 2.6 worker died.
@@ -231,6 +241,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     db = await connectDbIntegration('upgrade-from-2.6', name);
     f = contractFixture(db, PREFIX);
     f.app.route('/api/v1/items', itemsRouter);
+    f.app.route('/api/v1/releases', releasesRouter);
     f.app.route('/api/v1/system/feature-catalog', featureCatalogRouter);
     f.app.route('/api/v1/forms', formsRouter);
     person = await f.admin(SITE);
@@ -283,7 +294,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     const [question] = await db.select().from(agentApprovals).where(eq(agentApprovals.id, 'apr_question'));
     expect(question).toMatchObject({ kind: 'question', status: 'pending', decidedAt: null });
     const policy = await f.request(person, 'GET', '/api/v1/agent/approvals/policy');
-    expect(policy).toMatchObject({ status: 200, body: { data: { counts: { pending: 3, pendingWithoutExpiry: 3 } } } });
+    expect(policy).toMatchObject({ status: 200, body: { data: { counts: { pending: 4, pendingWithoutExpiry: 4 } } } });
     const decided = await f.request(person, 'POST', '/api/v1/agent/approvals/apr_old/decide', { decision: 'rejected' });
     expect(decided.status, JSON.stringify(decided.body)).toBe(200);
   });
@@ -296,6 +307,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
       run: (await db.select().from(agentRuns).where(eq(agentRuns.id, `run_${id}`)))[0]!,
       minted: await db.select().from(apiKeys).where(eq(apiKeys.name, 'minted')),
       item: (await db.select().from(items).where(eq(items.id, 'itm_2')))[0]!,
+      unwanted: await db.select().from(flows).where(eq(flows.id, 'flow_unwanted')),
     });
     const parked = await state();
     expect(await decide(as(TOKENS.organization))).toMatchObject({ status: 403, body: { errors: [{ code: 'HUMAN_APPROVAL_REQUIRED' }] } });
@@ -309,12 +321,37 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     if (id === 'mint') {
       expect(done.minted).toHaveLength(1);
       expect(done.minted[0]).toMatchObject({ siteId: SITE, agentScope: null });
+    } else if (id === 'drop') {
+      expect(parked.unwanted).toHaveLength(1);
+      expect(done.unwanted).toEqual([]);
     } else {
       expect(done.item.data).toEqual({ title: 'Approved title', internal: 'hidden' });
     }
 
     expect((await decide(person)).status).toBe(409);
     expect(await state()).toEqual(done);
+  });
+
+  it('does not publish a release that 2.6 scheduled, says why, and publishes it once it is scheduled again', async () => {
+    const release = async () => (await db.select().from(releases).where(eq(releases.id, 'rel_due')))[0]!;
+    const item = async () => (await db.select().from(items).where(eq(items.id, 'itm_3')))[0]!;
+    const untouched = await item();
+    expect(await release()).toMatchObject({ status: 'scheduled', createdByPrincipal: null, scheduledByPrincipal: null });
+
+    expect(await sweepDueReleases({ db })).toBe(0);
+    expect(await release()).toMatchObject({ status: 'failed', statusReason: expect.stringMatching(/^SCHEDULER_UNKNOWN/), publishedAt: null });
+    expect(await item()).toEqual(untouched);
+    expect(await sweepDueReleases({ db })).toBe(0);
+    const shown = await f.request(person, 'GET', '/api/v1/releases/rel_due');
+    expect(shown.body.data.statusReason).toMatch(/^SCHEDULER_UNKNOWN/);
+
+    const at = Date.now() + 3_600_000;
+    const again = await f.request(person, 'PATCH', '/api/v1/releases/rel_due', { publishAt: new Date(at).toISOString() });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(await release()).toMatchObject({ status: 'scheduled', statusReason: null, scheduledByPrincipal: { type: 'user', siteId: SITE, userId: ADMIN } });
+    expect(await sweepDueReleases({ db }, new Date(at + 60_000))).toBe(1);
+    expect(await release()).toMatchObject({ status: 'published', statusReason: null });
+    expect(await item()).toMatchObject({ status: 'published', data: untouched.data });
   });
 
   it('keeps what the site chose, and leaves what it never chose off', async () => {
@@ -440,7 +477,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
   it('keeps existing API keys working with the same rights, and dead ones dead', async () => {
     const items = await f.request(as(TOKENS.live), 'GET', '/api/v1/items/posts');
     expect(items.status, JSON.stringify(items.body)).toBe(200);
-    expect(items.body.data).toHaveLength(2);
+    expect(items.body.data).toHaveLength(3);
     expect(JSON.stringify(items.body)).toContain('First');
     expect(JSON.stringify(items.body)).not.toContain('hidden');
     expect((await f.request(as(TOKENS.live), 'PATCH', '/api/v1/items/posts/itm_1', { data: { title: 'x' } })).status).toBe(403);
@@ -450,7 +487,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     const goals = await f.request(as(TOKENS.organization), 'GET', '/api/v1/agent/goals');
     expect(goals.status, JSON.stringify(goals.body)).toBe(200);
     expect(goals.body.data.map((goal: { id: string }) => goal.id).sort()).toEqual([
-      'goal_approval', 'goal_edit', 'goal_lookalike', 'goal_mint', 'goal_question', 'goal_queued',
+      'goal_approval', 'goal_drop', 'goal_edit', 'goal_lookalike', 'goal_mint', 'goal_question', 'goal_queued',
     ]);
     expect((await f.request(as(TOKENS.live), 'GET', '/api/v1/agent/goals')).status).toBe(403);
     expect((await f.request(as(TOKENS.revoked), 'GET', '/api/v1/items/posts')).status).toBe(401);

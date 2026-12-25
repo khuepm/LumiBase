@@ -46,6 +46,7 @@ const BUNDLE = `export default (ctx) => ({ mcp: { tools: [
     await ctx.items.patch('posts', args.id, { data: { [args.field]: args.value } });
     return { ok: true };
   } },
+  { name: 'greet', handler: async () => ({ greeting: 'hello' }) },
   { name: 'peek', handler: async (args) => ({ item: await ctx.items.detail('posts', args.id) }) },
 ] } });`;
 
@@ -114,6 +115,7 @@ describe.skipIf(!hasDbIntegrationUrl)('approved extension tools run with the req
           tools: [
             tool('retitle', { field: { type: 'string' }, value: { type: 'string' }, waitMs: { type: 'number' } }),
             tool('peek', {}),
+            tool('greet', {}),
           ],
         },
       },
@@ -202,6 +204,13 @@ describe.skipIf(!hasDbIntegrationUrl)('approved extension tools run with the req
       expect(await stored()).toEqual({ title: 'original-title', body: 'original-body' });
     },
   );
+
+  it('without a requesting principal a tool that touches no item still runs', async () => {
+    await db.insert(agentRoles).values({ siteId: SITE, name: 'editor-bot', capabilities: ['items:update'], enabled: true });
+    const result = await askAndApprove('greet', {}, 'in-process', undefined, { kind: 'agentRole', role: 'editor-bot' });
+    expect(result.status, result.message ?? '').toBe('executed');
+    expect(JSON.stringify(result)).toContain('hello');
+  });
 
   it('a call that needs no approval uses the caller’s own access', async () => {
     const admin = await harnessOf(adminRef, 'in-process');
