@@ -70,7 +70,7 @@ O6 và O10 được research chấp nhận.
 | G1-T3 | (a) nuốt lỗi Live check · (b) tổng của engine · (c) không báo `failedCollections` | 3 · 4 · 3 |
 | 1.5 | shred không xoá · hardDelete không báo · retry bỏ qua item mới · job thiếu `envelope` · nuốt lỗi engine · nuốt lỗi queue · worker bỏ qua DEK mất · retention thiếu engine · trạng thái che lỗi · route thiếu queue · cron thiếu engine · consumer Workers bỏ `envelope` | 3 · 5 · 1 · 1 · 4 · 1 · 1 · 3 · 4 · 1 · 1 · 1 |
 | 1.7 | không bỏ field ở `indexItem` · ở worker · tên field trong `l10n` của job cũ · ở route · route chỉ bỏ cho người bị hạn chế · `filter`/`sort` không xét · `searchLocalizationFor` giữ field · giữ `_title` | 5 · 1 · 1 · 3 · 2 · 3 · 1 · 3 (`search-encrypted-fields`; trước khi sửa: các ca ghi, Hit, `filter`/`sort` đều đỏ) |
-| 1.8 | chỉ dọn collection có ngôn ngữ · giấu lỗi dọn · tiến theo số id đã đọc · bỏ `scopeSite` · bỏ collection · tính cả thùng rác · không có lượt kế · không xét tổng giảm | 11 · 1 · 1 · 1 · 1 · 1 · 5 · 1 (`search-reindex-orphans`) |
+| 1.8 | chỉ dọn collection có ngôn ngữ · giấu lỗi dọn · tiến theo số id đã đọc · bỏ `scopeSite` · bỏ collection · tính cả thùng rác · không có lượt kế · không xét tổng giảm · đọc id bằng `search('')` · trần một lượt | 11 · 1 · 1 · 1 · 1 · 1 · 5 · 1 · 6 · 6 (`search-reindex-orphans`) |
 
 **Test có sẵn đã sửa** (chủ ý, đúng danh sách của tasks.md): `search.test.ts`, `search-hidden-fields.test.ts`,
 `search-locale.db.integration.test.ts`: spy `PermissionService.matches` chuyển thành spy `ItemService.readableIds` (ca locale chạy Live
@@ -93,6 +93,9 @@ bỏ Live check; 200 Hit 5,25 ms so với 1,47 ms. Phần thêm gồm cả việ
 **Meilisearch thật** (v1.7.6 cục bộ, cả hai adapter Docker và Workers): search qua nhiều collection, collection chưa từng index không bị
 báo lỗi, erasure xoá đúng một tài liệu; `search-locale` cũng xanh với engine này. Slice 1.8: 2 500 tài liệu,
 1 200 mồ côi, qua adapter Docker, adapter Workers và `scripts/reindex.ts`: còn đúng 1 300 tài liệu.
+
+**Toàn bộ kiểm tra** trên `c9ff197` (Postgres 16, Redis, `JWT_SECRET` như CI): CMS 13 188 xanh, 34 bỏ qua, 0 đỏ (4 shard, mỗi shard một
+database); `packages/runtime` 344 và `packages/sdk` 329 xanh; `pnpm typecheck` 26/26 và `pnpm lint` 6/6 thành công.
 
 **Giới hạn đã biết:** chưa đo trên Workers/Hyperdrive. `removed` nghĩa là engine
 đã nhận yêu cầu, vì Meilisearch áp dụng bất đồng bộ.
