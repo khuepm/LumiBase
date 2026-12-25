@@ -1,4 +1,5 @@
-import { jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { check, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { nanoid } from 'nanoid';
 import { sites } from './core';
 
@@ -42,11 +43,17 @@ export const activationMilestones = pgTable(
  * (deliberately not v7, which embeds a timestamp). `sent` maps an event name
  * to the day it was delivered, so each event goes out at most once.
  */
-export const telemetryState = pgTable('lumibase_telemetry_state', {
-  /** Always `'singleton'` — enforced by a CHECK constraint in the migration. */
-  id: text('id').primaryKey().default('singleton'),
-  installId: text('install_id').notNull(),
-  sent: jsonb('sent').$type<Record<string, string>>().default({}).notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+export const telemetryState = pgTable(
+  'lumibase_telemetry_state',
+  {
+    /** Always `'singleton'` — enforced by the CHECK constraint below. */
+    id: text('id').primaryKey().default('singleton'),
+    installId: text('install_id').notNull(),
+    sent: jsonb('sent').$type<Record<string, string>>().default({}).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => ({
+    singletonCheck: check('telemetry_state_singleton_chk', sql`${t.id} = 'singleton'`),
+  }),
+);

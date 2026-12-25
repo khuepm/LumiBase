@@ -1,5 +1,5 @@
 {
-  "id": "15560886-9970-8ca2-82c5-8e5033bc486f",
+  "id": "70e32e8a-3054-8a36-84a4-5064c384aea1",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1562,6 +1562,28 @@
           "method": "btree",
           "with": {}
         },
+        "agent_goals_dispatch_lease_idx": {
+          "name": "agent_goals_dispatch_lease_idx",
+          "columns": [
+            {
+              "expression": "site_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "dispatch_lease_until",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"lumibase_agent_goals\".\"origin\" = 'reconciler' and \"lumibase_agent_goals\".\"status\" in ('open', 'in_progress')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "agent_goals_site_owner_created_idx": {
           "name": "agent_goals_site_owner_created_idx",
           "columns": [
@@ -1581,13 +1603,13 @@
               "expression": "created_at",
               "isExpression": false,
               "asc": false,
-              "nulls": "last"
+              "nulls": "first"
             },
             {
               "expression": "id",
               "isExpression": false,
               "asc": false,
-              "nulls": "last"
+              "nulls": "first"
             }
           ],
           "isUnique": false,
@@ -2637,13 +2659,13 @@
               "expression": "created_at",
               "isExpression": false,
               "asc": false,
-              "nulls": "last"
+              "nulls": "first"
             },
             {
               "expression": "id",
               "isExpression": false,
               "asc": false,
-              "nulls": "last"
+              "nulls": "first"
             }
           ],
           "isUnique": false,
@@ -5950,6 +5972,22 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "backend_template_installations_effects_pending_idx": {
+          "name": "backend_template_installations_effects_pending_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"lumibase_backend_template_installations\".\"effects_completed_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -25667,7 +25705,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "social_auth_providers_provider_chk": {
+          "name": "social_auth_providers_provider_chk",
+          "value": "(\"lumibase_social_auth_providers\".\"provider\" in ('google', 'apple', 'github') and \"lumibase_social_auth_providers\".\"kind\" = 'builtin')\n        or (\"lumibase_social_auth_providers\".\"kind\" in ('oidc', 'oauth2') and \"lumibase_social_auth_providers\".\"provider\" ~ '^[a-z][a-z0-9-]{1,31}$' and \"lumibase_social_auth_providers\".\"provider\" not in ('google', 'apple', 'github'))"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.lumibase_system_state": {
@@ -25746,6 +25789,10 @@
         "system_state_singleton_chk": {
           "name": "system_state_singleton_chk",
           "value": "\"lumibase_system_state\".\"id\" = 'singleton'"
+        },
+        "system_state_email_identity_mode_chk": {
+          "name": "system_state_email_identity_mode_chk",
+          "value": "\"lumibase_system_state\".\"email_identity_mode\" in ('exact', 'root')"
         }
       },
       "isRLSEnabled": false
@@ -25935,7 +25982,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "telemetry_state_singleton_chk": {
+          "name": "telemetry_state_singleton_chk",
+          "value": "\"lumibase_telemetry_state\".\"id\" = 'singleton'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.lumibase_transform_presets": {

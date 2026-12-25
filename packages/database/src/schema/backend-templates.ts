@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { nanoid } from 'nanoid';
 import { sites, users } from './core';
@@ -152,5 +153,9 @@ export const backendTemplateInstallations = pgTable(
   (t) => ({
     keyUnique: uniqueIndex('backend_template_installations_key_unique').on(t.siteId, t.idempotencyKey),
     planUnique: uniqueIndex('backend_template_installations_plan_unique').on(t.siteId, t.planId),
+    /** The rows `reconcileBackendTemplateInstallations` still has to finish. */
+    effectsPendingIdx: index('backend_template_installations_effects_pending_idx')
+      .on(t.createdAt)
+      .where(sql`${t.effectsCompletedAt} is null`),
   }),
 );

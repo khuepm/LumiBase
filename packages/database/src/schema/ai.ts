@@ -250,8 +250,12 @@ export const agentGoals = pgTable(
       t.siteId,
       t.dispatchAttemptedAt,
     ),
+    /** Finds the reconciler's goals whose dispatch lease ran out (migration 0016). */
+    dispatchLeaseIdx: index('agent_goals_dispatch_lease_idx')
+      .on(t.siteId, t.dispatchLeaseUntil)
+      .where(sql`${t.origin} = 'reconciler' and ${t.status} in ('open', 'in_progress')`),
     siteOwnerCreatedIdx: index('agent_goals_site_owner_created_idx')
-      .on(t.siteId, t.ownerAgent, t.createdAt.desc(), t.id.desc())
+      .on(t.siteId, t.ownerAgent, t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst())
       .where(sql`${t.ownerAgent} is not null`),
     /** `''` is not a valid agent scope, so unowned goals never share a namespace with a scoped key. */
     dispatchKeyUnique: uniqueIndex('agent_goals_dispatch_key_unique')
@@ -296,7 +300,11 @@ export const agentRuns = pgTable(
     siteStatusIdx: index('agent_runs_site_status_idx').on(t.siteId, t.status),
     goalCreatedIdx: index('agent_runs_goal_created_idx').on(t.goalId, t.createdAt),
     /** Keyset order of a site's run list. */
-    siteCreatedIdx: index('agent_runs_site_created_idx').on(t.siteId, t.createdAt.desc(), t.id.desc()),
+    siteCreatedIdx: index('agent_runs_site_created_idx').on(
+      t.siteId,
+      t.createdAt.desc().nullsFirst(),
+      t.id.desc().nullsFirst(),
+    ),
     /**
      * At most ONE in-flight run per goal (#481 R3.2).
      *

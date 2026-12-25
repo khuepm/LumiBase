@@ -1,4 +1,5 @@
-import { boolean, foreignKey, index, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { boolean, check, foreignKey, index, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { nanoid } from 'nanoid';
 import { DEFAULT_IDENTITY_POOL_ID, sites, users } from './core';
 
@@ -126,5 +127,11 @@ export const socialAuthProviders = pgTable(
   },
   (t) => ({
     siteProviderUnique: uniqueIndex('social_auth_providers_site_provider_unique').on(t.siteId, t.provider),
+    /** Built-in ids are reserved; a generic provider brings its own (migration 0084). */
+    providerCheck: check(
+      'social_auth_providers_provider_chk',
+      sql`(${t.provider} in ('google', 'apple', 'github') and ${t.kind} = 'builtin')
+        or (${t.kind} in ('oidc', 'oauth2') and ${t.provider} ~ '^[a-z][a-z0-9-]{1,31}$' and ${t.provider} not in ('google', 'apple', 'github'))`,
+    ),
   }),
 );

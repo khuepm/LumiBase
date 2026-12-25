@@ -79,6 +79,10 @@ export const systemState = pgTable(
       'system_state_singleton_chk',
       sql`${t.id} = 'singleton'`,
     ),
+    emailIdentityModeCheck: check(
+      'system_state_email_identity_mode_chk',
+      sql`${t.emailIdentityMode} in ('exact', 'root')`,
+    ),
   }),
 );
 

@@ -336,6 +336,11 @@ jobs:
       - name: Concurrent migration runners (advisory lock, wait gate)
         run: pnpm --filter @lumibase/database exec vitest --run src/__tests__/migrate-concurrency.integration.test.ts
 
+      # The migrations and schema.ts must build the same schema, apart from
+      # the differences listed in packages/database/schema-drift.json.
+      - name: Schema parity (SQL migrations vs schema.ts)
+        run: pnpm --filter @lumibase/database exec vitest --run src/__tests__/schema-parity.integration.test.ts
+
       # Fail loudly if the filter stops matching. A rename that made this
       # select zero files would otherwise reproduce exactly the silence this
       # job exists to end.
