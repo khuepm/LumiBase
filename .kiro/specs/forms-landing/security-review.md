@@ -6,6 +6,8 @@
 - **Verdict cuối tại `8a2e2bb7`: `accepted`** (giữ nguyên tại `e6056708`: sau đó chỉ có `review-log.md` và `tasks.md`).
 - **Mở rộng tới `5778157f`: `accepted`.** Thay đổi duy nhất về code là check `sharedLimits` của feature descriptor (chỉ đọc, không thêm bề mặt): chặn bật Forms qua catalog khi limiter vừa đếm bằng bộ nhớ trong 60 giây, không bao giờ chặn tắt. Tôi chạy lại `modules/forms` + hai wiring test (17 file, 208 test xanh), hai đột biến (không báo; chặn cả khi tắt) đều bị bắt, `tsc` sạch. Check này là nỗ lực tốt nhất: trạng thái fallback là của từng isolate, nên nó có thể bỏ sót; và `PUT /release-flags/site` không chạy preflight (B307). Rủi ro số 1 bên dưới vì vậy được giảm, chưa đóng. F1 đã sửa và được kiểm lại (mục "Kiểm lại F1"). Không còn finding High hay Medium nào mở trong code; sáu rủi ro còn lại ở cuối file là điều kiện owner ký trước khi bật Forms cho site thật.
 
+- **Mở rộng tới `6659a894`: `accepted`.** Đường ghi công khai nay trả `503 RATE_LIMIT_UNAVAILABLE` khi lần đếm đó được trả lời bằng bộ nhớ của instance (`perInstance` trong `@lumibase/runtime`, `sharedOnly` trong `forms/limits.ts`); đường đọc và email vẫn cho qua. Tôi đã kiểm: `CacheBackedRateLimiter` là đường duy nhất trong các adapter đếm bằng bộ nhớ; bộ đếm dùng chung trên Cloudflare là Durable Object. Chạy lại: test fallback của runtime, `modules/forms` + `middleware` + hai wiring test (54 file, 812 test xanh), `pnpm typecheck` toàn repo exit 0, ba đột biến của tôi (tin số đếm bộ nhớ; limiter thường trên đường ghi; chặn cả đường đọc) đều bị bắt. **Rủi ro số 1 bên dưới vì vậy được đóng ở mức code**; còn lại: chưa thử trên Workers thật, và khi operator đặt mọi trần về `0` thì không có bộ đếm nào (hành vi cũ, có trong docs).
+
 ## Đã chạy
 
 | Việc | Kết quả |
