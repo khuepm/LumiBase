@@ -185,7 +185,8 @@ Nhóm 1 không có migration, không flag. Chỉ G1-T8 đổi `packages/runtime`
   2. 2 500 tài liệu, trong đó 1 200 mồ côi rải đều (có cái nằm sau vị trí 1000) ⇒ sau khi đi
      hết, còn đúng 1 300; tổng `removed` = 1 200; request cuối có `orphanScan: 'complete'`;
   3. như ca 2 với provider áp dụng lệnh xoá **trễ** (xoá chỉ có hiệu lực sau request kế) ⇒
-     kết quả cuối như ca 2, không tài liệu sống nào bị gỡ;
+     kết quả cuối như ca 2, không tài liệu sống nào bị gỡ, và `orphanScan: 'complete'` chỉ xuất
+     hiện sau một lượt không gỡ gì; với số lượt tối đa bị ép về 1 thì trả `'partial'`;
   4. mỗi request của pha dọn gọi `documentIds` đúng một lần với `limit` ≤ 500;
   5. hai site cùng tên collection và cùng một id: reindex site A chỉ đọc và gỡ trong index của
      A; id chỉ sống ở site B thì bị gỡ khỏi index của A;
@@ -195,8 +196,8 @@ Nhóm 1 không có migration, không flag. Chỉ G1-T8 đổi `packages/runtime`
   Nếu có Meilisearch thật (`MEILI_TEST_HOST`), chạy ca 2 trên nó và ghi kết quả; không có thì
   ghi rõ là chưa chạy với engine thật.
 - **Đột biến:** (a) chỉ chạy pha dọn khi collection có `SearchLocalization` ⇒ ca 1 đỏ; (b) đọc
-  id bằng `search('')` thay cho `documentIds` ⇒ ca 2 đỏ; (c) cho con trỏ tiến theo số id đã đọc
-  thay vì số được giữ ⇒ ca 2 hoặc 3 đỏ; (d) bỏ `scopeSite` / `collection_id` trong truy vấn id
+  id bằng `search('')` thay cho `documentIds` ⇒ ca 2 đỏ; (c) bỏ lượt quét lặp lại sau một lượt có gỡ ⇒ ca 3 đỏ (kèm một khẳng định về số request của
+  pha dọn); (d) bỏ `scopeSite` / `collection_id` trong truy vấn id
   sống ⇒ ca 5 đỏ.
 - **Xong khi:** test xanh; bốn đột biến ghi trong báo cáo; client reindex trong repo đi hết cả
   hai pha.

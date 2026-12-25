@@ -202,12 +202,20 @@ Thiết kế:
   rồi pha dọn với con trỏ dạng `orphans:<offset>`. Mỗi request của pha dọn đọc một trang id
   (tối đa `limit`, trần 500 như pha ghi), hỏi Postgres các id sống trong trang đó
   (`site_id`, `collection_id`, `deleted_at IS NULL`), gỡ phần còn lại, rồi trả con trỏ kế.
-- Con trỏ tiến thêm **số tài liệu được giữ** của trang, không tiến qua tài liệu vừa gỡ. Nếu
-  engine chưa áp dụng lệnh xoá thì trang sau đọc lại một số id đã gỡ (gỡ lần nữa, vô hại); nếu
-  đã áp dụng thì đọc đúng phần kế. Cả hai trường hợp không bỏ sót tài liệu nào và không đụng
-  tài liệu của row sống (Req 5d.4).
-- Pha dọn xong khi một trang trả ít id hơn `limit` ⇒ `nextCursor: null`. Response mỗi request
-  có `removed`; request cuối có `orphanScan: 'complete'`.
+- Con trỏ tiến thêm **số tài liệu được giữ** của trang. Một lượt như vậy **không đủ** khi engine
+  áp dụng lệnh xoá trễ: trang sau đọc lại một đoạn đã đọc và đếm tài liệu sống trong đoạn đó
+  lần nữa, nên khi lệnh xoá có hiệu lực con trỏ đã đi quá và bỏ sót tài liệu (implementer chỉ
+  ra bằng ví dụ ở vòng phản biện; lập luận ban đầu của research ở đây là sai). Vì vậy pha dọn
+  chạy theo **lượt**: một lượt gỡ được tài liệu nào, hoặc thấy tổng số tài liệu của engine giảm,
+  thì được theo sau bởi một lượt nữa. `documentIds` trả thêm `total` cho việc này.
+- Pha dọn là `orphanScan: 'complete'` chỉ sau một lượt không gỡ gì, hoặc khi một trang chứa cả
+  index (một lần đọc). Hết số lượt tối đa (hằng số cố định) mà chưa đạt thì trả
+  `orphanScan: 'partial'`. Không lượt nào gỡ tài liệu của row sống (Req 5d.4): mỗi trang hỏi
+  Postgres ngay trước khi gỡ. Response mỗi request có `removed`.
+- Item đã crypto-shred vẫn là Live row và items API vẫn trả các field không mã hoá của nó; sau
+  slice 1.7 reindex ghi lại tài liệu của nó không có field mã hoá, cùng nội dung items API cho
+  thấy. Đây là hành vi chủ ý (row không có dấu hiệu "đã shred" để loại hẳn khỏi search) và
+  được ghi trong docs.
 - Provider không có `documentIds` (provider của bên thứ ba): rơi về cách cũ và trả
   `orphanScan: 'partial'` (Req 5d.5).
 - Client có sẵn (`apps/cms/scripts/reindex.ts`, Studio nếu có nút reindex, CLI) chỉ cần tiếp
