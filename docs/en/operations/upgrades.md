@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-12-25T06:19:58.336Z
+version: 12
+lastUpdated: 2026-12-25T06:44:17.019Z
 sourceLang: en
-contentHash: e8abb08a1b6091e8
-codeVerified: 2026-12-25T06:19:58.336Z
-codeVerifiedHash: e8abb08a1b6091e8
+contentHash: 8630d240ee57fe16
+codeVerified: 2026-12-25T06:44:17.019Z
+codeVerifiedHash: 8630d240ee57fe16
 codeVerifiedClaims: 22
 ---
 
@@ -249,6 +249,43 @@ For each group, keep the newest run and settle the others as `cancelled` with an
   - A rolled-back app version that tries to grant the public role elevated access gets a constraint violation instead of succeeding. That is the constraint working, not a rollback defect.
 - **RBAC role flags:** role flag columns are untouched, so an app rollback keeps access. Do not delete managed policies while the current version serves; to undo migration `0088` itself see [§6 Rollback](../features/role-policy-flag-migration.md#6-rollback).
 - **Pre-0.17 re-import path:** there is no rollback to the old unprefixed schema; keep the source instance running read-only until the 1.0 install is verified.
+
+## Rolling window
+
+While a rollout runs, and after an app rollback, two versions of LumiBase use one database, one cache and one queue. LumiBase supports this for **two adjacent releases only** (N and N−1). To skip releases, stop the old version first.
+
+| Shared state | How old and new code stay compatible | Checked by CI |
+|---|---|---|
+| Database schema | A release only adds to the schema. What the previous release still uses is removed one release later. | **Yes.** `pnpm db:lint` refuses a migration that is not additive, and `pnpm db:compat` runs the previous release on the new schema and the new code on the previous schema. |
+| Migration runner | A runner accepts a database that a newer release has already migrated (2.7.0 and later). | **Yes** |
+| Realtime messages | Each message carries a version. A replica ignores a version it does not know. | Existing tests |
+| Release flags | A replica ignores a flag it does not know. | Existing tests |
+| Queue jobs | Jobs carry no version. A Docker replica of the old version **drops** a job whose name it does not know and counts it as done. On Cloudflare the message is retried and then goes to the dead-letter queue, and an unknown field is removed. | **No** |
+| Cache | A replica trusts a cached value whatever version wrote it. A value of the wrong shape lasts until it expires. | **No** |
+| Settings | Some settings readers reject a value that has an unknown field and use the defaults. | **No** |
+| Scheduled tasks | Any replica may run a scheduled task. During the rollout that can be an old one. | **No** |
+
+For the rows marked **No**, compatibility depends on the rules contributors follow, not on a gate. Two things reduce the exposure: do not turn on a new feature until every replica runs the new version, and keep the rollout short.
+
+`pnpm db:compat` covers setup, sign-in, creating a collection, writing, publishing and reading items, and isolation between two sites. It does not cover flows, agent runs, forms, workers, Studio, the container images or Cloudflare Workers. The two versions run one after the other in that check, not at the same time.
+
+`packages/database/migrations/rls-policies.sql` is applied by hand and is not a migration. No check described here covers it. Before you re-apply it while an older version still serves traffic, read the changes to that file.
+
+### Agent runbook
+
+| Task | How |
+|---|---|
+| Discover | In the repository, `pnpm db:check --json` prints what upgrading from the last release does to the schema. |
+| Preflight | Use the `preflightUpgrade` skill, or `GET /api/v1/system/upgrade/preflight`. Read `migrationWarning`, `schema`, `migrations.pending` and `migrations.databaseAhead`. |
+| Enable or disable | There is no switch. The only way past the lint is an Exception in `packages/database/migration-policy.json`, which a person reviews and merges. |
+| Modify | Run `pnpm db:snapshot` after a schema change. An agent may propose an Exception in a pull request. |
+| Upgrade | Follow the upgrade flow for your deployment above. |
+| Verify | Read `/api/v1/system/version` and the preflight again. In the repository, run `pnpm db:check`, and `pnpm db:compat` when Postgres and Redis are available. |
+| Roll back | See [Rollback app](#rollback-app). `schema.rollbackTo` names the release the app can return to. |
+
+- `schema.rollingSafe: false` means that a migration of the target release breaks the previous one. Stop the old version before you upgrade, and plan a database restore instead of an app rollback. `schema.exceptions` gives the reasons.
+- The preflight runs on the version you upgrade **from**, and `schema` exists from 2.8.0 on. When you upgrade from 2.7.x, read `migrationWarning` and the release notes.
+- `migrations.databaseAhead: true` means that a newer release has already migrated this database, for example after an app rollback. The in-app Upgrade button does not work in that state. Upgrade by hand.
 
 ## Rollback app
 

@@ -104,6 +104,17 @@ pnpm lint                          # ESLint
 
 All tests use **Vitest**. Property-based tests use **fast-check**. Integration tests use Hono's `testClient`.
 
+## Add a migration
+
+```bash
+pnpm db:generate    # write the SQL from schema.ts
+pnpm db:snapshot    # refresh the Drizzle snapshot and commit it
+pnpm db:check       # additive lint + snapshot + release manifest, no database needed
+```
+
+The previous release keeps running on the new schema, so a migration only adds. Never edit a
+released migration. Details: `packages/database/README.md`.
+
 ## Environment setup
 
 ```bash

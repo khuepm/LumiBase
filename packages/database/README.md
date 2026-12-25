@@ -18,7 +18,28 @@ pnpm db:migrate:preflight # Check DB connectivity, current schema version, and p
 pnpm db:migrate    # Apply migrations to DATABASE_URL
 pnpm db:migrate:version # Print the current schema version recorded by Drizzle
 pnpm db:studio     # Open Drizzle Studio
+pnpm db:snapshot   # Rewrite the Drizzle snapshot from schema.ts
+pnpm db:check      # Lint unreleased migrations, check the snapshot and the release manifest
+pnpm db:compat     # Run the previous release on this schema and this code on the previous one
 ```
+
+## Add a migration
+
+1. Change `src/schema/`.
+2. Run `pnpm db:generate`. Read the SQL and edit it: use `IF NOT EXISTS`, and add the RLS
+   statements for a new table.
+3. In `drizzle/meta/_journal.json`, set `when` of the new entry to a value above every earlier one.
+   Drizzle uses the current time, which can be lower than the hand-set values, and the runner would
+   then skip the migration. The numbers must be contiguous.
+4. Run `pnpm db:snapshot`. `drizzle/meta` holds exactly one snapshot, named after the last
+   migration. After a merge conflict in it, do not merge by hand: resolve `schema.ts` and the
+   journal, then run the command again.
+5. Run `pnpm db:check`, and the parity test with a database:
+   `DATABASE_URL=… pnpm -F @lumibase/database exec vitest --run schema-parity`.
+
+`schema-drift.json` lists where the SQL and `schema.ts` differ on purpose. Among them are 77
+constraints whose names differ. If `db:generate` writes `DROP CONSTRAINT` for one of these, the name
+in the SQL is wrong: use the database name, left of the arrow in `schema-drift.json`.
 
 
 ## Migration safety policy
@@ -30,6 +51,31 @@ Every committed migration must remain backward-compatible for at least one relea
 - Use a separate backfill step when existing rows need new values, and make that backfill restart-safe.
 - Defer destructive cleanup, including dropping legacy columns, to the next release after all supported app versions no longer depend on the old shape.
 - Release notes for every release must include a `Migrations` section. State whether migrations are present, whether they are backward-compatible, and any operator action required before or after deploy.
+
+### What enforces it
+
+`pnpm db:lint` (part of `db:check`) reads the migrations added since the last release. It passes
+only statements it knows to be additive. Every finding names the rule, the line and a way to
+rewrite the change. Released migrations are pinned by content hash in `migration-policy.json`:
+never edit one, because every database that applied it would refuse to migrate.
+
+When a change cannot be additive, add an Exception to `migration-policy.json`. The fields are
+`tag`, `rule`, `statement` (the hash that the lint prints), `reason`, `safeBecause`, `approvedBy`
+and `addedIn`. An agent may propose one; the person who merges the PR accepts it. If the previous
+release really breaks, set `safeBecause` to `not-safe`, and name the migration in an upgrade note
+under `[Unreleased]` in `CHANGELOG.md`. The release manifest then reports `rollingSafe: false`.
+
+The lint does not see:
+
+- the body of a function, or SQL built at run time;
+- queue payloads, cached values and settings (Definition of Done, §2f);
+- new code that needs a new column while the old schema is still in place (`pnpm db:compat` tests
+  the main paths);
+- failures that depend on the data, such as duplicates under a new unique index;
+- lock time on large tables;
+- `migrations/rls-policies.sql`, which is applied by hand. The parity test does not cover it either.
+
+After a release is tagged, `pnpm db:release-baseline <x.y.z>` makes it the version to compare with.
 
 ## Preflight and version checks
 

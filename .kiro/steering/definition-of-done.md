@@ -27,7 +27,7 @@ Checklist bắt buộc trước khi đánh dấu một feature spec là hoàn th
 - [ ] Nếu không: vẫn thêm dòng `n/a` kèm ngày rà soát — để biết feature đã được xem xét, không phải bị quên
 - [ ] Instance đã setup từ trước có cần backfill không? Nếu có → migration idempotent + upgrade note trong CHANGELOG
 - [ ] **Số thứ tự dòng Registry là DUY NHẤT** — nay được **cơ giới hóa**: `pnpm registry:check` (`scripts/check-registry-numbering.mjs`) chặn trùng số trong CI (§6), quét **mọi** dòng `| <số> | … |` trong file (kể cả dòng nằm sau dòng trống hay dưới heading khác). Đừng chỉ lấy "số kế tiếp" — nhánh song song hay chọn trùng (đã xảy ra: hàng loạt dòng #20/#21/#22…/#38). Nếu check báo trùng, cấp số mới lớn hơn max hiện có; giữ số ở dòng được các dòng khác **trích dẫn theo số** để cross-reference không gãy.
-- [ ] **Số migration không đụng `main`**: rebase/merge `main` trước, rồi `ls packages/database/drizzle/*.sql | tail` để lấy số kế tiếp thật. Migration sửa/thêm cột hay index PHẢI idempotent (`IF NOT EXISTS`/`duplicate_object` guard); nếu tạo **unique index/constraint** trên bảng có sẵn dữ liệu → ghi rõ điều kiện FAIL (vd dữ liệu trùng) + bước de-dup trong header migration **và** CHANGELOG (không phải mọi "thêm index" đều là backfill-free).
+- [ ] **Số migration không đụng `main`**: rebase/merge `main` trước, rồi `ls packages/database/drizzle/*.sql | tail` để lấy số kế tiếp thật; số phải liên tục. Sau đó `pnpm db:snapshot` và `pnpm db:check` (quy trình: `packages/database/README.md`). Migration sửa/thêm cột hay index PHẢI idempotent (`IF NOT EXISTS`/`duplicate_object` guard); nếu tạo **unique index/constraint** trên bảng có sẵn dữ liệu → ghi rõ điều kiện FAIL (vd dữ liệu trùng) + bước de-dup trong header migration **và** CHANGELOG (không phải mọi "thêm index" đều là backfill-free).
 
 ## 2b. Multi-tenant — BẮT BUỘC KIỂM TRA
 
@@ -114,6 +114,15 @@ Với feature đụng tới auth/token, base URL API, build output của Studio,
 - [ ] **Bump toolchain (vite/eslint/vitest/node) → đối chiếu `engines.node` của nó với `engines.node` của repo và `.nvmrc`.** Sàn khai báo phải thoả giao của mọi toolchain đang cài. Đã xảy ra: `>=22` nhận 22.0–22.12, dải làm vỡ cả vite 8 (`>=22.12.0`) và eslint 10 (`^22.13.0`).
 - [ ] **Một thư viện test, một major.** Đừng để workspace mang hai major của cùng một thư viện test (đã xảy ra với `fast-check` 3/4 và `@testing-library/jest-dom` 6/7) — drift kiểu này chỉ càng đắt khi để lâu.
 - [ ] **Peer thoả "tình cờ" không tính là thoả.** Nếu peer chỉ đúng vì lockfile happen-to-resolve một bản cao hơn range khai báo (ca `@dnd-kit/core ^6.1.0` với peer `^6.3.0` của sortable 10), nâng range khai báo lên. Một lần dedupe là vỡ.
+
+## 2f. Tương thích N−1 — RÀ SOÁT khi đụng schema, queue, cache hoặc settings
+
+> Trong lúc rollout và sau khi rollback app, bản trước chạy cùng database, cache và queue với bản mới. CI chỉ kiểm phần schema và runner; ba phần còn lại là kỷ luật.
+
+- [ ] **Schema:** bản trước còn chạy đúng trên schema mới không, và code mới có chạy được khi migration chưa áp không? → `pnpm db:check`; có Postgres và Redis thì `pnpm db:compat`. Không additive được thì thêm Exception trong `packages/database/migration-policy.json`, có lý do và người duyệt.
+- [ ] **Queue:** có tên job mới hoặc trường payload bắt buộc mới không? → đặt sau release flag `dark` và chỉ bật khi rollout xong; trường mới là tuỳ chọn. Thêm trường vào payload thì khai cả ở schema Zod của consumer Cloudflare (`apps/cms/src/cloudflare-*-queue.ts`), nếu không nó bị bỏ im lặng.
+- [ ] **Cache:** có đổi hình dạng giá trị cache không? → đổi hậu tố version của khoá, theo mẫu `release-flags:site:v2:{siteId}`.
+- [ ] **Settings:** có thêm trường vào một setting không? → trường tuỳ chọn, có mặc định; bên đọc không dùng `.strict()`.
 
 ## 3. Spec hygiene
 

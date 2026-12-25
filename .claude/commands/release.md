@@ -99,7 +99,7 @@ These are NOT covered by `version:sync` and must be edited by hand. Update each 
 
 - **README.md** — the `Current release: \`v<x.y.z>\`` line and any `LUMIBASE_VERSION=<x.y.z>` example.
 - **apps/landing/src/app/page.tsx** — `softwareVersion: "<x.y.z>"` (schema.org JSON-LD).
-- **apps/docs/public/releases.json** — `stable` and `edge`: `version`, `releaseDate` (today), `changelogUrl` (`.../releases/tag/v<x.y.z>`). Bump `minimumSafeUpgradeVersion` / set `migrationWarning: true` only if this release has breaking migrations.
+- **apps/docs/public/releases.json** — `stable` and `edge`: `version`, `releaseDate` (today), `changelogUrl` (`.../releases/tag/v<x.y.z>`). Then run `pnpm db:release-manifest`: it computes `migrationWarning` and the `schema` block from the migrations and the Exceptions in `packages/database/migration-policy.json`. Do not set those by hand. If it reports `rollingSafe: false`, the changelog `Migrations` section must say so. Bump `minimumSafeUpgradeVersion` only if older versions can no longer upgrade directly.
 
 Then sweep for any other stale references and fix or report them:
 ```bash
@@ -112,6 +112,7 @@ git grep -nE "v?[0-9]+\.[0-9]+\.[0-9]+" -- README.md apps/landing apps/docs/publ
 Run the same gates the release workflow runs; all must pass before tagging:
 ```bash
 pnpm version:check
+pnpm db:check       # migrations are additive, snapshot current, releases.json matches
 pnpm typecheck
 pnpm test
 pnpm build
@@ -162,5 +163,13 @@ git push origin v<x.y.z>
 ## Step 7 — After the tag is on GitHub
 
 `.github/workflows/release.yml` runs: verify → create GitHub Release (notes from the `## [<x.y.z>]` changelog section) → deploy Cloudflare Worker `production` → publish npm packages (gated by the `PUBLISH_NPM_PACKAGES` repo variable + `NPM_TOKEN`) → build & push the Docker image.
+
+**Move the migration Baseline** once the tag is on GitHub. Until then the lint and `pnpm db:compat` compare with the release before this one:
+```bash
+git fetch origin tag v<x.y.z>
+pnpm db:release-baseline <x.y.z>   # reads the tree at the tag, so running it late is fine
+pnpm db:check
+```
+Commit `packages/database/migration-policy.json` as `chore(release): move the migration baseline to v<x.y.z>`. Do this before the first migration of the next release merges. If `COMPAT_BASE_REF` is still set in `.github/workflows/ci.yml`, remove it in the same commit.
 
 Report to the user: the commit SHA, that the tag is pushed (or that they need to push it), and a link to the Actions run / Release once available. Do not open a PR unless asked.

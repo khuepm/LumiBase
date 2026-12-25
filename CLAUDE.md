@@ -105,7 +105,13 @@ pnpm test           # all packages
 ```bash
 pnpm db:generate    # root scripts; the package itself defines `generate`/`migrate`,
 pnpm db:migrate     # so `-F @lumibase/database db:migrate` is not a valid script
+pnpm db:snapshot    # refresh drizzle/meta/<n>_snapshot.json and commit it
+pnpm db:check       # additive lint + snapshot + release manifest, no database needed
 ```
+
+The previous release keeps running on the new schema, so a migration only adds. Never edit a
+released migration. How to fix a finding, or request an Exception:
+`packages/database/README.md`.
 
 ### Run local dev
 ```bash

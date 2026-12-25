@@ -9,7 +9,23 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+- **Rolling upgrade safety:** CI refuses a migration that would break the previous release (`pnpm db:lint`), runs the
+  previous release on the new schema and the new code on the previous schema (`pnpm db:compat`), and compares the SQL
+  migrations with `schema.ts`. A change that cannot be additive needs a reviewed Exception in
+  `packages/database/migration-policy.json`.
+- The upgrade preflight returns `schema`: how many migrations the target release adds, whether the previous release can
+  keep running on them, and which release you can roll back to. It does not change `canUpgrade`.
+- Docs: what two adjacent releases share during a rollout, and which parts CI does not check
+  (`docs/en/operations/upgrades.md`, "Rolling window").
+
+### Changed
+- `migrationWarning` in `releases.json` is computed from the migrations of the release instead of set by hand. It is `true`
+  when a migration needed an Exception.
+- `pnpm db:generate` writes only the difference to the last migration. It used to write the whole schema again.
+
+### Upgrade notes
+- No migration and no setting to change.
 
 ## [2.7.0] - 2026-12-25
 

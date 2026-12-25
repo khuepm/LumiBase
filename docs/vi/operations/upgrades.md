@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-25T06:19:58.336Z
+version: 12
+lastUpdated: 2026-12-25T06:44:17.019Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e8abb08a1b6091e8
+sourceHash: 8630d240ee57fe16
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T06:19:58.336Z
-codeVerifiedHash: e8abb08a1b6091e8
+codeVerified: 2026-12-25T06:44:17.019Z
+codeVerifiedHash: 8630d240ee57fe16
 codeVerifiedClaims: 22
 ---
 
@@ -249,6 +249,43 @@ Với mỗi nhóm, giữ run mới nhất và chuyển các run còn lại sang 
   - App version đã rollback nếu cố cấp elevated access cho role public sẽ nhận constraint violation thay vì thành công. Đó là constraint đang làm việc, không phải lỗi rollback.
 - **Cờ role RBAC:** cột cờ của role không bị đụng đến, nên rollback ứng dụng vẫn giữ quyền. Đừng xóa managed policy khi bản hiện tại đang phục vụ; để hoàn tác chính migration `0088` xem [§6 Rollback](../features/role-policy-flag-migration.md#6-rollback).
 - **Đường re-import pre-0.17:** không có rollback về schema chưa prefix cũ; giữ instance nguồn chạy read-only cho tới khi bản cài 1.0 được verify.
+
+## Cửa sổ rolling
+
+Khi một rollout đang chạy, và sau khi rollback app, hai phiên bản LumiBase dùng chung một database, một cache và một queue. LumiBase chỉ hỗ trợ việc này cho **hai bản phát hành liền nhau** (N và N−1). Muốn nhảy qua một bản thì dừng phiên bản cũ trước.
+
+| Trạng thái chung | Code cũ và mới tương thích bằng cách nào | CI có kiểm |
+|---|---|---|
+| Database schema | Một bản phát hành chỉ thêm vào schema. Thứ mà bản trước còn dùng được xoá ở bản sau đó. | **Có.** `pnpm db:lint` từ chối migration không additive, và `pnpm db:compat` chạy bản trước trên schema mới, rồi chạy code mới trên schema của bản trước. |
+| Migration runner | Runner chấp nhận database mà một bản mới hơn đã migrate (từ 2.7.0). | **Có** |
+| Tin nhắn realtime | Mỗi tin nhắn mang một số phiên bản. Replica bỏ qua phiên bản mà nó không biết. | Test có sẵn |
+| Release flag | Replica bỏ qua flag mà nó không biết. | Test có sẵn |
+| Job trong queue | Job không mang phiên bản. Replica Docker của bản cũ **bỏ** job có tên mà nó không biết và tính là đã xong. Trên Cloudflare, tin nhắn được thử lại rồi vào dead-letter queue, còn trường lạ thì bị loại bỏ. | **Không** |
+| Cache | Replica tin giá trị trong cache, bất kể phiên bản nào đã ghi. Giá trị sai hình dạng tồn tại tới khi hết hạn. | **Không** |
+| Settings | Một số chỗ đọc settings từ chối giá trị có trường lạ và dùng mặc định. | **Không** |
+| Tác vụ định kỳ | Replica nào cũng có thể chạy một tác vụ định kỳ. Trong lúc rollout, đó có thể là replica cũ. | **Không** |
+
+Với các dòng ghi **Không**, tính tương thích dựa vào quy tắc mà người viết code tuân theo, không dựa vào một cổng kiểm. Hai việc giúp giảm rủi ro: chưa bật tính năng mới khi chưa phải mọi replica đều chạy phiên bản mới, và giữ rollout ngắn.
+
+`pnpm db:compat` phủ setup, đăng nhập, tạo collection, ghi, publish và đọc item, và cô lập giữa hai site. Nó không phủ flows, agent run, forms, worker, Studio, container image hay Cloudflare Workers. Trong phép kiểm đó hai phiên bản chạy lần lượt, không chạy cùng lúc.
+
+`packages/database/migrations/rls-policies.sql` được áp bằng tay và không phải là migration. Không phép kiểm nào ở đây phủ file đó. Trước khi áp lại nó trong lúc phiên bản cũ còn phục vụ traffic, hãy đọc các thay đổi của file.
+
+### Runbook cho agent
+
+| Việc | Cách làm |
+|---|---|
+| Khám phá | Trong repo, `pnpm db:check --json` in ra việc nâng cấp từ bản phát hành gần nhất làm gì với schema. |
+| Preflight | Dùng skill `preflightUpgrade`, hoặc `GET /api/v1/system/upgrade/preflight`. Đọc `migrationWarning`, `schema`, `migrations.pending` và `migrations.databaseAhead`. |
+| Bật hoặc tắt | Không có công tắc. Cách duy nhất để đi qua lint là một Exception trong `packages/database/migration-policy.json`, do người review và merge. |
+| Sửa | Chạy `pnpm db:snapshot` sau khi đổi schema. Agent có thể đề xuất một Exception trong pull request. |
+| Nâng cấp | Theo luồng nâng cấp ở trên cho kiểu deployment của bạn. |
+| Xác minh | Đọc lại `/api/v1/system/version` và preflight. Trong repo, chạy `pnpm db:check`, và `pnpm db:compat` khi có Postgres và Redis. |
+| Rollback | Xem [Rollback app](#rollback-app). `schema.rollbackTo` nêu bản phát hành mà app có thể quay về. |
+
+- `schema.rollingSafe: false` nghĩa là một migration của bản đích làm hỏng bản trước. Hãy dừng phiên bản cũ trước khi nâng cấp, và chuẩn bị restore database thay cho rollback app. `schema.exceptions` nêu lý do.
+- Preflight chạy trên phiên bản **đang** được nâng cấp, và `schema` chỉ có từ 2.8.0. Khi nâng cấp từ 2.7.x, hãy đọc `migrationWarning` và release notes.
+- `migrations.databaseAhead: true` nghĩa là một bản mới hơn đã migrate database này, ví dụ sau khi rollback app. Nút Upgrade trong ứng dụng không dùng được ở trạng thái đó. Hãy nâng cấp bằng tay.
 
 ## Rollback app
 
