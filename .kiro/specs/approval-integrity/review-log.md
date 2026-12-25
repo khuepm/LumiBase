@@ -218,3 +218,80 @@ Kiểm đột biến slice 3–6: **18/18 đỏ**.
   `extension-tool-approval-scope.db.integration.test.ts` dùng sandbox thật ở cả hai runtime. Đột biến: không gắn quyền
   vào lời gọi ⇒ đỏ 6; loader bỏ qua quyền đó ⇒ đỏ 6; đọc quyền muộn thay vì chốt ⇒ đỏ 2.
   Mỗi lời gọi tool của extension nay nạp module một lần, vì module giữ quyền nó được trao lúc nạp.
+
+## Verdict — Slice 1 (`humanOnly`) tại `2ec046ec`: **accepted**
+
+Phạm vi: chỉ slice 1 (S1-T1…T10). S1-T11 (C10a, điều phối chốt sau khi slice 1 đã đẩy) **chưa có trong diff
+này** và sẽ được xét cùng phần còn lại.
+
+Đã làm:
+
+- Đọc toàn bộ diff mã sản phẩm (`ai-harness.ts`, `approval-human-only.ts`, `governed-capabilities.ts`,
+  `external-action-audit.ts`, `external-action-tools.ts`, `reviewer-service.ts`, `tool-registry-service.ts`,
+  `routes/agent.ts`, `routes/ai.ts`, `middleware/auth.ts`, `env.ts`, `chat-agent/dispatch.ts`, contracts, SDK).
+- `pnpm typecheck`: 26/26.
+- Toàn bộ suite CMS trên Postgres 16 local, database mới, 94 migration: 11 935 đạt, 32 bỏ qua, **3 đỏ**:
+  `golden-path.e2e.test.ts`, `sdk-auth-client.db.integration.test.ts` (TOTP), `config/production.test.ts`
+  (path traversal). Cả ba **cũng đỏ trên commit gốc `4ec81651`** trong môi trường của tôi và không file nào
+  trong số đó bị diff đụng tới ⇒ do môi trường, không do slice 1.
+- Ba đột biến tự áp và hoàn nguyên: đỏ 8 / 2 / 6 (xem trên).
+
+Đã thử để một thứ không phải người đã đăng nhập duyệt hoặc chạy được skill human-only, đều không được:
+
+| Hướng | Kết quả |
+|---|---|
+| Skill khai `humanOnly` không `dangerous`, grant L3/L4, override `safe` của site, chế độ legacy | luôn park, handler không chạy (test của implementer + đột biến của tôi) |
+| External tool `read_only` + `humanOnly` | park; L0 từ chối |
+| Reviewer agent (policy đã lưu, tên, cả `rejected`) | `HUMAN_ONLY`, không ghi gì |
+| `executeApproved` với decider bỏ trống / `agent` / `api_key` / external issuer | `HUMAN_APPROVAL_REQUIRED` trước claim |
+| Sửa `approval_policy` về `before_execute`; đăng ký lại skill bỏ cờ | vẫn bị chặn (khai báo hiện tại / policy đã lưu) |
+| Webhook chat, phiên impersonation | không phải người |
+| Tìm skill core tự quyết định approval, đổi grant hay bật `agentReview` ngoài `upsertSetting` | không có (đã liệt kê cả 80+ skill) |
+| Ba nơi gọi `executeApproved` (`routes/ai.ts`, `routes/agent.ts` ×2) | đều lấy decider từ `approvalDeciderFromAuth` hoặc cố định `agent` |
+| Các nhánh dựng principal trong `middleware/auth.ts` | chỉ JWT external issuer cần dấu riêng và đã có; token dev chỉ ở runtime development |
+
+Findings (đều mức thấp, không chặn):
+
+1. `apps/cms/src/services/ai-harness.ts` (`executeApproved`, khối `humanOnly`/`allowedDecider`): external tool
+   park với `humanOnly: true` rồi đăng ký lại không có cờ ⇒ yêu cầu hạ từ "đăng nhập LumiBase" xuống "người"
+   (nhận phiên external issuer). Vẫn cần một người; do policy đã lưu dùng chung giá trị. Ghi một câu trong docs.
+2. `apps/cms/src/services/reviewer-service.ts:148-161`: dòng `createIntent`/`createCdcSubscription` park trước
+   nâng cấp không bị chặn ở lớp reviewer (không có tên trong hai tập); `executeApproved` chặn ⇒ reviewer nhận
+   `escalated`. Không có gì chạy. Chấp nhận.
+3. Ngoài phạm vi, để điều phối biết: `runFlow`, `triggerDeployment`, `promoteExperimentWinner`,
+   `applyThemeOverrides`, `deleteWebhook`/`deleteFlow` là dangerous nhưng không human-only. Không ai yêu cầu
+   đổi; nêu để lần sau xét.
+
+Chưa làm: chạy lại 24 đột biến còn lại; thử qua HTTP thật với JWT external issuer ký thật (test của
+implementer dùng principal dựng sẵn + test middleware riêng cho `externalIssuer`).
+
+## Verdict — Slice 2–7 và S1-T11 tại `4d6ca725`: **accepted**
+
+Đã làm:
+
+- Đọc toàn bộ diff mã sản phẩm của slice 2–7 và S1-T11.
+- Suite CMS đầy đủ trên Postgres 16 local tại `661ef1eb`: 12 086 đạt, 5 đỏ. Ba ca là lỗi môi trường, cũng đỏ trên
+  commit gốc ở máy tôi (`golden-path.e2e`, TOTP của `sdk-auth-client`, path traversal của `config/production`); hai ca
+  `generation-quota.ledger` khẳng định fallback echo mà B186 bỏ, implementer đã sửa ở `8469e425`.
+- Tại `4d6ca725`: typecheck CMS sạch; 168 file test (mọi test route, `g1-*`, `g2-*`, provider, quota ledger, chat-agent,
+  skill policy, guard wiring) 1 723 đạt; các file expiry, sweeper, human-only: 215 đạt.
+- Bốn đột biến tự áp và hoàn nguyên: điều kiện hạn ở claim và reject ⇒ đỏ 2; bỏ từ chối decider không có user ⇒ đỏ 2;
+  guard nhận mọi `userId` ⇒ đỏ 1; khôi phục đổi múi giờ ở thông báo ⇒ đỏ 2.
+- `docs:i18n:parity` và `verify` cho `features/agent-harness-layer.md`: sạch.
+
+Phát hiện của vòng review này và trạng thái:
+
+| # | Mức | Phát hiện | Trạng thái |
+|---|---|---|---|
+| F1 | phải sửa | `approval-claim-sweeper.ts`, `announceExpiringApprovals`: thông báo trước hạn phụ thuộc múi giờ phiên của database (báo lại mỗi lượt quét, cửa sổ lệch) | **Đã sửa** `c01c720f`. Tự kiểm: database đặt `Asia/Ho_Chi_Minh` và database UTC đều xanh (32 và 215 ca) |
+| F2 | thấp | Run bị fail khi approval `pending` cuối hết hạn dù còn approval anh em `failed` có thể reopen | Backlog `B335` |
+| F3 | thấp | `UnconfiguredLLMProvider` ghi cảnh báo theo từng request | Giữ nguyên, chấp nhận |
+| F4 | thấp | Docs ghi sai mã lỗi của đường settings chung | **Đã sửa** `5a169f32` |
+| C19 | — | `POST /settings` nhận `agentApprovals` từ API key admin | `B334`, thuộc E01 |
+
+Lệch spec đã đồng ý: `PUT /agent/approvals/policy` đòi người đăng nhập LumiBase; `GET /agent/questions/:id` giữ quyền
+đọc cho control-plane admin; ngoại lệ guard dùng `approvalDeciderFromAuth`; sweeper khoá dòng run trước khi đếm
+approval anh em; quota chỉ nổi lên khi không có override; tên provider đọc qua một hàm.
+
+Chưa chạy: suite CMS đầy đủ tại `4d6ca725` (sau lượt đầy đủ của tôi chỉ đổi các bản sửa nêu trên, docs và hai file
+test, đều đã chạy riêng); suite Studio và các package khác; runtime Workers; provider LLM thật.

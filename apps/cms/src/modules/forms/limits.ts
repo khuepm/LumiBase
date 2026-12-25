@@ -1,3 +1,4 @@
+import type { RateLimiterProvider } from '@lumibase/runtime';
 import type { AppEnv } from '../../env';
 
 /** The numbers an operator can set for forms (E07 R5). `0` turns a limit off. */
@@ -28,3 +29,17 @@ export const siteDailyIpLimit = (env: Env) => Math.ceil(siteDailyLimit(env) / IP
 export const notifyHourlyLimit = (env: Env) => limitFrom(env?.LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT, 60);
 /** Largest submission body. It cannot be turned off, only moved between 1 KiB and 256 KiB. */
 export const bodyLimit = (env: Env) => Math.min(MAX_BODY, Math.max(MIN_BODY, limitFrom(env?.LUMIBASE_FORMS_MAX_BODY_BYTES, 64 * KIB)));
+
+/**
+ * The limiter for the anonymous write. A count kept in the memory of one
+ * instance bounds nothing where there are many, so it is an error here, which
+ * the caller answers like a limiter that is down: `503`, nothing stored.
+ */
+export const sharedOnly = (limiter: RateLimiterProvider | undefined): RateLimiterProvider | undefined =>
+  limiter && {
+    consume: async (key, limit, windowSeconds) => {
+      const result = await limiter.consume(key, limit, windowSeconds);
+      if (result.perInstance) throw new Error('The rate limiter counted in the memory of this instance.');
+      return result;
+    },
+  };

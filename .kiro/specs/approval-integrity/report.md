@@ -1,6 +1,6 @@
 # Báo cáo implementer — `approval-integrity` (v2.7.0 · E02)
 
-Phạm vi: slice 1–7, gồm S1-T11 (C10a). Slice 1 đã được reviewer `accepted` tại `2ec046ec`; phần còn lại chờ verdict.
+Phạm vi: slice 1–7, gồm S1-T11 (C10a). Reviewer đã `accepted` slice 1 tại `2ec046ec` và phần còn lại tại `4d6ca725`.
 Lý do từng lựa chọn, bảng đột biến theo slice và các điểm lệch spec: `review-log.md`.
 
 ## Lệnh và kết quả
@@ -91,3 +91,14 @@ này: `POST /agent/artifacts/:id/publish` và `GET /agent/questions/:id` trong `
 - Studio ghi một cảnh báo React lúc phát triển ("setState while rendering") vì `useMissionControlT` đăng ký bundle
   trong lúc render, theo mẫu i18n sẵn có. Epic này dùng hook đó thêm ở inbox. Không ảnh hưởng hiển thị; chưa sửa.
 - `POST /settings` vẫn nhận `agentApprovals` từ API key có quyền admin (C19, B334).
+
+## Bổ sung sau review `661ef1eb` / `a3bdf93b`
+
+- Sửa: thông báo sắp hết hạn theo múi giờ phiên database (`c01c720fc`); quyền item của tool extension sau khi duyệt
+  (`bbca26f69`); mã lỗi trong docs, F4 (`5a169f32b`). Chi tiết và đột biến (5/5 đỏ) ở cuối `review-log.md`.
+- Suite CMS đầy đủ chạy lại trên code cuối (sau đó chỉ đổi docs): 12 107 đạt, 32 bỏ qua, 2 đỏ. Hai ca đó là
+  `golden-path.e2e` và ca TOTP của `sdk-auth-client.db`; lúc ấy Redis không chạy. Chạy lại với Redis (và biến môi trường
+  CI cho `golden-path`): đạt cả hai. Typecheck CMS sạch. Suite của Studio và các package khác không chạy lại, vì không
+  đụng tới.
+- Chưa làm: `feature.descriptor.ts` của approval cho danh mục tính năng E01, vì contract `defineFeature` chưa có trên
+  nhánh này.

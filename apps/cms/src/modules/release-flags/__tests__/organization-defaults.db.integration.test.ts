@@ -129,7 +129,7 @@ describe.skipIf(!hasDbIntegrationUrl)('release flags — organization defaults (
   it('members without settings rights see released flags only', async () => {
     released = false;
     expect((await request(`/orgs/${A}/release-flags`, tokens.member!)).body.data).toEqual([]);
-    expect((await request(`/orgs/${A}/release-flags`, tokens.owner!)).body.data).toHaveLength(3);
+    expect((await request(`/orgs/${A}/release-flags`, tokens.owner!)).body.data).toHaveLength(4);
     released = true;
     resetReleaseFlagStateForTests();
     expect((await request(`/orgs/${A}/release-flags`, tokens.member!)).body.data).toHaveLength(1);

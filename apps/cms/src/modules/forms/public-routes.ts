@@ -28,7 +28,7 @@ import { ipBucket } from '../activitypub/federation';
 import { extractClientIp } from '../login-guard/ip-extract';
 import { challengeConfig, verifyChallenge } from './challenge';
 import { FormError, zodFormIssues } from './errors';
-import { bodyLimit, DAY_S, readIpLimit, siteDailyIpLimit, siteDailyLimit, submitFormLimit, submitIpLimit } from './limits';
+import { bodyLimit, DAY_S, readIpLimit, sharedOnly, siteDailyIpLimit, siteDailyLimit, submitFormLimit, submitIpLimit } from './limits';
 import { PUBLIC_FORM_CACHE_CONTROL, formsCacheTag, publicFormCacheUrl, readCachedForm, storeCachedForm } from './public-cache';
 import { formService, handle, startRouting } from './routes';
 import type { FormDefinition } from './service';
@@ -59,7 +59,8 @@ const WINDOW_S = 60;
  */
 async function enforceLimit(c: C, key: string, max: number, o: { windowS?: number; failOpen?: boolean; message?: string } = {}): Promise<void> {
   if (max === 0) return;
-  const verdict = await consumeRateLimit(c.get('runtime')?.rateLimiter, key, max, o.windowS ?? WINDOW_S);
+  const limiter = c.get('runtime')?.rateLimiter;
+  const verdict = await consumeRateLimit(o.failOpen ? limiter : sharedOnly(limiter), key, max, o.windowS ?? WINDOW_S);
   if (verdict.status === 'unavailable' && !o.failOpen) {
     throw new FormError('RATE_LIMIT_UNAVAILABLE', 503, 'Rate limiter is temporarily unavailable.');
   }

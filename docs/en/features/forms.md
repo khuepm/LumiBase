@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-24T22:03:52.017Z
+version: 4
+lastUpdated: 2026-12-25T01:28:13.390Z
 sourceLang: en
-contentHash: 8317bf1ae747bab1
-codeVerified: 2026-12-24T22:03:52.017Z
-codeVerifiedHash: 8317bf1ae747bab1
+contentHash: e40236be479f66c8
+codeVerified: 2026-12-25T01:28:13.390Z
+codeVerifiedHash: e40236be479f66c8
 codeVerifiedClaims: 44
 ---
 
@@ -128,6 +128,9 @@ Each answer passes these checks, in this order:
 
 Over a limit the answer is `429` with `Retry-After`. When the counter behind the limits cannot be reached,
 an answer is refused with `503 RATE_LIMIT_UNAVAILABLE`: without limits anyone could fill the database.
+The same happens on Cloudflare Workers without the `PAGEVIEW_COUNTER` binding, where each instance would count
+for itself. On Docker the counter is always Redis, also with a single instance: without Redis, answers are
+refused. Set every limit of submissions to `0` to accept them without a counter.
 [Limits](#8-limits) lists every number.
 
 A client that does not report the time is not marked as spam for it.
@@ -235,7 +238,7 @@ The codes of the status check:
 | `FORMS_DISABLED` | warn | Released, but off for this site |
 | `FORMS_MIGRATION_MISSING` | fail | The tables do not exist: run the migrations |
 | `RATE_LIMIT_UNAVAILABLE` | fail | The counter does not answer, so every submission is refused |
-| `RATE_LIMIT_NOT_SHARED` | fail | Each instance counts for itself, so the limits do not hold |
+| `RATE_LIMIT_NOT_SHARED` | fail | Each instance counts for itself, so every submission is refused: configure `PAGEVIEW_COUNTER` |
 | `ENCRYPTION_UNAVAILABLE` | warn | No encryption key: a form with personal questions cannot be opened |
 | `CLIENT_IP_UNKNOWN` | warn | All visitors share one limit |
 | `CHALLENGE_NOT_CONFIGURED` | warn | A form asks for the human check and there is no provider |

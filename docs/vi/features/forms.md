@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-12-24T22:03:52.017Z
+version: 4
+lastUpdated: 2026-12-25T01:28:13.390Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 8317bf1ae747bab1
+sourceHash: e40236be479f66c8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:03:52.017Z
-codeVerifiedHash: 8317bf1ae747bab1
+codeVerified: 2026-12-25T01:28:13.390Z
+codeVerifiedHash: e40236be479f66c8
 codeVerifiedClaims: 44
 ---
 
@@ -131,6 +131,9 @@ Mỗi câu trả lời đi qua các bước kiểm tra sau, theo thứ tự:
 
 Vượt giới hạn thì trả `429` kèm `Retry-After`. Khi không truy cập được bộ đếm của các giới hạn, câu trả lời
 bị từ chối với `503 RATE_LIMIT_UNAVAILABLE`: không có giới hạn thì ai cũng làm đầy được database.
+Điều tương tự xảy ra trên Cloudflare Workers không có binding `PAGEVIEW_COUNTER`, nơi mỗi instance sẽ đếm
+riêng. Trên Docker, bộ đếm luôn là Redis, kể cả khi chỉ có một instance: không có Redis thì câu trả lời bị từ
+chối. Đặt mọi giới hạn gửi về `0` để nhận câu trả lời mà không cần bộ đếm.
 [Giới hạn](#8-giới-hạn) liệt kê mọi con số.
 
 Client không báo thời gian điền thì không bị đánh dấu spam vì lý do đó.
@@ -238,7 +241,7 @@ Các mã của phép kiểm tra trạng thái:
 | `FORMS_DISABLED` | warn | Đã phát hành, nhưng site này đang tắt |
 | `FORMS_MIGRATION_MISSING` | fail | Chưa có bảng: hãy chạy migration |
 | `RATE_LIMIT_UNAVAILABLE` | fail | Bộ đếm không trả lời, nên mọi lần gửi bị từ chối |
-| `RATE_LIMIT_NOT_SHARED` | fail | Mỗi instance đếm riêng, nên các giới hạn không có tác dụng |
+| `RATE_LIMIT_NOT_SHARED` | fail | Mỗi instance đếm riêng, nên mọi lần gửi bị từ chối: hãy cấu hình `PAGEVIEW_COUNTER` |
 | `ENCRYPTION_UNAVAILABLE` | warn | Chưa có khoá mã hoá: không mở được biểu mẫu có câu hỏi cá nhân |
 | `CLIENT_IP_UNKNOWN` | warn | Mọi khách dùng chung một giới hạn |
 | `CHALLENGE_NOT_CONFIGURED` | warn | Có biểu mẫu yêu cầu bước xác minh là người mà chưa có nhà cung cấp |

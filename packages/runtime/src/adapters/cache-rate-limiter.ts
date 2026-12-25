@@ -69,7 +69,7 @@ export class CacheBackedRateLimiter implements RateLimiterProvider {
             'Multi-instance budgets are not shared until Redis or a CF counter binding is wired.',
         );
       }
-      return this.memoryFallback.consume(key, limit, window);
+      return { ...(await this.memoryFallback.consume(key, limit, window)), perInstance: true };
     }
   }
 }

@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 4
-lastUpdated: 2026-12-25T01:18:41.127Z
+version: 5
+lastUpdated: 2026-12-25T01:28:15.005Z
 translatedFrom: en
-sourceHash: 17689e137f5e3ec7
+sourceHash: 6ccc70de47e47db3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:18:41.127Z
-codeVerifiedHash: 17689e137f5e3ec7
+codeVerified: 2026-12-25T01:28:15.005Z
+codeVerifiedHash: 6ccc70de47e47db3
 codeVerifiedClaims: 12
 ---
 
@@ -101,8 +101,10 @@ yêu cầu của chủ thể và lượt quét retention.
 chấp nhận các rủi ro sau, hoặc xử lý chúng trước:
 
 1. **Các giới hạn cần bộ đếm dùng chung.** Trên Cloudflare Workers không có binding
-   `PAGEVIEW_COUNTER`, mỗi instance đếm trong bộ nhớ riêng và không có gì báo lỗi.
-   Phép kiểm tra trạng thái và phép kiểm của tính năng báo `RATE_LIMIT_NOT_SHARED`.
+   `PAGEVIEW_COUNTER`, mỗi instance đếm trong bộ nhớ riêng. Khi đó submission bị từ
+   chối với `503`, và phép kiểm tra trạng thái báo `RATE_LIMIT_NOT_SHARED`. Hãy cấu
+   hình binding trước khi phát hành. Operator đặt mọi giới hạn gửi về `0` thì không
+   có lớp bảo vệ này.
 2. **Dung lượng có trần, nhưng không nhỏ.** Với giới hạn mặc định, người lạ lưu được
    khoảng 312 MiB câu trả lời thô mỗi site mỗi ngày, và một cuộc tấn công phân tán có
    thể dùng hết giới hạn ngày của form không có challenge.

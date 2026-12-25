@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { formSubmissions, type Database } from '@lumibase/database';
-import { MemoryRateLimiter } from '@lumibase/runtime';
+import { CacheBackedRateLimiter, MemoryRateLimiter } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import type { EmailService } from '../../../services/email/email-service';
 import { bodyLimit, notifyHourlyLimit, siteDailyIpLimit, siteDailyLimit } from '../limits';
@@ -75,6 +75,29 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       }
     }
     expect(await stored()).toBe(0);
+  });
+
+  it('🔒 stores nothing while the limiter counts in the memory of one instance, and still serves the form', async () => {
+    await make();
+    const counted: string[] = [];
+    // What a Worker without the counter binding runs with; the second one loses it only for the daily limits.
+    const lost = (when: (key: string) => boolean) =>
+      new CacheBackedRateLimiter({ increment: async (key: string) => { if (when(key)) throw new Error('no counter'); counted.push(key); return 1; } } as never);
+    const always = publicApp(db, { keys, rateLimiter: lost(() => true) });
+    for (let i = 0; i < 2; i += 1) {
+      const res = await always('POST', '/contact/submissions', { data: DATA });
+      expect(res.status).toBe(503);
+      expect(res.json.errors?.[0]?.code).toBe('RATE_LIMIT_UNAVAILABLE');
+    }
+    const daily = publicApp(db, { keys, rateLimiter: lost((key) => key.includes('site-day')) });
+    expect((await daily('POST', '/contact/submissions', { data: DATA })).status).toBe(503);
+    expect(counted.filter((key) => key.includes('site-day'))).toEqual([]);
+    expect(await stored()).toBe(0);
+    // A read is still served, and still limited by the count this instance has.
+    const read = publicApp(db, { keys, rateLimiter: lost(() => true), env: { LUMIBASE_FORMS_READ_RATE_LIMIT: '1' } });
+    expect([(await read('GET', '/contact/public')).status, (await read('GET', '/contact/public')).status]).toEqual([200, 429]);
+    // The same limiter with a counter that answers.
+    expect((await publicApp(db, { keys, rateLimiter: lost(() => false) })('POST', '/contact/submissions', { data: DATA })).status).toBe(201);
   });
 
   it('🔒 fails closed at every limit of the write, not only the first', async () => {
