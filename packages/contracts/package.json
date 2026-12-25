@@ -41,7 +41,9 @@
     "./migrate": "./src/migrate/index.ts",
     "./backend-templates": "./src/backend-templates/index.ts",
     "./members": "./src/members/index.ts",
-    "./feature-catalog": "./src/feature-catalog/index.ts"
+    "./feature-catalog": "./src/feature-catalog/index.ts",
+    "./site-doctor": "./src/site-doctor/index.ts",
+    "./site-doctor/slo-vectors": "./src/site-doctor/slo.vectors.ts"
   },
   "publishConfig": {
     "access": "public",
@@ -128,6 +130,11 @@
         "types": "./dist/feature-catalog/index.d.ts",
         "import": "./dist/feature-catalog/index.js",
         "require": "./dist/feature-catalog/index.cjs"
+      },
+      "./site-doctor": {
+        "types": "./dist/site-doctor/index.d.ts",
+        "import": "./dist/site-doctor/index.js",
+        "require": "./dist/site-doctor/index.cjs"
       }
     }
   },

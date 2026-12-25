@@ -18,6 +18,7 @@ export default defineConfig({
     'backend-templates/index': 'src/backend-templates/index.ts',
     'members/index': 'src/members/index.ts',
     'feature-catalog/index': 'src/feature-catalog/index.ts',
+    'site-doctor/index': 'src/site-doctor/index.ts',
   },
   format: ['cjs', 'esm'],
   dts: true,
