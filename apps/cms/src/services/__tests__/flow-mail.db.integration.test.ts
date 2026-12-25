@@ -367,7 +367,10 @@ describe.skipIf(!hasDbIntegrationUrl)('flow mail node — DB integration', () =>
       expect(rows).toEqual([expect.objectContaining({ status: 'failed', error: 'FLOW_MAIL_DELIVERY_FAILED {"transport":"smtp","retryable":true}' })]);
       const events = await audits();
       expect(events.map((e) => e.event)).toEqual(['flow_mail_failed']);
-      for (const trace of [failed.result, rows, events]) expect(JSON.stringify(trace)).not.toMatch(/@|550/);
+      for (const trace of [failed.result, rows, events]) {
+        // Not a bare "550": the traces hold timestamps, whose milliseconds can be 550.
+        expect(JSON.stringify(trace)).not.toMatch(/@|no such user/);
+      }
       failWith = null;
       await refused('FLOW_MAIL_BUDGET_EXCEEDED', INLINE);
     });
