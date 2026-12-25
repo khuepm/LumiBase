@@ -106,7 +106,15 @@ Xem `tasks.md` §C. Không mục nào làm lộ dữ liệu hay cho ghi trái qu
 | #1317 thứ tự Change Feed | **đã sửa** cho một người gọi: route `/settings` và `ConfigService` chờ publish xong | 4 lượt × 8 lần ghi liên tiếp qua REST và qua skill: đúng thứ tự. Hai request đồng thời vẫn có thể xen nhau (giới hạn đã nêu trong issue, phương án 1) |
 | #1346 email khôi phục | **thật** | test tạm: sender cấu hình rồi vẫn ghi log "skipping delivery". R10 |
 
-## 4. Quyết định của chủ repo (không quyết ở đây)
+## 4. Quyết định của chủ repo
+
+> **Đã quyết 2026-12-25:** chủ repo chọn đề xuất ở cả ba mục; cả ba vào 2.7.0 (R12–R14, T14–T16). Phần phương án dưới
+> đây giữ lại làm hồ sơ.
+>
+> - **R12 (B352):** `triggerDeployment`, `deleteFlow`, `deleteWebhook` thành human-only.
+> - **R13 (B353):** xoay một API key đã thu hồi trả `409 API_KEY_REVOKED`, ở REST và ở skill.
+> - **R14 (B354):** lời gọi extension tool đã duyệt mà bên yêu cầu không có principal chạy **không có quyền truy cập
+>   item nào**. Từ chối hẳn và việc nạp lại bundle để 2.8.0.
 
 **B352 — có thêm skill nào vào nhóm chỉ-người-duyệt không** (`runFlow`, `triggerDeployment`,
 `promoteExperimentWinner`, `applyThemeOverrides`, `deleteWebhook`, `deleteFlow`).

@@ -107,6 +107,31 @@
 - **Xong khi:** `pnpm docs:i18n:parity`, `verify`, `stamp-pair --verified`, `detect` sạch cho từng cặp; CHANGELOG không
   có câu nào mô tả cách dùng sai một bản cũ.
 
+### T14 — Thêm ba skill vào nhóm chỉ-người-duyệt (R12, B352)
+- **File:** `apps/cms/src/services/approval-human-only.ts`, `packages/ai-skills/src/skills.ts` (nếu khai báo `humanOnly`
+  ở đó), golden `tools/list` của `packages/mcp-server`, docs `ai-skills.md` en + vi, CHANGELOG (Changed + upgrade note).
+- **Test (đỏ hôm nay):** với mỗi skill `triggerDeployment`, `deleteFlow`, `deleteWebhook`: agent ở L4 gọi thì approval
+  được tạo, skill không chạy; API key, OAuth token, agent reviewer và webhook chat chung duyệt thì
+  `403 HUMAN_APPROVAL_REQUIRED`; user đăng nhập duyệt thì chạy. `GET /agent/tools` trả `humanOnly: true` cho cả ba.
+- **Xong khi:** xanh; `runFlow`, `promoteExperimentWinner`, `applyThemeOverrides` không đổi (có test khẳng định).
+
+### T15 — Xoay key đã thu hồi (R13, B353)
+- **File:** `apps/cms/src/services/access-service.ts` (`rotateApiKey`), `apps/cms/src/routes/api-keys.ts`, test có sẵn
+  của hai đường; docs API en + vi, CHANGELOG.
+- **Test (đỏ hôm nay):** thu hồi một key rồi `POST /api-keys/:id/rotate` và skill `rotateApiKey`: mong
+  `409 API_KEY_REVOKED`, `revoked_at` giữ nguyên, token hash không đổi, không có dòng audit `api_key_rotated`. Cả key
+  thường, publishable và scoped.
+- **Xong khi:** xanh; xoay key chưa thu hồi và key đã hết hạn chạy như trước.
+
+### T16 — Extension tool đã duyệt khi bên yêu cầu không có principal (R14, B354)
+- **File:** `apps/cms/src/extensions/mcp-extension-tools.ts` (loader), `apps/cms/src/services/ai-harness.ts` (chỗ gắn
+  item access cho lời gọi), `apps/cms/src/extensions/__tests__/extension-tool-approval-scope.db.integration.test.ts`.
+- **Test (đỏ hôm nay):** một approval cho extension tool do job không có user hay API key tạo ra; admin duyệt; handler
+  thử đọc và ghi một item: mong cả hai bị từ chối (không có item access), hôm nay handler nhận quyền của request duyệt.
+  Đối chứng đang xanh: bên yêu cầu có principal thì handler chạy với quyền của bên yêu cầu.
+- **Xong khi:** xanh; không còn nhánh nào trong loader lấy giá trị dự phòng từ request; backlog B354 ghi phần còn lại
+  (từ chối hẳn, nạp lại bundle) cho 2.8.0.
+
 ## C. Can wait — backlog 2.8.0
 
 | Id | Việc | Vì sao chờ được |
