@@ -244,6 +244,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
 
   const as = (token: string): Caller => ({ token, siteId: SITE });
 
+  // @covers forms-landing 1.4
   it('applies every migration after 0093', async () => {
     expect(SHIPPED_IN_2_6).toBe(94);
     const [applied] = await sql!<{ n: number }[]>`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`;
@@ -256,6 +257,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     for (const table of added) expect(after[table], `${table} starts empty`).toEqual([]);
   });
 
+  // @covers flows-reliability 3.4
   it('changes no value 2.6 stored, and adds no row to its tables', () => {
     for (const table of ['lumibase_items', 'lumibase_flows', 'lumibase_agent_goals', 'lumibase_agent_approvals', 'lumibase_api_keys', 'lumibase_releases']) {
       expect(before[table]!.length, `${table} is seeded`).toBeGreaterThan(0);
@@ -269,6 +271,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     }
   });
 
+  // @covers approval-integrity 2.3
   it('never expires an approval that was already pending', async () => {
     const values = { runId: 'run_approval', siteId: SITE, subjectType: 'tool_call', kind: 'approval', status: 'pending' } as const;
     await db.insert(agentApprovals).values({ ...values, id: 'apr_new', subjectId: 'call_new', expiresAt: new Date('2027-01-01T00:00:00Z') });
@@ -361,6 +364,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
       return row!;
     };
 
+    // @covers flows-reliability 3.3
     it('runs an old condition as before: a false one drawn with the NO handle still goes on to YES', async () => {
       const row = await run('flow_no_edge');
       expect(row).toMatchObject({ status: 'success', steps: { c: { pass: false }, yes: { reached: 'yes' } } });
@@ -409,6 +413,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     });
   });
 
+  // @covers agent-run-contract 8.5
   it('keeps an old goal of `ext:<scope>` out of reach of a scoped key of that scope', async () => {
     await f.setFlag(true, SITE);
     const scoped = await f.key({ siteId: SITE, agentScope: SCOPE });
