@@ -26,6 +26,7 @@ import {
   type AgentNotificationKind,
 } from '../modules/notifications/agent-notifications';
 import { jobDbFor } from '../platform/database';
+import { siteDoctorToolsForJob } from '../modules/site-doctor/tool-context';
 import { featureLifecycleToolsForJob } from '../modules/feature-catalog/tool-context';
 
 /**
@@ -387,6 +388,15 @@ async function executeAgentRunJob(
   });
   // Zero is a measurement too: it tells "called no model" from "not metered".
   await runService.recordMeteredUsage(payload.runId, meter.read());
+  // For the tools that are open to site admins only.
+  const adminTools: Parameters<typeof featureLifecycleToolsForJob>[0] = {
+    db: deps.db,
+    systemDb: deps.systemDb ?? deps.db,
+    siteId: payload.siteId,
+    runtime: deps.runtime,
+    env: deps.env,
+    principal: payload.principal?.type === 'dev' ? 'dev-admin' : payload.principal ? (capabilities.permissionContext ?? null) : null,
+  };
   const harness = new AISecureHarness({
     db: deps.db,
     siteId: payload.siteId,
@@ -408,14 +418,8 @@ async function executeAgentRunJob(
     // Platform write ceilings (AGENT_MAX_WRITES_PER_MINUTE …): on Workers the
     // bindings are not in `process.env`, so the worker's env is passed through.
     env: deps.env,
-    featureLifecycle: featureLifecycleToolsForJob({
-      db: deps.db,
-      systemDb: deps.systemDb ?? deps.db,
-      siteId: payload.siteId,
-      runtime: deps.runtime,
-      env: deps.env,
-      principal: payload.principal?.type === 'dev' ? 'dev-admin' : payload.principal ? (capabilities.permissionContext ?? null) : null,
-    }),
+    featureLifecycle: featureLifecycleToolsForJob(adminTools),
+    siteDoctor: siteDoctorToolsForJob(adminTools),
     // A queued run that parks (an approval, or an `askUser` question, #710)
     // must reach a person the same way a request-path run does. No Durable
     // Object namespace here, so delivery is Web Push only; the inbox poll

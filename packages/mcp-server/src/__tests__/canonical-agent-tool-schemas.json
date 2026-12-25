@@ -455,6 +455,10 @@
       "fileId"
     ]
   },
+  "diagnoseSite": {
+    "properties": [],
+    "required": []
+  },
   "extractFieldsFromPdf": {
     "properties": [
       "collection",

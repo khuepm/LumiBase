@@ -1704,6 +1704,15 @@
       }
     },
     {
+      "name": "diagnoseSite",
+      "description": "Check this site: which providers are configured and which answered a real call, problems of every enabled feature, of flows and forms, and the SLO of every intent. Each finding names who can fix it and, where an agent may, the skill to propose the fix with. Changes nothing and makes no call that costs money. Site admins only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "extractFieldsFromPdf",
       "description": "Propose field values for a new item from a media-library PDF (read-only)",
       "inputSchema": {

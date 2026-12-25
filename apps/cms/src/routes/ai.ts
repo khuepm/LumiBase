@@ -13,6 +13,7 @@ import { managedSettingsKeys } from '../modules/feature-catalog/catalog';
 import { FEATURE_CATALOG } from '../modules/feature-catalog/registry';
 import { backendTemplateToolsFor } from './backend-templates';
 import { formToolsFor } from '../modules/forms/routes';
+import { siteDoctorToolsFor } from '../modules/site-doctor/tool-context';
 import { featureLifecycleToolsFor } from '../modules/feature-catalog/tool-context';
 import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { AISecureHarness } from '../services/ai-harness';
@@ -244,6 +245,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     // Approved `createForm` / `updateForm` (#870) execute here.
     forms: formToolsFor(c),
     featureLifecycle: featureLifecycleToolsFor(c),
+    siteDoctor: siteDoctorToolsFor(c),
   });
 }
 

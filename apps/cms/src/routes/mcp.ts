@@ -40,9 +40,11 @@ import { mcpResourceContext } from '../middleware/mcp-oauth';
 import { backendTemplateToolsFor } from './backend-templates';
 import { formToolsFor } from '../modules/forms/routes';
 import { FORM_TOOL_NAMES } from '@lumibase/contracts';
+import { siteDoctorToolsFor } from '../modules/site-doctor/tool-context';
 import { featureLifecycleToolsFor } from '../modules/feature-catalog/tool-context';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
 import { FEATURE_LIFECYCLE_TOOL_NAMES } from '@lumibase/contracts/feature-catalog';
+import { SITE_DOCTOR_TOOL_NAMES } from '@lumibase/contracts/site-doctor';
 import { DECISION_CAPABILITY, principalRefFromAuth, satisfiesCapability } from '../services/effective-capability-service';
 import { governedResources, isLumibaseResourceUri, resolveResourceRead } from '../services/mcp-resources';
 import {
@@ -173,7 +175,7 @@ async function handleMcp(c: Context<AppEnv>) {
   const externalTools = await siteExternalToolRegistry({ db, siteId, ...(extensionMcp ? { preloaded: extensionMcp } : {}) });
   const registry = new ToolRegistryService(db, siteId, skillCatalog(externalTools));
   const backendTemplates = backendTemplateToolsFor(c);
-  const adminToolNames = new Set<string>([...BACKEND_TEMPLATE_TOOL_NAMES, ...FORM_TOOL_NAMES, ...FEATURE_LIFECYCLE_TOOL_NAMES]);
+  const adminToolNames = new Set<string>([...BACKEND_TEMPLATE_TOOL_NAMES, ...FORM_TOOL_NAMES, ...FEATURE_LIFECYCLE_TOOL_NAMES, ...SITE_DOCTOR_TOOL_NAMES]);
   const runToolNames = new Set<string>(AGENT_RUN_TOOL_NAMES);
   const harness = new AISecureHarness({
     retrieval: retrievalServiceForRequest(c),
@@ -225,6 +227,7 @@ async function handleMcp(c: Context<AppEnv>) {
     // Forms (#870): same services, admin gate and release flag as REST.
     forms: formToolsFor(c),
     featureLifecycle: featureLifecycleToolsFor(c),
+    siteDoctor: siteDoctorToolsFor(c),
   });
 
   // Capabilities come from the live RBAC bundle, not from `auth.roles` (#472).

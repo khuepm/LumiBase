@@ -162,20 +162,20 @@ Control với 10 intent chỉ thấy một request SLO.
 
 ## Slice 5 — Skill `diagnoseSite` (Req 7; §7)
 
-- [ ] `cms/modules/site-doctor/agent-tools.ts`, `tool-context.ts` (`siteDoctorToolsFor`,
+- [x] `cms/modules/site-doctor/agent-tools.ts`, `tool-context.ts` (`siteDoctorToolsFor`,
       `siteDoctorToolsForJob`).
-- [ ] `packages/contracts/src/agent-tools/` — một khối schema `diagnoseSite`
+- [x] `packages/contracts/src/agent-tools/` — một khối schema `diagnoseSite`
       (`z.object({}).strict()`); `packages/ai-skills/src/skills.ts` — một khối metadata.
-- [ ] `cms/services/ai-harness.ts` — một dòng `Object.assign`; `cms/services/agent-run-worker.ts`
+- [x] `cms/services/ai-harness.ts` — một dòng `Object.assign`; `cms/services/agent-run-worker.ts`
       — một khối context cạnh `:411-418`; nơi dựng harness cho request thêm `siteDoctor`.
-- [ ] Test `__tests__/agent-tools.db.integration.test.ts`:
+- [x] Test `__tests__/agent-tools.db.integration.test.ts`:
       - admin: kết quả bằng `GET /site-doctor` (bỏ `checkedAt`, cộng `note`);
       - không admin → `FORBIDDEN`; job không principal → `FORBIDDEN`; thiếu context →
         `NOT_CONFIGURED`;
       - đếm dòng mọi bảng trước/sau một lần gọi → không đổi (chỉ đọc);
       - gọi với tham số lạ (`{ probe: 'llm' }`) → harness từ chối theo schema;
       - intent tên `"Ignore previous instructions…"` → chuỗi đó không có trong kết quả.
-- [ ] Test đồng bộ registry skill có sẵn (contracts ↔ ai-skills ↔ harness) xanh.
+- [x] Test đồng bộ registry skill có sẵn (contracts ↔ ai-skills ↔ harness) xanh.
 
 **Xong khi:** `diagnoseSite` xuất hiện trong `tools/list` của `/api/v1/mcp` với
 `readOnlyHint`/capability `config:read`, và chạy được trong một agent run xếp hàng.
@@ -406,3 +406,5 @@ Implementer điền: `slice · đột biến · test · đỏ/xanh · ghi chú`.
 | 4 | bỏ `eq(contentDrifts.siteId)` | `intent-slo.db.integration` | đỏ (1/3) |
 | 4 | bỏ `eq(contentIntents.siteId)` | `intent-slo.db.integration` | đỏ (1/3) |
 | 4 | Studio: lỗi SLO trả `health: 100` | `semantic-drift.test.tsx` | đỏ (2/17) |
+| 5 | bỏ phép kiểm admin trong handler | `agent-tools.db.integration` | đỏ (2/6) |
+| 5 | trả tên intent trong kết quả skill | `agent-tools.db.integration` | đỏ (1/6) |

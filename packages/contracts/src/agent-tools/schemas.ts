@@ -6,6 +6,7 @@ import { DeploymentStatusSchema } from '../schemas/deployment';
 import { BackendTemplateToolSchemas } from '../backend-templates/tools';
 import { FormToolSchemas } from './forms';
 import { FeatureLifecycleToolSchemas } from '../feature-catalog/tools';
+import { SiteDoctorToolSchemas } from '../site-doctor/tools';
 import { ThemeOverridesSchema } from '../schemas/site-config';
 
 /**
@@ -671,6 +672,8 @@ export const AgentToolSchemas = {
   ...FormToolSchemas,
   // ── feature catalog ──────────────────────────────────────────────────────
   ...FeatureLifecycleToolSchemas,
+  // ── site doctor ──────────────────────────────────────────────────────────
+  ...SiteDoctorToolSchemas,
 } as const satisfies Record<string, z.ZodType>;
 
 export type AgentToolName = keyof typeof AgentToolSchemas;

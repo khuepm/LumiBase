@@ -1631,6 +1631,12 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
     },
     requiredCapabilities: ['config:read'],
   },
+  diagnoseSite: {
+    name: 'diagnoseSite',
+    description: 'Check the health of the site: providers, features, flows, forms and intent SLOs, with who can fix each problem.',
+    parameters: { type: 'object', properties: {}, required: [] },
+    requiredCapabilities: ['config:read'],
+  },
   listFeatureChanges: {
     name: 'listFeatureChanges',
     description: 'Read the history of feature changes on this site, newest first.',

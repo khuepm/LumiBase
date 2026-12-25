@@ -5,6 +5,7 @@ import type { EntitlementDenialBody } from '@lumibase/contracts/platform';
 import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '../platform/quota';
 import { validateGroundedContent, type GroundingSource } from './grounded-content';
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
+import { siteDoctorSkills, type SiteDoctorToolContext } from '../modules/site-doctor/agent-tools';
 import { featureLifecycleSkills, type FeatureLifecycleToolContext } from '../modules/feature-catalog/agent-tools';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
 import { flowSkills, type FlowToolAccess } from './flow-agent-tools';
@@ -287,6 +288,8 @@ export interface AISecureHarnessConfig {
   forms?: FormToolContext;
   /** Feature catalog tools, built per request or per job (`feature-catalog/tool-context.ts`). */
   featureLifecycle?: FeatureLifecycleToolContext;
+  /** Site doctor, built per request or per job (`site-doctor/tool-context.ts`). */
+  siteDoctor?: SiteDoctorToolContext;
 }
 
 // ---------------------------------------------------------------------------
@@ -358,6 +361,8 @@ interface SkillServices {
   forms?: FormToolContext;
   /** Feature catalog tools; absent, they refuse with NOT_CONFIGURED. */
   featureLifecycle?: FeatureLifecycleToolContext;
+  /** Site doctor; absent, `diagnoseSite` refuses with NOT_CONFIGURED. */
+  siteDoctor?: SiteDoctorToolContext;
   /** The approval requester while an approval executes; null on a direct call. */
   requester?: () => MagicContext | null;
   /** Deployment bindings, for tools that report configuration (never values). */
@@ -2737,6 +2742,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
     }),
   );
   Object.assign(skills, agentRunSkills(services.agentRuns));
+  Object.assign(skills, siteDoctorSkills(services.siteDoctor, services.requester ?? (() => null)));
   // Forms (#870, E07): the same services REST uses.
   Object.assign(skills, formSkills(services.forms, services.requester ?? (() => null), () => services.markTouched?.()));
 
@@ -3069,6 +3075,7 @@ export class AISecureHarness {
         config.backendTemplates ||
         config.forms ||
         config.featureLifecycle ||
+        config.siteDoctor ||
         config.keys,
     );
     this.agentHarnessEnabled = config.enableAgentHarnessAudit ?? hasService;
@@ -3104,6 +3111,7 @@ export class AISecureHarness {
         agentRuns: config.agentRuns,
         forms: config.forms,
         featureLifecycle: config.featureLifecycle,
+        siteDoctor: config.siteDoctor,
         requester: () => this.activeRequester,
         approvedBy: () => (this.activeDecider ? { decider: this.activeDecider, approvalId: this.activeApprovalId } : null),
         registry: () => this.skills,

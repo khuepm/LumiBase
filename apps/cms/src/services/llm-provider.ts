@@ -28,6 +28,7 @@ import { recordUsage, usageEnabled } from '../platform/usage';
 import { CORE_SKILLS } from '@lumibase/ai-skills';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
 import { FEATURE_LIFECYCLE_TOOL_NAMES } from '@lumibase/contracts/feature-catalog';
+import { SITE_DOCTOR_TOOL_NAMES } from '@lumibase/contracts/site-doctor';
 import type { AISkillDefinition } from '@lumibase/ai-skills';
 
 // ---------------------------------------------------------------------------
@@ -489,8 +490,9 @@ export const CHAT_EXCLUDED_SKILLS: ReadonlySet<string> = new Set([
   // harness has no template context (they answer NOT_CONFIGURED there), and
   // their ten schemas would only spend the chat's context budget.
   ...BACKEND_TEMPLATE_TOOL_NAMES,
-  // Feature catalog tools: the same, an MCP / Agent API surface.
+  // Feature catalog tools and the site doctor: the same, an MCP / Agent API surface.
   ...FEATURE_LIFECYCLE_TOOL_NAMES,
+  ...SITE_DOCTOR_TOOL_NAMES,
 ]);
 
 /**
