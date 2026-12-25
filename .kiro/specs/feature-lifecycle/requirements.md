@@ -61,6 +61,9 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
 6. Descriptor SHALL không chứa secret và SHALL không khai Config_Field cho giá trị bí mật.
 7. Catalog ban đầu SHALL gồm: 8 flag hiện có (gom thành 7 Feature), Feature `feature-lifecycle`,
    và descriptor do E02/E03/E06/E07 giao (`approvals`, `agent-runs`, `flows`, `forms`).
+   **Đạt một phần ở v2.7.0:** `approvals` có trong catalog với hai check, nhưng hạn duyệt
+   (`agentApprovals.ttlHours`) chưa là Config_Field, vì đường ghi riêng của nó chưa ghi lịch sử
+   catalog (Req 4.1). Phần còn lại thuộc **B441** (v2.8.0).
 
 ## Requirement 2 — Đọc catalog (Discover)
 

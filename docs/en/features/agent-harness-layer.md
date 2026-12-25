@@ -1,10 +1,10 @@
 ---
-version: 14
-lastUpdated: 2026-12-25T01:12:55.828Z
+version: 16
+lastUpdated: 2026-12-25T07:29:33.086Z
 sourceLang: en
-contentHash: fc71c0bf6eb5c501
-codeVerified: 2026-12-25T01:12:55.828Z
-codeVerifiedHash: fc71c0bf6eb5c501
+contentHash: da34ee8d4f5c1305
+codeVerified: 2026-12-25T07:29:33.086Z
+codeVerifiedHash: da34ee8d4f5c1305
 codeVerifiedClaims: 45
 ---
 
@@ -226,8 +226,9 @@ external-action tool does.
 
 Changing the value affects approvals parked from then on. People change it in the Rollout panel of Mission Control or with
 `PUT /api/v1/agent/approvals/policy`; agents propose it with `setApprovalTtl`, which is human-only. The site setting
-behind it is `agentApprovals` (`{ "ttlHours": 168 }`); the settings API takes it from any
-administrator credential, an admin API key included, and refuses a value outside the range with `SETTING_INVALID`.
+behind it is `agentApprovals` (`{ "ttlHours": 168 }`); the settings API takes it only from an administrator signed in
+to LumiBase itself, and refuses a value outside the range with `SETTING_INVALID`. The
+feature `approvals` of the [feature catalog](feature-lifecycle.md) checks the policy but does not change the deadline.
 
 #### Upgrade notes
 
@@ -247,7 +248,7 @@ administrator credential, an admin API key included, and refuses a value outside
 | Enable / disable | Expiry is on by default. To turn it off, propose `setApprovalTtl` with `{ "ttlHours": null, "reason": "…" }`. Human-only cannot be turned off |
 | Modify | `setApprovalTtl` with `{ "ttlHours": 72, "reason": "…" }` parks; a person approves it in Mission Control |
 | Upgrade | Nothing to run. Read the upgrade notes above and `pendingWithoutExpiry` |
-| Verify | `getApprovalPolicy` returns the approved `ttlHours`, `source: "site"` and no `findings` |
+| Verify | `getApprovalPolicy` returns the approved `ttlHours`, `source: "site"` and no `findings`; `verifyFeature` with `{ "key": "approvals" }` reports the same findings |
 | Roll back | `setApprovalTtl` with the `before` value from the `approval.policy_updated` activity entry. Parked approvals keep their deadline |
 
 ### Kill switch (the human "stop" right)

@@ -100,5 +100,5 @@ này: `POST /agent/artifacts/:id/publish` và `GET /agent/questions/:id` trong `
   `golden-path.e2e` và ca TOTP của `sdk-auth-client.db`; lúc ấy Redis không chạy. Chạy lại với Redis (và biến môi trường
   CI cho `golden-path`): đạt cả hai. Typecheck CMS sạch. Suite của Studio và các package khác không chạy lại, vì không
   đụng tới.
-- Chưa làm: `feature.descriptor.ts` của approval cho danh mục tính năng E01, vì contract `defineFeature` chưa có trên
-  nhánh này.
+- `feature.descriptor.ts` của approval cho danh mục tính năng E01: làm sau khi tích hợp, ở
+  `modules/approvals/feature.descriptor.ts` (feature `approvals`), chỉ có hai check; hạn duyệt chưa là Config_Field (B441).
