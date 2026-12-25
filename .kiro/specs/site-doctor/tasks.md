@@ -1,6 +1,6 @@
 # Tasks — Site Doctor (v2.8.0 · E10)
 
-> Nhánh spec: `claude/v280-site-doctor-spec`. Migration `0098`. Setup Impact 640–649. Backlog
+> Nhánh spec: `claude/v280-site-doctor-spec`. Migration `0099`. Setup Impact 640–649. Backlog
 > B390–B399. Mỗi slice là **một commit** (hoặc vài commit nhỏ), tự xanh, đẩy ngay.
 >
 > Điều kiện chung cho mọi slice: `pnpm typecheck`; `pnpm -F @lumibase/cms test` (suite
@@ -13,6 +13,11 @@
 > không bỏ đột biến.
 >
 > Ký hiệu: `cms/` = `apps/cms/src/`. Req = `requirements.md`. § = `design.md`.
+
+> **Bổ sung 2026-12-25:** `design.md` §16 thắng mọi dòng trái trong file này: migration là
+> `0099`; nguồn là registry (slice 2); nguồn `operator` và mục `doctor` ở ops (slice 8);
+> `alerting.ts` với hộp thư theo admin và hạn mức dùng chung (slice 7). Xem §16.5.
+> **Slice 0–2 phải vào nhánh tích hợp sớm** để E13 và E12 viết nguồn của mình.
 
 ## Thứ tự và phụ thuộc
 
@@ -171,12 +176,12 @@ Control với 10 intent chỉ thấy một request SLO.
 - bỏ phép kiểm `admin()` trong handler → test `FORBIDDEN` đỏ;
 - cho handler gọi `ProbeService.run` → test "chỉ đọc" đỏ (làm lại sau slice 9).
 
-## Slice 6 — Migration `0098` + Alert: đối chiếu, khử lặp, hồi phục (Req 8.3–8.7, 10; §8.1, §8.3)
+## Slice 6 — Migration `0099` + Alert: đối chiếu, khử lặp, hồi phục (Req 8.3–8.7, 10; §8.1, §8.3)
 
 Chưa nối scheduler, chưa gửi gì: `reconcileAlerts` trả danh sách chuyển trạng thái.
 
 - [ ] `packages/database/src/schema/site-doctor.ts`; `pnpm db:generate` →
-      `packages/database/drizzle/0098_site_doctor.sql` + journal (báo E11).
+      `packages/database/drizzle/0099_site_doctor.sql` + journal (báo E11).
 - [ ] `packages/database/migrations/rls-policies.sql` — hai tên bảng;
       `cms/__tests__/rls-policies.wiring.test.ts`.
 - [ ] `cms/modules/site-doctor/alerts.ts` — `reconcileAlerts(db, siteId, report, config)` với
@@ -202,7 +207,7 @@ Chưa nối scheduler, chưa gửi gì: `reconcileAlerts` trả danh sách chuy�
       B không ảnh hưởng A; `GET /alerts` của A không thấy dòng của B.
 - [ ] Test vòng đời (hợp đồng "Roll back"): bật → có Alert → tắt → `GET /alerts` 404, dòng còn →
       bật lại → dòng cũ còn, không thông báo lặp.
-- [ ] Test nâng cấp: schema chưa có `0098` → `report()` vẫn trả, `alerts.enabled: false`;
+- [ ] Test nâng cấp: schema chưa có `0099` → `report()` vẫn trả, `alerts.enabled: false`;
       `verifyFeature('site-doctor')` → `MIGRATION_PENDING`.
 
 **Xong khi:** mọi test trên xanh; `pnpm db:migrate` trên DB v2.7.0 thêm đúng hai bảng.
@@ -262,7 +267,7 @@ Chưa nối scheduler, chưa gửi gì: `reconcileAlerts` trả danh sách chuy�
         trong Alert nào;
       - Sweep không gọi `ProbeService` (spy) và không gọi phương thức ghi nào của provider;
       - `scope` của `perDatabase` được tôn trọng (site ngoài scope không bị đụng);
-      - bảng `0098` chưa có → Sweep thoát êm.
+      - bảng `0099` chưa có → Sweep thoát êm.
 - [ ] `cms/__tests__/cloudflare-cron-parity.test.ts`, `serve-cron-await.test.ts`,
       `database-routing.wiring.test.ts`, `rls-scope.wiring.test.ts` — thêm khẳng định cho sweep
       mới.
@@ -319,7 +324,7 @@ sau hai lượt có thông báo hồi phục. Ghi nhật ký thật vào báo c�
       `node scripts/docs-i18n/stamp-pair.mjs <rel> en --verified` → `pnpm docs:i18n:detect` →
       `git checkout -- docs/.i18n/last-report.json docs/i18n-sync-log.md`.
 - [ ] `.kiro/specs/admin-setup-wizard/setup-impact.md` — dòng 640 (và các dòng cần).
-- [ ] `.kiro/steering/out-of-scope-backlog.md` — B390 (thông báo theo admin + email), B391
+- [ ] `.kiro/steering/out-of-scope-backlog.md` — B390 (cảnh báo bằng email), B391
       (Sweep cho cờ bật qua mặc định tổ chức), B392 (cảnh báo receipts chủ động), và mọi phát
       hiện ngoài phạm vi trong lúc làm.
 - [ ] Test đầu-cuối `__tests__/lifecycle.db.integration.test.ts` (7 năng lực): `listFeatures`
@@ -373,6 +378,7 @@ mà thiếu 8 vì bảng sẽ không ai ghi). Không cắt 0–5: đó là lời
 | 10 (dữ liệu, nâng cấp) | 6, 8 |
 | 11 (Studio) | 4, 11 |
 | 12 (docs) | 10 |
+| 13 (nguồn thứ hai, nguồn operator, hộp thư admin) | 2, 7, 8 |
 
 ## Kết quả kiểm bằng đột biến
 

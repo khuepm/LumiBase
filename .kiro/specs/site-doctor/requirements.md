@@ -235,7 +235,7 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
    `preflightFeature`. **Enable / Modify:** `proposeFeatureChange` (người duyệt). **Verify:**
    `verifyFeature('site-doctor')` và `diagnoseSite`. **Roll back:** `rollbackFeatureChange`.
    Epic không thêm skill ghi nào.
-3. Check của descriptor SHALL báo: bảng của migration `0098` chưa có (`MIGRATION_PENDING` qua
+3. Check của descriptor SHALL báo: bảng của migration `0099` chưa có (`MIGRATION_PENDING` qua
    `requires.migrations`); Sweep chưa chạy lần nào trong 30 phút khi cờ đang bật
    (`SITE_DOCTOR_SWEEP_STALE`, `warning`); cờ bật mà site không có push subscription lẫn
    subscription `site:health` (`SITE_DOCTOR_NO_RECIPIENT`, `warning`).
@@ -246,11 +246,11 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
 
 ## Requirement 10 — Dữ liệu, nâng cấp, rollback
 
-1. Migration `0098_site_doctor` SHALL chỉ thêm hai bảng `lumibase_site_doctor_alerts` và
+1. Migration `0099_site_doctor` SHALL chỉ thêm hai bảng `lumibase_site_doctor_alerts` và
    `lumibase_site_doctor_state`; cả hai có `site_id` (FK `ON DELETE CASCADE`), có trong
    `rls-policies.sql`, có test cô lập hai site.
-2. Code N-1 (v2.7.0) SHALL chạy đúng trên schema đã có `0098`; code v2.8.0 SHALL không lỗi khi
-   `0098` chưa chạy: report vẫn trả, phần cảnh báo báo `MIGRATION_PENDING`, Sweep bỏ qua.
+2. Code N-1 (v2.7.0) SHALL chạy đúng trên schema đã có `0099`; code v2.8.0 SHALL không lỗi khi
+   `0099` chưa chạy: report vẫn trả, phần cảnh báo báo `MIGRATION_PENDING`, Sweep bỏ qua.
 3. Tắt cờ SHALL không xoá dòng nào. Bật → có Alert → tắt → bật lại: dòng cũ còn nguyên; Alert
    mở mà lần thấy cuối đã quá 60 phút SHALL được đóng với `recovered_reason: 'stale'` và
    **không** phát thông báo.
@@ -280,6 +280,38 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
    `docs/{en,vi}/data-model.md`, `CHANGELOG.md` SHALL được cập nhật; quy trình i18n của
    `CLAUDE.md` (parity → verify → stamp) SHALL chạy cho từng cặp.
 3. Setup Impact Registry: dòng 640–649. Backlog: B390–B399.
+
+## Requirement 13 — Nguồn thứ hai và nguồn chỉ dành cho operator (bổ sung 2026-12-25)
+
+Điều phối báo: E13 `content-integrity-v2` dùng lại dạng Finding và đường gửi cảnh báo của E10;
+E12 `rls-backstop-coverage` cần một chỗ cho operator xem policy RLS của database có hiện hành
+không. Các mục dưới đây thắng mọi đoạn trái ở trên.
+
+1. Nguồn của doctor SHALL là một registry: mỗi nguồn là một `DoctorSourceDefinition` trong file
+   của module sở hữu nó, đăng ký bằng **một dòng** trong
+   `apps/cms/src/modules/site-doctor/sources/registry.ts`. Thêm một nguồn SHALL không đòi sửa
+   service, adapter hay bảng của doctor.
+2. Mỗi nguồn SHALL khai: `id`, `audience` (`site` · `operator`), bảng mã của nó (cùng dạng
+   `DoctorCodeSpec`: `nextStep`, `dataKeys`), và hàm `collect` chỉ đọc. Mã của nguồn module
+   SHALL có tiền tố riêng (ví dụ `CI_`); hai nguồn khai cùng một mã SHALL làm lỗi lúc import.
+3. Finding của nguồn `audience: 'operator'` SHALL **không bao giờ** xuất hiện trong
+   `GET /api/v1/site-doctor`, `diagnoseSite`, Alert, thông báo hay sự kiện Change Feed. Chúng
+   chỉ có ở `GET /api/v1/ops/diagnostics` (mục `doctor.findings`), sau ops token.
+4. Nguồn `operator` SHALL được gọi với kết nối hệ thống và **không** có `siteId`; nguồn `site`
+   SHALL được gọi với kết nối của site và `siteId`, và mọi truy vấn của nó lọc theo `siteId`.
+5. Một nguồn module SHALL trả Finding **tổng hợp theo site** (số đếm trong `data`), không trả
+   một Finding cho mỗi bản ghi nội dung. Doctor SHALL cắt mỗi nguồn ở 50 Finding và thêm
+   `CHECK_ERROR` (`reason: 'truncated'`, `complete: false`) khi vượt.
+6. Alert của mọi nguồn SHALL dùng chung một hạn mức thông báo theo site (`alertsPerHour`) và
+   cùng luật khử trùng lặp, hồi phục, chống nhấp nháy của Requirement 8.
+7. Doctor SHALL xuất một hàm `claimNotificationBudget(db, siteId)` và một hàm
+   `notifySiteAdmins(deps, siteId, notice)` để module khác gửi cảnh báo của riêng nó mà vẫn nằm
+   trong cùng hạn mức và cùng tập người nhận.
+8. **Người nhận (sửa Req 8.8):** ngoài push không mang chi tiết, mỗi lượt có chuyển trạng thái
+   SHALL tạo một dòng `lumibase_notifications` cho **từng site admin** của site (tối đa 50
+   người), bằng `NotificationService.create`. Vì người nhận là admin, dòng này được mang `code`
+   và `message` của Finding; vẫn không mang `data`. Site không có admin nào và không có
+   subscription `site:health` → `SITE_DOCTOR_NO_RECIPIENT`.
 
 ## Mã lỗi (REST và skill)
 
@@ -339,8 +371,7 @@ Mã thu lại nguyên vẹn (không đổi tên, không đổi nghĩa):
 ## Ngoài phạm vi
 
 - APM, tracing, metric Prometheus mới (portfolio §E10).
-- Gửi cảnh báo bằng email, và dòng `lumibase_notifications` theo từng admin (chưa có hàm liệt kê
-  admin của một site ngoài request; ghi backlog B390).
+- Gửi cảnh báo bằng email (email là một Capability có thể đang hỏng; ghi backlog B390).
 - Active_Probe cho `queue` (đã có ở `/health`, dành cho operator), `search`, `storage`.
 - Chẩn đoán cấp tổ chức; Sweep cho site chỉ bật cờ qua mặc định của tổ chức mà không có lựa chọn
   riêng (B391).

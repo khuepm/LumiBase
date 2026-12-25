@@ -17,7 +17,7 @@ Mọi `file:line` là của cây `74cc5ce` (ứng viên v2.7.0). Điều chưa k
 - **Hai tầng nhìn**: site admin thấy mức bằng chứng và việc cần làm; hostname, tên model, lỗi
   của provider chỉ ở Ops_Plane.
 - **SLO** là một hàm thuần trong `@lumibase/contracts`, server đếm bằng một `GROUP BY`.
-- **Cảnh báo**: hai bảng nhỏ (migration `0098`), chuyển trạng thái bằng câu lệnh có điều kiện
+- **Cảnh báo**: hai bảng nhỏ (migration `0099`), chuyển trạng thái bằng câu lệnh có điều kiện
   nên chạy được trên Workers không khoá. Thông báo không mang chi tiết; webhook là sự kiện
   Change Feed chỉ-nhận-khi-nêu-tên.
 - **Agent**: một skill chỉ đọc `diagnoseSite`. Bật, tắt, chỉnh ngưỡng đi qua
@@ -71,7 +71,7 @@ Mọi `file:line` là của cây `74cc5ce` (ứng viên v2.7.0). Điều chưa k
    key riêng), nhưng doctor ghi rõ đây là tác dụng phụ duy nhất của một lượt đọc.
 6. **"Cảnh báo receipts chỉ đánh giá khi mở báo cáo"** đúng (`agent-receipts-service.ts:9-11`),
    nhưng nằm ngoài E10 (B392): ngưỡng receipts cần cửa sổ thời gian và có ngữ nghĩa riêng.
-7. **Thông báo "notification" không nhắm được vào admin.** `emitAgentNotification` gửi tới
+7. **Push không nhắm được vào admin (còn hộp thư Studio thì được, xem §16.4).** `emitAgentNotification` gửi tới
    **mọi** push subscription của site (`agent-notifications.ts:128-138`), không lọc theo vai
    trò; và phần in-app chỉ có trên Workers (Durable Object, `:100-101`). Thiết kế §8.4 xử lý cả
    hai.
@@ -140,7 +140,7 @@ export interface CapabilityStatus {
   readonly probe: 'none' | 'available';
 }
 
-export type DoctorSource = 'platform' | 'flows' | 'forms' | 'intents' | `feature:${string}`;
+export type DoctorSource = 'platform' | 'flows' | 'forms' | 'intents' | `feature:${string}` | `module:${string}`;
 
 export interface DoctorNextStep {
   readonly actor: FeatureRemediationActor;
@@ -504,7 +504,7 @@ instructions."`.
 
 ## 8. Cảnh báo
 
-### 8.1 Bảng (migration `0098_site_doctor`)
+### 8.1 Bảng (migration `0099_site_doctor`)
 
 ```sql
 CREATE TABLE lumibase_site_doctor_alerts (
@@ -741,8 +741,7 @@ Webhook đi qua outbox nên là **ít nhất một lần** kể từ lúc ghi ou
 - **Chia slot theo hash của `siteId`** thay cho `evaluated_at`: loại. Không công bằng khi vượt
   trần và không chống được lượt chồng.
 - **Gửi `code` trong push**: loại vì người nhận không chỉ là admin.
-- **Email cảnh báo**: loại ở bản này (email chính là một Capability có thể đang hỏng; chưa có
-  hàm liệt kê admin của site ngoài request). B390.
+- **Email cảnh báo**: loại ở bản này (email chính là một Capability có thể đang hỏng). B390.
 - **Kênh webhook riêng với bảng endpoint riêng**: loại. Change Feed đã có chữ ký, thử lại,
   con trỏ và UI.
 
@@ -762,7 +761,7 @@ defineFeature({
   subFlags: ['site-doctor.alerts'],
   config: [ sloThreshold, alertMinSeverity, alertsPerHour, mutedCodes ],   // settingsKey 'siteDoctor'
   dependsOn: [],
-  requires: { migrations: ['0098_site_doctor'] },
+  requires: { migrations: ['0099_site_doctor'] },
   checks: [ sweepRecent, hasRecipient ],
   disable: { effect: 'With site-doctor.alerts off the site is not swept and nothing is sent.', retainsData: true,
              stillRuns: 'The report, diagnoseSite and the intent SLO endpoint.' },
@@ -811,7 +810,7 @@ Site admin của site A gọi với `X-Lumi-Site: B` → `requireSiteAdmin` từ
 ## 11. Lỗi, đua tranh, cache, nâng cấp, rollback
 
 - **Một nguồn hỏng**: §3.1. **DB của site hỏng**: 503, không report.
-- **Bảng `0098` chưa có** (code mới, schema cũ): report bọc việc đọc `state`/`alerts` và coi
+- **Bảng `0099` chưa có** (code mới, schema cũ): report bọc việc đọc `state`/`alerts` và coi
   `42P01` là "chưa có": `alerts: { enabled: false, open: 0, lastSweepAt: null }`; Active_Probe
   vẫn chạy nhưng không lưu được → trả kết quả kèm `stored: false`; Sweep kiểm `to_regclass` một
   lần mỗi lượt và thoát. Descriptor báo `MIGRATION_PENDING`.
@@ -866,7 +865,7 @@ Site admin của site A gọi với `X-Lumi-Site: B` → `requireSiteAdmin` từ
 ## 14. Docs
 
 `docs/{en,vi}/features/site-doctor.md` (mới, EN là nguồn), và các file ở Req 12.2. Mục
-"Upgrade" ghi: migration `0098`; SLO của intent có hơn 500 drift có thể đổi số (sửa lỗi);
+"Upgrade" ghi: migration `0099`; SLO của intent có hơn 500 drift có thể đổi số (sửa lỗi);
 resource Change Feed mới `site`; loại thông báo mới `health`.
 
 ## 15. Quyết định còn mở (cho điều phối)
@@ -879,3 +878,150 @@ resource Change Feed mới `site`; loại thông báo mới `health`.
 | OD-4 | Rollback code khi outbox đã có sự kiện resource `site` | Cần E11 xác nhận; xem §11 |
 | OD-5 | E04 sở hữu `packages/contracts/src/agent-tools` và `ai-harness.ts`; E05 sở hữu `router.tsx` | E10 gửi khối riêng, không sửa khối có sẵn; thứ tự merge do điều phối |
 | OD-6 | Thêm `'health'` vào `AgentNotificationKind` chạm kiểu realtime của Studio | Một dòng ở mỗi bên; báo E05 |
+
+## 16. Bổ sung sau thông báo của điều phối (2026-12-25) — thắng mọi đoạn trái ở trên
+
+Ba thay đổi: migration của E10 là **`0099`** (`0098` thuộc E16); E13 `content-integrity-v2` là
+nhà sản xuất Finding thứ hai; E12 `rls-backstop-coverage` cần một check chỉ operator thấy.
+Kèm một chỗ tôi đã sai ở bản đầu (§16.4).
+
+### 16.1 Nguồn là một registry (Req 13.1, 13.2, 13.5)
+
+§3.1 liệt kê năm nguồn cứng trong service. Thay bằng:
+
+```ts
+// cms/modules/site-doctor/sources/types.ts
+export interface DoctorSourceContext {
+  readonly db: Database;                       // site connection, or system connection for `operator`
+  readonly siteId: string | null;              // null for `operator`
+  readonly env: Readonly<Record<string, unknown>>;
+  readonly runtime?: RuntimeContext;
+  readonly now: Date;
+  /** Absent in a sweep or a queued run. */
+  readonly request?: { readonly clientIp: string };
+}
+
+/** What a source returns: a FeatureFinding without the fields the doctor adds. */
+export type SourceFinding = Omit<FeatureFinding, 'remediation'> & { readonly remediation?: FeatureRemediation };
+
+export interface DoctorSourceDefinition {
+  /** `platform`, `flows`, `forms`, `intents`, `catalog`, or `module:<name>`. */
+  readonly id: string;
+  readonly audience: 'site' | 'operator';
+  /** Every code the source can report. Module sources use their own prefix. */
+  readonly codes: Readonly<Record<string, DoctorCodeSpec>>;
+  /** Milliseconds; default 3000. */
+  readonly limitMs?: number;
+  /** `false`: skipped without a finding (feature off on this site). */
+  readonly applies?: (ctx: DoctorSourceContext) => Promise<boolean>;
+  /** Read-only. May throw: the doctor turns that into CHECK_ERROR. */
+  readonly collect: (ctx: DoctorSourceContext) => Promise<readonly SourceFinding[]>;
+}
+```
+
+`cms/modules/site-doctor/sources/registry.ts` là file duy nhất liệt kê nguồn, như
+`feature-catalog/registry.ts:1-31`. Năm nguồn của E10 chuyển thành năm định nghĩa trong đó;
+`SITE_DOCTOR_CODES` (§2.4) trở thành hợp của `codes` của mọi nguồn, dựng lúc import, ném khi
+trùng mã. E13 thêm `cms/modules/content-integrity/doctor-source.ts` và một dòng; E12 thêm một
+file và một dòng. Không ai sửa `service.ts`.
+
+Vì sao không nhận Finding theo từng bản ghi: một site có thể có hàng nghìn finding nội dung;
+doctor là bảng tổng quan và là khoá của Alert. Nguồn module trả tổng hợp, ví dụ:
+
+```json
+{ "code": "CI_CRITICAL_OPEN", "severity": "blocker", "check": "open", "message": "Content integrity findings of the highest severity are open.",
+  "data": { "count": 4 }, "remediation": { "actor": "site_admin", "hint": "Open Content integrity and review the open findings." } }
+```
+
+Chi tiết từng bản ghi, việc chấp nhận (ai, tới khi nào, hash nội dung) và con trỏ quét ở lại
+bảng của E13. Doctor **không** có bảng finding chung và không nên có: `lumibase_site_doctor_alerts`
+chỉ giữ một dòng cho mỗi Finding tổng hợp đang hoặc đã mở.
+
+### 16.2 Nguồn chỉ dành cho operator (Req 13.3, 13.4)
+
+- `SiteDoctorService.report()` chỉ chạy nguồn `audience: 'site'`.
+- `collectOperatorFindings(systemDb, env, runtime)` chạy nguồn `audience: 'operator'`, được gọi
+  từ `collectDiagnostics` (`cms/modules/ops/diagnostics.ts:202`) và trả trong
+  `doctor: { findings, complete }`. Ops đã có Finding RLS của riêng nó
+  (`RLS_POLICIES_WITHOUT_FLAG`, `diagnostics.ts:370-380`); nguồn của E12 nằm cạnh, không thay.
+- Kiểu ép ranh giới: `DoctorReport.findings` là `DoctorFinding` có `source` không bao giờ là id
+  của một nguồn `operator`; service lọc theo `audience` **trước khi** gọi `collect`, nên một
+  nguồn operator không được chạy với quyền của request site.
+- Ghi chú cho E12: `collectDiagnostics` chạy trên database mặc định. Với resolver database theo
+  site (#1110) nguồn của E12 phải tự lặp qua `forEachSiteDatabase` (`cms/serve.ts:296-299`) nếu
+  muốn phủ mọi database; doctor chỉ cho chỗ hiển thị.
+
+Test (đột biến): một nguồn giả `audience: 'operator'` phát mã `OP_CANARY` → không có trong
+report của site, kết quả `diagnoseSite`, bảng alert, payload thông báo, outbox; có trong
+`/ops/diagnostics`. Đột biến: bỏ lọc `audience` → đỏ.
+
+### 16.3 Hợp đồng cho nhà sản xuất thứ hai (Req 13.6, 13.7)
+
+Đường khuyến nghị cho E13: **đăng ký nguồn và để doctor gửi**. Finding tổng hợp của nó đi qua
+`reconcileAlerts` (§8.3) như mọi Finding khác: khử trùng lặp theo `(site, key)`, hồi phục sau
+hai lượt sạch, cooldown 60 phút, hạn mức chung, cùng kênh. Điều kiện: site bật
+`site-doctor.alerts`.
+
+Cho trường hợp module cần gửi cảnh báo riêng (ví dụ ngay khi quét xong, không chờ Sweep), doctor
+xuất hai hàm từ `cms/modules/site-doctor/alerting.ts`:
+
+```ts
+/** Takes one unit of the site's hourly notification budget. `false`: over the limit; send nothing, or try `claimDigest`. */
+export function claimNotificationBudget(db: Database, siteId: string, now?: Date): Promise<boolean>;
+
+/** One Studio notification row per site admin (at most 50) plus one content-free push. Never throws. */
+export function notifySiteAdmins(deps: { db: Database; siteId: string; realtime?: RealtimeProvider; push: AgentNotifier },
+  notice: { subject: string; message: string; marker: string; deepLink: string; severity: AgentNotificationSeverity }): Promise<{ sent: number }>;
+```
+
+Cả hai chỉ cần dòng `lumibase_site_doctor_state` (UPSERT khi chưa có), không cần cờ
+`site-doctor.alerts`. Như vậy hai nhà sản xuất không thể cộng lại thành hai lần hạn mức.
+
+Sự kiện Change Feed của E13 (`integrity:finding`) là dữ liệu của E13, không đi qua doctor. Cả hai
+epic sửa `packages/contracts/src/schemas/cdc-feed.ts:28-30`: mỗi bên thêm resource của mình,
+không đổi dòng của bên kia.
+
+Ánh xạ dạng mà E13 đề xuất sang `FeatureFinding` (dạng đã ship ở v2.7.0, nên là dạng chung):
+
+| E13 đề xuất | Dạng chung |
+|---|---|
+| `severity: 'critical'` | `blocker` |
+| `subject.{kind,collection,id,path}` | `target` (một chuỗi) + khoá trong `data` |
+| `evidence` | `data` (chỉ khoá có trong `dataKeys`) |
+| `fingerprint` | `DoctorFinding.id` (`<source>:<check>:<code>[:<target>]`) |
+| `firstSeenAt` / `lastSeenAt` | `opened_at` / `last_seen_at` của dòng Alert, không phải của Finding |
+
+Không tạo `packages/contracts/src/schemas/findings.ts`: đó sẽ là dạng Finding thứ năm
+(§1.2 mục 4).
+
+### 16.4 Sửa một chỗ sai của bản đầu: liệt kê admin của site (Req 13.8)
+
+Bản đầu viết "chưa có hàm liệt kê admin của một site ngoài request". Sai: đã có tiền lệ ở
+`cms/modules/content-integrity/digest.ts:177-189` (`user_sites` nối `roles.admin_access`, rồi
+`NotificationService.create` cho từng người). Vì vậy kênh thông báo có hai phần:
+
+1. **Hộp thư Studio, chỉ admin**: một dòng `lumibase_notifications` cho mỗi site admin (tối đa
+   50), `collection: 'site-doctor:alert'` làm dấu, `subject: 'Site health changed'`, `message`
+   liệt kê tối đa 5 dòng `<state> · <code> · <message>` rồi "and N more". Không `data`.
+2. **Push không chi tiết** như §8.4 (người nhận push không chỉ là admin).
+
+Một đơn vị hạn mức cho cả hai. Hàm truy vấn admin được tách thành
+`siteAdminUserIds(db, siteId, limit)` trong `alerting.ts`; `digest.ts` **không** bị sửa (E13 sở
+hữu nó và có thể chuyển sang hàm chung sau).
+
+### 16.5 Thay đổi ở tasks
+
+- Slice 2: thêm `sources/types.ts`, `sources/registry.ts`; năm nguồn là năm
+  `DoctorSourceDefinition`; test trùng mã ném lúc import; test trần 50 Finding.
+- Slice 6: migration là `0099_site_doctor`.
+- Slice 7: `alerting.ts` với `claimNotificationBudget`, `notifySiteAdmins`,
+  `siteAdminUserIds`; test dòng hộp thư chỉ tới admin (người không admin của cùng site và admin
+  của site khác không nhận). Đột biến: bỏ `eq(roles.adminAccess, true)` → đỏ.
+- Slice 8: `collectOperatorFindings` + mục `doctor` ở ops; test của §16.2.
+
+### 16.6 Quyết định còn mở thêm
+
+| # | Câu hỏi | Đề xuất |
+|---|---|---|
+| OD-7 | Cảnh báo của E13 có phụ thuộc cờ `site-doctor.alerts` không? | Có khi đi qua nguồn (khuyến nghị); không khi E13 tự gọi `notifySiteAdmins`. E13 chọn, ghi trong spec của nó |
+| OD-8 | Thứ tự merge E10 ↔ E13 ↔ E12 | E10 slice 0–2 (kiểu + registry nguồn) vào nhánh tích hợp trước, như slice 0 của E01 ở v2.7.0 |
