@@ -16,7 +16,7 @@
 
 - Trên các đường này việc xoá gọi thẳng engine (để biết kết quả) **và** đưa job `search:remove` vào queue (thử lại,
   chunk của retrieval). Kết quả mỗi item: `removed` (engine nhận), `queued` (không có engine cấu hình ở đây, chỉ vào
-  queue), `failed` (engine hoặc queue từ chối, hoặc không có cả hai).
+  queue), `skipped` (không cấu hình cả engine lẫn queue: không có index nào), `failed` (engine hoặc queue từ chối).
 - Erasure: row vẫn bị xoá trước; kết quả nằm trong response của `execute` và metadata của audit `data_erased`. Có item
   `failed` ⇒ request có trạng thái `failed`, id còn lại lưu trong `scope.searchPending`; gọi lại `execute` chỉ làm lại
   việc xoá khỏi search, xong thì `completed`. Không migration.
@@ -33,3 +33,34 @@
 | `services/retrieval-index.ts`, `content-indexing-worker.ts`, `scripts/reindex.ts`, `POST /search/reindex` | Không trả nội dung cho người gọi (ghi/xoá/dọn index) |
 | `routes/health.ts` | Chỉ `getIndex` |
 | GraphQL, `routes/deliver.ts` | Không gọi search provider (`grep` toàn `apps/cms/src`) |
+
+## Kết quả thực hiện
+
+**Kiểm đột biến** (mỗi dòng: bỏ phép kiểm ⇒ số test đỏ; đã hoàn nguyên)
+
+| Task | Đột biến | Đỏ |
+|---|---|---|
+| G1-T1 | (a) `permClause` · (b) `deletedAt` · (c) `scopeSite` · (d) `collectionId` · (e) cohort | 6 · 5 · 6 · 6 · 1 (`item-readable-ids`). (c) ban đầu không đỏ vì `collection_id` đã gắn với một site; thêm ca row của site khác mang id collection này |
+| G1-T2 | (a) giữ mọi Hit · (b) rule trên Hit · (c) chỉ kiểm khi có rule | 20 · 19 · 10 (`search-live-check`, `search`, `search-hidden-fields`) |
+| G1-T3 | (a) nuốt lỗi Live check · (b) tổng của engine · (c) không báo `failedCollections` | 3 · 4 · 3 |
+| 1.5 | shred không xoá · hardDelete không báo · retry bỏ qua item mới · job thiếu `envelope` · nuốt lỗi engine · nuốt lỗi queue · worker bỏ qua DEK mất · retention thiếu engine · trạng thái che lỗi · route thiếu queue · cron thiếu engine · consumer Workers bỏ `envelope` | 3 · 5 · 1 · 1 · 4 · 1 · 1 · 3 · 4 · 1 · 1 · 1 |
+
+**Test có sẵn đã sửa** (chủ ý, đúng danh sách của tasks.md): `search.test.ts`, `search-hidden-fields.test.ts`,
+`search-locale.db.integration.test.ts`: spy `PermissionService.matches` chuyển thành spy `ItemService.readableIds` (ca locale chạy Live
+check thật), và app giả đặt `c.env = {}` vì route nay dựng `ItemService`. Kỳ vọng về kết quả không đổi.
+`cloudflare-cron-parity`, `cloudflare-content-queue`, `worker-queue-consumers.wiring`: chỉ thêm ca.
+
+**G1-T4, độ trễ.** Postgres 16 cục bộ, 1 000 000 dòng trong một collection (1,5 GB, 2 % đã soft delete), cache ấm. Câu SQL thật của
+`readableIds`, đo bằng `auto_explain` (`log_analyze`), trung vị của khoảng 30 lần trở lên, id ngẫu nhiên mỗi lần. Cả 260 lần đều là Index
+Scan trên `lumibase_items_pkey`.
+
+| Số id | Không rule | `status` | Hai khoá `data` | Mốc design §7 |
+|---|---|---|---|---|
+| 20 | 0,26 ms | 0,26 ms | 0,19 ms | 0,21 / 0,18 / 0,16 |
+| 200 | 1,72 ms | 1,84 ms | 1,49 ms | 1,26 / 1,27 / 1,32 |
+
+Đầu-cuối của route với provider trong bộ nhớ (trung vị 150 lần mỗi bên, xen kẽ, không có cache schema): 20 Hit 2,94 ms so với 0,70 ms khi
+bỏ Live check; 200 Hit 5,25 ms so với 1,47 ms. Phần thêm gồm cả việc đọc schema của collection.
+
+**Giới hạn đã biết:** chưa chạy với Meilisearch thật (provider trong bộ nhớ) và chưa đo trên Workers/Hyperdrive. `removed` nghĩa là engine
+đã nhận yêu cầu, vì Meilisearch áp dụng bất đồng bộ.

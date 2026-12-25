@@ -31,6 +31,8 @@ _No unreleased changes yet._
   branch of a Condition.
 - **Forms** (#870): public forms with an inbox, export, notifications, retention and encryption of personal data.
 - Forms, flow mail, agent-scoped keys and agent-proposed feature changes ship switched off.
+- **Search follows the items API:** every hit is checked against the current item, and erased or shredded items leave the
+  search engine.
 - **Security:** item writes and content versions answer with what the caller may read, and agent skills follow the same
   checks as the REST routes.
 
@@ -94,6 +96,11 @@ _No unreleased changes yet._
   `POST /api/v1/settings` (`403 HUMAN_REQUIRED`). A signed-in admin can, and anyone who could before can still switch
   them off.
 - Migration `0095` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
+- **Search.** No reindex is needed; details in `docs/en/features/search.md#upgrade`.
+  - A page can be shorter than `limit`; keep paging by `limit`.
+  - An erasure request ends as `failed` when the search engine did not confirm the removal, although the items are erased.
+    Execute it again to retry only that part. Items erased by an earlier version can still have a document in the engine;
+    the docs say how to rebuild an index.
 
 ### Added
 - **Flows send real mail (`flows.mail`, off by default).** The Send Mail step takes a template or its own subject and text,
@@ -214,6 +221,11 @@ _No unreleased changes yet._
   (epic feature-lifecycle). The refusal comes before an approval is created.
 
 ### Fixed
+- **Search** returns an item only when the items API would return it to the same caller at that moment. This includes row
+  rules on system columns such as `status`, and deleted items are never returned. `meta.liveChecked` reports the check, and
+  `meta.failedCollections` names collections a cross-collection search could not reach. We advise upgrading.
+- **Erasure, retention and crypto-shredding** remove the item from the search engine and report a removal that was not
+  confirmed, in the response of the erasure and in the audit log.
 - **Security:** flow agent skills apply the same site-admin check as the REST routes, to the caller and again to the
   requester when an approval runs, and hide webhook tokens in their results (B340, B342).
 - **Security:** the email renderer fills the layout around the finished body and reads every placeholder once.

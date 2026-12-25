@@ -1,14 +1,14 @@
 ---
-version: 7
-lastUpdated: 2026-12-20T08:58:13.826Z
+version: 8
+lastUpdated: 2026-12-25T06:28:07.326Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b0be9b78425e7501
+sourceHash: ae1f18ec8c2dcb06
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T08:58:13.826Z
-codeVerifiedHash: b0be9b78425e7501
-codeVerifiedClaims: 16
+codeVerified: 2026-12-25T06:28:07.326Z
+codeVerifiedHash: ae1f18ec8c2dcb06
+codeVerifiedClaims: 18
 ---
 
 # Full-text Search
@@ -48,7 +48,7 @@ cùng CMS, xem [Deploying MeiliSearch on AWS](../deployment/meilisearch-aws.md).
 ```jsonc
 {
   "data": [ { "id": "...", "_collection": "articles", "_title": "...", "_updatedAt": "...", /* ...fields */ } ],
-  "meta": { "totalHits": 12, "processingTimeMs": 3, "collection": "articles", "query": "ha noi", "limit": 20, "offset": 0 }
+  "meta": { "totalHits": 12, "processingTimeMs": 3, "collection": "articles", "query": "ha noi", "limit": 20, "offset": 0, "liveChecked": true }
 }
 ```
 
@@ -64,11 +64,29 @@ collection một lần search scope theo site) rồi gộp kết quả, mỗi hi
 ```jsonc
 {
   "data": [ { "_collection": "articles", "id": "...", "_title": "..." }, { "_collection": "pages", "id": "...", "_title": "..." } ],
-  "meta": { "totalHits": 7, "query": "ha noi", "collections": ["articles", "pages"], "truncated": false, "limit": 20, "offset": 0 }
+  "meta": { "totalHits": 7, "query": "ha noi", "collections": ["articles", "pages"], "truncated": false, "limit": 20, "offset": 0, "liveChecked": true }
 }
 ```
 
 Đây là nền cho command palette toàn cục của Studio (⌘K).
+
+Khi một collection không tìm được (engine hoặc phép kiểm hit của nó bị lỗi), các
+collection khác vẫn được trả về và `meta.failedCollections` nêu tên nó: kết quả
+chưa đầy đủ, hãy thử lại. Chỉ các collection mà người gọi đọc được mới được nêu
+tên. Collection chưa từng được index thì không có hit và không nằm trong danh sách.
+
+### Những hit nào được trả về
+
+Index là một bản sao, được cập nhật sau mỗi lần ghi. Trước khi trả về bất cứ gì,
+id của các hit được kiểm với item hiện tại theo điều kiện đọc của items API: cùng
+site, cùng collection, chưa bị xoá, và thoả row rule của người gọi. Điều này áp
+dụng cho mọi người gọi, kể cả site admin. Sau đó quyền theo field của người gọi
+được áp dụng. `meta.liveChecked: true` cho biết server có làm việc này.
+
+- **Một trang có thể ngắn hơn `limit`**, hoặc rỗng, vì hit không qua phép kiểm bị bỏ và không được thay thế. Tiếp tục phân trang bằng cách cộng `limit` vào `offset`.
+- **`meta.totalHits`** là số hit được trả về khi người gọi có row rule hoặc whitelist field, nên nó không cho biết có bao nhiêu item bị ẩn. Với người gọi khác, đó là ước lượng của engine trừ số hit bị bỏ ở trang này. Khi tìm qua nhiều collection, nó đếm các hit đã gộp.
+- **Giá trị trong hit** lấy từ index và có thể cũ hơn item. Hãy đọc item khi cần nội dung hiện tại.
+- Khi không chạy được phép kiểm, tìm trong một collection trả về `503 SERVICE_UNAVAILABLE`. Hit chưa kiểm không bao giờ được trả về.
 
 ### Tìm kiếm theo một ngôn ngữ
 
@@ -146,6 +164,25 @@ ghi cảnh báo, nên snapshot cũ không thể ghi đè entry mới hơn. Sau k
 queue vẫn còn job, chạy `lumibase reindex` để khôi phục entry mà job bị bỏ để lại
 ở trạng thái cũ.
 
+### Erasure, retention và crypto-shredding
+
+Các đường này không được để lại bản sao trong search engine, nên chúng làm nhiều
+hơn một lần xoá thông thường: gọi thẳng engine, đưa thêm một job `search:remove`
+vào queue, và báo kết quả.
+
+| Số đếm | Ý nghĩa |
+|-------|---------|
+| `removed` | Engine đã nhận yêu cầu xoá |
+| `queued` | `MEILISEARCH_HOST` không được đặt ở nơi chạy, nên chỉ có job queue được gửi |
+| `skipped` | Không cấu hình cả engine lẫn queue |
+| `failed` | Engine hoặc queue từ chối. Bản thân item đã bị xoá; document của nó có thể còn trong engine |
+
+- **Erasure:** `POST /api/v1/admin/erasure/:id/execute` trả về các số đếm trong `search`, và mục audit `data_erased` giữ chúng kèm id (`failedIds`, tối đa 100). Khi có lỗi, yêu cầu kết thúc ở `failed` dù item đã bị xoá. Gọi lại `execute` trên chính yêu cầu đó: nó chỉ lặp lại việc xoá khỏi search, ghi `erasure_search_retried`, và yêu cầu chuyển sang `completed`.
+- **Retention** (`hard_delete`, `crypto_shred`): mục audit `retention_applied` giữ cùng các số đếm và id. Item vẫn bị xoá đúng hạn kể cả khi engine ngừng hoạt động. Job queue được thử lại; nếu sau đó engine vẫn còn document, hãy xoá nó theo id khỏi index `{siteId}__{collection}`.
+- **Crypto-shredding** giữ lại item, nhưng document của nó bị xoá, và job index còn đang chờ không được áp dụng. Sau đó search không tìm thấy item này nữa, trừ khi `lumibase reindex` thêm lại nó từ những gì còn lưu: các field không mã hoá và bản mã không đọc được.
+
+Meilisearch áp dụng một yêu cầu xoá đã nhận theo kiểu bất đồng bộ. `removed` nghĩa là đã nhận.
+
 ### Reindex CLI
 
 Build lại index từ database (khởi tạo instance mới, hoặc rebuild sau thay đổi):
@@ -182,6 +219,29 @@ interface SearchOptions {
 Filter, sort, phân trang được forward thẳng xuống MeiliSearch — xem
 [MeiliSearch search reference](https://www.meilisearch.com/docs/reference/api/search)
 để biết syntax.
+
+## Nâng cấp
+
+Từ 2.7.0 mọi hit đều được kiểm. Không cần migration, setting hay reindex, và không tắt được phép kiểm. Thay đổi nhìn thấy được:
+
+- Người gọi có row rule tham chiếu cột hệ thống như `status` nhận được từ search cùng các item như từ items API.
+- Item đã xoá không còn xuất hiện, và `totalHits` có thể thấp hơn số đếm của chính engine.
+- `meta.liveChecked` là trường mới, và `meta.failedCollections` xuất hiện khi một collection không tìm được.
+- Erasure, retention và crypto-shredding xoá document của search, và một yêu cầu erasure có thể kết thúc ở `failed` khi việc đó chưa được xác nhận. Item bị xoá hoặc shred bởi phiên bản trước có thể vẫn còn document trong engine. Search không trả về document của item đã xoá. Để dọn chúng, xoá index `{siteId}__{collection}` trong Meilisearch rồi chạy `lumibase reindex` cho collection đó.
+
+Để rollback, triển khai lại phiên bản trước. Không có dữ liệu nào cần khôi phục.
+
+## Agent runbook
+
+| Bước | Việc cần làm |
+|------|------------|
+| Khám phá | Luôn bật, không có flag. `meta.liveChecked: true` trong response search cho biết phiên bản này có kiểm hit |
+| Kiểm trước | Không có gì: không migration, không biến môi trường |
+| Bật / tắt | Không thể, có chủ ý: phép kiểm quyền không có công tắc |
+| Chỉnh sửa | Không có setting |
+| Nâng cấp | Xem [Nâng cấp](#nâng-cấp) |
+| Xác minh | `GET /api/v1/search?q=a&limit=1` trả về `meta.liveChecked: true` và không có `meta.failedCollections`. Sau một lần erasure, `search.failed` là `0` |
+| Rollback | Triển khai lại phiên bản trước |
 
 ## Multi-tenancy
 

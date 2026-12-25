@@ -1,11 +1,11 @@
 ---
-version: 7
-lastUpdated: 2026-12-20T08:58:13.826Z
+version: 8
+lastUpdated: 2026-12-25T06:28:07.326Z
 sourceLang: en
-contentHash: b0be9b78425e7501
-codeVerified: 2026-12-20T08:58:13.826Z
-codeVerifiedHash: b0be9b78425e7501
-codeVerifiedClaims: 16
+contentHash: ae1f18ec8c2dcb06
+codeVerified: 2026-12-25T06:28:07.326Z
+codeVerifiedHash: ae1f18ec8c2dcb06
+codeVerifiedClaims: 18
 ---
 
 # Full-text Search
@@ -46,7 +46,7 @@ running it alongside the CMS, see
 ```jsonc
 {
   "data": [ { "id": "...", "_collection": "articles", "_title": "...", "_updatedAt": "...", /* ...fields */ } ],
-  "meta": { "totalHits": 12, "processingTimeMs": 3, "collection": "articles", "query": "ha noi", "limit": 20, "offset": 0 }
+  "meta": { "totalHits": 12, "processingTimeMs": 3, "collection": "articles", "query": "ha noi", "limit": 20, "offset": 0, "liveChecked": true }
 }
 ```
 
@@ -62,11 +62,29 @@ its `_collection`. The fan-out is capped at 20 collections per request.
 ```jsonc
 {
   "data": [ { "_collection": "articles", "id": "...", "_title": "..." }, { "_collection": "pages", "id": "...", "_title": "..." } ],
-  "meta": { "totalHits": 7, "query": "ha noi", "collections": ["articles", "pages"], "truncated": false, "limit": 20, "offset": 0 }
+  "meta": { "totalHits": 7, "query": "ha noi", "collections": ["articles", "pages"], "truncated": false, "limit": 20, "offset": 0, "liveChecked": true }
 }
 ```
 
 This powers the Studio global command palette (⌘K).
+
+When a collection could not be searched (the engine or the check of its hits
+failed), the others are still returned and `meta.failedCollections` names it: the
+result is incomplete, so try again. Only collections the caller may read are named.
+A collection that was never indexed has no hits and is not listed.
+
+### Which hits are returned
+
+The index is a copy, updated after each write. Before anything is returned, the
+ids of the hits are checked against the current items with the read conditions of
+the items API: same site, same collection, not deleted, and the caller's row rule.
+This holds for every caller, site admins included. Then the caller's field
+permissions are applied. `meta.liveChecked: true` says the server does this.
+
+- **A page can be shorter than `limit`**, or empty, because hits that fail the check are dropped and not replaced. Keep paging by adding `limit` to `offset`.
+- **`meta.totalHits`** is the number of hits returned when the caller has a row rule or a field whitelist, so it does not tell how many items are hidden. For other callers it is the engine's estimate less the hits dropped from this page. Across collections it counts the merged hits.
+- **The values in a hit** come from the index and can be older than the item. Read the item when you need its current content.
+- When the check cannot run, a single-collection search answers `503 SERVICE_UNAVAILABLE`. Unchecked hits are never returned.
 
 ### Searching one language
 
@@ -144,6 +162,25 @@ with a warning, so an old snapshot cannot overwrite a newer entry. After an
 upgrade with jobs still queued, run `lumibase reindex` to restore any entry a
 dropped job left out of date.
 
+### Erasure, retention and crypto-shredding
+
+These paths must not leave a copy in the search engine, so they do more than an
+ordinary delete: they ask the engine directly, enqueue a `search:remove` job as
+well, and report the outcome.
+
+| Count | Meaning |
+|-------|---------|
+| `removed` | The engine accepted the removal |
+| `queued` | `MEILISEARCH_HOST` is not set where this ran, so only the queue job was sent |
+| `skipped` | Neither an engine nor a queue is configured |
+| `failed` | The engine or the queue refused. The item itself is erased; its document may still be in the engine |
+
+- **Erasure:** `POST /api/v1/admin/erasure/:id/execute` returns the counts as `search`, and the `data_erased` audit entry holds them with the ids (`failedIds`, at most 100). With a failure the request ends as `failed` although the items are erased. Call `execute` on the same request again: it only repeats the search removal, writes `erasure_search_retried`, and the request becomes `completed`.
+- **Retention** (`hard_delete`, `crypto_shred`): the `retention_applied` audit entry holds the same counts and ids. Items are deleted on time even when the engine is down. The queue job is retried; if the engine still has a document after that, delete it by id from the index `{siteId}__{collection}`.
+- **Crypto-shredding** keeps the item, but its document is removed, and an index job that was still waiting is not applied. The item is not found by search afterwards, unless `lumibase reindex` adds it again from what is still stored: its unencrypted fields and unreadable ciphertext.
+
+Meilisearch applies an accepted removal asynchronously. `removed` means accepted.
+
 ### Reindex CLI
 
 Rebuild indexes from the database (bootstrap a new instance, or rebuild after
@@ -181,6 +218,29 @@ interface SearchOptions {
 Filter, sort and pagination are forwarded directly to MeiliSearch — see the
 [MeiliSearch search reference](https://www.meilisearch.com/docs/reference/api/search)
 for syntax.
+
+## Upgrade
+
+From 2.7.0 every hit is checked. No migration, setting or reindex is needed, and the check cannot be turned off. Visible changes:
+
+- A caller whose row rule refers to a system column such as `status` gets the same items from search as from the items API.
+- Deleted items no longer appear, and `totalHits` can be lower than the engine's own count.
+- `meta.liveChecked` is new, and `meta.failedCollections` appears when a collection could not be searched.
+- Erasure, retention and crypto-shredding remove the search document, and an erasure request can end as `failed` when that was not confirmed. Items erased or shredded by an earlier version can still have a document in the engine. Search does not return those of deleted items. To remove them, delete the index `{siteId}__{collection}` in Meilisearch and run `lumibase reindex` for the collection.
+
+To roll back, deploy the previous version. There is no data to restore.
+
+## Agent runbook
+
+| Step | What to do |
+|------|------------|
+| Discover | Always on, no flag. `meta.liveChecked: true` in a search response says this version checks hits |
+| Preflight | Nothing: no migration, no environment variable |
+| Enable / disable | Not possible, on purpose: a permission check has no switch |
+| Modify | No settings |
+| Upgrade | See [Upgrade](#upgrade) |
+| Verify | `GET /api/v1/search?q=a&limit=1` returns `meta.liveChecked: true` and no `meta.failedCollections`. After an erasure, `search.failed` is `0` |
+| Roll back | Deploy the previous version |
 
 ## Multi-tenancy
 
