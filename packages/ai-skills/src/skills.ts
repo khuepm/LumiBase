@@ -1531,7 +1531,7 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
     name: 'listForms',
     description: 'List the forms of this site with a status check. While forms are switched off it says what is missing.',
     parameters: { type: 'object', properties: {}, required: [] },
-    requiredCapabilities: ['schema:read'],
+    requiredCapabilities: ['forms:read'],
   },
   createForm: {
     name: 'createForm',
@@ -1577,7 +1577,7 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
       },
       required: ['form'],
     },
-    requiredCapabilities: ['items:read'],
+    requiredCapabilities: ['forms:read'],
   },
   // Feature catalog. Site admins only; config values are data from the site.
   listFeatures: {

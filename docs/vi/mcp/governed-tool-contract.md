@@ -1,11 +1,11 @@
 ---
-version: 11
-lastUpdated: 2026-11-17T19:30:56.399Z
+version: 13
+lastUpdated: 2026-12-25T07:58:31.029Z
 sourceLang: vi
-contentHash: 0cd978f63dcb62ff
-codeVerified: 2026-11-17T19:30:56.399Z
-codeVerifiedHash: 0cd978f63dcb62ff
-codeVerifiedClaims: 38
+contentHash: d966b7cf69f188a3
+codeVerified: 2026-12-25T07:58:31.029Z
+codeVerifiedHash: d966b7cf69f188a3
+codeVerifiedClaims: 40
 translatedFrom: en
 sourceHash: 8431450c18c2e01f
 mtEngine: manual
@@ -102,6 +102,7 @@ Nay mọi transport gọi cùng một resolver (`services/governed-capabilities.
 | Quyền trong bundle | Capability suy ra |
 |---|---|
 | bundle `admin` | `['admin']` (không phải `*`) |
+| bundle `admin` trên **API key của site** hoặc phiên frontend | `['admin:data-plane']`: mọi thứ `admin` có, trừ các quyền đọc control-plane nêu bên dưới |
 | `read` trên collection | `items:read` |
 | `create` | `items:create`, `items:write` |
 | `update` | `items:update`, `items:write` |
@@ -110,6 +111,8 @@ Nay mọi transport gọi cùng một resolver (`services/governed-capabilities.
 | các domain khác | **bỏ qua**, không đoán |
 
 Hệ quả cần biết: vì chỉ `items:*` và `schema:*` được suy ra cho non-admin, mọi skill control-plane (`access:*`, `config:*`, `flows:*`, `intents:*`, `cdc:manage`, `deployments:*`, `users:*`, `teams:*`, `api-keys:*`, `extensions:*`) trên thực tế **chỉ admin dùng được**. Đó là trạng thái fail-closed: muốn mở cho non-admin thì phải thêm pseudo-resource vào bảng `permissions` và mở rộng bảng suy diễn ở trên — không phải nới `checkCapabilities`.
+
+**API key của site không bao giờ đọc được control plane**, kể cả khi có role Administrator. REST từ chối key đó trên mọi route quản trị, nên `access:read`, `api-keys:read`, `cdc:manage`, `config:read`, `extensions:read`, `flows:read`, `forms:read`, `teams:read` và `users:read` cũng bị từ chối trên MCP và trong Copilot chat (`CONTROL_PLANE_READ_CAPABILITIES` trong `services/effective-capability-service.ts`). Items, schema, deployment và AI decision vẫn dùng được. Agent cần đọc dữ liệu quản trị thì đăng nhập OAuth bằng tài khoản site admin, hoặc dùng organization key.
 
 **Fail-closed hai lớp:** không định danh được principal (anonymous) ⇒ không capability nào. Resolve lỗi (DB down) ⇒ `denied`, **không** throw ra route và **không** fallback về giá trị dễ dãi.
 

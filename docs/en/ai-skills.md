@@ -1,10 +1,10 @@
 ---
-version: 14
-lastUpdated: 2026-12-25T01:25:26.482Z
+version: 15
+lastUpdated: 2026-12-25T07:58:30.522Z
 sourceLang: en
-contentHash: 16650daa94998dd0
-codeVerified: 2026-12-25T01:48:48.392Z
-codeVerifiedHash: 16650daa94998dd0
+contentHash: 28fc4fb729a42726
+codeVerified: 2026-12-25T07:58:30.522Z
+codeVerifiedHash: 28fc4fb729a42726
 codeVerifiedClaims: 12
 ---
 
@@ -125,7 +125,7 @@ An approval that nobody decides [expires](features/agent-harness-layer.md#approv
 | `describeImage` / `extractFieldsFromPdf` | `items:read` | safe — read-only; the file is read with the caller's `files::read` access. `describeImage` returns alt text, `extractFieldsFromPdf` proposes field values for a new item (creating it is a separate `createItem`). See [Images and PDFs as input](#images-and-pdfs-as-input-709) |
 | `proposeSiteSkill` | `config:write` | dangerous — always parks for a human's approval below autopilot; an approved proposal creates a **draft** Site Skill (never active, never overwrites an existing slug), with the agent and its `rationale` on the version trail. See [Site Skills](features/site-skills.md#agent-proposals) |
 | `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | site admins only; reads and catalog authoring are safe, `instantiate` is control-plane → always parks for approval, bound to the plan. Wired on `POST /api/v1/mcp` and the approval routes only; not offered to the Copilot chat. See [Backend templates](features/backend-templates.md#mcp-and-agent-tools) |
-| `listForms` / `listFormSubmissions` · `createForm` · `updateForm` | `schema:read` / `items:read` · `schema:create` · `schema:update` | site admins only, checked again for the requester when an approval executes. Reads are safe: answers come masked, at most 20 at a time, marked as untrusted data. `createForm` and `updateForm` are human-only. Wired on `POST /api/v1/mcp` and the approval routes only; except `listForms`, refused with `FORMS_DISABLED` while the release flag `forms` is off. See [Forms](features/forms.md) |
+| `listForms` / `listFormSubmissions` · `createForm` · `updateForm` | `forms:read` · `schema:create` · `schema:update` | site admins only, checked again for the requester when an approval executes. Reads are safe: answers come masked, at most 20 at a time, marked as untrusted data. `createForm` and `updateForm` are human-only. Wired on `POST /api/v1/mcp` and the approval routes only; except `listForms`, refused with `FORMS_DISABLED` while the release flag `forms` is off. See [Forms](features/forms.md) |
 | `listFeatures` / `getFeature` / `preflightFeature` / `verifyFeature` / `listFeatureChanges` · `proposeFeatureChange` / `rollbackFeatureChange` | `config:read` · `config:write` | site admins only; reads are safe, the two writes are human-only and dangerous, need `feature-lifecycle.agent-writes`, and are refused before an approval is created when their preflight fails. Not offered to the Copilot chat. See [Feature lifecycle](features/feature-lifecycle.md#agent-runbook) |
 | `getUpgradeStatus` / `preflightUpgrade` | `config:write` | bootstrap admin only, signed in; never an API key or a queued run. They run without an approval and never start an upgrade, but may mark a finished upgrade request as completed. Not offered to the Copilot chat |
 

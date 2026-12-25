@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 9
-lastUpdated: 2026-12-25T06:19:58.614Z
-contentHash: 4c6e029082ed89c8
-codeVerified: 2026-12-25T06:19:58.614Z
-codeVerifiedHash: 4c6e029082ed89c8
+version: 10
+lastUpdated: 2026-12-25T07:58:30.770Z
+contentHash: 1ca3da3886be019a
+codeVerified: 2026-12-25T07:58:30.770Z
+codeVerifiedHash: 1ca3da3886be019a
 codeVerifiedClaims: 38
 ---
 
@@ -294,7 +294,7 @@ migrator refuses the newer history. Install the old chart version with
 migrations off instead:
 
 ```bash
-helm upgrade lumibase oci://ghcr.io/khuepm/charts/lumibase --version 2.6.0 -n lumibase \
+helm upgrade lumibase oci://ghcr.io/khuepm/charts/lumibase --version 2.6.1 -n lumibase \
   -f my-values.yaml --set migrations.mode=none
 ```
 

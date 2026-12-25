@@ -1,14 +1,14 @@
 ---
-version: 11
-lastUpdated: 2026-11-17T19:30:56.399Z
+version: 13
+lastUpdated: 2026-12-25T07:58:31.029Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 0cd978f63dcb62ff
+sourceHash: d966b7cf69f188a3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-17T19:30:56.399Z
-codeVerifiedHash: 0cd978f63dcb62ff
-codeVerifiedClaims: 38
+codeVerified: 2026-12-25T07:58:31.029Z
+codeVerifiedHash: d966b7cf69f188a3
+codeVerifiedClaims: 40
 contentHash: 8431450c18c2e01f
 ---
 
@@ -102,6 +102,7 @@ Every transport now calls one resolver (`services/governed-capabilities.ts`) bac
 | Permission in the bundle | Capability derived |
 |---|---|
 | bundle `admin` | `['admin']` (not `*`) |
+| bundle `admin` on a **site API key** or a frontend session | `['admin:data-plane']`: everything `admin` covers except the control-plane reads below |
 | `read` on a collection | `items:read` |
 | `create` | `items:create`, `items:write` |
 | `update` | `items:update`, `items:write` |
@@ -110,6 +111,8 @@ Every transport now calls one resolver (`services/governed-capabilities.ts`) bac
 | any other domain | **omitted**, never guessed |
 
 A consequence worth stating: because only `items:*` and `schema:*` are derived for non-admins, every control-plane skill (`access:*`, `config:*`, `flows:*`, `intents:*`, `cdc:manage`, `deployments:*`, `users:*`, `teams:*`, `api-keys:*`, `extensions:*`) is in practice **admin-only**. That is the fail-closed state: opening one to non-admins means adding a pseudo-resource to the `permissions` table and extending the table above — not loosening `checkCapabilities`.
+
+**A site API key never reads the control plane**, even with the Administrator role. REST refuses such a key on every administration route, so `access:read`, `api-keys:read`, `cdc:manage`, `config:read`, `extensions:read`, `flows:read`, `forms:read`, `teams:read` and `users:read` are refused to it on MCP and in Copilot chat as well (`CONTROL_PLANE_READ_CAPABILITIES` in `services/effective-capability-service.ts`). Items, schema, deployments and AI decisions keep working. An agent that must read administration data signs in through OAuth as a site admin or uses an organization key.
 
 **Fail-closed in two layers:** a request with no identifiable principal (anonymous) resolves to no capabilities. A resolution that fails (database down) resolves to `denied` — it does **not** throw out of the route and does **not** fall back to something permissive.
 

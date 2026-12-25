@@ -105,6 +105,51 @@ export interface EffectiveCapabilityServiceDeps {
 export const UNLIMITED_CAPABILITY_TOKENS: readonly string[] = ['*', 'admin'];
 
 /**
+ * Admin marker of a principal that may never read the control plane.
+ *
+ * A site API key can hold the Administrator role, and REST still refuses it on
+ * every administration route: members, access, API keys, settings, webhooks,
+ * extensions, flows and so on belong to a signed-in admin or an organization
+ * key (`withStudioAccess`, `withControlPlaneAccessGuard`). Agent transports
+ * authorize by capability, so the key must not resolve to the same `admin`
+ * marker a person gets. It resolves to this one: everything an admin bundle
+ * allows, minus {@link CONTROL_PLANE_READ_CAPABILITIES}.
+ *
+ * Like `admin`, it is a marker only the resolver emits.
+ */
+export const DATA_PLANE_ADMIN_CAPABILITY = 'admin:data-plane';
+
+/**
+ * Capabilities whose tools return control-plane data without a human approval
+ * and without the MCP admin backstop, which covers only dangerous, mutating and
+ * `delete*` skills. `data-plane-admin-capability.test.ts` fails when a new tool
+ * opens another one.
+ */
+export const CONTROL_PLANE_READ_CAPABILITIES: ReadonlySet<string> = new Set([
+  'access:read',
+  'api-keys:read',
+  'cdc:manage',
+  'config:read',
+  'extensions:read',
+  'flows:read',
+  'forms:read',
+  'teams:read',
+  'users:read',
+]);
+
+/** Whether `capability` is an admin marker, limited to the data plane or not. */
+export function isAdminMarker(capability: string): boolean {
+  return capability === DATA_PLANE_ADMIN_CAPABILITY || UNLIMITED_CAPABILITY_TOKENS.includes(capability);
+}
+
+/** Replace unlimited markers with the data-plane one; other capabilities stay. */
+export function limitToDataPlane(capabilities: readonly string[]): string[] {
+  return [...new Set(capabilities.map((capability) =>
+    UNLIMITED_CAPABILITY_TOKENS.includes(capability) ? DATA_PLANE_ADMIN_CAPABILITY : capability,
+  ))];
+}
+
+/**
  * Whether a resolved capability set satisfies a required capability.
  *
  * ## Why this is shared rather than inlined
@@ -128,7 +173,12 @@ export function satisfiesCapability(
   if (capabilities.some((capability) => UNLIMITED_CAPABILITY_TOKENS.includes(capability))) {
     return true;
   }
-  return capabilities.includes(required);
+  if (capabilities.includes(required)) return true;
+  return (
+    capabilities.includes(DATA_PLANE_ADMIN_CAPABILITY) &&
+    !isAdminMarker(required) &&
+    !CONTROL_PLANE_READ_CAPABILITIES.has(required)
+  );
 }
 
 /**
@@ -428,6 +478,8 @@ export class EffectiveCapabilityService {
 
     // API keys can carry an admin policy for data-plane parity, but the current
     // HTTP control-plane backstop deliberately accepts human/dev admins only.
+    // The capabilities say the same: an admin bundle on a site key is the
+    // data-plane marker, so control-plane reads are refused on every transport.
     // The prefix is derived from the token itself (#562): a publishable key is
     // classified from the stored row, so a queued job that only kept the key id
     // is still recognised.
@@ -437,6 +489,7 @@ export class EffectiveCapabilityService {
       context,
       false,
       isPublishablePrefix(apiKey.prefix) ? 'publishable_api_key' : 'standard',
+      limitToDataPlane(capabilitiesFromPermissionBundle(bundle)),
     );
   }
 
@@ -502,12 +555,13 @@ export class EffectiveCapabilityService {
     permissionContext: MagicContext,
     controlPlaneAdmin: boolean,
     callerClass: EffectiveCapabilityGrant['callerClass'],
+    capabilities: string[] = capabilitiesFromPermissionBundle(bundle),
   ): EffectiveCapabilityGrant {
     return {
       allowed: true,
       principal,
       callerClass,
-      capabilities: capabilitiesFromPermissionBundle(bundle),
+      capabilities,
       controlPlaneAdmin,
       bundle,
       permissionContext,

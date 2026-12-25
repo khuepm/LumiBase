@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 9
-lastUpdated: 2026-12-25T06:19:58.614Z
+version: 10
+lastUpdated: 2026-12-25T07:58:30.770Z
 translatedFrom: en
-sourceHash: 4c6e029082ed89c8
+sourceHash: 1ca3da3886be019a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T06:19:58.614Z
-codeVerifiedHash: 4c6e029082ed89c8
+codeVerified: 2026-12-25T07:58:30.770Z
+codeVerifiedHash: 1ca3da3886be019a
 codeVerifiedClaims: 38
 ---
 
@@ -292,7 +292,7 @@ migrator cũ từ chối lịch sử mới hơn. Thay vào đó, cài phiên b�
 migration tắt:
 
 ```bash
-helm upgrade lumibase oci://ghcr.io/khuepm/charts/lumibase --version 2.6.0 -n lumibase \
+helm upgrade lumibase oci://ghcr.io/khuepm/charts/lumibase --version 2.6.1 -n lumibase \
   -f my-values.yaml --set migrations.mode=none
 ```
 

@@ -302,10 +302,10 @@ Context dựng ở `routes/ai.ts` bằng `formToolsFor(c)` (đặt trong `forms/
 
 | Skill | `requiredCapabilities` | Control-plane | Làm gì |
 |---|---|---|---|
-| `listForms` | `['schema:read']` | không | `{ enabled, status: FormsStatus, forms: [{ id, key, name, status, updatedAt, fieldCount, sensitiveFieldCount, hasConsent, requireChallenge, notifyRecipientCount, retentionDays, counts }] }`. Không trả địa chỉ `notifyEmails` |
+| `listForms` | `['forms:read']` | không | `{ enabled, status: FormsStatus, forms: [{ id, key, name, status, updatedAt, fieldCount, sensitiveFieldCount, hasConsent, requireChallenge, notifyRecipientCount, retentionDays, counts }] }`. Không trả địa chỉ `notifyEmails` |
 | `createForm` | `['schema:create']` | có (theo capability) | `FormCreateSchema.parse` → `FormService.create` → audit `form_created` |
 | `updateForm` | `['schema:update']` | có | Bắt buộc `expectedUpdatedAt`. `FormPatchSchema.parse` → `FormService.update(id, patch, { expectedUpdatedAt })` (kiểm sau khoá row, lệch → `FORM_CHANGED`) → purge cache → audit `form_updated`. So bằng chuỗi ISO mili giây mà `listForms` trả (P9) |
-| `listFormSubmissions` | `['items:read']` | không | Mục 7.1 |
+| `listFormSubmissions` | `['forms:read']` | không | Mục 7.1. `forms:read` là quyền đọc control-plane: site API key không gọi được, như REST |
 
 Lý do chọn capability `schema:*`: `isControlPlaneSkill` (`ai-harness.ts:383-395`, main) coi mọi
 capability `schema:` khác `schema:read` là control-plane, nên `createForm`/`updateForm` tự park

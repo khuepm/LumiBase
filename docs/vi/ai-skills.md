@@ -1,13 +1,13 @@
 ---
-version: 14
-lastUpdated: 2026-12-25T01:25:26.482Z
+version: 15
+lastUpdated: 2026-12-25T07:58:30.522Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 16650daa94998dd0
+sourceHash: 28fc4fb729a42726
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:48:48.392Z
-codeVerifiedHash: 16650daa94998dd0
+codeVerified: 2026-12-25T07:58:30.522Z
+codeVerifiedHash: 28fc4fb729a42726
 codeVerifiedClaims: 12
 ---
 
@@ -128,7 +128,7 @@ Approval không ai quyết định sẽ [hết hạn](features/agent-harness-lay
 | `describeImage` / `extractFieldsFromPdf` | `items:read` | an toàn — chỉ đọc; file được đọc bằng quyền `files::read` của người gọi. `describeImage` trả alt text, `extractFieldsFromPdf` đề xuất giá trị field cho một item mới (việc tạo item là một lời gọi `createItem` riêng). Xem [Ảnh và PDF làm đầu vào](#ảnh-và-pdf-làm-đầu-vào-709) |
 | `proposeSiteSkill` | `config:write` | nguy hiểm — dưới autopilot luôn chờ một người duyệt; đề xuất được duyệt tạo ra một Site Skill **draft** (không bao giờ active, không ghi đè slug đã có), với tên agent và `rationale` trên version trail. Xem [Site Skills](features/site-skills.md#agent-đề-xuất-skill) |
 | `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | chỉ site admin; đọc và soạn catalog là an toàn, `instantiate` là control-plane → luôn chờ duyệt, gắn với plan. Chỉ nối trên `POST /api/v1/mcp` và các route duyệt; không cung cấp cho Copilot chat. Xem [Backend templates](features/backend-templates.md#mcp-và-agent-tool) |
-| `listForms` / `listFormSubmissions` · `createForm` · `updateForm` | `schema:read` / `items:read` · `schema:create` · `schema:update` | chỉ site admin, và người yêu cầu được kiểm tra lại khi phê duyệt được thực thi. Hai tool đọc là an toàn: câu trả lời đã che, tối đa 20 mỗi lần, đánh dấu là dữ liệu không tin cậy. `createForm` và `updateForm` chỉ người duyệt. Chỉ nối trên `POST /api/v1/mcp` và các route duyệt; trừ `listForms`, tất cả bị từ chối với `FORMS_DISABLED` khi release flag `forms` tắt. Xem [Biểu mẫu](features/forms.md) |
+| `listForms` / `listFormSubmissions` · `createForm` · `updateForm` | `forms:read` · `schema:create` · `schema:update` | chỉ site admin, và người yêu cầu được kiểm tra lại khi phê duyệt được thực thi. Hai tool đọc là an toàn: câu trả lời đã che, tối đa 20 mỗi lần, đánh dấu là dữ liệu không tin cậy. `createForm` và `updateForm` chỉ người duyệt. Chỉ nối trên `POST /api/v1/mcp` và các route duyệt; trừ `listForms`, tất cả bị từ chối với `FORMS_DISABLED` khi release flag `forms` tắt. Xem [Biểu mẫu](features/forms.md) |
 | `listFeatures` / `getFeature` / `preflightFeature` / `verifyFeature` / `listFeatureChanges` · `proposeFeatureChange` / `rollbackFeatureChange` | `config:read` · `config:write` | chỉ admin của site; các skill đọc là an toàn, hai skill ghi thì chỉ người duyệt được và nguy hiểm, cần `feature-lifecycle.agent-writes`, và bị từ chối trước khi tạo approval nếu preflight không đạt. Không cung cấp cho Copilot chat. Xem [Vòng đời tính năng](features/feature-lifecycle.md#runbook-cho-agent) |
 | `getUpgradeStatus` / `preflightUpgrade` | `config:write` | chỉ bootstrap admin đã đăng nhập; không bao giờ cho API key hay lượt chạy trong hàng đợi. Chúng chạy không cần approval và không bao giờ bắt đầu nâng cấp, nhưng có thể đánh dấu một yêu cầu nâng cấp đã xong là hoàn tất. Không cung cấp cho Copilot chat |
 

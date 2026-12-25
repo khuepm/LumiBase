@@ -25,7 +25,7 @@ import { ConfigService } from '../services/config-service';
 import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
 import { ExtensionsService } from '../services/extensions-service';
 import { getContentOsFlags } from '../services/feature-flags';
-import { approvalRequesterFromAuth, resolveRequestCapabilities } from '../services/governed-capabilities';
+import { approvalRequesterFromAuth, mayActOnControlPlane, resolveRequestCapabilities } from '../services/governed-capabilities';
 import { IntentService } from '../services/intent-service';
 import { itemServiceForRequest, buildRequestPermissionContext } from '../services/item-service-factory';
 import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
@@ -334,7 +334,7 @@ async function handleMcp(c: Context<AppEnv>) {
   // role passes, while an admin-policy API KEY still does not
   // (`EffectiveCapabilityService.resolveApiKey` returns `controlPlaneAdmin:
   // false` deliberately).
-  if (controlPlaneSkill && !isAdminPrincipal(auth) && !grant.controlPlaneAdmin) {
+  if (controlPlaneSkill && !mayActOnControlPlane(grant, isAdminPrincipal(auth))) {
     await auditSecurityGuardDenied(c, 'mcp_control_plane_skill_denied', {
       skill: controlPlaneSkill,
       reason: 'non_admin_control_plane_skill',
