@@ -13,7 +13,7 @@
 | K2 | Bỏ hẳn phép đánh giá rule trên Hit (`permissionService.matches(p, hit)`, `routes/search.ts:173,403,482`) | Snapshot không có các cột mà rule được phép tham chiếu (`STRUCTURAL_FIELDS`, `services/permission-dsl.ts:42-50`), nên phép đánh giá đó không tương đương SQL **[Đã đo]** | Giữ cả hai (rule trên Hit rồi Live check): phép thứ nhất vẫn bỏ nhầm Hit hợp lệ khi rule nhắc tới cột hệ thống |
 | K3 | Live check cho mọi người gọi, không chỉ Restricted caller | Item đã xoá mà lần xoá khỏi index thất bại hiện được trả cho cả admin **[Đã đo]** | Chỉ kiểm khi có row rule: tiết kiệm một truy vấn ~0,2 ms, để lại Hit ma |
 | K4 | Nội dung Hit ở Nhóm 1 vẫn là Snapshot | Dựng lại từ Live row đụng tới giải mã và phần per-language (`localizeSearchHit`), quá lớn cho một bản phát hành sắp xong | Dựng lại từ row ngay (`buildSearchDocument` trên row vừa đọc): đúng hơn, chuyển sang Nhóm 2 (Req 9, §10) |
-| K5 | Không lấp đầy trang ở Nhóm 1; `offset`/`limit` vẫn là Window của engine | Lấp đầy mà không đổi hợp đồng thì client tăng `offset` theo `limit` nhận trùng lặp. Trang ngắn với Restricted caller là hành vi **đang có** **[Đã đo]**; Nhóm 1 không làm nó tệ hơn về bản chất | Vòng lấy thêm + `nextOffset`: đúng hướng, cần đổi hợp đồng và client (Req 10) |
+| K5 | Không lấp đầy trang ở Nhóm 1; `offset`/`limit` vẫn là Window của engine; đúng một lần gọi engine cho mỗi collection | Lấp đầy mà không đổi hợp đồng thì client tăng `offset` theo `limit` nhận trùng lặp. Muốn tránh trùng lặp phải trả con trỏ; con trỏ là offset của engine thì cho Restricted caller biết có bao nhiêu Hit bị ẩn trong đoạn đã quét, trái với Req 3.5; con trỏ mờ (ký/mã hoá) là việc của Nhóm 2. Trang ngắn với Restricted caller là hành vi **đang có** **[Đã đo]**; Nhóm 1 không làm nó tệ hơn về bản chất | Vòng lấy thêm + `nextOffset`: đúng hướng, cần đổi hợp đồng và client (Req 10) |
 | K6 | Không flag, không migration | Phép kiểm quyền không được tắt (D14); không có trạng thái mới để lưu | Flag `search.live-check` để tắt khi chậm: số đo ở §7 không biện minh cho một công tắc bỏ kiểm quyền |
 | K7 | Nhóm 2 không thêm bảng outbox: thử lại qua queue sẵn có + sweep theo `updated_at` | CDC outbox (`packages/database/src/schema/cdc.ts:130`) chỉ được ghi khi site bật feed, ghi sau commit kiểu best-effort và đã mask PII **[Chỉ đọc]**, nên không thay được; sweep đọc thẳng `lumibase_items` thì bắt được cả đường ghi không qua `ItemService` | Bảng `search_index_pending`: bền hơn giữa hai lần sweep nhưng thêm migration, RLS, test hai site cho một việc mà sweep đã phủ |
 
@@ -120,6 +120,39 @@ const readable = ids.length > 0 ? await itemService.readableIds(name, ids) : new
 Trang ngắn: với người gọi không hạn chế chỉ xảy ra khi index còn tài liệu của item đã xoá, tức
 hiếm và tự hết sau Nhóm 2. Với Restricted caller đã xảy ra từ trước (T5).
 
+### 4.4 Các nơi đọc search provider
+
+| Nơi đọc | Kết luận |
+|---|---|
+| `routes/search.ts` `GET /` (`:236,241`) | Nhận Live check (epic này) |
+| Studio search palette, SDK `search()`, MCP tool `search` (`packages/mcp-server/src/tools/search-media.ts:27`) | Gọi `GET /api/v1/search` qua HTTP ⇒ được phủ |
+| Retrieval của agent (`services/retrieval-service.ts:389`), dùng bởi skill `aiContentAssist` qua `routes/ai.ts` và `routes/mcp.ts` | Không cần: `authorize()` (`:462-493`) đọc row qua `ItemService.list` của request, bỏ row không còn, row ngoài rule và row có phiên bản khác index; snippet lấy từ row |
+| `routes/search.ts:259` (dò `stale`), `:299` (dọn mồ côi sau reindex) | Chỉ trả số đếm 0/1 cho `reindexRequired` hoặc chạy cho admin; không trả nội dung |
+| `services/retrieval-index.ts:400,723` | Bảo trì index, không trả cho người gọi |
+| `routes/health.ts:157` | `getIndex('_health')` |
+| GraphQL, `routes/deliver.ts` | Không đọc search provider (`graphql/schema-builder.ts:498-499` ghi rõ) |
+
+G1-T2 có một test wiring quét `apps/cms/src` tìm `.search.search(` / `search.search(` ngoài danh
+sách trên, để một nơi đọc mới phải được xét.
+
+### 4.5 Slice 1.5 — gỡ tài liệu khi erasure, retention, crypto-shred (Req 5b)
+
+Thiết kế do implementer đề xuất ở vòng phản biện (O5), research chấp nhận:
+
+- `ErasureService` và `sweepRetention` nhận `search`/`queue` từ runtime
+  (`routes/admin-erasure.ts:42`, `scheduler-worker.ts:254`).
+- Việc gỡ gọi engine trực tiếp để biết kết quả, đồng thời enqueue `search:remove`.
+- `ItemService.cryptoShred` (`item-service.ts:2881`) gỡ tài liệu; hiện không gọi `deindexItem`.
+- Kết quả từng item vào response của `execute` và metadata audit.
+- Erasure gỡ thất bại: row vẫn xoá, request thành `failed`, id còn nợ lưu trong
+  `scope.searchPending`, `execute` lần sau chỉ thử lại việc gỡ. Không migration.
+- Job index mang `envelope: true`; worker gỡ tài liệu khi DEK không còn, để một job đến muộn
+  không ghi lại tài liệu (Req 5b.7).
+
+Điều research yêu cầu thêm: audit `data_erased` vẫn được ghi ở lần `execute` đầu với số row đã
+xoá (bằng chứng xoá không phụ thuộc engine); lần thử lại không ghi `data_erased` thứ hai với số
+đếm khác; `subjectHash` không đổi khi `scope` có thêm `searchPending`.
+
 ## 5. Ma trận quyền (sau Nhóm 1)
 
 | Người gọi | Collection không có quyền `read` | Row ngoài rule | Row đã xoá | Field ngoài whitelist | Hit của site khác |
@@ -188,9 +221,8 @@ Thứ tự đề xuất, mỗi mục là một slice độc lập:
    (`services/scheduler-worker.ts:254`), import nền (`services/import-service.ts:343-347`),
    release theo lịch (`services/release-service.ts:122-125`), resume của environment apply
    (`services/environments/apply-job.ts:748-761`), `ai-chat-run-worker.ts:132-138`,
-   `ai-automation-ops.ts:257-261`. Truyền `queue` vào và thêm test wiring. Mục này nhỏ; điều
-   phối có thể kéo riêng phần erasure/retention về v2.7.0 nếu muốn, sau khi implementer xác
-   nhận bằng test.
+   `ai-automation-ops.ts:257-261`. Truyền `queue` vào và thêm test wiring. Riêng erasure và
+   retention đã chuyển về v2.7.0 (§4.5).
 2. **Job chỉ mang id** (Req 6): bỏ `data`/`dataHash`/`l10n` khỏi payload, worker đọc row và tự
    lấy `SearchLocalization`. Đồng thời hết lớp lỗi "hash lệch nên bỏ job" khi một đường ghi thô
    đổi `data`.
@@ -218,9 +250,9 @@ Implementer thêm vào `.kiro/steering/out-of-scope-backlog.md` ở task tài li
 | B412 | Một số đường ghi `lumibase_items` không qua `ItemService` nên không phát job index | 2 (Req 7.3) |
 | B413 | Lỗi `enqueue` của job index không được thử lại; không có đối soát định kỳ (phần còn lại của B181) | 2 (Req 7, 8) |
 | B414 | Index không bị xoá khi xoá/đổi tên collection hoặc xoá site | 2 (Req 8.3) |
-| B415 | Cách tài liệu search xử lý field mã hoá, và việc cập nhật index khi `cryptoShred` | 2 (Req 9.2) |
+| B415 | Cách tài liệu search xử lý field mã hoá | 2 (Req 9.2) |
 | B416 | Nội dung Hit là Snapshot, có thể chậm hơn row | 2 (Req 9.1) |
-| B417 | Consumer queue trên Workers có vẻ làm rơi `l10n` của job index (`cloudflare-content-queue.ts:46-51`) **[Chỉ đọc]** | ngoài epic, chuyển E21 |
+| B417 | Consumer queue trên Workers có vẻ làm rơi `l10n` của job index (`cloudflare-content-queue.ts:46-51`) **[Chỉ đọc]** | 2 |
 | B418 | `apps/cms/scripts/reindex.ts`: phân trang OFFSET không ORDER BY, không xoá mồ côi | 2 |
 
 B181 đóng một phần sau Nhóm 1 (phía đọc); đóng hẳn sau Nhóm 2. Hàng Setup Impact `660`: `n/a`
@@ -235,7 +267,7 @@ B181 đóng một phần sau Nhóm 1 (phía đọc); đóng hẳn sau Nhóm 2. H
 | Enable / disable | Không áp dụng (không tắt được, có chủ ý; lệch với hợp đồng theo cùng lý do của D14) |
 | Modify | Không có cấu hình |
 | Upgrade | Mục "Upgrade" trong `features/search.md`; không cần reindex |
-| Verify | `GET /api/v1/search?q=…&limit=1` ⇒ `meta.liveChecked === true` |
+| Verify | `GET /api/v1/search?q=…&limit=1` ⇒ `meta.liveChecked === true` và không có `meta.failedCollections`; response của erasure `execute` cho biết kết quả gỡ từng item |
 | Roll back | Triển khai lại bản trước; không có dữ liệu để hoàn nguyên |
 
 ## 13. Giả định chưa kiểm
@@ -247,8 +279,10 @@ B181 đóng một phần sau Nhóm 1 (phía đọc); đóng hẳn sau Nhóm 2. H
 
 ## 14. Quyết định còn mở cho điều phối
 
-- **OD-1:** kéo việc dựng nội dung Hit từ Live row (K4, Req 9.1) về v2.7.0 hay không. Đề xuất:
-  không.
-- **OD-2:** kéo phần wiring erasure/retention (§10.1) về v2.7.0 hay không. Đề xuất: có, nếu
-  implementer tái lập được bằng test và diff chỉ là truyền `queue`.
-- **OD-3:** B415 và B417 giao cho ai (E16 Nhóm 2 hay E21).
+- **OD-1 (đã chốt):** dựng nội dung Hit từ Live row ⇒ v2.8.0.
+- **OD-2 (đã chốt):** erasure, retention hard-delete và crypto-shred gỡ tài liệu ⇒ slice 1.5,
+  v2.7.0 (§4.5). Mọi writer khác ⇒ Nhóm 2.
+- **OD-3 (đã chốt):** B415 và B417 ⇒ Nhóm 2, v2.8.0.
+- **OD-4 (còn mở):** điều phối yêu cầu chặn vòng lấy thêm; spec chọn **không có vòng** ở v2.7.0
+  (K5: một lần gọi engine, trang có thể ngắn). Nếu điều phối vẫn muốn lấp đầy trang ở v2.7.0
+  thì cần con trỏ mờ, và research đề nghị trần 3 lần gọi engine, tới trần thì trả trang ngắn.
