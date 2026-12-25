@@ -4,11 +4,17 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { eq } from 'drizzle-orm';
 import postgres from 'postgres';
+import { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { agentApprovals, agentGoals, flowRuns, type Database } from '@lumibase/database';
+import { MemoryCacheProvider } from '@lumibase/runtime';
+import { agentApprovals, agentGoals, agentRuns, apiKeys, flowRuns, type Database } from '@lumibase/database';
+import type { AppEnv } from '../env';
+import { featureCatalogRouter } from '../modules/feature-catalog';
+import { getPublicForm } from '../modules/forms/public-routes';
+import { formsRouter } from '../modules/forms/routes';
 import { itemsRouter } from '../routes/items';
 import { sweepExpiredApprovals } from '../services/approval-claim-sweeper';
-import { processFlowRunJob } from '../services/flow-run-service';
+import { processFlowRunJob, sweepInterruptedFlowRuns } from '../services/flow-run-service';
 import { contractFixture, type Caller, type ContractFixture } from './helpers/agent-run-contract';
 import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl, withDatabaseName } from './helpers/db-harness';
 import { flowsApp } from './helpers/flows-db';
@@ -37,7 +43,9 @@ const SITE = 'site_upgrade26';
 /** The user `contractFixture(db, PREFIX)` signs in as. */
 const ADMIN = `usr_${PREFIX}_admin`;
 const SCOPE = 'orchestra';
-const TOKENS = { live: `lbk_${randomUUID()}`, organization: `lbo_${randomUUID()}`, revoked: `lbk_${randomUUID()}`, expired: `lbk_${randomUUID()}` };
+const RLS_POLICIES = readFileSync(resolve(DATABASE_PACKAGE, 'migrations/rls-policies.sql'), 'utf8');
+const TOKENS = {
+  publishable: `lbk_pub_${randomUUID()}`, live: `lbk_${randomUUID()}`, organization: `lbo_${randomUUID()}`, revoked: `lbk_${randomUUID()}`, expired: `lbk_${randomUUID()}` };
 
 type Rows = Record<string, Array<Record<string, unknown>>>;
 
@@ -72,10 +80,21 @@ const condition = (id: string, edges: Record<string, unknown>) => ({
   id, key: 'condition', options: { path: 'input.vip', operator: '==', value: true }, ...edges,
 });
 const marker = (id: string) => ({ id, key: 'transform', options: { set: { reached: id } } });
+/** What a site chose in 2.6. */
+const SETTINGS = {
+  contentOs: { mcp: true, agentReviewMinConfidence: 0.95 },
+  aiDecisions: { enabled: true, flows: true },
+  'release.flags': { 'content-environments': true },
+};
 /** Flows as the 2.6 editor and API stored them. */
 const FLOWS = {
   // Drawn with the NO handle, which 2.6 stored as `onError`.
   flow_no_edge: { entry: 'c', nodes: [condition('c', { next: 'yes', onError: 'no' }), marker('yes'), marker('no')] },
+  // Fails on every run: 2.6 followed `onError` then, and only then.
+  flow_bad_path: {
+    entry: 'c',
+    nodes: [{ ...condition('c', { next: 'yes', onError: 'no' }), options: { path: 'vip', operator: '==', value: true } }, marker('yes'), marker('no')],
+  },
   flow_branched: { entry: 'c', nodes: [condition('c', { branches: { true: 'yes', false: 'no' } }), marker('yes'), marker('no')] },
   flow_mail: {
     entry: 'm',
@@ -92,6 +111,9 @@ async function seed(sql: postgres.Sql): Promise<void> {
     VALUES ('role_admin', ${SITE}, 'administrator', 'Administrator', true, true)`;
   await sql`INSERT INTO lumibase_user_sites (user_id, site_id, role_id) VALUES (${ADMIN}, ${SITE}, 'role_admin')`;
   await sql`INSERT INTO lumibase_settings (id, site_id, key, value) VALUES ('set_1', ${SITE}, 'project', ${json({ name: 'Upgrade' })})`;
+  for (const [key, value] of Object.entries(SETTINGS)) {
+    await sql`INSERT INTO lumibase_settings (id, site_id, key, value) VALUES (${`set_${key}`}, ${SITE}, ${key}, ${json(value)})`;
+  }
 
   await sql`INSERT INTO lumibase_collections (id, site_id, name, label) VALUES ('col_posts', ${SITE}, 'posts', 'Posts')`;
   await sql`INSERT INTO lumibase_fields (id, site_id, collection_id, name, type, interface) VALUES
@@ -109,6 +131,7 @@ async function seed(sql: postgres.Sql): Promise<void> {
   const hash = (token: string) => createHash('sha256').update(token).digest('hex');
   await sql`INSERT INTO lumibase_api_keys (id, site_id, name, prefix, token_hash, revoked_at, expires_at) VALUES
     ('key_live', ${SITE}, 'live', 'lbk_', ${hash(TOKENS.live)}, NULL, NULL),
+    ('key_publishable', ${SITE}, 'publishable', 'lbk_pub_', ${hash(TOKENS.publishable)}, NULL, NULL),
     ('key_revoked', ${SITE}, 'revoked', 'lbk_', ${hash(TOKENS.revoked)}, '2026-10-01', NULL),
     ('key_expired', ${SITE}, 'expired', 'lbk_', ${hash(TOKENS.expired)}, NULL, '2026-10-01')`;
   await sql`INSERT INTO lumibase_api_key_policies (api_key_id, site_id, policy_id)
@@ -119,13 +142,27 @@ async function seed(sql: postgres.Sql): Promise<void> {
   // A caller of 2.6 could pick any assignee, also one that looks like a scope.
   await sql`INSERT INTO lumibase_agent_goals (id, site_id, title, source, created_by, assignee_agent, status) VALUES
     ('goal_lookalike', ${SITE}, 'Look-alike', 'api', ${ADMIN}, ${`ext:${SCOPE}`}, 'completed'),
-    ('goal_approval', ${SITE}, 'Waits', 'copilot', ${ADMIN}, 'copilot', 'active')`;
+    ('goal_approval', ${SITE}, 'Waits', 'copilot', ${ADMIN}, 'copilot', 'active'),
+    ('goal_mint', ${SITE}, 'Mints', 'copilot', ${ADMIN}, 'copilot', 'active'),
+    ('goal_queued', ${SITE}, 'Queued look-alike', 'api', ${ADMIN}, ${`ext:${SCOPE}`}, 'active')`;
   await sql`INSERT INTO lumibase_agent_runs (id, goal_id, site_id, agent_name, status, created_at) VALUES
     ('run_lookalike', 'goal_lookalike', ${SITE}, ${`ext:${SCOPE}`}, 'succeeded', '2026-10-01 08:00:00'),
-    ('run_approval', 'goal_approval', ${SITE}, 'copilot', 'awaiting_approval', '2026-10-01 08:00:00')`;
+    ('run_approval', 'goal_approval', ${SITE}, 'copilot', 'awaiting_approval', '2026-10-01 08:00:00'),
+    ('run_mint', 'goal_mint', ${SITE}, 'copilot', 'awaiting_approval', '2026-10-01 08:00:00'),
+    ('run_queued', 'goal_queued', ${SITE}, ${`ext:${SCOPE}`}, 'queued', '2026-10-01 08:00:00')`;
   await sql`INSERT INTO lumibase_agent_approvals
     (id, run_id, site_id, subject_type, subject_id, status, kind, requested_by_agent, created_at) VALUES
     ('apr_old', 'run_approval', ${SITE}, 'tool_call', 'call_old', 'pending', 'approval', 'copilot', '2026-10-01 08:00:00')`;
+  // What the 2.6 harness wrote when it parked a dangerous call (`parkForApproval`).
+  await sql`INSERT INTO lumibase_ai_approvals (id, site_id, agent_name, skill_name, arguments, status, context)
+    VALUES ('ai_mint', ${SITE}, 'copilot', 'createApiKey', ${json({ name: 'minted' })}, 'pending', 'please')`;
+  await sql`INSERT INTO lumibase_agent_tool_calls (id, run_id, site_id, tool_name, input, output, status, risk, approval_id)
+    VALUES ('call_mint', 'run_mint', ${SITE}, 'createApiKey', ${json({ name: 'minted' })},
+      ${json({ approvalId: 'ai_mint', agentApprovalId: 'apr_mint' })}, 'pending_approval', 'dangerous', 'apr_mint')`;
+  await sql`INSERT INTO lumibase_agent_approvals
+    (id, run_id, site_id, legacy_approval_id, subject_type, subject_id, status, approval_policy, requested_by_agent, requested_by_principal, created_at)
+    VALUES ('apr_mint', 'run_mint', ${SITE}, 'ai_mint', 'tool_call', 'call_mint', 'pending', 'before_execute', 'copilot',
+      ${json({ kind: 'principal', ref: { type: 'user', siteId: SITE, userId: ADMIN } })}, '2026-10-01 08:00:00')`;
 
   for (const [id, graph] of Object.entries(FLOWS)) {
     await sql`INSERT INTO lumibase_flows (id, site_id, name, status, trigger_type, graph)
@@ -134,6 +171,11 @@ async function seed(sql: postgres.Sql): Promise<void> {
     await sql`INSERT INTO lumibase_flow_runs (id, site_id, flow_id, status, input)
       VALUES (${`run_${id}`}, ${SITE}, ${id}, 'pending', ${json({ vip: false })})`;
   }
+  await sql`INSERT INTO lumibase_flow_runs (id, site_id, flow_id, status, input) VALUES
+    ('run_flow_no_edge_true', ${SITE}, 'flow_no_edge', 'pending', ${json({ vip: true })})`;
+  // Its 2.6 worker died.
+  await sql`INSERT INTO lumibase_flow_runs (id, site_id, flow_id, status, input, started_at, created_at) VALUES
+    ('run_dead', ${SITE}, 'flow_no_edge', 'running', ${json({ vip: false })}, '2026-10-01 08:00:00', '2026-10-01 08:00:00')`;
 }
 
 describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integration', { timeout: 120_000 }, () => {
@@ -143,6 +185,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
   let db: Database;
   let f: ContractFixture;
   let person: Caller;
+  let target: string;
   let before: Rows;
   let after: Rows;
 
@@ -150,7 +193,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     await connectDbIntegration('upgrade-from-2.6');
     admin = postgres(dbIntegrationUrl!, { max: 1, onnotice: () => {} });
     await admin.unsafe(`CREATE DATABASE "${name}"`);
-    const target = withDatabaseName(dbIntegrationUrl!, name);
+    target = withDatabaseName(dbIntegrationUrl!, name);
 
     const old = await migrate(target, { MIGRATE_TARGET: LAST_OF_2_6 });
     expect(old.code, old.output).toBe(0);
@@ -165,6 +208,8 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     db = await connectDbIntegration('upgrade-from-2.6', name);
     f = contractFixture(db, PREFIX);
     f.app.route('/api/v1/items', itemsRouter);
+    f.app.route('/api/v1/system/feature-catalog', featureCatalogRouter);
+    f.app.route('/api/v1/forms', formsRouter);
     person = await f.admin(SITE);
   }, 180_000);
 
@@ -180,9 +225,12 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     expect(SHIPPED_IN_2_6).toBe(94);
     const [applied] = await sql!<{ n: number }[]>`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`;
     expect(applied!.n).toBe(journal.entries.length);
-    expect(Object.keys(after)).toEqual(
-      expect.arrayContaining(['lumibase_form_submissions', 'lumibase_feature_changes', 'lumibase_flow_revisions', 'lumibase_flow_mail_sends']),
-    );
+    const added = Object.keys(after).filter((table) => !(table in before));
+    expect(added).toEqual(expect.arrayContaining([
+      'lumibase_form_definitions', 'lumibase_form_consent_versions', 'lumibase_form_submissions',
+      'lumibase_feature_changes', 'lumibase_flow_revisions', 'lumibase_flow_mail_sends',
+    ]));
+    for (const table of added) expect(after[table], `${table} starts empty`).toEqual([]);
   });
 
   it('changes no value 2.6 stored, and adds no row to its tables', () => {
@@ -206,15 +254,64 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     const [old] = await db.select().from(agentApprovals).where(eq(agentApprovals.id, 'apr_old'));
     expect(old).toMatchObject({ status: 'pending', expiresAt: null, decidedAt: null });
     const policy = await f.request(person, 'GET', '/api/v1/agent/approvals/policy');
-    expect(policy).toMatchObject({ status: 200, body: { data: { counts: { pending: 1, pendingWithoutExpiry: 1 } } } });
+    expect(policy).toMatchObject({ status: 200, body: { data: { counts: { pending: 2, pendingWithoutExpiry: 2 } } } });
     const decided = await f.request(person, 'POST', '/api/v1/agent/approvals/apr_old/decide', { decision: 'rejected' });
     expect(decided.status, JSON.stringify(decided.body)).toBe(200);
   });
 
+  it('lets only a person approve an old call that mints a key, and runs it once', async () => {
+    const decide = (caller: Caller) => f.request(caller, 'POST', '/api/v1/agent/approvals/apr_mint/decide', { decision: 'approved' });
+    const minted = () => db.select({ id: apiKeys.id }).from(apiKeys).where(eq(apiKeys.name, 'minted'));
+    expect(await decide(as(TOKENS.organization))).toMatchObject({ status: 403, body: { errors: [{ code: 'HUMAN_APPROVAL_REQUIRED' }] } });
+    expect(await minted()).toHaveLength(0);
+    const approved = await decide(person);
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    expect(await minted()).toHaveLength(1);
+    expect((await decide(person)).status).toBe(409);
+    expect(await minted()).toHaveLength(1);
+  });
+
+  it('keeps what the site chose, and leaves what it never chose off', async () => {
+    const feature = async (key: string) => {
+      const res = await f.request(person, 'GET', `/api/v1/system/feature-catalog/features/${key}`);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return res.body.data;
+    };
+    const value = (data: { config: Array<{ id: string; value: unknown }> }, id: string) => data.config.find((field) => field.id === id)?.value;
+    const review = await feature('content-os-agent-review');
+    expect(review).toMatchObject({ enabled: false });
+    expect(value(review, 'minConfidence')).toBe(0.95);
+    const decisions = await feature('ai-decisions');
+    expect(value(decisions, 'enabled')).toBe(true);
+    expect(decisions.subFlags).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'ai-decisions.flows', siteValue: true, enabled: true }),
+      expect.objectContaining({ key: 'ai-decisions.drift', siteValue: null, enabled: false }),
+    ]));
+    expect(await feature('content-os-mcp')).toMatchObject({ enabled: true, flag: { siteValue: true } });
+    expect(await feature('content-environments')).toMatchObject({ flag: { siteValue: true } });
+    expect(await feature('forms')).toMatchObject({ enabled: false, flag: { siteValue: null } });
+    const staff = await f.request(person, 'GET', '/api/v1/forms');
+    expect(staff.status, JSON.stringify(staff.body)).toBe(404);
+    const site = new Hono<AppEnv>();
+    site.use('*', async (c, next) => {
+      c.set('db', db);
+      c.set('siteId', SITE);
+      c.set('runtime', { cache: new MemoryCacheProvider() } as never);
+      await next();
+    });
+    site.get('/forms/:formId/public', getPublicForm);
+    // The deployment has released forms and the form is published; the site's own choice is missing.
+    await sql!`INSERT INTO lumibase_form_definitions (id, site_id, key, name, status) VALUES ('form_1', ${SITE}, 'contact', 'Contact', 'published')`;
+    const visit = () => site.request('/forms/contact/public', {}, { LUMIBASE_RELEASE_FLAGS: 'forms=on' } as never);
+    expect((await visit()).status).toBe(404);
+    await sql!`UPDATE lumibase_settings SET value = value || '{"forms": true}' WHERE site_id = ${SITE} AND key = 'release.flags'`;
+    expect((await visit()).status).toBe(200);
+  });
+
   describe('flows', () => {
-    const run = async (flowId: string) => {
-      await processFlowRunJob(db, { runId: `run_${flowId}`, flowId, siteId: SITE, input: { vip: false } } as never);
-      const [row] = await db.select().from(flowRuns).where(eq(flowRuns.id, `run_${flowId}`));
+    const run = async (flowId: string, runId = `run_${flowId}`, vip = false) => {
+      await processFlowRunJob(db, { runId, flowId, siteId: SITE, input: { vip } } as never);
+      const [row] = await db.select().from(flowRuns).where(eq(flowRuns.id, runId));
       return row!;
     };
 
@@ -222,9 +319,23 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
       const row = await run('flow_no_edge');
       expect(row).toMatchObject({ status: 'success', steps: { c: { pass: false }, yes: { reached: 'yes' } } });
       expect(row.steps).not.toHaveProperty('no');
+      const yes = await run('flow_no_edge', 'run_flow_no_edge_true', true);
+      expect(yes).toMatchObject({ status: 'success', steps: { c: { pass: true }, yes: { reached: 'yes' } } });
+      expect(yes.steps).not.toHaveProperty('no');
+      const failing = await run('flow_bad_path');
+      expect(failing).toMatchObject({ status: 'success', steps: { no: { reached: 'no' } } });
+      expect(failing.steps).not.toHaveProperty('yes');
       const branched = await run('flow_branched');
       expect(branched).toMatchObject({ status: 'success', steps: { c: { pass: false }, no: { reached: 'no' } } });
       expect(branched.steps).not.toHaveProperty('yes');
+    });
+
+    it('closes a run whose 2.6 worker died, and does not run it again', async () => {
+      expect(await run('flow_no_edge', 'run_dead')).toMatchObject({ status: 'running' });
+      expect(await sweepInterruptedFlowRuns({ db })).toBe(1);
+      const row = await run('flow_no_edge', 'run_dead');
+      expect(row.status).toBe('error');
+      expect(row.error).toContain('FLOW_RUN_INTERRUPTED');
     });
 
     it('sends nothing from an old mail step, says so in the new shape, and goes on', async () => {
@@ -263,6 +374,13 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
       expect(own, path).toEqual(await get(scoped, path.replace('_lookalike', '_missing')));
       expect((await get(person, path)).status, `${path} for an administrator`).toBe(200);
     }
+    const cancel = (caller: Caller, run: string) => f.request(caller, 'POST', `/api/v1/agent/runs/${run}/cancel`);
+    const refused = await cancel(scoped, 'run_queued');
+    expect(refused).toMatchObject({ status: 409, body: { errors: [{ code: 'NOT_CANCELLABLE' }] } });
+    expect(refused).toEqual(await cancel(scoped, 'run_missing'));
+    const [queued] = await db.select().from(agentRuns).where(eq(agentRuns.id, 'run_queued'));
+    expect(queued).toMatchObject({ status: 'queued', principalAgentScope: null });
+    expect((await cancel(person, 'run_queued')).status).toBe(200);
     const [goal] = await db.select().from(agentGoals).where(eq(agentGoals.id, 'goal_lookalike'));
     expect(goal).toMatchObject({ ownerAgent: null, dispatchKey: null, assigneeAgent: `ext:${SCOPE}`, status: 'completed' });
   });
@@ -274,12 +392,28 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     expect(JSON.stringify(items.body)).toContain('First');
     expect(JSON.stringify(items.body)).not.toContain('hidden');
     expect((await f.request(as(TOKENS.live), 'PATCH', '/api/v1/items/posts/itm_1', { data: { title: 'x' } })).status).toBe(403);
+    expect((await f.request(as(TOKENS.publishable), 'GET', '/api/v1/items/posts')).body).toEqual(items.body);
+    expect(after['lumibase_api_keys']!.map((key) => key['agent_scope'])).toEqual(after['lumibase_api_keys']!.map(() => null));
     // An organization key administers its sites, agent routes included. It is not an agent-scoped key.
     const goals = await f.request(as(TOKENS.organization), 'GET', '/api/v1/agent/goals');
     expect(goals.status, JSON.stringify(goals.body)).toBe(200);
-    expect(goals.body.data.map((goal: { id: string }) => goal.id).sort()).toEqual(['goal_approval', 'goal_lookalike']);
+    expect(goals.body.data.map((goal: { id: string }) => goal.id).sort()).toEqual(['goal_approval', 'goal_lookalike', 'goal_mint', 'goal_queued']);
     expect((await f.request(as(TOKENS.live), 'GET', '/api/v1/agent/goals')).status).toBe(403);
     expect((await f.request(as(TOKENS.revoked), 'GET', '/api/v1/items/posts')).status).toBe(401);
     expect((await f.request(as(TOKENS.expired), 'GET', '/api/v1/items/posts')).status).toBe(401);
+  });
+
+  it('can be migrated again, and take the RLS policies twice, without touching a row', async () => {
+    const policies = () => sql!`SELECT tablename, policyname, permissive, cmd, qual, with_check FROM pg_policies ORDER BY 1, 2`;
+    const rows = await snapshot(sql!);
+    const again = await migrate(target);
+    expect(again.code, again.output).toBe(0);
+    expect(again.output).toContain('Nothing to apply');
+    await sql!.unsafe(RLS_POLICIES);
+    const first = [...(await policies())];
+    expect(first.filter((policy) => policy['tablename'] === 'lumibase_flow_revisions')).toHaveLength(2);
+    await sql!.unsafe(RLS_POLICIES);
+    expect([...(await policies())]).toEqual(first);
+    expect(await snapshot(sql!)).toEqual(rows);
   });
 });
