@@ -1,10 +1,10 @@
 ---
-version: 112
-lastUpdated: 2026-12-24T22:12:54.690Z
+version: 113
+lastUpdated: 2026-12-25T01:00:24.676Z
 sourceLang: en
-contentHash: d3b741e2be0c5418
-codeVerified: 2026-12-24T22:12:54.690Z
-codeVerifiedHash: d3b741e2be0c5418
+contentHash: 576f9ca747f0e974
+codeVerified: 2026-12-25T01:00:24.676Z
+codeVerifiedHash: 576f9ca747f0e974
 codeVerifiedClaims: 964
 ---
 
@@ -1018,7 +1018,9 @@ active `siteId`.
 `PATCH`, `PUT`, revert, restore, promote) applies the caller's `read` permission
 to it, like `GET`: masked fields are left out, and `data` is `{}` when the caller
 has no `read` grant or its row rule does not match the written item. The
-structural columns (`id`, `status`, `version`, …) are always present.
+structural columns (`id`, `status`, `version`, …) are always present. The same
+holds for the `data` of an updated version. Pins and translation status name only
+fields the caller may read, and pins follow the row rule of `read` and `update`.
 
 **Concurrent edits (`ETag` / `If-Match`).** Every item has a `version` counter
 that each write changing its content increments. `GET /items/:collection/:id`

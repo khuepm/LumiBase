@@ -41,7 +41,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Changed
 - **Security:** the item returned by create, update, replace, bulk writes, revision revert and restore, and by the skills
   and GraphQL mutations built on them, follows the caller's `read` permission, like `GET`: masked fields are left out, and
-  `data` is empty when the caller has no `read` grant or its row rule does not match the item.
+  `data` is empty when the caller has no `read` grant or its row rule does not match the item. The same holds for the
+  `data` of an updated content version. Pins and translation status name only readable fields, and listing or releasing a
+  pin follows the row rule.
+- **Security:** the `rotateApiKey` skill keeps a publishable key publishable, like the REST route. If an agent rotated a
+  publishable key before this version, check its prefix: a key you ship to browsers must start with `lbk_pub_`.
 - **Security:** the skills that cannot be undone or that extend the system's own privileges are human-only:
   `deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `revokeApiKey`, `removeUser`,
   `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`,

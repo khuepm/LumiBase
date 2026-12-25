@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import {
-  collections, fields, permissions, policies, revisions, sites, userPolicies, userSites, users, type Database,
+  collections, fields, items, permissions, policies, revisions, sites, userPolicies, userSites, users, type Database,
 } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
+import { ContentVersionService } from '../content-version-service';
 import { ItemService } from '../item-service';
 
 /**
@@ -125,6 +126,73 @@ describe.skipIf(!hasDbIntegrationUrl)('ItemService write results follow the read
     const rows = (await svc.bulk('posts', 'update', [{ id: red.id, title: 'b' }, { id: blue.id, title: 'b' }])) as Row[];
     expect(rows.map((r) => r.data['team'])).toEqual(['red', undefined]);
     expect(rows[1]!.data).toEqual({});
+  });
+
+  describe('named versions', () => {
+    const versions = (svc: ItemService) => new ContentVersionService({ db, siteId: SITE, userId: USER, items: svc as never });
+
+    it('an update answers with what get shows, and stores the version unchanged', async () => {
+      const { id } = await seed();
+      await versions(system).create('posts', id, 'v1', 'one');
+      const svc = versions(await caller({ fields: ['title'] }));
+      const renamed = await svc.update('posts', id, 'v1', { name: 'two' });
+      expect(renamed).toMatchObject({ name: 'two', data: { title: 'a' } });
+      expect(renamed.data).toEqual((await svc.get('posts', id, 'v1'))!.data);
+      expect((await versions(system).get('posts', id, 'v1'))!.data).toEqual({ title: 'a', secret: 's3', team: 'red' });
+    });
+
+    it.each([
+      { label: 'no read grant', read: null },
+      { label: 'a read rule that does not match', read: { rule: { team: { _eq: 'blue' } } } },
+    ])('an update answers without values: $label', async ({ read }) => {
+      const { id } = await seed();
+      await versions(system).create('posts', id, 'v1', 'one');
+      const svc = versions(await caller(read));
+      expect(await svc.update('posts', id, 'v1', { name: 'two' })).toMatchObject({ name: 'two', data: {} });
+    });
+  });
+
+  describe('pins', () => {
+    const pin = (id: string, pinnedFields: string[]) =>
+      db.update(items).set({ pinnedFields }).where(and(eq(items.siteId, SITE), eq(items.id, id)));
+    const pinsOf = async (id: string) =>
+      (await db.select({ p: items.pinnedFields }).from(items).where(and(eq(items.siteId, SITE), eq(items.id, id))))[0]!.p;
+
+    it('list and release only name readable fields, and a release keeps the others pinned', async () => {
+      const { id } = await seed();
+      await pin(id, ['title', 'secret', 'team']);
+      const svc = await caller({ fields: ['title', 'team'] });
+      expect(await svc.listPins('posts', id)).toEqual({ pinnedFields: ['title', 'team'] });
+      expect(await svc.releasePin('posts', id, 'title')).toEqual({ pinnedFields: ['team'] });
+      expect(await pinsOf(id)).toEqual(['secret', 'team']);
+    });
+
+    it('follow the read and the update row rule', async () => {
+      const { id } = await seed();
+      await pin(id, ['title']);
+      const svc = await caller({ rule: { team: { _eq: 'blue' } } });
+      await expect(svc.listPins('posts', id)).rejects.toMatchObject({ status: 404 });
+      await expect(svc.releasePin('posts', id, 'title')).rejects.toMatchObject({ status: 404 });
+      await db.update(permissions).set({ permissions: {} }).where(and(eq(permissions.siteId, SITE), eq(permissions.action, 'read')));
+      await db.update(permissions).set({ permissions: { team: { _eq: 'blue' } } })
+        .where(and(eq(permissions.siteId, SITE), eq(permissions.action, 'update')));
+      const other = new ItemService({
+        db, siteId: SITE, userId: USER, permissionCtx: { userId: USER, siteId: SITE, roles: [], headers: {} } as never,
+      });
+      expect(await other.listPins('posts', id)).toEqual({ pinnedFields: ['title'] });
+      await expect(other.releasePin('posts', id, 'title')).rejects.toMatchObject({ status: 404 });
+      expect(await pinsOf(id)).toEqual(['title']);
+    });
+  });
+
+  it('translation status names only readable fields', async () => {
+    await db.update(fields).set({ translatable: true }).where(eq(fields.siteId, SITE));
+    const { id } = await seed({ title: { en: 'a' }, secret: { en: 's3' } });
+    const svc = await caller({ fields: ['title'] });
+    expect(JSON.stringify(await system.translationStatus('posts', id))).toContain('secret');
+    const seen = await svc.translationStatus('posts', id);
+    expect(JSON.stringify(seen)).toContain('title');
+    expect(JSON.stringify(seen)).not.toContain('secret');
   });
 
   it('a system caller and a caller who reads everything get the full row', async () => {
