@@ -171,7 +171,7 @@ Vòng 1: 15/15 accepted, spec đã sửa trên `claude/v270-agent-run-contract-s
   (`via: 'agent'`), không có token hay hash. `AccessService` tự ghi, nên thiếu ngữ cảnh request cũng không mất dòng.
 - **R3.** Runbook nói skill không giao token; một người lấy token bằng rotate qua REST.
 - **N1** backlog B328. **N2, N3, N5** thành câu trong docs. **N4** đã kiểm: `decompose` trả goal con do planner tạo, không có dấu
-  vân tay; `settle` chỉ trả trạng thái; `listChildren` không có nơi gọi. Không còn gì để gỡ nên không có dòng backlog.
+  vân tay; `settle` chỉ trả trạng thái; `listChildren` chỉ được dùng bên trong planner để cộng ngân sách và trạng thái. Không còn gì để gỡ nên không có dòng backlog.
 - **Rotate và scope** (điều phối hỏi thêm): rotate qua REST và qua skill đều giữ `agent_scope`; scoped key không rotate, thu hồi hay tạo
   được key nào qua cả hai đường. Có test.
 - **S11–S13** không nằm trên nhánh này, theo quyết định của điều phối ("nothing beyond S10").
