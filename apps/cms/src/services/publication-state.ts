@@ -18,7 +18,45 @@
  *    can never widen past `live`.
  */
 import { and, eq, gt, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
-import { items } from '@lumibase/database';
+import { collections, items } from '@lumibase/database';
+
+/** Status a scheduled unpublish writes: the collection's choice, `archived` by default. */
+export function unpublishTarget(collectionMeta: unknown): 'archived' | 'draft' {
+  return (collectionMeta as Record<string, unknown> | null)?.unpublishTarget === 'draft' ? 'draft' : 'archived';
+}
+
+/**
+ * Editorial states an item of an `editorialWorkflow` collection may be published
+ * from, by hand (`assertEditorialGate`) or by the scheduler.
+ */
+export const PUBLISHABLE_EDITORIAL_STATES = ['approved', 'scheduled', 'published'] as const;
+
+/** {@link publishBlocker} for the scheduler's queries: only rows the editorial gate lets through. */
+export function editorialGateClause(): SQL {
+  return sql`(${inArray(items.editorialState, [...PUBLISHABLE_EDITORIAL_STATES])} or not exists (
+    select 1 from ${collections}
+    where ${collections.id} = ${items.collectionId}
+      and ${collections.siteId} = ${items.siteId}
+      and ${collections.meta}->'editorialWorkflow' = 'true'::jsonb))`;
+}
+
+/**
+ * Why an item whose publish time has come is still not published, or null.
+ * Read from the row, so it goes away by itself once the item is approved (the
+ * next scheduler tick then publishes it) or its window changes.
+ */
+export function publishBlocker(
+  row: { status: string; publishAt: Date | null; unpublishAt: Date | null; editorialState: string | null },
+  collectionMeta: unknown,
+  now: Date = new Date(),
+): 'EDITORIAL_GATE_REQUIRED' | null {
+  if (row.status === 'published' || !row.publishAt || row.publishAt > now) return null;
+  if (row.unpublishAt && row.unpublishAt <= now) return null;
+  if ((collectionMeta as Record<string, unknown> | null)?.editorialWorkflow !== true) return null;
+  return (PUBLISHABLE_EDITORIAL_STATES as readonly string[]).includes(row.editorialState ?? 'draft')
+    ? null
+    : 'EDITORIAL_GATE_REQUIRED';
+}
 
 export interface PublicationSnapshot {
   status: string;

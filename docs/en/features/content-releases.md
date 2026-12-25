@@ -1,8 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-07-05T11:00:40.093Z
+version: 2
+lastUpdated: 2026-12-25T06:40:24.352Z
 sourceLang: en
-contentHash: a2fe3e3fa700797a
+contentHash: 861dd16326f653da
+codeVerified: 2026-12-25T06:40:24.352Z
+codeVerifiedHash: 861dd16326f653da
+codeVerifiedClaims: 4
 ---
 
 # Content Releases
@@ -26,6 +29,21 @@ and the content-scheduler queue.
 4. Each item gets a **per-item outcome** (`published` | `skipped` | `failed`),
    and the release ends `published`, `partially_failed`, or `failed`.
 
+## Who can use a release
+
+A release is a write to every item in it, so the item permissions decide:
+
+- **Adding an item** needs `update` on it, including the `status` field, and on
+  the pinned revision's fields when `revisionId` is set.
+- **Changing, scheduling, publishing or deleting** a release needs that right on
+  every item in it. Publishing also needs `read`.
+- **Reading and validating** leave out the items you may not read. A release with
+  no item you may read answers `404`, unless it is empty and you created it.
+- A **site admin** sees and can delete every release.
+
+People need Studio access. API keys work with their own permissions. Sessions of
+a site's end users are refused.
+
 ## Atomicity
 
 - **`all_or_nothing`** (default): a pre-flight pass checks every item is
@@ -48,6 +66,18 @@ on the shared scheduler tick. The sweep is **idempotent** (a published release i
 never re-published) and respects an optional `maintenanceWindow`
 (`{ windows: [{ dow, start, end }] }`, UTC) — a due release outside its window
 waits for the next in-window tick.
+
+A scheduled release publishes with the rights that the person or API key who
+scheduled it has **at publish time**. Setting `publishAt`, or changing the items
+of a scheduled release, records you as the scheduler. If that principal has left
+the site, was disabled or revoked, or lost Studio access, the release becomes
+`failed` and nothing in it is published; `statusReason` gives the reason, and
+Studio shows it on the release. If only the right on an item is missing, that
+item fails with `FORBIDDEN`. Set a new `publishAt` to schedule a failed release
+again.
+
+Releases scheduled before version 2.7.0 have no recorded scheduler. They become
+`failed` with `SCHEDULER_UNKNOWN` when they are due: schedule them again.
 
 ## Editorial gate
 

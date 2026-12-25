@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { AuditLogger } from '../modules/audit/logger';
-import { itemServiceForRequest } from '../services/item-service-factory';
+import { WorkflowAccessError, workflowCallerForRequest } from '../services/content-workflow-caller';
+import { ItemServiceError } from '../services/item-service';
 import {
   ReleaseService,
   ReleaseServiceError,
@@ -14,7 +15,8 @@ import {
 
 /**
  * Content Releases API (spec: .kiro/specs/content-releases). Thin handlers —
- * all logic lives in ReleaseService. Publish delegates to a fully-configured
+ * all logic lives in ReleaseService, who may do what included: it decides from
+ * the caller's own item permissions. Publish delegates to a fully-configured
  * ItemService so the editorial gate, validation, permissions, hooks and search
  * indexing apply exactly as for a normal edit.
  */
@@ -45,22 +47,12 @@ export const patchSchema = z.object({
   removeItems: z.array(z.object({ collection: z.string(), itemId: z.string() })).optional(),
 });
 
-/** Build a ReleaseService whose publishes run through a configured ItemService. */
 function buildService(c: Context<AppEnv>): ReleaseService {
-  const auth = c.get('auth');
-  return new ReleaseService({
-    db: c.get('db'),
-    siteId: c.get('siteId'),
-    userId: auth?.userId ?? null,
-    // RBAC-enforcing, request-scoped ItemService (item-service-factory):
-    // publish honours the caller's permission context exactly like a normal
-    // item edit — never a system/fail-open service on the manual path.
-    itemServiceFactory: () => itemServiceForRequest(c),
-  });
+  return new ReleaseService({ db: c.get('db'), siteId: c.get('siteId'), caller: workflowCallerForRequest(c) });
 }
 
 function toError(err: unknown) {
-  if (err instanceof ReleaseServiceError) {
+  if (err instanceof ReleaseServiceError || err instanceof ItemServiceError || err instanceof WorkflowAccessError) {
     return { status: err.status, body: { errors: [{ code: err.code, message: err.message }] } };
   }
   console.error('[releases] unexpected error', formatSafeError(err));

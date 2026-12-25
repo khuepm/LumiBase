@@ -14,9 +14,15 @@
  * nothing is published and the release is marked `failed`. `best_effort`
  * publishes each item independently and records a per-item outcome. (See design
  * §4.4 + open question §11.2.)
+ *
+ * Rights: a release is a write to every item in it, so it has no permission of
+ * its own. Changing, scheduling, publishing or deleting one needs the caller's
+ * `update` right, `status` included, on every item it holds; reading shows only
+ * the items they may read. A scheduled publish asks the same of whoever
+ * scheduled the release, at the moment it runs.
  */
 
-import { and, asc, desc, eq, isNotNull, lte, ne, notInArray } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import {
   collections,
@@ -27,10 +33,17 @@ import {
   scopeSite,
   type Database,
 } from '@lumibase/database';
+import {
+  assertStaffCaller,
+  callerUserId,
+  WorkflowAccessError,
+  type ContentWorkflowCaller,
+} from './content-workflow-caller';
+import { EffectiveCapabilityService, type AuthenticatedPrincipalRef } from './effective-capability-service';
 import { type ItemService, ItemServiceError } from './item-service';
 import type { ValidationIssue } from './validation';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
-import { itemServiceForSystem } from './item-service-factory';
+import { itemServiceForPrincipal } from './item-service-factory';
 import { AuditLogger } from '../modules/audit/logger';
 
 export type ReleaseStatus = 'draft' | 'scheduled' | 'published' | 'failed' | 'partially_failed';
@@ -72,15 +85,8 @@ export class ReleaseServiceError extends Error {
 export interface ReleaseServiceDeps {
   db: Database;
   siteId: string;
-  /** Caller user id, recorded as release creator and passed to ItemService. */
-  userId?: string | null;
-  /**
-   * How to build an ItemService for publishing. Defaults to a minimal instance
-   * bound to the same db/siteId/userId; callers (routes) may inject a fully
-   * configured factory (with search/cache/permissionCtx) so publish honours the
-   * same providers a normal edit would.
-   */
-  itemServiceFactory?: () => ItemService;
+  /** Who acts. Their own item rights decide everything, publishing included. */
+  caller: ContentWorkflowCaller;
 }
 
 export interface CreateReleaseInput {
@@ -113,20 +119,15 @@ const VALID_TARGET_STATUS = new Set(['draft', 'published', 'archived']);
 export class ReleaseService {
   constructor(private readonly deps: ReleaseServiceDeps) {}
 
-  private itemService(): ItemService {
-    if (this.deps.itemServiceFactory) return this.deps.itemServiceFactory();
-    // No injected factory ⇒ system flow (scheduled publish via
-    // sweepDueReleases). Request paths inject itemServiceForRequest(c) from
-    // the route, so the fail-open posture here only applies to cron work
-    // whose authorization is the schedule itself.
-    return itemServiceForSystem(
-      { db: this.deps.db, siteId: this.deps.siteId, userId: this.deps.userId ?? null },
-      'scheduler',
-    );
+  /** The caller, once known to be allowed near releases at all. */
+  private async staffItems(): Promise<ItemService> {
+    await assertStaffCaller(this.deps.caller);
+    return this.deps.caller.items;
   }
 
   // ── create (Req 1) ─────────────────────────────────────────────────────────
   async create(input: CreateReleaseInput) {
+    await this.staffItems();
     const name = input.name?.trim();
     if (!name) throw new ReleaseServiceError('VALIDATION_FAILED', 'Release name is required.', 422);
 
@@ -141,7 +142,9 @@ export class ReleaseService {
         publishAt,
         status: publishAt ? 'scheduled' : 'draft',
         maintenanceWindow: (input.maintenanceWindow as object) ?? null,
-        createdBy: this.deps.userId ?? null,
+        createdBy: callerUserId(this.deps.caller),
+        createdByPrincipal: this.deps.caller.principal,
+        scheduledByPrincipal: publishAt ? this.deps.caller.principal : null,
       })
       .returning();
     return row;
@@ -151,9 +154,11 @@ export class ReleaseService {
   async list(params: { status?: string; page?: number; limit?: number } = {}) {
     const limit = Math.min(Math.max(params.limit ?? 50, 1), 200);
     const page = Math.max(params.page ?? 1, 1);
-    const where = params.status
-      ? and(scopeSite(releases.siteId, this.deps.siteId), eq(releases.status, params.status))
-      : scopeSite(releases.siteId, this.deps.siteId);
+    const where = and(
+      scopeSite(releases.siteId, this.deps.siteId),
+      params.status ? eq(releases.status, params.status) : undefined,
+      await this.visibleWhere(),
+    );
     const rows = await this.deps.db
       .select()
       .from(releases)
@@ -165,22 +170,21 @@ export class ReleaseService {
   }
 
   async get(id: string) {
-    const release = await this.loadRelease(id);
-    const itemRows = await this.deps.db
-      .select()
-      .from(releaseItems)
-      .where(and(scopeSite(releaseItems.siteId, this.deps.siteId), eq(releaseItems.releaseId, id)))
-      .orderBy(asc(releaseItems.createdAt));
-    return { ...release, items: itemRows };
+    const { release, readable } = await this.loadVisible(id);
+    return { ...release, items: readable };
   }
 
   // ── patch / add / remove items (Req 2, 6.3) ───────────────────────────────
   async patch(id: string, input: PatchReleaseInput) {
-    const release = await this.loadRelease(id);
+    const { release, rows } = await this.loadVisible(id);
+    await this.assertMayChange(rows);
     const mutatingItems = (input.addItems?.length ?? 0) > 0 || (input.removeItems?.length ?? 0) > 0;
     if (release.status === 'published' && mutatingItems) {
       throw new ReleaseServiceError('RELEASE_IMMUTABLE', 'Cannot modify items of a published release.', 409);
     }
+    const publishAt = input.publishAt === undefined ? undefined : this.normalizePublishAt(input.publishAt);
+    // Every item is checked before anything is written.
+    for (const ri of input.addItems ?? []) await this.assertMayAdd(ri);
 
     if (input.removeItems?.length) {
       for (const ri of input.removeItems) {
@@ -209,13 +213,20 @@ export class ReleaseService {
     if (input.description !== undefined) patch.description = input.description;
     if (input.atomicityMode !== undefined) patch.atomicityMode = input.atomicityMode;
     if (input.maintenanceWindow !== undefined) patch.maintenanceWindow = input.maintenanceWindow;
-    if (input.publishAt !== undefined) {
-      const publishAt = this.normalizePublishAt(input.publishAt);
+    if (publishAt !== undefined) {
       patch.publishAt = publishAt;
-      // Transition draft↔scheduled based on the schedule (Req 6.3).
-      if (release.status === 'draft' && publishAt) patch.status = 'scheduled';
-      else if (release.status === 'scheduled' && !publishAt) patch.status = 'draft';
+      // Transition draft↔scheduled based on the schedule (Req 6.3). A release
+      // that failed can be scheduled again.
+      if (publishAt && ['draft', 'failed', 'partially_failed'].includes(release.status)) {
+        patch.status = 'scheduled';
+        patch.statusReason = null;
+      } else if (release.status === 'scheduled' && !publishAt) patch.status = 'draft';
     }
+    // The scheduled publish runs with the rights of whoever settled when it
+    // happens and what it holds. The caller has just been checked on all of it.
+    const scheduled = (patch.status ?? release.status) === 'scheduled';
+    if (!scheduled) patch.scheduledByPrincipal = null;
+    else if (publishAt || mutatingItems) patch.scheduledByPrincipal = this.deps.caller.principal;
 
     const [updated] = await this.deps.db
       .update(releases)
@@ -225,18 +236,18 @@ export class ReleaseService {
     return updated;
   }
 
-  private async addOneItem(releaseId: string, ri: ReleaseItemInput): Promise<void> {
+  /** The caller may write what publishing this item would write, and it exists. */
+  private async assertMayAdd(ri: ReleaseItemInput): Promise<void> {
     const targetStatus = ri.targetStatus ?? 'published';
     if (!VALID_TARGET_STATUS.has(targetStatus)) {
       throw new ReleaseServiceError('VALIDATION_FAILED', `Invalid targetStatus "${targetStatus}".`, 422);
     }
-    // Verify the item exists in this site.
-    const [item] = await this.deps.db
-      .select({ id: items.id })
-      .from(items)
-      .where(and(scopeSite(items.siteId, this.deps.siteId), eq(items.id, ri.itemId)))
-      .limit(1);
-    if (!item) throw new ReleaseServiceError('ITEM_NOT_FOUND', `Item "${ri.itemId}" not found.`, 404);
+    try {
+      await this.deps.caller.items.assertMayPatch(ri.collection, ri.itemId, { status: targetStatus });
+    } catch (err) {
+      if (!(err instanceof ItemServiceError) || err.code !== 'NOT_FOUND') throw err;
+      throw new ReleaseServiceError('ITEM_NOT_FOUND', `Item "${ri.itemId}" not found.`, 404);
+    }
 
     if (ri.revisionId) {
       const [rev] = await this.deps.db
@@ -252,8 +263,14 @@ export class ReleaseService {
         .limit(1);
       if (!rev) throw new ReleaseServiceError('REVISION_NOT_FOUND', `Revision "${ri.revisionId}" not found for item.`, 404);
       if (rev.staged) throw new ReleaseServiceError('REVISION_STAGED', 'Cannot pin a staged (uncommitted) revision.', 409);
+      // The pinned snapshot is written too, field by field.
+      const data = await this.pinnedSnapshot({ revisionId: ri.revisionId });
+      await this.deps.caller.items.assertMayPatch(ri.collection, ri.itemId, { status: targetStatus, data });
     }
+  }
 
+  private async addOneItem(releaseId: string, ri: ReleaseItemInput): Promise<void> {
+    const targetStatus = ri.targetStatus ?? 'published';
     // Upsert by (releaseId, collection, itemId).
     await this.deps.db
       .insert(releaseItems)
@@ -273,7 +290,8 @@ export class ReleaseService {
 
   // ── delete (Req 9) ─────────────────────────────────────────────────────────
   async delete(id: string): Promise<void> {
-    await this.loadRelease(id); // 404 if missing
+    const { rows } = await this.loadVisible(id); // 404 if missing
+    await this.assertMayChange(rows);
     // release_items cascade via FK.
     await this.deps.db
       .delete(releases)
@@ -282,24 +300,32 @@ export class ReleaseService {
 
   // ── publish (Req 5, 7) — shared by manual + scheduled ──────────────────────
   async publish(id: string, opts: { trigger: PublishTrigger } = { trigger: 'manual' }) {
-    const release = await this.loadRelease(id);
+    const manual = opts.trigger === 'manual';
+    const svc = await this.staffItems();
+    // A schedule is not a request: it names its release, and an item its
+    // scheduler lost the right to is an outcome of the release, not a 403.
+    const { release, rows: itemRows } = manual
+      ? await this.loadVisible(id)
+      : { release: await this.loadRelease(id), rows: await this.loadItems(id) };
     if (release.status === 'published') {
       throw new ReleaseServiceError('ALREADY_PUBLISHED', 'Release is already published.', 409);
     }
-    const itemRows = await this.deps.db
-      .select()
-      .from(releaseItems)
-      .where(and(scopeSite(releaseItems.siteId, this.deps.siteId), eq(releaseItems.releaseId, id)));
     if (itemRows.length === 0) {
       throw new ReleaseServiceError('EMPTY_RELEASE', 'Cannot publish a release with no items.', 422);
     }
+    if (manual) await this.assertMayChange(itemRows);
 
-    const svc = this.itemService();
     const mode = release.atomicityMode as AtomicityMode;
     let outcomes: PublishOutcome[];
     // Validation summary (#692): an item that would not pass full validation
     // never publishes. In all_or_nothing that blocks the whole release.
-    const invalid = await this.validationBlockers(itemRows, svc);
+    // Neither does one this caller may not write as the release would write it.
+    const denied = await this.rightsBlockers(itemRows, svc);
+    const deniedKeys = new Set(denied.map((o) => o.itemId));
+    const invalid = [
+      ...denied,
+      ...(await this.validationBlockers(itemRows.filter((ri) => !deniedKeys.has(ri.itemId)), svc)),
+    ];
     const invalidKeys = new Set(invalid.map((o) => `${o.collection}\u0000${o.itemId}`));
 
     if (mode === 'all_or_nothing') {
@@ -312,7 +338,7 @@ export class ReleaseService {
       ];
       if (blockers.length > 0) {
         await this.markStatus(id, 'failed', summarize(blockers));
-        await this.persistOutcomes(blockers);
+        await this.persistOutcomes(id, blockers);
         return { release: await this.loadRelease(id), status: 'failed' as ReleaseStatus, outcomes: blockers };
       }
       outcomes = [];
@@ -336,7 +362,7 @@ export class ReleaseService {
       }
     }
 
-    await this.persistOutcomes(outcomes);
+    await this.persistOutcomes(id, outcomes);
     const status = decideStatus(outcomes);
     await this.markStatus(id, status, status === 'published' ? null : summarize(outcomes), status === 'published');
     return { release: await this.loadRelease(id), status, outcomes };
@@ -345,15 +371,12 @@ export class ReleaseService {
   /**
    * Pre-publish validation summary (#692): every item the release would
    * publish, validated in full (required fields included) as it would be
-   * written — the pinned revision's snapshot when there is one.
+   * written — the pinned revision's snapshot when there is one. Covers the
+   * items the caller may read.
    */
   async validate(id: string): Promise<ReleaseValidation> {
-    await this.loadRelease(id);
-    const itemRows = await this.deps.db
-      .select()
-      .from(releaseItems)
-      .where(and(scopeSite(releaseItems.siteId, this.deps.siteId), eq(releaseItems.releaseId, id)));
-    return this.validateItems(itemRows, this.itemService());
+    const { readable } = await this.loadVisible(id);
+    return this.validateItems(readable, this.deps.caller.items);
   }
 
   private async validateItems(itemRows: ReleaseItemRow[], svc: ItemService): Promise<ReleaseValidation> {
@@ -391,7 +414,7 @@ export class ReleaseService {
   }
 
   /** A pinned revision's snapshot (`delta.after`), or undefined for live state. */
-  private async pinnedSnapshot(ri: ReleaseItemRow): Promise<Record<string, unknown> | undefined> {
+  private async pinnedSnapshot(ri: Pick<ReleaseItemRow, 'revisionId'>): Promise<Record<string, unknown> | undefined> {
     if (!ri.revisionId) return undefined;
     const [rev] = await this.deps.db
       .select({ delta: revisions.delta })
@@ -426,16 +449,7 @@ export class ReleaseService {
     }
     // Materialize a pinned revision's snapshot, if any (revision.delta.after —
     // same shape ItemService.revertRevision reads).
-    let data: Record<string, unknown> | undefined;
-    if (ri.revisionId) {
-      const [rev] = await this.deps.db
-        .select({ delta: revisions.delta })
-        .from(revisions)
-        .where(and(scopeSite(revisions.siteId, this.deps.siteId), eq(revisions.id, ri.revisionId)))
-        .limit(1);
-      const snapshot = (rev?.delta as { after?: Record<string, unknown> } | undefined)?.after;
-      if (snapshot) data = snapshot;
-    }
+    const data = await this.pinnedSnapshot(ri);
     try {
       await svc.patch(ri.collection, ri.itemId, {
         ...(data ? { data } : {}),
@@ -472,6 +486,121 @@ export class ReleaseService {
     };
   }
 
+  // ── rights ──────────────────────────────────────────────────────────────
+
+  /** Items this caller may not write as the release would, as failed outcomes. */
+  private async rightsBlockers(itemRows: ReleaseItemRow[], svc: ItemService): Promise<PublishOutcome[]> {
+    if ((await svc.principalAccess()).unlimited) return [];
+    const out: PublishOutcome[] = [];
+    for (const ri of itemRows) {
+      const patch = { status: ri.targetStatus, data: await this.pinnedSnapshot(ri) };
+      if (!(await this.mayPatch(ri, patch))) {
+        out.push({ collection: ri.collection, itemId: ri.itemId, outcome: 'failed', reason: 'FORBIDDEN' });
+      }
+    }
+    return out;
+  }
+
+  private async mayPatch(ri: ReleaseItemRow, patch: { status: string; data?: Record<string, unknown> }): Promise<boolean> {
+    try {
+      // An item in the trash still belongs to the release; its rules still hold.
+      await this.deps.caller.items.assertMayPatch(ri.collection, ri.itemId, patch, { includeDeleted: true });
+      return true;
+    } catch (err) {
+      if (err instanceof ItemServiceError) return false;
+      throw err;
+    }
+  }
+
+  /** A release is written as a whole, so the caller needs the right on all of it. */
+  private async assertMayChange(itemRows: ReleaseItemRow[]): Promise<void> {
+    if ((await this.deps.caller.items.principalAccess()).unlimited) return;
+    for (const ri of itemRows) {
+      if (await this.mayPatch(ri, { status: ri.targetStatus })) continue;
+      throw new ReleaseServiceError(
+        'FORBIDDEN',
+        'Changing or publishing a release needs permission to update every item in it, "status" included.',
+        403,
+      );
+    }
+  }
+
+  /** `release_items` joined to the item each row really names. */
+  private readonly itemJoin = and(
+    eq(items.siteId, releaseItems.siteId),
+    eq(items.id, releaseItems.itemId),
+  );
+  private readonly collectionJoin = and(
+    eq(collections.siteId, items.siteId),
+    eq(collections.id, items.collectionId),
+    eq(collections.name, releaseItems.collection),
+  );
+
+  /**
+   * Releases the caller may see: those holding an item they may read, plus the
+   * empty ones they created. `undefined` = all of them (site administrators).
+   */
+  private async visibleWhere(): Promise<SQL | undefined> {
+    const callerItems = await this.staffItems();
+    const { unlimited } = await callerItems.principalAccess();
+    if (unlimited) return undefined;
+    const contents = and(eq(releaseItems.siteId, releases.siteId), eq(releaseItems.releaseId, releases.id));
+    const readable = this.deps.db
+      .select({ one: sql`1` })
+      .from(releaseItems)
+      .innerJoin(items, this.itemJoin)
+      .innerJoin(collections, this.collectionJoin)
+      .where(and(contents, await callerItems.readableItemsWhere()));
+    const any = this.deps.db.select({ one: sql`1` }).from(releaseItems).where(contents);
+    const created = this.createdByCaller();
+    return or(sql`exists ${readable}`, created ? and(created, sql`not exists ${any}`) : undefined);
+  }
+
+  private createdByCaller(): SQL | undefined {
+    const { principal } = this.deps.caller;
+    if (principal?.type === 'user') return eq(releases.createdBy, principal.userId);
+    if (principal?.type === 'api_key') return sql`${releases.createdByPrincipal}->>'apiKeyId' = ${principal.apiKeyId}`;
+    return undefined;
+  }
+
+  /** A release the caller may see, all its items, and the ones they may read. */
+  private async loadVisible(id: string) {
+    const visible = await this.visibleWhere();
+    const [release] = await this.deps.db
+      .select()
+      .from(releases)
+      .where(and(scopeSite(releases.siteId, this.deps.siteId), eq(releases.id, id), visible))
+      .limit(1);
+    if (!release) throw new ReleaseServiceError('NOT_FOUND', `Release "${id}" not found.`, 404);
+    const rows = await this.loadItems(id);
+    if (!visible) return { release, rows, readable: rows };
+    const readableIds = new Set(
+      (
+        await this.deps.db
+          .select({ id: releaseItems.id })
+          .from(releaseItems)
+          .innerJoin(items, this.itemJoin)
+          .innerJoin(collections, this.collectionJoin)
+          .where(
+            and(
+              scopeSite(releaseItems.siteId, this.deps.siteId),
+              eq(releaseItems.releaseId, id),
+              await this.deps.caller.items.readableItemsWhere(),
+            ),
+          )
+      ).map((row) => row.id),
+    );
+    return { release, rows, readable: rows.filter((row) => readableIds.has(row.id)) };
+  }
+
+  private async loadItems(id: string): Promise<ReleaseItemRow[]> {
+    return this.deps.db
+      .select()
+      .from(releaseItems)
+      .where(and(scopeSite(releaseItems.siteId, this.deps.siteId), eq(releaseItems.releaseId, id)))
+      .orderBy(asc(releaseItems.createdAt));
+  }
+
   // ── helpers ─────────────────────────────────────────────────────────────
   private async loadRelease(id: string) {
     const [row] = await this.deps.db
@@ -492,7 +621,7 @@ export class ReleaseService {
     return row ?? null;
   }
 
-  private async persistOutcomes(outcomes: PublishOutcome[]): Promise<void> {
+  private async persistOutcomes(id: string, outcomes: PublishOutcome[]): Promise<void> {
     for (const o of outcomes) {
       await this.deps.db
         .update(releaseItems)
@@ -500,6 +629,7 @@ export class ReleaseService {
         .where(
           and(
             scopeSite(releaseItems.siteId, this.deps.siteId),
+            eq(releaseItems.releaseId, id),
             eq(releaseItems.collection, o.collection),
             eq(releaseItems.itemId, o.itemId),
           ),
@@ -586,7 +716,68 @@ function summarize(outcomes: PublishOutcome[]): string {
 }
 
 /**
- * Scheduler sweep — publish due scheduled releases. Mirrors `sweepDuePublish`
+ * The principal a scheduled publish acts for, with the rights it holds right
+ * now, or why there is none.
+ */
+async function schedulerCaller(
+  db: Database,
+  siteId: string,
+  stored: unknown,
+): Promise<{ caller: ContentWorkflowCaller } | { refused: string }> {
+  const ref = stored as AuthenticatedPrincipalRef | null;
+  if (!ref?.type) {
+    return { refused: 'SCHEDULER_UNKNOWN: it is not recorded who scheduled this release. Schedule it again.' };
+  }
+  // No cache: a right taken away a moment ago must count.
+  const grant = await new EffectiveCapabilityService({ db, siteId }).resolve(ref);
+  if (!grant.allowed) return { refused: `${grant.code}: ${grant.message} Schedule it again.` };
+  const actor = ref.type === 'user' ? { type: 'user' as const, id: ref.userId }
+    : ref.type === 'api_key' ? { type: 'api_key' as const, id: ref.apiKeyId } : undefined;
+  const caller: ContentWorkflowCaller = {
+    items: itemServiceForPrincipal(
+      { db, siteId, userId: ref.type === 'user' ? ref.userId : null, cdcActor: actor },
+      grant.permissionContext,
+    ),
+    principal: ref,
+    isEndUser: false,
+    isPerson: false,
+    email: null,
+  };
+  try {
+    await assertStaffCaller(caller);
+  } catch (err) {
+    if (err instanceof WorkflowAccessError) return { refused: `${err.code}: ${err.message} Schedule it again.` };
+    throw err;
+  }
+  return { caller };
+}
+
+/** Publish one due release for its scheduler; false when nobody may publish it. */
+async function publishScheduled(db: Database, siteId: string, releaseId: string, scheduledBy: unknown): Promise<boolean> {
+  const audit = (event: string, metadata: Record<string, unknown>) =>
+    // Audit (Req 12) — same vocabulary as the manual route; the logger never
+    // throws, so a failed audit write cannot fail the sweep.
+    new AuditLogger({ db, siteId }).write({ event, metadata });
+  const scheduler = await schedulerCaller(db, siteId, scheduledBy);
+  if ('refused' in scheduler) {
+    await db
+      .update(releases)
+      .set({ status: 'failed', statusReason: scheduler.refused, updatedAt: new Date() })
+      .where(and(scopeSite(releases.siteId, siteId), eq(releases.id, releaseId), eq(releases.status, 'scheduled')));
+    await audit(releaseAuditEvent('failed'), {
+      ...releaseAuditMetadata(releaseId, 'scheduled', []),
+      reason: scheduler.refused.split(':')[0],
+    });
+    return false;
+  }
+  const result = await new ReleaseService({ db, siteId, caller: scheduler.caller }).publish(releaseId, { trigger: 'scheduled' });
+  await audit(releaseAuditEvent(result.status), releaseAuditMetadata(releaseId, 'scheduled', result.outcomes));
+  return true;
+}
+
+/**
+ * Scheduler sweep — publish due scheduled releases, each with the rights its
+ * scheduler holds now. Mirrors `sweepDuePublish`
  * in scheduler-worker.ts (idempotent conditional guard, batch-bounded). Called
  * from the shared content-scheduler tick.
  */
@@ -596,7 +787,12 @@ export async function sweepDueReleases(
   publishFn?: (siteId: string, releaseId: string) => Promise<void>,
 ): Promise<number> {
   const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
-    .select({ id: releases.id, siteId: releases.siteId, maintenanceWindow: releases.maintenanceWindow })
+    .select({
+      id: releases.id,
+      siteId: releases.siteId,
+      maintenanceWindow: releases.maintenanceWindow,
+      scheduledBy: releases.scheduledByPrincipal,
+    })
     .from(releases)
     .where(
       and(
@@ -613,27 +809,27 @@ export async function sweepDueReleases(
   if (due.length === 0) return 0;
 
   let count = 0;
+  let refused = 0;
   for (const row of due) {
     if (!withinMaintenanceWindow(row.maintenanceWindow, now)) continue;
-    const publish =
-      publishFn ??
-      (async (siteId: string, releaseId: string) => {
-        const result = await new ReleaseService({ db: deps.db, siteId }).publish(releaseId, { trigger: 'scheduled' });
-        // Audit (Req 12) — same vocabulary as the manual route; the logger
-        // never throws, so a failed audit write cannot fail the sweep.
-        await new AuditLogger({ db: deps.db, siteId }).write({
-          event: releaseAuditEvent(result.status),
-          metadata: releaseAuditMetadata(releaseId, 'scheduled', result.outcomes),
-        });
-      });
     try {
-      await publish(row.siteId, row.id);
+      if (publishFn) await publishFn(row.siteId, row.id);
+      else if (!(await publishScheduled(deps.db, row.siteId, row.id, row.scheduledBy))) {
+        refused++;
+        continue;
+      }
       count++;
     } catch {
       // Transient failure (DB/queue glitch): leave 'scheduled' for the next
       // tick. Business failures are already captured as release 'failed' by
       // publish() itself, so they won't be re-attempted.
     }
+  }
+  if (refused > 0) {
+    console.warn(
+      `[releases] ${refused} scheduled release(s) were not published: the principal that scheduled them is unknown or no longer allowed. ` +
+        'They are marked failed with the reason (statusReason) and can be scheduled again.',
+    );
   }
   return count;
 }

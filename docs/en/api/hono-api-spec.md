@@ -1230,7 +1230,16 @@ partial/failed publish still returns **HTTP 200** with the outcomes.
 `RELEASE_IMMUTABLE` (409, editing a published release's items), `ITEM_NOT_FOUND`
 (404), `REVISION_STAGED` (409, pinning an uncommitted revision),
 `VALIDATION_FAILED` (422, incl. `publishAt` in the past). Per-item publish
-blockers surface as outcome reasons `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED`.
+blockers surface as outcome reasons `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED` /
+`FORBIDDEN`.
+
+**Permissions.** Adding an item needs `update` on it including `status`;
+changing, scheduling, publishing or deleting a release needs that on every item
+in it (`403 FORBIDDEN`). Reads leave out the items the caller may not read; a
+release with none left is a `404`, unless it is empty and the caller created it.
+A site admin sees and can delete every release. End-user sessions and users
+without Studio access get `403 APP_ACCESS_DENIED`; API keys use their own
+permissions.
 
 **Validation summary (#692).** `GET /releases/:id/validate` validates, in full
 (required fields and form-layout conditions included), every item the release
@@ -1244,7 +1253,11 @@ still publish. Studio's **Releases** page shows the summary with links that open
 the item editor at the field (`#field=<name>`).
 
 Scheduled releases publish via the shared `content-scheduler` tick
-(`sweepDueReleases`) — idempotent and `maintenanceWindow`-aware.
+(`sweepDueReleases`) — idempotent and `maintenanceWindow`-aware. They publish with
+the rights their scheduler holds at that moment. When the scheduler is unknown or
+no longer allowed the release becomes `failed`, and `statusReason` starts with
+`SCHEDULER_UNKNOWN`, `PRINCIPAL_NOT_MEMBER`, `PRINCIPAL_INACTIVE`,
+`API_KEY_REVOKED` or `APP_ACCESS_DENIED`. A failed release can be scheduled again.
 
 ---
 
@@ -1994,9 +2007,16 @@ Mounted at `/api/v1/editorial`. Per-collection toggle via collection
 `meta.editorialWorkflow`; `meta.requireSeparateReviewer` enforces a different
 reviewer than the author. Transitions audit `editorial_transition`.
 
+Every route needs `update` on the item, and a transition that changes `status`
+needs the right to write `status`; approving an item that has a `publishAt` needs
+the right to publish it. Approve and reject need a signed-in person: an API key
+or an impersonated session gets `403 HUMAN_REVIEWER_REQUIRED`. End-user sessions
+and users without Studio access get `403 APP_ACCESS_DENIED`. An item that changed
+during the transition answers `409 ITEM_CHANGED`.
+
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET`  | `/api/v1/editorial/reviews` | List review requests (filter by status/assignee). |
+| `GET`  | `/api/v1/editorial/reviews` | List review requests for the items the caller may read (filter by status/assignee). |
 | `POST` | `/api/v1/editorial/:collection/:id/submit-review` | Move `draft → in_review`; assign a reviewer. |
 | `POST` | `/api/v1/editorial/:collection/:id/approve` | `in_review → approved` (→ publish per workflow). |
 | `POST` | `/api/v1/editorial/:collection/:id/reject` | `in_review → rejected`. Body `{ reason }`. |
@@ -2071,7 +2091,7 @@ minutes.
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/api/v1/pageviews/:site_id/hit` | Public beacon; bot/DNT/GPC-filtered, rate-limited; returns `204` |
-| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Authenticated daily views/uniques for a range |
+| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Daily views/uniques for a range. Site admin only; `400 INVALID_QUERY` when the range is over 366 days or `to` is before `from` |
 
 ---
 

@@ -21,6 +21,8 @@ interface ReleaseRow {
   status: string;
   atomicityMode: string;
   publishAt: string | null;
+  /** Why the last publish failed, wholly or in part. */
+  statusReason?: string | null;
 }
 
 interface ReleaseItemRow {
@@ -175,6 +177,12 @@ export function ReleaseDetail({ id }: { id: string }) {
         </div>
       </div>
 
+      {release.statusReason && (
+        <p className="flex items-start gap-1 text-sm text-destructive" role="alert">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          {release.statusReason}
+        </p>
+      )}
       {check.error && <p className="text-sm text-destructive">{errorMessage(check.error)}</p>}
       {publish.error && <p className="text-sm text-destructive">{errorMessage(publish.error)}</p>}
       {publish.data && (

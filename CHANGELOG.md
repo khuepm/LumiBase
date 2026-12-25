@@ -37,7 +37,7 @@ _No unreleased changes yet._
   checks as the REST routes.
 
 ### Upgrade notes
-- Apply the migrations `0094`–`0097`, then re-apply `rls-policies.sql` if you use it.
+- Apply the migrations `0094`–`0098`, then re-apply `rls-policies.sql` if you use it.
 - **Support window.** Fixes, security fixes included, now ship only for the latest minor of the current major and are not
   backported. The earlier commitment to security fixes for `1.0.x` until 2027-05-10 ends with this release; upgrade to stay
   covered. See `SECURITY.md`.
@@ -53,6 +53,23 @@ _No unreleased changes yet._
   `docs/en/operations/upgrades.md#rollback-app`.
 - Item writes answer with only the fields the caller may read (see Changed). A client that writes with a restricted role and
   relied on other fields in the response must be granted `read` on them. What is stored does not change.
+- **Editorial review, releases and publish times follow item permissions** (see Security). Check these before you upgrade:
+  - *Who loses access.* Members whose policies lack `update` on an item, or `update` on its `status` field, can no longer
+    submit, decide, bundle, schedule or publish it. Users without Studio access and end-user sessions can no longer use
+    `/api/v1/editorial` and `/api/v1/releases`; API keys without a policy get nothing there. Only site admins read
+    pageview statistics. Grant `update` including `status` on the collections a role publishes, and `read` to publish
+    a release.
+  - *Reviews.* An API key may submit an item for review but not approve or reject it. With `requireSeparateReviewer`, a
+    review submitted by a key can only be rejected; a person then submits the item again.
+  - *Scheduled releases must be scheduled again.* Who scheduled them was not recorded, so when they are due they become
+    `failed` with `SCHEDULER_UNKNOWN` instead of being published. List them before upgrading:
+    `SELECT site_id, id, name, publish_at FROM lumibase_releases WHERE status = 'scheduled' ORDER BY publish_at;`
+    After the upgrade set a new `publishAt` on each. The server logs a warning with the number it did not publish.
+  - *Publish times on items.* In a collection with an editorial workflow, a due item now waits for an approval. List the
+    items with a pending publish time:
+    `SELECT site_id, collection_id, id, publish_at, editorial_state FROM lumibase_items WHERE publish_at IS NOT NULL AND status <> 'published' AND deleted_at IS NULL ORDER BY publish_at;`
+  - *Rolling upgrade.* A server on the older version keeps the older behaviour. Finish the rollout everywhere, workers
+    included, before you rely on these rules.
 - **Flows.** These change as soon as you upgrade; details and the migration steps are in
   `docs/en/features/flows-automation.md#upgrade`:
   - Stored Condition steps run exactly as before. Ones drawn with the old NO handle, where a false condition continues like
@@ -201,6 +218,17 @@ _No unreleased changes yet._
 - **Agents can look at upgrades** (epic feature-lifecycle): `getUpgradeStatus` and `preflightUpgrade` answer the
   signed-in bootstrap admin what `/api/v1/system/upgrade` answers. No agent tool starts an upgrade.
 
+### Security
+- **Editorial review, content releases and publish times require the caller's item permissions.** Submitting a review
+  needs `update` on the item; a decision needs a signed-in person, and any transition that changes `status` needs the
+  right to write it. A release needs `update` including `status` on every item in it, and lists only what the caller may
+  read. Setting, changing or clearing `publishAt` / `unpublishAt` needs the right to write `status`. Users without Studio
+  access and end-user sessions are refused. We advise all sites to upgrade.
+- **Scheduled publishing checks rights and approval when it runs.** A scheduled release publishes with the current rights
+  of whoever scheduled it, and an item with a due `publishAt` in an editorial-workflow collection publishes only once
+  approved. What was not published carries its reason (`statusReason`, `publishBlockedReason`), also in Studio.
+- **Pageview statistics are for site admins**, for at most 366 days per request.
+
 ### Changed
 - **Security:** the item returned by create, update, replace, bulk writes, revision revert and restore, and by the skills
   and GraphQL mutations built on them, follows the caller's `read` permission, like `GET`: masked fields are left out, and
@@ -285,6 +313,7 @@ _No unreleased changes yet._
 - `0096_agent_run_contract`: columns and indexes on `lumibase_agent_goals`, `lumibase_agent_runs` and API keys. Apply it before the new version serves
   requests; see the upgrade notes for large tables.
 - `0097_flow_revisions_mail_sends`: earlier versions of flows and the mail ledger.
+- `0098_release_principals`: two nullable columns on `lumibase_releases`, who created and who scheduled a release.
 
 ## [2.6.1] - 2026-12-25
 

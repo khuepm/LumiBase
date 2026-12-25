@@ -738,6 +738,17 @@ export const releases = pgTable(
     /** Circuit-breaker detail when status is `failed`/`partially_failed`. */
     statusReason: text('status_reason'),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    /**
+     * Who created the release, as a principal reference (`{ type, siteId, … }`),
+     * so an API key can be named too: `createdBy` only holds people.
+     */
+    createdByPrincipal: jsonb('created_by_principal'),
+    /**
+     * Who scheduled what the release holds now, same shape. The sweep publishes
+     * with this principal's rights, resolved at that moment; the reference never
+     * carries capabilities. Null = nobody on record: the sweep does not publish.
+     */
+    scheduledByPrincipal: jsonb('scheduled_by_principal'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

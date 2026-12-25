@@ -1075,7 +1075,15 @@ Một **Release** gom các bản sửa đổi mục cụ thể trên nhiều col
 
 **Response Xuất bản** (`{ data: { release, status, outcomes } }`): `status` là `published` | `partially_failed` | `failed`; mỗi outcome là `{ collection, itemId, outcome: 'published'|'skipped'|'failed', reason? }`. Xuất bản một phần / thất bại vẫn trả về **HTTP 200** kèm kết quả.
 
-**Mã lỗi:** `EMPTY_RELEASE` (422), `ALREADY_PUBLISHED` (409), `RELEASE_IMMUTABLE` (409, chỉnh sửa các mục của release đã xuất bản), `ITEM_NOT_FOUND` (404), `REVISION_STAGED` (409, ghim bản sửa đổi chưa commit), `VALIDATION_FAILED` (422, bao gồm `publishAt` trong quá khứ). Các yếu tố chặn xuất bản từng mục xuất hiện dưới dạng lý do outcome `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED`.
+**Mã lỗi:** `EMPTY_RELEASE` (422), `ALREADY_PUBLISHED` (409), `RELEASE_IMMUTABLE` (409, chỉnh sửa các mục của release đã xuất bản), `ITEM_NOT_FOUND` (404), `REVISION_STAGED` (409, ghim bản sửa đổi chưa commit), `VALIDATION_FAILED` (422, bao gồm `publishAt` trong quá khứ). Các yếu tố chặn xuất bản từng mục xuất hiện dưới dạng lý do outcome `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED` / `FORBIDDEN`.
+
+**Quyền.** Thêm một item cần `update` trên item đó gồm cả `status`; sửa, lên
+lịch, xuất bản hoặc xóa một release cần quyền đó trên mọi item trong release
+(`403 FORBIDDEN`). Khi đọc, các item mà người gọi không được đọc bị bỏ qua;
+release không còn item nào là `404`, trừ khi nó rỗng và do chính người gọi tạo.
+Site admin thấy và xóa được mọi release. Phiên của người dùng cuối và người dùng
+không có quyền truy cập Studio nhận `403 APP_ACCESS_DENIED`; API key dùng quyền
+của chính nó.
 
 **Tóm tắt kiểm tra hợp lệ (#692).** `GET /releases/:id/validate` kiểm tra đầy đủ
 (gồm cả trường bắt buộc và điều kiện form-layout) mọi item mà release sẽ xuất
@@ -1089,7 +1097,12 @@ không bao giờ được xuất bản và nhận lý do outcome `VALIDATION_FAI
 hiển thị bản tóm tắt với liên kết mở trình soạn item ngay tại trường lỗi
 (`#field=<name>`).
 
-Các release lên lịch được xuất bản qua nhịp `content-scheduler` dùng chung (`sweepDueReleases`) — idempotent và nhận biết `maintenanceWindow`.
+Các release lên lịch được xuất bản qua nhịp `content-scheduler` dùng chung (`sweepDueReleases`) — idempotent và nhận biết `maintenanceWindow`. Chúng được
+xuất bản với quyền mà người lên lịch đang có tại thời điểm đó. Khi không rõ người
+lên lịch hoặc người đó không còn được phép, release chuyển sang `failed`, và
+`statusReason` bắt đầu bằng `SCHEDULER_UNKNOWN`, `PRINCIPAL_NOT_MEMBER`,
+`PRINCIPAL_INACTIVE`, `API_KEY_REVOKED` hoặc `APP_ACCESS_DENIED`. Release thất bại
+có thể được lên lịch lại.
 
 ---
 
@@ -1782,9 +1795,16 @@ Key **material** chỉ nằm trong `KeyProvider` runtime (Workers Secrets / env:
 
 Gắn tại `/api/v1/editorial`. Bật/tắt theo từng collection qua collection `meta.editorialWorkflow`; `meta.requireSeparateReviewer` bắt buộc người đánh giá khác với tác giả. Các chuyển trạng thái audit `editorial_transition`.
 
+Mọi route cần `update` trên item, và chuyển trạng thái làm đổi `status` cần quyền
+ghi `status`; duyệt một item có `publishAt` cần quyền xuất bản item đó. Duyệt và từ
+chối cần một người đã đăng nhập: API key hoặc phiên mạo danh nhận
+`403 HUMAN_REVIEWER_REQUIRED`. Phiên của người dùng cuối và người dùng không có
+quyền truy cập Studio nhận `403 APP_ACCESS_DENIED`. Item bị thay đổi trong lúc
+chuyển trạng thái trả `409 ITEM_CHANGED`.
+
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET`  | `/api/v1/editorial/reviews` | Liệt kê các yêu cầu đánh giá (lọc theo trạng thái/người được giao). |
+| `GET`  | `/api/v1/editorial/reviews` | Liệt kê yêu cầu đánh giá của các item mà người gọi được đọc (lọc theo trạng thái/người được giao). |
 | `POST` | `/api/v1/editorial/:collection/:id/submit-review` | Chuyển `draft → in_review`; giao cho người đánh giá. |
 | `POST` | `/api/v1/editorial/:collection/:id/approve` | `in_review → approved` (→ xuất bản theo workflow). |
 | `POST` | `/api/v1/editorial/:collection/:id/reject` | `in_review → rejected`. Body `{ reason }`. |
@@ -1832,7 +1852,7 @@ Beacon công khai + đọc đã xác thực cho module pageview tích hợp sẵ
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `POST` | `/api/v1/pageviews/:site_id/hit` | Beacon công khai; được lọc bot/DNT/GPC, giới hạn tốc độ; trả về `204` |
-| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Số lượt xem/lượt xem duy nhất hằng ngày đã xác thực trong một khoảng |
+| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Số lượt xem/lượt xem duy nhất hằng ngày trong một khoảng. Chỉ site admin; `400 INVALID_QUERY` khi khoảng dài hơn 366 ngày hoặc `to` trước `from` |
 
 ---
 

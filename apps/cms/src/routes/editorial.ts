@@ -6,32 +6,28 @@
  *   POST /api/v1/editorial/:collection/:id/reject         body `{ reason? }`
  *
  * Mounted under `withAuth`. Human editorial sign-off only — independent of the
- * AI veto-window (Req 9.5). Errors map EditorialError → `{ errors:[{code}] }`.
+ * AI veto-window (Req 9.5). What the caller may do is decided in EditorialService
+ * from their own item permissions. Errors map to `{ errors:[{code}] }`.
  */
 
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
+import { WorkflowAccessError, workflowCallerForRequest } from '../services/content-workflow-caller';
 import { EditorialService, EditorialError } from '../services/editorial-service';
+import { ItemServiceError } from '../services/item-service';
 
 export const editorialRouter = new Hono<AppEnv>();
 
 export const submitSchema = z.object({ assignedTo: z.string().min(1).max(128).nullable().optional() });
 export const decideSchema = z.object({ reason: z.string().max(2000).optional() });
 
-const buildService = (c: Context<AppEnv>) => {
-  const auth = c.get('auth');
-  return new EditorialService({
-    db: c.get('db'),
-    siteId: c.get('siteId'),
-    userId: auth?.userId ?? null,
-    actorEmail: typeof auth?.email === 'string' ? auth.email : null,
-  });
-};
+const buildService = (c: Context<AppEnv>) =>
+  new EditorialService({ db: c.get('db'), siteId: c.get('siteId'), caller: workflowCallerForRequest(c) });
 
 const toError = (err: unknown) => {
-  if (err instanceof EditorialError) {
+  if (err instanceof EditorialError || err instanceof ItemServiceError || err instanceof WorkflowAccessError) {
     return { status: err.status, body: { errors: [{ code: err.code, message: err.message }] } };
   }
   return { status: 500, body: { errors: [{ code: 'INTERNAL', message: 'Unhandled editorial error.' }] } };

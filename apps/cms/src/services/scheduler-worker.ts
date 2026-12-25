@@ -9,7 +9,7 @@ import { itemServiceForSystem } from './item-service-factory';
 import { auditSearchRemoval, newSearchRemovalReport } from './search-removal';
 import { sweepDueReleases } from './release-service';
 import { runDueScheduledFlows } from './flow-scheduler';
-import { publishStampsSql } from './publication-state';
+import { editorialGateClause, publishStampsSql, unpublishTarget } from './publication-state';
 import { forEachSiteDatabase } from '../platform/database';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { sweepFormRetention } from '../modules/forms/privacy';
@@ -53,12 +53,6 @@ export interface SchedulerTickResult {
   flowsEnqueued: number;
 }
 
-/** Resolve a collection's unpublish target (`archived` default, or `draft`). */
-function unpublishTarget(meta: unknown): 'archived' | 'draft' {
-  const m = meta as Record<string, unknown> | null;
-  return m?.unpublishTarget === 'draft' ? 'draft' : 'archived';
-}
-
 /** Best-effort revalidation of collection tags for a site (Req 7.3, 7.4). */
 async function revalidate(db: Database, siteId: string, tags: string[]): Promise<void> {
   if (tags.length === 0) return;
@@ -89,6 +83,8 @@ async function collectionNames(db: Database, siteId: string, ids: string[]): Pro
 /**
  * Publish items whose `publishAt` is due (Req 7.3). Flips not-yet-published
  * items in their Publish_Window to `published` and revalidates per collection.
+ * An unapproved item of an editorial-workflow collection stays as it is; reading
+ * it gives the reason (`publishBlockedReason`).
  */
 export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Promise<number> {
   const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
@@ -102,6 +98,7 @@ export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Pr
         lte(items.publishAt, now),
         // Respect any unpublish bound that has not yet elapsed.
         or(isNull(items.unpublishAt), gt(items.unpublishAt, now)),
+        editorialGateClause(),
         siteScopeWhere(items.siteId, deps.scope),
         excluded.length > 0 ? notInArray(items.siteId, [...excluded]) : undefined,
       ),
@@ -118,7 +115,7 @@ export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Pr
       .update(items)
       .set({ status: 'published', editorialState: 'published', updatedAt: new Date(), version: nextItemVersion(), ...publishStampsSql() })
       // Item ids are unique per site only: match the site too.
-      .where(and(eq(items.siteId, row.siteId), eq(items.id, row.id), ne(items.status, 'published')));
+      .where(and(eq(items.siteId, row.siteId), eq(items.id, row.id), ne(items.status, 'published'), editorialGateClause()));
   }
 
   // Revalidate affected collections once.
