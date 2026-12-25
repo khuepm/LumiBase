@@ -189,7 +189,8 @@ _No unreleased changes yet._
 - **Feature catalog API** (epic feature-lifecycle), for site admins at `/api/v1/system/feature-catalog`: list features
   with their state, preflight a change, make it, verify, read the history and roll back. The same reads
   are agent tools: `listFeatures`, `getFeature`, `preflightFeature`, `verifyFeature`, `listFeatureChanges` (stdio:
-  `list_features`, `get_feature`, `preflight_feature`, `verify_feature`, `list_feature_changes`).
+  `list_features`, `get_feature`, `preflight_feature`, `verify_feature`, `list_feature_changes`). The feature
+  `approvals` reports an expiry sweep that does not run and a stored deadline that is ignored.
 - **Studio: Settings → System → Features** (epic feature-lifecycle): every feature with its switches, a check, and the
   history with undo. Site admins only.
 - **Agents can propose feature changes** (epic feature-lifecycle): `proposeFeatureChange` and `rollbackFeatureChange`
