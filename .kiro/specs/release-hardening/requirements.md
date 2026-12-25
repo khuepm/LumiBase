@@ -2,7 +2,7 @@
 
 > v2.7.0 · epic E21 `release-hardening` · phiên research/reviewer · 2026-12-25
 > Cây đã kiểm: ứng viên 2.7.0 tại `74cc5ce` (PR 1348), so với `origin/main`.
-> Phạm vi: làm cho những gì 2.7.0 **đã chứa** an toàn để phát hành. Không có tính năng mới.
+> Phạm vi: làm cho những gì 2.7.0 **đã chứa** an toàn để phát hành. Không có tính năng mới. Một migration (`0098`, H3).
 > Search và indexing thuộc E16; sửa migration runner (database đi trước code) thuộc E11. Cả hai không nằm ở đây.
 
 ## 0. Cách đọc
@@ -47,15 +47,18 @@ quyền tương ứng theo collection, row rule và field rule mà `ItemService`
 2. Duyệt hoặc từ chối cần quyền `update` trên item đó và một user đăng nhập LumiBase; API key và phiên impersonation
    nhận `403`.
 3. Hàng đợi review chỉ trả review của item mà người gọi đọc được.
-4. Token của realm `frontend` và tài khoản không có Studio access nhận `403 APP_ACCESS_DENIED`.
+4. Principal của realm `frontend` và user không có Studio access bị từ chối tường minh (`403 APP_ACCESS_DENIED`); không
+   dùng path prefix, để API key có `update` vẫn gửi review được.
 5. Chuyển trạng thái nào đổi `items.status` còn cần quyền ghi field `status`, như một lần cập nhật item thường.
 
 **R2 — Releases theo quyền trên từng item.** Một release là một lần ghi vào mọi item trong nó.
 1. Thêm item vào release cần quyền `update` trên item đó.
 2. Tạo, sửa, đặt lịch, xoá release cần quyền `update` trên mọi item đang có trong release.
 3. Đọc release chỉ liệt kê item người gọi đọc được; release không có item nào đọc được và không do người gọi tạo trả `404`.
-4. Publish theo lịch chạy với quyền của principal đã đặt lịch, kiểm tại lúc publish, kể cả với release đặt lịch từ trước
-   khi nâng cấp. Không còn principal hoặc không còn quyền: không publish, release ghi rõ lý do.
+   Release rỗng chỉ người tạo và site admin thấy. Là người tạo release không cho thêm quyền nào trên item.
+4. Publish theo lịch chạy với quyền hiện tại của principal đã đặt lịch (user hoặc API key), kiểm tại lúc publish. Không
+   có principal hoặc không còn quyền: không publish, release thành `failed` kèm lý do. Release đặt lịch từ trước khi nâng
+   cấp không ghi principal nên thành `failed` kèm lý do và đặt lịch lại được.
 5. Token của realm `frontend` nhận `403`; API key vẫn dùng được theo đúng quyền của nó.
 6. Vì release đặt `targetStatus`, quyền trên item ở các mục trên gồm cả quyền ghi field `status`.
 
@@ -135,8 +138,10 @@ Xem `tasks.md` §C. Không mục nào làm lộ dữ liệu hay cho ghi trái qu
 |---|---|
 | H1 | R1–R7 và R3 đều vào 2.7.0. Các route đọc cấu hình trả `200` cho end user là dòng backlog B407 cho 2.8.0 |
 | H2 | Chuyển trạng thái đổi `items.status` cần thêm quyền ghi field `status` (R1.5, R2.6) |
-| H3 | Publish theo lịch dùng quyền của principal đã đặt lịch, kiểm lúc publish, kể cả release cũ (R2.4). Thay cho phương án "kiểm lúc đặt lịch" trong bản đầu của `design.md` §3 |
-| H4 | Editorial và `pageviews/stats` vào `STUDIO_ACCESS_PATH_PREFIXES`; releases từ chối frontend user tường minh, API key giữ đường theo quyền |
+| H3 | Publish theo lịch dùng quyền hiện tại của principal đã đặt lịch, kiểm lúc publish (R2.4). Migration `0098` trên `lumibase_releases`: `created_by_principal`, `scheduled_by_principal`, jsonb nullable, không backfill. Release đặt lịch từ trước khi nâng cấp thành `failed` kèm lý do, đặt lịch lại được |
+| H4 | Editorial và releases: không path prefix; từ chối tường minh principal `frontend` và user không có Studio access; API key giữ đường theo quyền (key có `update` gửi review được; chỉ người đăng nhập duyệt hoặc từ chối). `pageviews/stats`: site admin |
+| H7 | `submit-review` chỉ cần `update`. Quyền ghi `status` cần cho mọi chuyển trạng thái đổi `items.status`, cho release, và cho `publishAt`/`unpublishAt` của item nếu implementer tái hiện được chỗ thiếu. Nếu một lần duyệt dẫn tới publish mà không qua phép kiểm nào nữa thì duyệt cũng cần quyền `status` |
+| H8 | Release rỗng: người tạo và site admin thấy; là người tạo không cho quyền trên item |
 | H5 | Push: subscription đã lưu của user không có Studio access bị lọc lúc gửi |
 | H6 | Phép quét route thành test CI thường trực có allow-list kèm lý do |
 

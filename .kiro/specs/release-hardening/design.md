@@ -1,7 +1,7 @@
 # Release hardening (E21) — design
 
-> Đi kèm `requirements.md`. Mỗi mục: cách sửa nhỏ nhất dùng lại thứ đã có. Không migration, không flag mới, không
-> endpoint mới. Chi tiết về hành vi hiện tại của code đã phát hành không ghi ở đây (xem `requirements.md` §0).
+> Đi kèm `requirements.md`. Mỗi mục: cách sửa nhỏ nhất dùng lại thứ đã có. Một migration (`0098`, §3), không flag mới,
+> không endpoint mới. Chi tiết về hành vi hiện tại của code đã phát hành không ghi ở đây (xem `requirements.md` §0).
 
 ## 1. Nguyên tắc chung
 
@@ -26,7 +26,8 @@
 | `POST /:collection/:id/approve`, `/reject` | `assertItemAccess(collection, id, 'update')` **và** `isLocalHumanDecider(approvalDeciderFromAuth(auth))` (hàm đang dùng ở `routes/settings.ts`); thiếu thì `403 HUMAN_APPROVAL_REQUIRED` |
 | `GET /reviews` | lọc sau truy vấn: giữ review mà `assertItemAccess(collection, itemId, 'read')` qua. `limit` đã ≤ 200 |
 
-Thêm `/api/v1/editorial` vào `STUDIO_ACCESS_PATH_PREFIXES`. `EditorialService` không đổi: nó vẫn là lớp ghi trạng thái,
+Không thêm path prefix (H4): route từ chối tường minh `auth.isFrontendUser` và user session không có `appAccess`
+(`403 APP_ACCESS_DENIED`); API key đi tiếp và chịu các phép kiểm trong bảng. `EditorialService` không đổi: nó vẫn là lớp ghi trạng thái,
 quyền nằm ở route như các route khác ("route mỏng, uỷ quyền cho service" vẫn đúng vì phép kiểm là của `ItemService`).
 
 Luật reviewer tách biệt (`requireSeparateReviewer`) nhờ đó luôn có `userId` để so.
@@ -41,13 +42,14 @@ Luật reviewer tách biệt (`requireSeparateReviewer`) nhờ đó luôn có `u
 - `get`, `list`, `validate`: bỏ khỏi danh sách item những item không qua `assertItemAccess(…, 'read')`; release không còn
   item nào đọc được và `createdBy` khác người gọi → `404`.
 - `publish` thủ công: giữ nguyên, nó đã chạy bằng `ItemService` của request.
-- **Theo lịch (quyết định H3).** `sweepDueReleases` dựng
-  `ItemService` cho principal đã đặt lịch (`itemServiceForPrincipal` với permission context của người đó, như
-  `agent-run-worker.ts` làm cho job có principal) và publish qua đó, nên quyền được kiểm tại lúc publish. Không dựng được
-  principal (user đã xoá, release không ghi người đặt lịch) hoặc một item bị từ chối: release thành `failed` với
-  `statusReason` nêu lý do, không thử lại. Áp cho cả release đặt lịch từ trước khi nâng cấp. Principal là API key: bảng
-  release hôm nay chỉ có `createdBy` (user); implementer đề xuất cách ghi mà **không cần migration** (ví dụ trong
-  `maintenanceWindow`/metadata sẵn có) hoặc xin migration qua điều phối.
+- **Theo lịch (H3).** Migration `0098` thêm vào `lumibase_releases` hai cột jsonb nullable, không backfill:
+  `created_by_principal` và `scheduled_by_principal` (tham chiếu principal: loại, id user hoặc id API key; không chứa
+  token, role hay quyền). Route ghi cột thứ hai mỗi lần `publishAt` được đặt hoặc đổi. `sweepDueReleases` dựng
+  `ItemService` cho principal đó với quyền **hiện tại** của nó (`itemServiceForPrincipal`, như `agent-run-worker.ts` làm
+  cho job có principal) và publish qua đó. Không có principal (kể cả mọi release đặt lịch trước khi nâng cấp), principal
+  đã bị xoá hoặc thu hồi, hoặc một item bị từ chối: release thành `failed` với `statusReason`, không thử lại; đặt lịch
+  lại thì ghi principal mới và chạy bình thường. Migration chỉ thêm cột, code 2.6 bỏ qua chúng.
+- **Release rỗng (H8).** `get`/`list` trả release không có item cho người tạo (`created_by_principal`) và site admin.
 - **Field `status` (H2).** Mọi phép kiểm `update` ở mục này đi kèm quyền ghi field `status`
   (`assertWritableData(collection, { status })` hoặc phép kiểm field mà `ItemService.patch` đang dùng cho `status`).
 - Realm: route từ chối `auth.isFrontendUser` (`403 APP_ACCESS_DENIED`). Không đưa `/api/v1/releases` vào
@@ -55,7 +57,7 @@ Luật reviewer tách biệt (`requireSeparateReviewer`) nhờ đó luôn có `u
   Implementer xác nhận lại điều này bằng test trước khi chọn; nếu API key có quyền vẫn qua được bức tường thì dùng prefix
   cho đồng nhất.
 
-Release đã đặt lịch từ trước khi nâng cấp theo cùng luật: publish nếu người đặt lịch còn quyền. Upgrade note kèm câu rà
+Upgrade note nói rõ release đã đặt lịch từ trước khi nâng cấp sẽ thành `failed` và cần đặt lịch lại, kèm câu rà
 soát `SELECT id, site_id, name, created_by, publish_at FROM lumibase_releases WHERE status = 'scheduled'`.
 
 ## 4. R3 — Health
@@ -73,8 +75,8 @@ probe), bọc `try/catch`, không chặn khởi động. `/health/live` không �
 
 | Mục | Sửa |
 |---|---|
-| R4 | `pageviewsRouter.get('/stats', requireSiteAdmin(), …)`; `statsQuerySchema` thêm `refine`: `to >= from` và `to − from ≤ 366` ngày |
-| R5 | thêm `/api/v1/push` vào `STUDIO_ACCESS_PATH_PREFIXES`; `pushRouter.post('/test', requireSiteAdmin(), …)` |
+| R4 | `pageviewsRouter.get('/stats', requireSiteAdmin(), …)` (`requireSiteAdmin` đã từ chối principal `frontend`); `statsQuerySchema` thêm `refine`: `to >= from` và `to − from ≤ 366` ngày |
+| R5 | thêm `/api/v1/push` vào `STUDIO_ACCESS_PATH_PREFIXES`; `pushRouter.post('/test', requireSiteAdmin(), …)`; lúc gửi, bỏ qua subscription đã lưu của user không có Studio access (H5) |
 | R6 | `requireSiteAdmin()` trên `POST /`, `POST /bulk`, `POST /import`, `PATCH /:id`, `DELETE /:id` của `translationsRouter` |
 | R7 | bỏ `app.route('/api/v1/utils', utilsRouter)` ở đầu `index.ts`, mount `api.route('/utils', utilsRouter)` cạnh `cacheUtilsRouter`; `GET /utils/health` và `/utils/version` nếu cần công khai thì tách router nhỏ ở lại `app`; `revalidate` thêm `requireSiteAdmin()` |
 

@@ -1,7 +1,7 @@
 # Release hardening (E21) — tasks
 
 > Xếp theo hạng. Mỗi task: file, test phải đỏ hôm nay, điều kiện xong. Số đặt chỗ: Setup Impact 650–659, backlog
-> B400–B409. Không migration.
+> B400–B409. Một migration: `0098` (T2).
 > Với T1–T7 (code đã phát hành): test nêu **luật phải đúng**; lần chạy cho thấy luật đó hôm nay chưa đúng đã gửi điều
 > phối bằng tin nhắn, không ghi ở đây. Implementer viết test trước, thấy nó đỏ, rồi mới sửa.
 > Mọi test route đi qua app thật (`apps/cms/src/index.ts`) với năm principal ở `design.md` §1, và có một ca đối chứng
@@ -10,27 +10,30 @@
 ## A. Blocker
 
 ### T1 — Editorial theo quyền người gọi (R1)
-- **File:** `apps/cms/src/routes/editorial.ts`, `apps/cms/src/middleware/studio-access.ts`,
+- **File:** `apps/cms/src/routes/editorial.ts`,
   test mới `apps/cms/src/routes/__tests__/editorial-authz.db.integration.test.ts`.
 - **Test:** (a) member không có policy, end user, API key không policy, scoped key: `submit-review`, `approve`, `reject`
   đều bị từ chối và `items.editorial_state` không đổi; (b) member chỉ có `read`: bị từ chối; (c) member có `update` nhưng
   row rule không khớp item: `404`; (d) API key có `update`: gửi review được, duyệt thì `403`; (e) `GET /reviews` chỉ
   trả review của item đọc được; (f) admin: cả ba thao tác chạy như trước; (g) `requireSeparateReviewer` vẫn chặn người
   tự duyệt; (h) role có `update` nhưng không ghi được field `status` bị từ chối ở chuyển trạng thái đổi `items.status` (H2).
-- **Xong khi:** bảy ca xanh; ba đột biến (bỏ `assertItemAccess`, bỏ phép kiểm người, bỏ prefix) đều làm đỏ; upgrade note có.
+- **Xong khi:** bảy ca xanh; ba đột biến (bỏ `assertItemAccess`, bỏ phép kiểm người, bỏ phép từ chối realm) đều làm đỏ; upgrade note có.
 
 ### T2 — Releases theo quyền trên từng item (R2)
-- **File:** `apps/cms/src/services/release-service.ts`, `apps/cms/src/routes/releases.ts`,
+- **File:** `packages/database/drizzle/0098_*.sql` + journal + `packages/database/src/schema/`,
+  `apps/cms/src/services/release-service.ts`, `apps/cms/src/routes/releases.ts`,
   test mới `apps/cms/src/routes/__tests__/releases-authz.db.integration.test.ts`.
 - **Test:** (a) bốn principal không quyền: tạo release rỗng theo `design.md` §3, nhưng `addItems` với item không có
   `update` bị từ chối và release không đổi; (b) đặt `publishAt` trên release có item không `update` được: từ chối;
   (c) **theo lịch (H3):** sweep publish bằng quyền của người đặt lịch tại lúc publish; người đặt lịch mất quyền, bị
   xoá, hoặc release không ghi principal: không publish, `statusReason` nêu lý do; release đặt lịch từ trước khi nâng cấp
-  theo cùng luật; (c2) role có `update` nhưng không ghi được field `status` bị từ chối (H2); (d) `get`/`list`/`validate` không nêu item không đọc được; release của người khác không có item đọc
+  thành `failed` kèm lý do và đặt lịch lại thì publish; release do API key đặt lịch publish bằng quyền hiện tại của key, key
+  bị thu hồi thì không; (c3) release rỗng: người tạo và admin thấy, người khác `404` (H8); (c2) role có `update` nhưng không ghi được field `status` bị từ chối (H2); (d) `get`/`list`/`validate` không nêu item không đọc được; release của người khác không có item đọc
   được: `404`; (e) xoá release của người khác có item không `update` được: từ chối; (f) end user: `403` trên mọi route;
   (g) admin và API key có `update`: tạo, thêm, đặt lịch, publish thủ công và theo lịch chạy như trước.
 - **Xong khi:** bảy ca xanh; đột biến bỏ phép kiểm ở `addOneItem` và ở `patch` đều làm đỏ; upgrade note có câu về
-  release đã đặt lịch từ trước và câu SQL rà soát.
+  release đã đặt lịch từ trước và câu SQL rà soát; migration `0098` chạy hai lần sạch trên database 2.6 đã có release,
+  code 2.6 chạy được trên schema mới; CHANGELOG mục Migrations có `0098`.
 
 ### T3 — Health probe chỉ đọc (R3)
 - **File:** `packages/runtime/src/interfaces/` (QueueProvider), `packages/runtime/src/adapters/docker/queue.ts`,
@@ -124,6 +127,12 @@
 T1, T2, T3 trước (blocker), mỗi cái một commit có test. Rồi T5, T4, T6, T7 (một dòng cổng mỗi cái), T8, T9, T10, cuối
 cùng T11. Ước lượng code sản phẩm: T2 khoảng 80 dòng, T1 và T3 khoảng 30–40 dòng mỗi cái, còn lại dưới 15 dòng mỗi cái
 trừ T10. Việc nào phình quá cỡ đó thì dừng và báo điều phối.
+
+### T13 — `publishAt`/`unpublishAt` của item (H7)
+- **File:** `apps/cms/src/services/item-service.ts`, test item có sẵn.
+- **Test:** role có `update` trên field dữ liệu nhưng không ghi được `status` đặt `publishAt`/`unpublishAt`: mong bị từ
+  chối. Implementer chạy trước; **nếu hôm nay đã bị từ chối thì đóng task, ghi kết quả, không sửa gì**.
+- **Xong khi:** test xanh và đột biến làm nó đỏ, hoặc ghi "không tái hiện" kèm lệnh đã chạy.
 
 ### T12 — Phép quét route thành test thường trực (H6)
 - **File:** test mới `apps/cms/src/__tests__/route-authz-sweep.db.integration.test.ts` và một file allow-list cạnh nó.
