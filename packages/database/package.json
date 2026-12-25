@@ -12,6 +12,8 @@
   },
   "scripts": {
     "generate": "drizzle-kit generate",
+    "snapshot": "tsx scripts/snapshot.ts",
+    "snapshot:check": "tsx scripts/snapshot.ts --check",
     "migrate": "tsx scripts/migrate.ts",
     "migrate:remote": "tsx scripts/migrate.ts",
     "migrate:kit": "drizzle-kit migrate",
