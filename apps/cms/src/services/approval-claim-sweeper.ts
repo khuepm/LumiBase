@@ -258,7 +258,9 @@ async function announceExpiringApprovals(
   now: Date,
 ): Promise<void> {
   try {
-    const deadlineText = sql`to_char(${agentApprovals.expiresAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+    // These columns are `timestamp` holding UTC. Everything stays in that type: a
+    // `timestamptz` here would be read in the session's time zone.
+    const deadlineText = sql`to_char(${agentApprovals.expiresAt}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
     const expiring = await deps.db
       .select({
         id: agentApprovals.id,
@@ -273,7 +275,7 @@ async function announceExpiringApprovals(
           eq(agentApprovals.status, 'pending'),
           gt(agentApprovals.expiresAt, now),
           lte(agentApprovals.expiresAt, new Date(now.getTime() + 24 * HOUR_MS)),
-          sql`${agentApprovals.expiresAt} - ${now.toISOString()}::timestamptz <= (${agentApprovals.expiresAt} - ${agentApprovals.createdAt}) / 2`,
+          sql`${agentApprovals.expiresAt} - ${now.toISOString()}::timestamp <= (${agentApprovals.expiresAt} - ${agentApprovals.createdAt}) / 2`,
           // A notice for this deadline is at most 24 hours old, which bounds the lookup.
           notExists(
             deps.db

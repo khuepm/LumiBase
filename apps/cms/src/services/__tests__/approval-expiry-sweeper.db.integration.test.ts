@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { agentApprovals, agentGoals, agentRuns, aiApprovals, collections, contentIntents, fields, items, settings, type Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../__tests__/helpers/approval-fixture';
@@ -171,6 +171,27 @@ describe.skipIf(!hasDbIntegrationUrl)('approval expiry sweep — DB integration'
     await f.setDeadline(expected[0]!, ahead(2 * HOUR));
     await sweep({ notify });
     expect(notify).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['Asia/Ho_Chi_Minh', 'America/Los_Angeles'])('announces the same deadlines once when the database session runs in %s', async (zone) => {
+    const minute = 60_000;
+    const seed = async (createdAt: Date, expiresAt: Date) => {
+      const { agentId } = await f.park();
+      await db.update(agentApprovals).set({ createdAt, expiresAt }).where(eq(agentApprovals.id, agentId));
+      return agentId;
+    };
+    const due = [await seed(ago(145 * HOUR), ahead(23 * HOUR)), await seed(ago(70 * minute), ahead(50 * minute))];
+    await seed(ago(30 * minute), ahead(90 * minute));
+
+    const notify = vi.fn();
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('timezone', ${zone}, true)`);
+      const inZone = tx as unknown as Database;
+      await sweep({ db: inZone, notify });
+      await sweep({ db: inZone, notify });
+    });
+    expect(notify.mock.calls.map(([, input]) => input.entityId).sort()).toEqual([...due].sort());
+    expect(await f.events('approval.expiring')).toHaveLength(2);
   });
 
   it('a failing notice stops nothing', async () => {
