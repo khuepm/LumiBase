@@ -629,6 +629,8 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
       expect((await releaseRow(id))!.status).toBe('partially_failed');
       expect((await itemRow(kept)).status).toBe('published');
       expect((await itemRow(lost)).status).toBe('draft');
+      const outcomes = Object.fromEntries((await contentsOf(id)).map((r) => [r.itemId, [r.outcome, r.outcomeReason]]));
+      expect(outcomes).toEqual({ [kept]: ['published', null], [lost]: ['failed', 'FORBIDDEN'] });
     });
 
     it('publishes nothing in all-or-nothing when the scheduler lost one item', async () => {
@@ -658,6 +660,41 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
         expect(row, reason).toMatchObject({ status: 'failed' });
         expect(row!.statusReason).toContain(reason);
         expect((await itemRow(target)).status).toBe('draft');
+      }
+    });
+
+    it('publishes nothing in either mode once the key that scheduled it was revoked', async () => {
+      for (const atomicityMode of ['all_or_nothing', 'best_effort']) {
+        const ci = await key([{ collection: POSTS, action: 'read' }, { collection: POSTS, action: 'update' }]);
+        const targets = [await item(), await item()];
+        const id = await schedule(ci, targets, { atomicityMode });
+        await db.update(apiKeys).set({ revokedAt: new Date() }).where(eq(apiKeys.id, ci.id));
+        await sweep();
+        expect((await releaseRow(id))!.statusReason, atomicityMode).toContain('API_KEY_REVOKED');
+        for (const target of targets) expect((await itemRow(target)).status).toBe('draft');
+      }
+    });
+
+    it('never publishes an unapproved item of an editorial collection, by hand or on schedule', async () => {
+      for (const how of ['by hand', 'on schedule']) {
+        for (const atomicityMode of ['all_or_nothing', 'best_effort']) {
+          const label = `${how}, ${atomicityMode}`;
+          const [free, waiting, approved] = [await item(), await item({ collection: GATED, editorialState: 'in_review' }), await item({ collection: GATED, editorialState: 'approved' })];
+          const caller = await as('admin');
+          const made = await call(caller, 'POST', '/releases', { name: label, atomicityMode });
+          const path = `/releases/${made.data.id}`;
+          const addItems = [{ collection: POSTS, itemId: free }, ...[waiting, approved].map((itemId) => ({ collection: GATED, itemId }))];
+          const filled = await call(caller, 'PATCH', path, { addItems, ...(how === 'on schedule' ? { publishAt: new Date(at).toISOString() } : {}) });
+          expect(filled.status, label).toBe(200);
+          if (how === 'by hand') await call(caller, 'POST', `${path}/publish`, {});
+          else await sweep();
+
+          expect(await itemRow(waiting), label).toMatchObject({ status: 'draft', editorialState: 'in_review' });
+          const rest = atomicityMode === 'best_effort' ? 'published' : 'draft';
+          expect([(await itemRow(free)).status, (await itemRow(approved)).status], label).toEqual([rest, rest]);
+          expect((await contentsOf(made.data.id)).find((r) => r.itemId === waiting), label)
+            .toMatchObject({ outcome: 'failed', outcomeReason: 'EDITORIAL_GATE_REQUIRED' });
+        }
       }
     });
 
@@ -788,6 +825,30 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
       await db.update(items).set({ editorialState: 'approved' }).where(eq(items.id, blocked[0]!));
       expect(await sweep()).toBe(1);
       expect((await itemRow(blocked[0]!)).status).toBe('published');
+    });
+
+    it('does not publish an item whose approval is withdrawn while the sweep runs', async () => {
+      const id = await item({ collection: GATED, editorialState: 'approved' });
+      await db.update(items).set({ publishAt: new Date(Date.now() - 60_000) }).where(eq(items.id, id));
+      // Withdrawn after the sweep listed the item, before it writes.
+      let listed = false;
+      const racing = new Proxy(db, {
+        get: (target, prop) =>
+          prop === 'update'
+            ? (table: never) => ({
+                set: (values: never) => ({
+                  where: async (where: never) => {
+                    listed = true;
+                    await target.update(items).set({ editorialState: 'draft' }).where(eq(items.id, id));
+                    return target.update(table).set(values).where(where);
+                  },
+                }),
+              })
+            : Reflect.get(target, prop),
+      });
+      await sweepDuePublish({ db: racing, scope: { include: [A, B] } });
+      expect(listed).toBe(true);
+      expect(await itemRow(id)).toMatchObject({ status: 'draft', editorialState: 'draft' });
     });
   });
 

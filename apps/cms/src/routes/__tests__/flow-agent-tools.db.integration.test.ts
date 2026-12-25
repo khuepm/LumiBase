@@ -305,7 +305,10 @@ describe.skipIf(!hasDbIntegrationUrl)('flow agent tools — real chain, DB integ
     it('deleteFlow waits for approval whatever the autonomy level', async () => {
       await new AutonomyService({ db, siteId: SITE }).setGrant('lumibase-copilot', 'flows:write', 4);
       const before = await state();
-      expect(await harness(true).execute('deleteFlow', oldArgs('deleteFlow'), ['flows:write'], 'test')).toMatchObject({ status: 'pending_approval' });
+      // For a non-admin too: the test above shows that the approved call is then refused.
+      for (const isAdmin of [true, false]) {
+        expect(await harness(isAdmin).execute('deleteFlow', oldArgs('deleteFlow'), ['flows:write'], 'test')).toMatchObject({ status: 'pending_approval' });
+      }
       expect(await state()).toEqual(before);
     });
 

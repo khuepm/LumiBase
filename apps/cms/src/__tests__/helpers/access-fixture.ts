@@ -28,6 +28,8 @@ import { provisionSite } from '../../services/site-provisioning';
 export interface Grant {
   collection: string;
   action: string;
+  /** Every field when absent. */
+  fields?: string[];
 }
 /** `studio` is the policy's Studio access; no grants means no permission row at all. */
 export type Members = Record<string, { studio: boolean; grants?: Grant[] }>;

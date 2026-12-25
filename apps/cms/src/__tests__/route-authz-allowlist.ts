@@ -5,8 +5,10 @@
  * route that checks the caller after it validates the request is listed too.
  */
 
-export type Principal = 'member' | 'end user' | 'API key';
-export const ALL: readonly Principal[] = ['member', 'end user', 'API key'];
+export type Principal = 'member' | 'end user' | 'API key' | 'organization key' | 'connector token';
+export const ALL: readonly Principal[] = ['member', 'end user', 'API key', 'organization key', 'connector token'];
+/** Callers that belong to the site; a foreign organization key and a connector token are refused. */
+export const SITE_CALLERS: readonly Principal[] = ['member', 'end user', 'API key'];
 
 export interface OpenRoutes {
   reason: string;
@@ -22,7 +24,6 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
       'Public: liveness, metrics, version and documentation. Details need the observability token or are not configured here.',
     routes: [
       'POST /api/v1/instance/organizations',
-      'GET /api/v1/openapi.json',
       'GET /api/v1/ops/diagnostics',
       'GET /api/v1/ops/errors',
       'GET /api/v1/ops/errors/:requestId',
@@ -30,7 +31,6 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
       'GET /api/v1/setup/capabilities',
       'POST /api/v1/setup/complete',
       'GET /api/v1/setup/state',
-      'GET /api/v1/system/features',
       'GET /api/v1/system/version',
       'GET /api/v1/utils/health',
       'GET /api/v1/utils/version',
@@ -39,6 +39,15 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
       'GET /health/ready',
       'GET /metrics',
       'GET /test-auth',
+    ],
+  },
+  {
+    reason:
+      'Public: liveness, metrics, version and documentation. Details need the observability token or are not configured here.',
+    who: SITE_CALLERS,
+    routes: [
+      'GET /api/v1/openapi.json',
+      'GET /api/v1/system/features',
     ],
   },
   {
@@ -72,7 +81,6 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
       'POST /api/v1/auth/logout',
       'POST /api/v1/auth/magic-link/request',
       'POST /api/v1/auth/magic-link/verify',
-      'GET /api/v1/auth/me',
       'POST /api/v1/auth/otp/request',
       'POST /api/v1/auth/otp/verify',
       'POST /api/v1/auth/passkey/options',
@@ -81,7 +89,6 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
       'POST /api/v1/auth/register',
       'POST /api/v1/auth/resend-verification',
       'POST /api/v1/auth/reset-password',
-      'POST /api/v1/auth/site-invite',
       'POST /api/v1/auth/social/:provider/start',
       'GET /api/v1/auth/social/callback/:siteId/:provider',
       'POST /api/v1/auth/social/callback/:siteId/:provider',
@@ -93,6 +100,15 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
       'GET /api/v1/hosted-auth/hosted-auth.js',
       'GET /api/v1/hosted-auth/reset-password',
       'GET /api/v1/hosted-auth/verify-email',
+    ],
+  },
+  {
+    reason:
+      'Sign-in, registration, invitations and recovery: the request carries its own proof.',
+    who: SITE_CALLERS,
+    routes: [
+      'GET /api/v1/auth/me',
+      'POST /api/v1/auth/site-invite',
     ],
   },
   {
@@ -125,8 +141,6 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
       'GET /api/v1/forms/:formId/public',
       'POST /api/v1/forms/:formId/submissions',
       'POST /api/v1/pageviews/:site_id/hit',
-      'GET /api/v1/portal/comments',
-      'POST /api/v1/portal/comments',
       'GET /api/v1/portal/config',
       'GET /api/v1/portal/email/c',
       'GET /api/v1/portal/email/o',
@@ -141,7 +155,17 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
   },
   {
     reason:
+      'Public delivery: published content, beacons, unsubscribe links and links whose token is the credential.',
+    who: SITE_CALLERS,
+    routes: [
+      'GET /api/v1/portal/comments',
+      'POST /api/v1/portal/comments',
+    ],
+  },
+  {
+    reason:
       'The caller’s own account or membership.',
+    who: SITE_CALLERS,
     routes: [
       'GET /api/v1/me/admin-path',
       'GET /api/v1/me/automated-decisions',
@@ -197,16 +221,24 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
   {
     reason:
       'The caller’s own account or membership.',
-    who: ['member'],
+    who: ['member', 'organization key'],
     routes: [
       'GET /api/v1/orgs',
       'POST /api/v1/orgs',
+    ],
+  },
+  {
+    reason:
+      'The caller’s own account or membership.',
+    who: ['member'],
+    routes: [
       'GET /api/v1/permissions/me',
     ],
   },
   {
     reason:
       'The caller’s own rows: conversations, imports, layout, presets, preview tokens, subscriptions, votes. A site admin sees more.',
+    who: SITE_CALLERS,
     routes: [
       'GET /api/v1/ai/conversations',
       'DELETE /api/v1/ai/conversations/:id',
@@ -255,7 +287,7 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
   {
     reason:
       'Organization routes: 404 to people who are not in the organization, so that its existence is not told.',
-    who: ['member'],
+    who: ['member', 'organization key'],
     routes: [
       'DELETE /api/v1/orgs/:orgId',
       'GET /api/v1/orgs/:orgId',
@@ -282,6 +314,7 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
   {
     reason:
       'Item routes decide per collection and item (`ItemService`), after they read the request; an unknown collection is a 404.',
+    who: SITE_CALLERS,
     routes: [
       'GET /api/v1/items/:collection',
       'POST /api/v1/items/:collection',
@@ -319,6 +352,7 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
   {
     reason:
       'Reviews and releases show only what the caller may read, and ask for item permissions (`content-workflow-caller.ts`).',
+    who: SITE_CALLERS,
     routes: [
       'POST /api/v1/releases',
     ],
@@ -340,6 +374,7 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
   {
     reason:
       'Site configuration that Studio and site front ends read; it holds no secret. Writing it is refused.',
+    who: SITE_CALLERS,
     routes: [
       'GET /api/v1/languages',
       'GET /api/v1/languages/catalog',
@@ -375,6 +410,7 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
   {
     reason:
       'Dashboards: definitions are readable on the site; writes need Studio access and panel data needs `read` (`insights.ts`), after the row is found.',
+    who: SITE_CALLERS,
     routes: [
       'GET /api/v1/dashboards',
       'GET /api/v1/dashboards/:id',
@@ -417,14 +453,27 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
   {
     reason:
       'Asks for its permission after it validates the request: `ShareService`, `preview.ts`, `files.ts` (tus), the MCP transport, `realtime.ts` (a ticket holds the caller’s own rights).',
+    who: SITE_CALLERS,
     routes: [
       'OPTIONS /api/v1/files/tus',
       'PATCH /api/v1/files/tus/:id',
+    ],
+  },
+  {
+    reason:
+      'Asks for its permission after it validates the request: `ShareService`, `preview.ts`, `files.ts` (tus), the MCP transport, `realtime.ts` (a ticket holds the caller’s own rights).',
+    who: ['member', 'end user', 'API key', 'connector token'],
+    routes: [
       'GET /api/v1/mcp',
       'POST /api/v1/mcp',
+    ],
+  },
+  {
+    reason:
+      'Asks for its permission after it validates the request: `ShareService`, `preview.ts`, `files.ts` (tus), the MCP transport, `realtime.ts` (a ticket holds the caller’s own rights).',
+    routes: [
       'GET /api/v1/mcp/sites/:siteId',
       'POST /api/v1/mcp/sites/:siteId',
-      'POST /api/v1/shares',
     ],
   },
   {
@@ -432,7 +481,6 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
       'Asks for its permission after it validates the request: `ShareService`, `preview.ts`, `files.ts` (tus), the MCP transport, `realtime.ts` (a ticket holds the caller’s own rights).',
     who: ['member', 'end user'],
     routes: [
-      'POST /api/v1/preview/token',
       'POST /api/v1/shares/:id/revoke',
     ],
   },
@@ -447,6 +495,7 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
   {
     reason:
       'Harmless for any signed-in caller: renders the text it was sent, or submits an extension for review.',
+    who: SITE_CALLERS,
     routes: [
       'POST /api/v1/utils/render-template',
     ],
