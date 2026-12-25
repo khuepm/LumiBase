@@ -15,6 +15,7 @@ import { releasesRouter } from '../releases';
 function fakeDb(insertReturns: unknown[] = [{ id: 'rel_1', status: 'draft', name: 'X' }]): Database {
   const selectFluent = {
     from: () => selectFluent,
+    innerJoin: () => selectFluent,
     where: () => selectFluent,
     orderBy: () => selectFluent,
     limit: () => selectFluent,
@@ -34,7 +35,10 @@ function buildApp(db: Database): Hono<AppEnv> {
   app.use('*', async (c, next) => {
     c.set('db', db);
     c.set('siteId', 'site_1');
-    c.set('auth', { userId: 'usr_1', email: 'e@x.dev', roles: ['admin'], raw: {} } as AppEnv['Variables']['auth']);
+    (c as unknown as { env: Record<string, unknown> }).env = {};
+    // A site key: creating and listing need no item right. Who may do what is
+    // covered by editorial-releases-access.db.integration.test.ts.
+    c.set('auth', { type: 'api_key', apiKeyId: 'key_1', apiKey: { id: 'key_1' }, roles: [], raw: {} } as AppEnv['Variables']['auth']);
     c.set('runtime', {} as AppEnv['Variables']['runtime']);
     await next();
   });

@@ -11,7 +11,7 @@
  * which gates AI writes. The two are independent.
  */
 
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNull } from 'drizzle-orm';
 import { nextItemVersion } from './item-etag';
 import {
   collections,
@@ -22,7 +22,8 @@ import {
   type Database,
 } from '@lumibase/database';
 import { AuditLogger } from '../modules/audit/logger';
-import { publishStampsSql } from './publication-state';
+import { assertStaffCaller, callerUserId, type ContentWorkflowCaller } from './content-workflow-caller';
+import { PUBLISHABLE_EDITORIAL_STATES, publishStampsSql } from './publication-state';
 
 export type EditorialState =
   | 'draft'
@@ -119,7 +120,7 @@ export function applyTransition(from: EditorialState, action: EditorialAction): 
  */
 export function assertEditorialGate(current: EditorialState, nextStatus: ItemStatus): void {
   if (nextStatus !== 'published') return;
-  if (current !== 'approved' && current !== 'scheduled' && current !== 'published') {
+  if (!(PUBLISHABLE_EDITORIAL_STATES as readonly string[]).includes(current)) {
     throw new EditorialError(
       'EDITORIAL_GATE_REQUIRED',
       'Item must be approved before it can be published.',
@@ -131,9 +132,8 @@ export function assertEditorialGate(current: EditorialState, nextStatus: ItemSta
 export interface EditorialServiceDeps {
   db: Database;
   siteId: string;
-  /** Acting user id; recorded on reviews and audit. */
-  userId?: string | null;
-  actorEmail?: string | null;
+  /** Who acts; every item is reached through their own item rights. */
+  caller: ContentWorkflowCaller;
 }
 
 /**
@@ -141,11 +141,23 @@ export interface EditorialServiceDeps {
  * `items.editorial_state`, manages `content_reviews`, enforces the gate and
  * the separate-reviewer rule, and audits every transition. Human sign-off only
  * — never touches `agent_approvals` (Req 9.5).
+ *
+ * A transition is a write to the item, so it needs what an item update needs:
+ * the caller's `update` right on that item, and the right to write `status`
+ * when the transition changes it.
  */
 export class EditorialService {
-  constructor(private readonly deps: EditorialServiceDeps) {}
+  private readonly userId: string | null;
 
+  constructor(private readonly deps: EditorialServiceDeps) {
+    this.userId = callerUserId(deps.caller);
+  }
+
+  /** The item, once the caller is known to have the right to update it. */
   private async resolve(collectionName: string, itemId: string) {
+    await assertStaffCaller(this.deps.caller);
+    await this.deps.caller.items.assertMayPatch(collectionName, itemId, {});
+
     const [coll] = await this.deps.db
       .select()
       .from(collections)
@@ -177,24 +189,39 @@ export class EditorialService {
 
   private async applyAndPersist(
     collectionName: string,
-    itemId: string,
-    current: EditorialState,
+    { item, current }: { item: typeof items.$inferSelect; current: EditorialState },
     action: EditorialAction,
-    collId: string,
   ): Promise<EditorialState> {
     const next = applyTransition(current, action);
-    await this.deps.db
+    const status = statusForEditorialState(next);
+    if (status !== item.status) await this.deps.caller.items.assertMayPatch(collectionName, item.id, { status });
+    // The scheduler publishes an approved item at its publish time and asks
+    // nobody again, so this approval is what publishes it.
+    if (action === 'approve' && item.publishAt) {
+      await this.deps.caller.items.assertMayPatch(collectionName, item.id, { status: 'published' });
+    }
+    const [updated] = await this.deps.db
       .update(items)
       .set({
         editorialState: next,
-        status: statusForEditorialState(next),
+        status,
         updatedAt: new Date(),
         version: nextItemVersion(),
         // Reaching `published` through the workflow is a publish (#687).
-        ...(statusForEditorialState(next) === 'published' ? publishStampsSql() : {}),
+        ...(status === 'published' ? publishStampsSql() : {}),
       })
-      .where(and(scopeSite(items.siteId, this.deps.siteId), eq(items.collectionId, collId), eq(items.id, itemId)));
-    await this.audit(collectionName, itemId, current, next, action);
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, item.collectionId),
+          eq(items.id, item.id),
+          // The state and the rights were checked on this version of the item.
+          eq(items.version, item.version),
+        ),
+      )
+      .returning({ id: items.id });
+    if (!updated) throw new EditorialError('ITEM_CHANGED', 'The item changed meanwhile. Reload it and try again.', 409);
+    await this.audit(collectionName, item.id, current, next, action);
     return next;
   }
 
@@ -207,44 +234,53 @@ export class EditorialService {
   ): Promise<void> {
     await new AuditLogger({ db: this.deps.db, siteId: this.deps.siteId }).write({
       event: 'editorial_transition',
-      actorEmail: this.deps.actorEmail ?? null,
+      actorEmail: this.deps.caller.email,
       requestId: null,
-      metadata: { siteId: this.deps.siteId, collection, itemId, from, to, action, actor: this.deps.userId ?? null },
+      metadata: {
+        siteId: this.deps.siteId, collection, itemId, from, to, action, actor: this.userId,
+        ...(this.deps.caller.principal?.type === 'api_key' ? { apiKeyId: this.deps.caller.principal.apiKeyId } : {}),
+      },
     });
   }
 
   /**
    * List reviews for the review queue (Req 10.3). Optionally filter by status
-   * (default `pending`) and assignee. Site-scoped, newest first.
+   * (default `pending`) and assignee. Site-scoped, newest first, and only the
+   * reviews whose item the caller may read.
    */
   async listReviews(opts: { status?: string; assignedTo?: string; limit?: number } = {}) {
+    await assertStaffCaller(this.deps.caller);
     const status = opts.status ?? 'pending';
     const limit = Math.min(opts.limit ?? 50, 200);
-    const where = and(
-      scopeSite(contentReviews.siteId, this.deps.siteId),
-      eq(contentReviews.status, status),
-      opts.assignedTo ? eq(contentReviews.assignedTo, opts.assignedTo) : undefined,
-    );
     return this.deps.db
-      .select()
+      .select(getTableColumns(contentReviews))
       .from(contentReviews)
-      .where(where)
+      .innerJoin(items, and(eq(items.siteId, contentReviews.siteId), eq(items.id, contentReviews.itemId)))
+      .where(
+        and(
+          scopeSite(contentReviews.siteId, this.deps.siteId),
+          eq(contentReviews.status, status),
+          opts.assignedTo ? eq(contentReviews.assignedTo, opts.assignedTo) : undefined,
+          isNull(items.deletedAt),
+          await this.deps.caller.items.readableItemsWhere(),
+        ),
+      )
       .orderBy(desc(contentReviews.createdAt))
       .limit(limit);
   }
 
   /** Submit an item for review (Req 9.1): create a pending Content_Review. */
   async submitReview(collectionName: string, itemId: string, opts: { assignedTo?: string | null } = {}) {
-    const { coll, item, current } = await this.resolve(collectionName, itemId);
+    const resolved = await this.resolve(collectionName, itemId);
     const revisionId = await this.latestRevisionId(itemId);
-    const next = await this.applyAndPersist(collectionName, itemId, current, 'submit_review', coll.id);
+    const next = await this.applyAndPersist(collectionName, resolved, 'submit_review');
     const [review] = await this.deps.db
       .insert(contentReviews)
       .values({
         siteId: this.deps.siteId,
-        itemId: item.id,
+        itemId: resolved.item.id,
         revisionId,
-        requestedBy: this.deps.userId ?? null,
+        requestedBy: this.userId,
         assignedTo: opts.assignedTo ?? null,
         status: 'pending',
       })
@@ -269,7 +305,16 @@ export class EditorialService {
     reviewStatus: 'approved' | 'rejected',
     reason?: string,
   ) {
-    const { coll, current } = await this.resolve(collectionName, itemId);
+    await assertStaffCaller(this.deps.caller);
+    // The separate-reviewer rule compares people, so it needs a person here.
+    if (!this.deps.caller.isPerson || !this.userId) {
+      throw new EditorialError(
+        'HUMAN_REVIEWER_REQUIRED',
+        'A review is decided by a signed-in person acting as themselves.',
+        403,
+      );
+    }
+    const resolved = await this.resolve(collectionName, itemId);
 
     const [pending] = await this.deps.db
       .select()
@@ -286,30 +331,37 @@ export class EditorialService {
     if (!pending) throw new EditorialError('NO_PENDING_REVIEW', 'No pending review for this item.', 409);
 
     // Separate-reviewer rule (Req 9.3).
-    const meta = (coll.meta as Record<string, unknown> | null) ?? {};
-    if (
-      meta.requireSeparateReviewer === true &&
-      pending.requestedBy &&
-      this.deps.userId &&
-      pending.requestedBy === this.deps.userId
-    ) {
-      throw new EditorialError(
-        'SEPARATE_REVIEWER_REQUIRED',
-        'The reviewer must be different from the author.',
-        409,
-      );
+    const meta = (resolved.coll.meta as Record<string, unknown> | null) ?? {};
+    if (meta.requireSeparateReviewer === true) {
+      if (pending.requestedBy === this.userId) {
+        throw new EditorialError(
+          'SEPARATE_REVIEWER_REQUIRED',
+          'The reviewer must be different from the author.',
+          409,
+        );
+      }
+      // Submitted with an API key, or by an account deleted since: nobody can
+      // tell whether that was the reviewer. Rejecting stays open, so the item
+      // is not stuck.
+      if (!pending.requestedBy && action === 'approve') {
+        throw new EditorialError(
+          'SEPARATE_REVIEWER_REQUIRED',
+          'It is not known who submitted this review. Reject it and have a person submit it again.',
+          409,
+        );
+      }
     }
 
-    const next = await this.applyAndPersist(collectionName, itemId, current, action, coll.id);
+    const next = await this.applyAndPersist(collectionName, resolved, action);
     await this.deps.db
       .update(contentReviews)
       .set({
         status: reviewStatus,
         reason: reason ?? null,
-        decidedBy: this.deps.userId ?? null,
+        decidedBy: this.userId,
         decidedAt: new Date(),
       })
-      .where(eq(contentReviews.id, pending.id));
+      .where(and(scopeSite(contentReviews.siteId, this.deps.siteId), eq(contentReviews.id, pending.id)));
     return { editorialState: next, reviewId: pending.id };
   }
 }

@@ -110,9 +110,9 @@ const unpublishDiscovery: Discovery = {
   row: (s) => [`unpub-${s}`, s, 'c1'],
 };
 const releaseDiscovery: Discovery = {
-  match: (t) => t.startsWith('select "id", "site_id", "maintenance_window" from "lumibase_releases"'),
+  match: (t) => t.startsWith('select "id", "site_id", "maintenance_window", "scheduled_by_principal" from "lumibase_releases"'),
   table: 'lumibase_releases',
-  row: (s) => [`rel-${s}`, s, null],
+  row: (s) => [`rel-${s}`, s, null, null],
 };
 const flowDiscovery: Discovery = {
   match: (t) => t.startsWith('select "id", "site_id", "name"') && t.includes('from "lumibase_flows"'),
