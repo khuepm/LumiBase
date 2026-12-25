@@ -118,6 +118,7 @@ map validator của settings, guard B207. Giả định 2 của §16 **đúng**:
 | C16 | `LLM_PROVIDER` lạ + `LLM_MODEL` lạ báo sai nguyên nhân | `createWindowedLLMProvider` thay provider bằng lỗi giới hạn ngữ cảnh khi model lạ (`services/llm-provider.ts:1117-1132`), che `LLM_NOT_CONFIGURED` | Provider chưa cấu hình được trả ra trước bước cửa sổ ngữ cảnh | Không, làm luôn | **accepted.** Đã đọc `llm-provider.ts:1117-1132`: model lạ thay provider bằng lỗi ngữ cảnh. Thêm ca vào S5-T1: provider lạ + model lạ ⇒ `LLM_NOT_CONFIGURED` |
 | C17 | Approval hết hạn làm đứt chuỗi thành công của agent | Run `failed` phá `runStatuses` ở `services/trust-ledger-service.ts:75-79`, dù lỗi là không ai duyệt. Câu hỏi hết hạn đã cư xử như vậy, có chú thích là chủ ý; tỉ lệ duyệt thì không bị tính | Giữ như câu hỏi, nêu trong docs | Không | **accepted** giữ như câu hỏi; docs nêu rõ. Ghi backlog nếu owner muốn tách "không ai duyệt" khỏi "agent sai" |
 | C18 | Con số "23 skill" ở Req 1.13 và docs lệch khi có `setApprovalTtl` | §5.8 khai nó `humanOnly: true` | Sau slice 2 là 24; docs và CHANGELOG không ghi số cứng nữa | Không, làm luôn | **accepted** |
+| C19 | `POST /api/v1/settings` vẫn đổi được TTL bằng API key có quyền admin, trong khi `PUT /agent/approvals/policy` và `setApprovalTtl` chỉ nhận người | Route settings chung chỉ kiểm quyền admin; Req 1.13/2 mới yêu cầu validator ở đường này. Skill `upsertSetting` thì đã human-only | Giữ đúng spec (chỉ validator) ở E02; E01 khoá key này ở đường chung. Research xác nhận giúp | Không | |
 
 ### Trả lời của research (vòng 2) và đọc sơ bộ slice 1
 
@@ -139,6 +140,84 @@ Ghi nhận cho verdict cuối (mức thấp, không chặn E01):
    giá trị với external tool. Hệ quả của thiết kế tôi đề xuất; chấp nhận, cần một dòng trong docs.
 2. Dòng `createIntent`/`createCdcSubscription` park trước nâng cấp: reviewer không bị chặn ở lớp đầu,
    `executeApproved` chặn. Đã có trong ghi chú của implementer; đủ.
+
+### Slice 2 — kết quả build
+
+- `PUT /agent/approvals/policy` dùng `isLocalHumanDecider`, chặt hơn chữ "Human decider" của §5.7: JWT của nhà phát
+  hành ngoài không duyệt được `setApprovalTtl` (C6), nên cũng không được đổi thẳng qua route.
+- `runs` được khoá trước khi đếm approval còn chờ. Thiếu khoá, hai lượt quét cho hết hạn hai approval cuối của một
+  run cùng lúc đều thấy cái kia còn `pending`, và run kẹt ở `awaiting_approval` mãi. Có test dựng đúng cảnh này.
+- Giả định 2 (§16) **đúng**, nay có test chạy dispatcher thật: goal bị chặn `RUN_FAILED`, không có run mới.
+- Test có sẵn đã sửa: không có. Chỉ sửa test của chính E02 (`human-only-gate`: thêm `setApprovalTtl` vào danh sách).
+
+Kiểm đột biến (bỏ hoặc đổi từng phép kiểm, chạy test, khôi phục): **23/23 đỏ**.
+
+| Chỗ | Đột biến |
+|---|---|
+| Settings | bỏ validator; giá trị sai đọc thành `null`; bỏ khoá dòng trong `setTtl` |
+| Park, claim, reject | bỏ `expires_at` lúc park; bỏ điều kiện hạn ở claim, ở reject của harness, ở reject thẳng của route, ở reviewer |
+| Reopen, `/ai` | bỏ hạn mới; đặt hạn cho mọi `kind`; reject bằng harness không có service |
+| Sweeper | bỏ `kind`; bỏ `status` (ở câu ghi, ở cả hai câu); bỏ hạn; bỏ kiểm approval khác; bỏ khoá run; bỏ kiểm trạng thái run; bỏ `scope` |
+| Policy | bỏ kiểm người ở `PUT`; nhận mọi loại người; bỏ `humanOnly` của `setApprovalTtl`; bỏ lọc site ở số đếm |
+
+### Slice 3 — kết quả build
+
+- Khử trùng theo `approvalId` + `expiresAt` (C15); có test cho approval reopen được báo lại.
+- `agent-harness-page.tsx` gọi `GET /agent/approvals` không kèm `status`, mà route mặc định `pending` (B209). Vì
+  vậy tab Approvals chưa từng hiện approval `failed`, dù có sẵn cảnh báo và nút Reopen cho chúng. Muốn hiện
+  `expired` cũng phải sửa: nay gọi `?status=all`.
+- Thứ tự inbox: hạn chỉ đẩy một approval **lên**. Tính thẳng theo hạn thì TTL trên ~11 ngày sẽ đẩy nó xuống dưới
+  approval không hạn.
+- Test có sẵn đã sửa: `agent-harness-approvals-recovery.test.tsx` — mock khớp đúng URL cũ, đổi sang
+  `/approvals?status=all`; không đổi khẳng định nào.
+
+### Slice 4, 5, 6 — kết quả build
+
+- **S4.** `publishGate` chỉ cho lỗi hết quota nổi lên khi **không** có `overrideReason`: override vẫn phải publish
+  được khi hết quota. Các đường khác (publish tự động ở L4, policy của external action) giữ nguyên, fail closed.
+  Test constitution có sẵn không ca nào dựa vào việc cắt 6000 ký tự.
+- **S5.** Ánh xạ lỗi đặt ở `publicLLMFailure`, nơi route chat, worker chat và translation memory cùng đi qua.
+  C16 làm như đề xuất.
+- **S6 / B207.** Điều kiện ở guard dùng lại `approvalDeciderFromAuth(auth).kind === 'human'` thay vì chép danh sách ở
+  §9. Nó phủ đủ danh sách đó và thêm OAuth client, thứ mà một agent có thể đang cầm.
+- **S6 / `GET /questions/:id`.** Theo đúng chữ §9 (chỉ `questionAnswerer`) thì API key tổ chức có quyền admin, hôm
+  nay đọc được, sẽ nhận `404`. Giữ quyền đọc cho control-plane admin; key vẫn không trả lời được.
+- **S6 / B197.** Giả định id **đúng**: vòng park → decide qua `/agent` và `/ai` chạy với id mới; id cũ vẫn dùng được.
+- Test có sẵn đã sửa: `llm-provider.test.ts` — ba ca "thiếu key ⇒ echo" (openai/anthropic/gemini, nvidia, vertex)
+  thay bằng bảng `LLM_NOT_CONFIGURED`; đó là hành vi B186 đổi có chủ ý. `http-tools-list.json` (golden của
+  mcp-server): thêm hai tool mới, không đổi tool nào có sẵn. `security-guards.wiring.test.ts`: chỉ thêm.
+
+Kiểm đột biến slice 3–6: **18/18 đỏ**.
+
+| Chỗ | Đột biến |
+|---|---|
+| Judge | không truyền `llm`; route truyền `null`; bỏ từ chối nội dung dài; chỉ đưa 6000 ký tự; nuốt lỗi quota; quota thắng override |
+| Provider | bị lỗi ngữ cảnh che; tên lạ trả echo; bỏ ánh xạ lỗi |
+| Câu hỏi | bỏ kiểm ở `GET`; bỏ kiểm ở `answer` |
+| Guard | nới thành prefix; nhận mọi method; nhận mọi `userId`; bỏ ngoại lệ |
+| Thông báo | bỏ `expiresAt` khỏi khoá; bỏ kiểm đã báo; bỏ điều kiện nửa thời gian |
+
+### S1-T11 (C10a) — kết quả build
+
+- `deciderNotAUser` (`services/governed-capabilities.ts`) dùng chung cho hai route decide, đặt ngay sau tồn tại +
+  capability; ở `/ai` là sau `checkCapabilities`. Key scope site vẫn dừng ở `FORBIDDEN` trước đó.
+- Reviewer sau một API key trước đây cũng gặp lỗi khoá ngoại (`'agent-reviewer'` không phải user); nay duyệt được và
+  ghi `decided_by = null`, `approver_type = 'agent'`.
+- Đột biến: bỏ kiểm ở `/agent` ⇒ đỏ 2; ở `/ai` ⇒ đỏ 2; khôi phục `'agent-reviewer'` ⇒ đỏ 1.
+- Golden thêm hai tool: `canonical-agent-tool-schemas.json` của mcp-server (ngoài `http-tools-list.json`).
+
+### Sửa sau review của slice 2–6 (`661ef1eb`)
+
+- **Finding 1 (cần sửa): đúng, đã sửa.** Thông báo sắp hết hạn đổi `timestamp` sang `timestamptz` ở hai chỗ, nên phụ
+  thuộc múi giờ của phiên database. Tái hiện bằng test chạy sweep trong phiên `Asia/Ho_Chi_Minh` và
+  `America/Los_Angeles`: đỏ trước khi sửa (6 thông báo thay vì 2). Nay so sánh hoàn toàn trong kiểu `timestamp`. Đột
+  biến: khôi phục riêng từng chỗ đổi kiểu ⇒ mỗi lần đỏ 2.
+- **Low 2**: B335. **Low 3** (mỗi request ghi một dòng cảnh báo provider): giữ nguyên.
+- **Tool của extension sau khi duyệt**: chạy với quyền item của principal đã gọi, như skill lõi. Quyền được chốt lúc gọi,
+  nên một handler chạy quá hạn cũng không đổi quyền giữa chừng. Test
+  `extension-tool-approval-scope.db.integration.test.ts` dùng sandbox thật ở cả hai runtime. Đột biến: không gắn quyền
+  vào lời gọi ⇒ đỏ 6; loader bỏ qua quyền đó ⇒ đỏ 6; đọc quyền muộn thay vì chốt ⇒ đỏ 2.
+  Mỗi lời gọi tool của extension nay nạp module một lần, vì module giữ quyền nó được trao lúc nạp.
 
 ## Verdict — Slice 1 (`humanOnly`) tại `2ec046ec`: **accepted**
 
@@ -185,3 +264,35 @@ Findings (đều mức thấp, không chặn):
 
 Chưa làm: chạy lại 24 đột biến còn lại; thử qua HTTP thật với JWT external issuer ký thật (test của
 implementer dùng principal dựng sẵn + test middleware riêng cho `externalIssuer`).
+
+## Verdict — Slice 2–7 và S1-T11 tại `4d6ca725`: **accepted**
+
+Đã làm:
+
+- Đọc toàn bộ diff mã sản phẩm của slice 2–7 và S1-T11.
+- Suite CMS đầy đủ trên Postgres 16 local tại `661ef1eb`: 12 086 đạt, 5 đỏ. Ba ca là lỗi môi trường, cũng đỏ trên
+  commit gốc ở máy tôi (`golden-path.e2e`, TOTP của `sdk-auth-client`, path traversal của `config/production`); hai ca
+  `generation-quota.ledger` khẳng định fallback echo mà B186 bỏ, implementer đã sửa ở `8469e425`.
+- Tại `4d6ca725`: typecheck CMS sạch; 168 file test (mọi test route, `g1-*`, `g2-*`, provider, quota ledger, chat-agent,
+  skill policy, guard wiring) 1 723 đạt; các file expiry, sweeper, human-only: 215 đạt.
+- Bốn đột biến tự áp và hoàn nguyên: điều kiện hạn ở claim và reject ⇒ đỏ 2; bỏ từ chối decider không có user ⇒ đỏ 2;
+  guard nhận mọi `userId` ⇒ đỏ 1; khôi phục đổi múi giờ ở thông báo ⇒ đỏ 2.
+- `docs:i18n:parity` và `verify` cho `features/agent-harness-layer.md`: sạch.
+
+Phát hiện của vòng review này và trạng thái:
+
+| # | Mức | Phát hiện | Trạng thái |
+|---|---|---|---|
+| F1 | phải sửa | `approval-claim-sweeper.ts`, `announceExpiringApprovals`: thông báo trước hạn phụ thuộc múi giờ phiên của database (báo lại mỗi lượt quét, cửa sổ lệch) | **Đã sửa** `c01c720f`. Tự kiểm: database đặt `Asia/Ho_Chi_Minh` và database UTC đều xanh (32 và 215 ca) |
+| F2 | thấp | Run bị fail khi approval `pending` cuối hết hạn dù còn approval anh em `failed` có thể reopen | Backlog `B335` |
+| F3 | thấp | `UnconfiguredLLMProvider` ghi cảnh báo theo từng request | Giữ nguyên, chấp nhận |
+| F4 | thấp | Docs ghi sai mã lỗi của đường settings chung | **Đã sửa** `5a169f32` |
+| C19 | — | `POST /settings` nhận `agentApprovals` từ API key admin | `B334`, thuộc E01 |
+
+Lệch spec đã đồng ý: `PUT /agent/approvals/policy` đòi người đăng nhập LumiBase; `GET /agent/questions/:id` giữ quyền
+đọc cho control-plane admin; ngoại lệ guard dùng `approvalDeciderFromAuth`; sweeper khoá dòng run trước khi đếm
+approval anh em; quota chỉ nổi lên khi không có override; tên provider đọc qua một hàm.
+
+Chưa chạy: suite CMS đầy đủ tại `4d6ca725` (sau lượt đầy đủ của tôi chỉ đổi các bản sửa nêu trên, docs và hai file
+test, đều đã chạy riêng); suite Studio và các package khác; runtime Workers; provider LLM thật.
+
