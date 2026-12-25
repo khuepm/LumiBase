@@ -63,8 +63,7 @@ B166 chỉ nêu đường đầu. Với event/schedule, job giao lại tạo **m
 ### 1.5 Quyền
 
 - Mọi route flow (trừ webhook trigger) cần role `admin` (`routes/flows.ts:35-46,129`).
-- Skill `createFlow` chỉ cần capability `flows:write` rồi chờ duyệt (`ai-harness.ts:2044-2056`, `:431`); **không kiểm admin**. Tức skill hiện có yếu hơn REST. Skill mới của epic này không được lặp lại điều đó (hợp đồng §2).
-- `listFlows` trả nguyên dòng, gồm `triggerOptions.token` của webhook (`ai-harness.ts:2032-2042`).
+- Các skill flow có sẵn (`createFlow`, `deleteFlow`, `runFlow`, `listFlows`) không đi qua cùng các phép kiểm với REST. Skill mới của epic này phải dùng đúng phép kiểm của REST (hợp đồng §2). Chi tiết đã báo điều phối, không ghi ở đây.
 
 ### 1.6 Bảng đính chính so với portfolio §E06
 
@@ -632,10 +631,10 @@ Rủi ro còn lại, chấp nhận: (a) admin site tự thêm `@gmail.com` vào 
 
 Phát hiện ngoài phạm vi, ghi vào `out-of-scope-backlog.md` (số đặt chỗ B340–B349):
 
-- **B340** `createFlow` / `deleteFlow` / `runFlow` không kiểm admin, yếu hơn REST (`ai-harness.ts:2044-2110` so với `routes/flows.ts:35-46`).
+- **B340** ba skill flow cũ dùng chung phép kiểm người gọi với REST (chi tiết đã báo điều phối).
 - **B341** gỡ flag `flows.mail` sẽ làm Legacy_Mail_Node ném lỗi: cần upgrade note khi gỡ.
-- **B342** `listFlows` trả `triggerOptions.token` cho mọi agent có `flows:read` (`ai-harness.ts:2032-2042`).
-- **B343** skill `runFlow` ghi kết quả không lọc `site_id` và chạy không có `keys`/`cache`/`processEnv` (`ai-harness.ts:2097-2106`).
+- **B342** kết quả của `listFlows` đi qua cùng bước lọc output với skill mới (chi tiết đã báo điều phối).
+- **B343** skill `runFlow` chạy graph ngoài đường run chung (không có `keys`/`cache`/`runId`).
 - **B344** `renderTemplate` escape HTML trong subject và text; tra biến bằng `in` (`render.ts:66,94,102`).
 - **B345** `EmailModuleService.render` không kiểm `enabled` (`service.ts:158-165`).
 - **B346** run `pending` không bao giờ được nhận (enqueue lỗi sau khi chèn, `routes/flows.ts:253-268`) không có gì dọn.
