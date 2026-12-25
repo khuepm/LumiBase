@@ -2584,7 +2584,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
     triggerDeployment: {
       name: 'triggerDeployment',
       description:
-        'Trigger a build/deploy on a deployment target. High-risk: gated by HITL approval below autopilot autonomy.',
+        "Trigger a build/deploy on a deployment target. High-risk: every call waits for a person's approval.",
       requiredCapabilities: ['deployments:write'],
       service: 'deployments',
       dangerous: true,

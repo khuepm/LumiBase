@@ -56,6 +56,27 @@ describe.skipIf(!hasDbIntegrationUrl)('AccessService.rotateApiKey', () => {
     expect(await stored(id)).toEqual(before);
   });
 
+  it('never brings a key back when it is revoked while it is rotated', async () => {
+    const service = new AccessService({ db, siteId: SITE });
+    for (let i = 0; i < 10; i++) {
+      const { id } = await key(false);
+      const [, rotated] = await Promise.allSettled([service.revokeApiKey(id), service.rotateApiKey(id)]);
+      if (rotated.status === 'rejected') expect(String(rotated.reason)).toMatch(/API_KEY_(REVOKED|NOT_FOUND)/);
+      expect((await stored(id)).revokedAt).not.toBeNull();
+    }
+  });
+
+  it('keeps the limits of an agent-scoped key, which stays revoked once revoked', async () => {
+    const { id } = await key(false);
+    const agentScope = 'runs';
+    await db.update(apiKeys).set({ agentScope }).where(eq(apiKeys.id, id));
+    const service = new AccessService({ db, siteId: SITE });
+    await service.rotateApiKey(id);
+    expect((await stored(id)).agentScope).toBe(agentScope);
+    await service.revokeApiKey(id);
+    await expect(service.rotateApiKey(id)).rejects.toThrow('API_KEY_REVOKED');
+  });
+
   it('rotates an expired key', async () => {
     const { id } = await key(false);
     await db.update(apiKeys).set({ expiresAt: new Date(0) }).where(eq(apiKeys.id, id));
