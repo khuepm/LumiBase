@@ -51,6 +51,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Email templates.** A value inserted into a template is sent as it is; placeholders inside a value are no longer
   replaced. Templates render the same as before unless a variable's value itself contains `{{ name }}` or `{{{ name }}}` and
   relied on that: put the placeholder in the template or the layout instead.
+- Apply migration `0096_agent_run_contract` before deploying the new version, whose queries name its columns. It builds an
+  index over the whole of `lumibase_agent_runs`, and API key requests and agent runs wait until it commits: with millions of
+  runs, use a maintenance window. Do not drop the columns when rolling back.
+- `GET /api/v1/agent/runs` now answers `400` for an invalid query parameter and returns pages (`meta.nextCursor`).
 
 ### Added
 - **Flows send real mail (`flows.mail`, off by default).** The Send Mail step takes a template or its own subject and text,
@@ -70,6 +74,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   (human-only). The inbox shows the time left.
 - The person whose agent run asked a question with `askUser` can read and answer it through the API without being an
   administrator (`GET /api/v1/agent/questions/:id`, `POST .../answer`). Studio has no screen for this yet.
+- **Agent run contract** (#1116): an orchestrator can submit an agent goal idempotently (`dispatchKey`), page through runs
+  (`GET /agent/runs`, `/runs/:id`), read a versioned result (`GET /agent/runs/:id/result`) with metered token usage, and ask
+  what the site supports (`GET /agent/run-contract`). Over MCP: the tools `getAgentRun` and `listAgentRuns`. See `docs/en/features/agent-run-contract.md`.
+- The skills `createApiKey`, `rotateApiKey` and `revokeApiKey` write the audit events `api_key_created`, `api_key_rotated` and
+  `api_key_revoked`, like REST, with `via: "agent"`. All of these rows now carry `agentScope`.
+- **Agent-scoped API keys** (#1116), behind the release flag `agent-runs.scoped-credentials` (dark): `POST /api/v1/api-keys`
+  and the `createApiKey` skill take `agentScope`. Such a key submits goals and reads or cancels only the runs of its own
+  agent; every other agent route stays closed to it. The SDK's API key types carry `agentScope`.
 - **Human-only skills.** A skill or external-action tool can declare `humanOnly: true`: it never runs without an
   approval, at any autonomy level, and only a signed-in user can give that approval. `GET /api/v1/agent/tools` and the
   SDK's `AgentToolDefinition` carry `humanOnly`.

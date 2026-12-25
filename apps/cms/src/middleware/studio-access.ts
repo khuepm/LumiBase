@@ -1,3 +1,4 @@
+import { admitsAgentScopedRequest } from '../services/agent-scoped-credential';
 import { isOrganizationPath, isMcpPath } from '../services/organization-access';
 import type { MiddlewareHandler } from 'hono';
 import { eq } from 'drizzle-orm';
@@ -120,6 +121,8 @@ export const withStudioAccess = (): MiddlewareHandler<AppEnv> => async (c, next)
 
   // Organization keys inherit the selected site's administrator bundle.
   if (auth?.apiKeyId && auth.apiKey?.scope === 'organization' && c.get('access')?.admin) return next();
+
+  if (await admitsAgentScopedRequest(c)) return next();
 
   if (!auth?.userId) {
     return c.json(

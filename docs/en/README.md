@@ -1,15 +1,15 @@
 ---
-version: 19
-lastUpdated: 2026-12-17T05:25:37.984Z
+version: 20
+lastUpdated: 2026-12-24T22:09:34.346Z
 sourceLang: en
 translatedFrom: vi
 sourceHash: 9f108645d24a3b5d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:31:52.100Z
-codeVerifiedHash: a5a78366b20c8cf2
+codeVerified: 2026-12-24T22:09:34.346Z
+codeVerifiedHash: 1dda158264c365b3
 codeVerifiedClaims: 4
-contentHash: a5a78366b20c8cf2
+contentHash: 1dda158264c365b3
 ---
 
 # LumiBase Documentation
@@ -81,6 +81,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
   - [ai-copilot.md](./features/ai-copilot.md) — AI Chat + Human-in-the-Loop approvals (Studio Copilot).
   - [agent-harness-layer.md](./features/agent-harness-layer.md) — Agent goals, runs, tools, memory, approvals, artifacts, evaluations, and app generation governance.
   - [site-skills.md](./features/site-skills.md) — Site Skills: versioned playbooks injected into agent runs, skills-as-code CLI, MCP prompts.
+  - [agent-run-contract.md](./features/agent-run-contract.md) — Agent run contract: submit goals idempotently, poll runs, read versioned results, and agent-scoped API keys for external orchestrators.
   - [agent-receipts.md](./features/agent-receipts.md) — Agent receipts: runs, approvals, overrides, cost, drift and autonomy over a window; alert thresholds and CSV export.
   - [chat-agent.md](./features/chat-agent.md) — Chat agent: the Content Agent from Slack (mention, slash command, Approve / Reject buttons) or a signed generic webhook, running as the linked LumiBase user.
   - [backend-templates.md](./features/backend-templates.md) — Backend templates: the `lumibase.template@v1` JSON format for a complete content model with optional seed packs; validation, limits and canonical digest.

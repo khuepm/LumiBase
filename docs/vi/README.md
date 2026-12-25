@@ -1,13 +1,13 @@
 ---
-version: 18
-lastUpdated: 2026-12-17T05:25:37.984Z
+version: 19
+lastUpdated: 2026-12-24T22:09:34.346Z
 sourceLang: en
 contentHash: 9f108645d24a3b5d
-codeVerified: 2026-12-17T05:31:52.100Z
-codeVerifiedHash: a5a78366b20c8cf2
+codeVerified: 2026-12-24T22:09:34.346Z
+codeVerifiedHash: 1dda158264c365b3
 codeVerifiedClaims: 4
 translatedFrom: en
-sourceHash: a5a78366b20c8cf2
+sourceHash: 1dda158264c365b3
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -81,6 +81,7 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
   - [ai-copilot.md](./features/ai-copilot.md) — AI Chat + Human-in-the-Loop approvals (Studio Copilot).
   - [agent-harness-layer.md](./features/agent-harness-layer.md) — Agent goals, runs, tools, memory, approvals, artifacts, evaluations, và quản trị sinh ứng dụng.
   - [site-skills.md](./features/site-skills.md) — Site Skills: playbook có phiên bản được chèn vào agent run, CLI skills-as-code, MCP prompts.
+  - [agent-run-contract.md](./features/agent-run-contract.md) — Hợp đồng agent run: gửi goal không trùng lặp, poll run, đọc kết quả có phiên bản, và API key theo agent cho orchestrator bên ngoài.
   - [agent-receipts.md](./features/agent-receipts.md) — Agent receipts: run, approval, lần bác bỏ, chi phí, drift và autonomy trong một cửa sổ; ngưỡng cảnh báo và xuất CSV.
   - [chat-agent.md](./features/chat-agent.md) — Chat agent: Content Agent từ Slack (mention, slash command, nút Approve / Reject) hoặc một webhook chung có chữ ký, chạy với tư cách user LumiBase đã liên kết.
   - [backend-templates.md](./features/backend-templates.md) — Backend templates: định dạng JSON `lumibase.template@v1` cho một content model hoàn chỉnh kèm seed pack tuỳ chọn; validation, giới hạn và digest canonical.

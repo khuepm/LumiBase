@@ -12,6 +12,8 @@ import {
   readAllowedOrigins,
   screenPolicyForPublishableKey,
 } from '../services/api-key-publishable';
+import { AgentScopeInputError, agentScopesEnabled, screenAgentScope } from '../services/agent-scoped-credential';
+import { writeApiKeyAudit } from '../services/api-key-audit';
 import { apiKeyExpiry, createPlaintextToken } from '../services/api-key-token';
 import { buildAccessConflictReport } from '../services/access-conflict-report';
 import { bumpPermissionVersion } from '../services/permission-invalidation';
@@ -33,6 +35,8 @@ const createApiKey = z.object({
    * constraint. Only meaningful for publishable keys.
    */
   allowedOrigins: z.array(z.string()).optional(),
+  /** Binds the key to one external agent (#1116). Screened by `screenAgentScope`; fixed for the life of the key. */
+  agentScope: z.unknown().optional(),
 });
 
 const rotateApiKey = z.object({
@@ -83,7 +87,12 @@ function withAllowedOrigins(
 }
 
 /**
- * Refuse attaching elevated access to a publishable key.
+ * Refuse attaching elevated access to a publishable or an agent-scoped key.
+ *
+ * An agent-scoped key (#1116) acts for a program outside LumiBase on its own
+ * goals only, so it may not become an administrator; app access is harmless to
+ * it. The runtime refuses such a key as well, because a role or policy can also
+ * be edited after it was attached.
  *
  * A publishable key is shipped to clients, so `adminAccess` on it would be an
  * unauthenticated admin bypass. Returns a response to send, or null to proceed.
@@ -94,7 +103,7 @@ function withAllowedOrigins(
  * {@link elevationOfRoles}, which is the same set the evaluator reads, so a
  * flagged role with no other policy is still refused.
  */
-async function screenPublishableAttachment(
+async function screenKeyAttachment(
   c: Context<AppEnv>,
   apiKeyId: string,
   policyIds: string[],
@@ -104,11 +113,11 @@ async function screenPublishableAttachment(
 
   const [key] = await c
     .get('db')
-    .select({ prefix: apiKeys.prefix })
+    .select({ prefix: apiKeys.prefix, agentScope: apiKeys.agentScope })
     .from(apiKeys)
     .where(and(scopeSite(apiKeys.siteId, c.get('siteId')), eq(apiKeys.id, apiKeyId)))
     .limit(1);
-  if (!key || !isPublishablePrefix(key.prefix)) return null;
+  if (!key || (!isPublishablePrefix(key.prefix) && key.agentScope == null)) return null;
 
   const policyRows = policyIds.length
     ? await c
@@ -124,7 +133,24 @@ async function screenPublishableAttachment(
 
   const roleRows = roleId ? await elevationOfRoles(c.get('db'), c.get('siteId'), [roleId]) : [];
 
-  const offenders = [...roleRows, ...policyRows]
+  const elevated = [...roleRows, ...policyRows];
+  if (key.agentScope != null) {
+    const administrators = elevated.filter((row) => row.adminAccess).map((row) => `"${row.name}"`);
+    if (administrators.length === 0) return null;
+    return c.json(
+      {
+        errors: [
+          {
+            code: 'AGENT_SCOPE_ADMIN_ROLE',
+            message: `An agent-scoped key cannot hold administrator access (via ${administrators.join(', ')}).`,
+          },
+        ],
+      },
+      409,
+    );
+  }
+
+  const offenders = elevated
     .map((row) => ({ name: row.name, flags: screenPolicyForPublishableKey(row) }))
     .filter((entry) => entry.flags.length > 0);
   if (offenders.length === 0) return null;
@@ -189,6 +215,7 @@ async function publicApiKey(c: Context<AppEnv>, row: typeof apiKeys.$inferSelect
     /** Derived from the prefix, so it always matches the token in the wild. */
     publishable: isPublishablePrefix(row.prefix),
     allowedOrigins: readAllowedOrigins(row.metadata),
+    agentScope: row.agentScope,
     createdAt: row.createdAt,
     roles: attachments.roles,
     policies: attachments.policies,
@@ -204,29 +231,22 @@ function requireUserPrincipal(c: Context<AppEnv>): AuthPrincipal | null {
   return auth as AuthPrincipal & { userId: string };
 }
 
-async function writeApiKeyAudit(
+async function auditApiKeyChange(
   c: Context<AppEnv>,
-  event: 'api_key_created' | 'api_key_rotated' | 'api_key_revoked',
+  event: Parameters<typeof writeApiKeyAudit>[2],
   auth: AuthPrincipal,
   row: typeof apiKeys.$inferSelect,
   extra: Record<string, unknown> = {},
 ): Promise<void> {
-  await new AuditLogger({ db: c.get('db'), siteId: c.get('siteId') }).write({
-    event,
-    actorEmail: auth.email ?? null,
-    ip: c.get('ip') ?? null,
-    userAgent: c.get('userAgent') ?? null,
-    requestId: c.get('requestId') ?? null,
-    metadata: {
-      via: c.get('siteAdminVia') ?? 'role',
-      organizationId: auth.apiKey?.organizationId ?? null,
-      apiKeyId: row.id,
-      apiKeyName: row.name,
-      prefix: row.prefix,
-      siteId: row.siteId,
-      expiresAt: row.expiresAt?.toISOString() ?? null,
-      ...extra,
-    },
+  await writeApiKeyAudit(c.get('db'), c.get('siteId'), event, row, {
+    actorEmail: auth.email,
+    ip: c.get('ip'),
+    userAgent: c.get('userAgent'),
+    requestId: c.get('requestId'),
+  }, {
+    via: c.get('siteAdminVia') ?? 'role',
+    organizationId: auth.apiKey?.organizationId ?? null,
+    ...extra,
   });
 }
 
@@ -350,6 +370,14 @@ apiKeysRouter.post('/', async (c) => {
     );
   }
 
+  let agentScope: string | null;
+  try {
+    agentScope = await screenAgentScope(parsed.data, () => agentScopesEnabled(c));
+  } catch (error) {
+    if (!(error instanceof AgentScopeInputError)) throw error;
+    return c.json({ errors: [{ code: error.code, message: error.detail }] }, 400);
+  }
+
   const token = await createPlaintextToken({ publishable: parsed.data.publishable });
   const [row] = await c
     .get('db')
@@ -364,11 +392,12 @@ apiKeysRouter.post('/', async (c) => {
       // Omitted → default lifetime; explicit null → never expires (#994).
       expiresAt: apiKeyExpiry(parsed.data.expiresAt, c.env as unknown as Record<string, unknown>),
       metadata: withAllowedOrigins(parsed.data.metadata, origins.valid),
+      agentScope,
     })
     .returning();
 
   if (!row) return c.json({ errors: [{ code: 'CREATE_FAILED', message: 'Failed to create API key.' }] }, 500);
-  await writeApiKeyAudit(c, 'api_key_created', auth, row);
+  await auditApiKeyChange(c, 'api_key_created', auth, row);
   return c.json({ data: { ...(await publicApiKey(c, row)), token: token.token } }, 201);
 });
 
@@ -503,7 +532,7 @@ apiKeysRouter.post('/:id/rotate', async (c) => {
     .returning();
 
   if (!row) return c.json({ errors: [{ code: 'NOT_FOUND', message: 'API key not found.' }] }, 404);
-  await writeApiKeyAudit(c, 'api_key_rotated', auth, row, {
+  await auditApiKeyChange(c, 'api_key_rotated', auth, row, {
     previousPrefix: before.prefix,
     newPrefix: row.prefix,
   });
@@ -531,7 +560,7 @@ apiKeysRouter.post('/:id/revoke', async (c) => {
     .returning();
 
   if (!row) return c.json({ errors: [{ code: 'NOT_FOUND', message: 'API key not found.' }] }, 404);
-  await writeApiKeyAudit(c, 'api_key_revoked', auth, row);
+  await auditApiKeyChange(c, 'api_key_revoked', auth, row);
   await bumpPermissionVersion(c);
   return c.json({ data: await publicApiKey(c, row) });
 });
@@ -560,7 +589,7 @@ apiKeysRouter.post('/:id/roles', async (c) => {
 
   const rolePolicyRows = await policyBindingsOfRoles(c.get('db'), c.get('siteId'), [parsed.data.roleId]);
   const addPolicies = rolePolicyRows.map((r) => r.policyId);
-  const elevation = await screenPublishableAttachment(c, apiKeyId, addPolicies, parsed.data.roleId);
+  const elevation = await screenKeyAttachment(c, apiKeyId, addPolicies, parsed.data.roleId);
   if (elevation) return elevation;
   const report = await buildAccessConflictReport({
     db: c.get('db'),
@@ -644,7 +673,7 @@ apiKeysRouter.post('/:id/policies', async (c) => {
   const managedRole = await managedRoleOf(c.get('db'), c.get('siteId'), parsed.data.policyId);
   if (managedRole) return c.json(managedPolicyRefusal(managedRole), 409);
 
-  const elevation = await screenPublishableAttachment(c, apiKeyId, [parsed.data.policyId]);
+  const elevation = await screenKeyAttachment(c, apiKeyId, [parsed.data.policyId]);
   if (elevation) return elevation;
 
   const report = await buildAccessConflictReport({

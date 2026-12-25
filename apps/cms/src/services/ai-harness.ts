@@ -1,4 +1,5 @@
 import { v7 as uuidv7 } from 'uuid';
+import { agentRunSkills, type AgentRunToolContext } from './agent-run-tools';
 import type { RetrievalService } from './retrieval-service';
 import type { EntitlementDenialBody } from '@lumibase/contracts/platform';
 import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '../platform/quota';
@@ -270,6 +271,8 @@ export interface AISecureHarnessConfig {
   backendTemplates?: BackendTemplateToolContext;
   /** Admin check of the flow tools where no backend template context exists (chat, queue workers). */
   flowAccess?: FlowToolAccess;
+  /** Agent run tools (#1116), built per request: they need the request's principal. */
+  agentRuns?: AgentRunToolContext;
 }
 
 // ---------------------------------------------------------------------------
@@ -335,6 +338,8 @@ interface SkillServices {
   backendTemplates?: BackendTemplateToolContext;
   /** Admin check of the flow tools where no backend template context exists (chat, queue workers). */
   flowAccess?: FlowToolAccess;
+  /** Agent run tools (#1116); absent, they refuse with NOT_CONFIGURED. */
+  agentRuns?: AgentRunToolContext;
   /** The approval requester while an approval executes; null on a direct call. */
   requester?: () => MagicContext | null;
   /** Deployment bindings, for tools that report configuration (never values). */
@@ -2035,6 +2040,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
           description: args['description'] as string | undefined,
           expiresAt: (args['expiresAt'] as string | null | undefined) ?? undefined,
           metadata: args['metadata'] as Record<string, unknown> | undefined,
+          agentScope: args['agentScope'] as string | undefined,
         });
       },
     },
@@ -2697,6 +2703,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       touched: () => services.markTouched?.(),
     }),
   );
+  Object.assign(skills, agentRunSkills(services.agentRuns));
 
   // One schema source, two consumers (#454). The canonical Zod contracts in
   // `@lumibase/contracts` are what the harness validates against; deriving the
@@ -3056,6 +3063,7 @@ export class AISecureHarness {
         ...(config.retrieval ? { retrieval: config.retrieval } : {}),
         backendTemplates: config.backendTemplates,
         flowAccess: config.flowAccess,
+        agentRuns: config.agentRuns,
         requester: () => this.activeRequester,
         approvedBy: () => (this.activeDecider ? { decider: this.activeDecider, approvalId: this.activeApprovalId } : null),
         registry: () => this.skills,

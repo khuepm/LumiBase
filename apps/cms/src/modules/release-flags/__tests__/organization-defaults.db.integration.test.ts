@@ -204,4 +204,13 @@ describe.skipIf(!hasDbIntegrationUrl)('release flags — organization defaults (
     expect(patched.status).toBe(200);
     expect(await siteState(SA)).toMatchObject({ enabled: true, enabledBy: 'organization' });
   });
+
+  it('refuses a default for a switch only a person may loosen on the site itself', async () => {
+    const res = await request(`/orgs/${A}/release-flags`, tokens.owner!, 'PUT', { flags: { 'feature-lifecycle.agent-writes': true } });
+    expect(res.status).toBe(400);
+    const { body } = await request('/release-flags', tokens.owner!, 'GET', undefined, SA);
+    expect((body.data as Array<{ key: string }>).find((f) => f.key === 'feature-lifecycle.agent-writes')).toMatchObject({
+      enabled: false, organizationValue: null, humanOnly: true,
+    });
+  });
 });

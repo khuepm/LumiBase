@@ -206,6 +206,13 @@ export const apiKeys = pgTable(
     lastUsedIp: text('last_used_ip'),
     lastUsedUserAgent: text('last_used_user_agent'),
     metadata: jsonb('metadata').default({}).notNull(),
+    /**
+     * Non-null makes this an agent-scoped key: it may submit agent goals and read
+     * or cancel only the goals and runs it owns (`agent-runs.scoped-credentials`).
+     * Set at creation and never updated; revoke the key to change it. A column
+     * and not a `metadata` entry, because `metadata` is free-form caller input.
+     */
+    agentScope: text('agent_scope'),
     createdAt: createdAt(),
   },
   (t) => ({
@@ -214,6 +221,10 @@ export const apiKeys = pgTable(
     scopeTarget: check('api_keys_scope_target', sql`
       (${t.scope} = 'site' and ${t.siteId} is not null and ${t.organizationId} is null)
       or (${t.scope} = 'organization' and ${t.organizationId} is not null and ${t.siteId} is null)`),
+    agentScopeShape: check('api_keys_agent_scope_shape', sql`
+      ${t.agentScope} is null or (${t.scope} = 'site'
+        and ${t.agentScope} ~ '^[a-z][a-z0-9_-]{2,47}$'
+        and ${t.prefix} not like 'lbk\\_pub\\_%')`),
     organizationIdx: index('api_keys_organization_idx').on(t.organizationId),
     tokenHashUnique: uniqueIndex('api_keys_token_hash_unique').on(t.tokenHash),
     sitePrefixIdx: index('api_keys_site_prefix_idx').on(t.siteId, t.prefix),

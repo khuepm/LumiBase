@@ -22,6 +22,7 @@
  * unknown or lacks its credentials refuses each call instead.
  */
 
+import type { MeteredUsage } from '@lumibase/contracts';
 import { USAGE_KINDS } from '@lumibase/contracts/platform';
 import { recordUsage, usageEnabled } from '../platform/usage';
 import { CORE_SKILLS } from '@lumibase/ai-skills';
@@ -1243,6 +1244,51 @@ export interface ConfiguredLLM {
   name: string;
   /** Resolved model identifier, recorded in run metrics and provenance. */
   model: string;
+}
+
+export interface LLMMeter {
+  /** The same model configuration, counted. Null when no provider is configured. */
+  llm: ConfiguredLLM | null;
+  read(): MeteredUsage;
+}
+
+/**
+ * Counts what a run spends where Core calls the model provider (#1116).
+ *
+ * Skills receive the wrapped configuration and nothing else, so no skill or
+ * external tool can write these numbers; what a skill says about itself stays
+ * apart, in the tool call's `cost`. A call that throws has no usage to count.
+ *
+ * Pass a provider that is already budgeted: a call the budget refuses reaches no
+ * model and must not be counted.
+ *
+ * `save` is awaited after every call, before the skill sees the response, so a
+ * run that is finished has its usage recorded already. Saves run one at a time:
+ * parallel model calls must not leave the older total as the last write. A failed
+ * save is the saver's to report; the skill gets its response either way.
+ */
+export function meterLLM({ llm, save }: {
+  llm: ConfiguredLLM | null;
+  save: (usage: MeteredUsage) => Promise<void>;
+}): LLMMeter {
+  const usage: MeteredUsage = { source: 'meter', modelCalls: 0, inputTokens: 0, outputTokens: 0, unreportedCalls: 0 };
+  const read = () => ({ ...usage });
+  if (!llm) return { llm, read };
+  let saved = Promise.resolve();
+  const provider: LLMProvider = {
+    chat: async (messages, options) => {
+      const response = await llm.provider.chat(messages, options);
+      const reported = response.usage;
+      usage.modelCalls += 1;
+      usage.inputTokens += reported?.inputTokens ?? 0;
+      usage.outputTokens += reported?.outputTokens ?? 0;
+      if (reported?.inputTokens == null && reported?.outputTokens == null) usage.unreportedCalls += 1;
+      saved = saved.then(() => save(read())).catch(() => undefined);
+      await saved;
+      return response;
+    },
+  };
+  return { llm: { ...llm, provider }, read };
 }
 
 /**

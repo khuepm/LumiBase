@@ -1,3 +1,4 @@
+import { agentScopesEnabled } from '../services/agent-scoped-credential';
 import { noteRequestMembers } from '../modules/account-filter/service';
 import { emitSettingEvent } from '../modules/cdc/change-feed/settings-events';
 import { publicLLMFailure } from '../services/llm-provider';
@@ -208,6 +209,8 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     accessService: new AccessService({
       db, systemDb: systemDbFor(c), siteId, userId: auth.userId ?? null, cache: runtime.cache,
       onMember: (userId) => noteRequestMembers(c, [userId]),
+      agentScopesEnabled: () => agentScopesEnabled(c),
+      actor: { actorEmail: auth.email, ip: c.get('ip'), userAgent: c.get('userAgent'), requestId: c.get('requestId') },
     }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
     configService: new ConfigService({
