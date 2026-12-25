@@ -172,6 +172,29 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only approval decisions — DB inte
       expect(await minted()).toHaveLength(0);
     });
 
+    // @covers approval-integrity 1.7
+    it.each([
+      { label: 'authentication without a user', auth: { roles: ['admin'], raw: {} } as AuthPrincipal },
+      { label: 'no authentication at all', auth: undefined as unknown as AuthPrincipal },
+    ])('refuses $label for lack of the capability, changes nothing, and a person can still approve', async ({ auth }) => {
+      const parked = await parkKey();
+      const [before] = await db.select().from(agentApprovals).where(eq(agentApprovals.id, parked.agentId));
+      expect(before!.status).toBe('pending');
+
+      expect(await post(auth, path(parked), { decision: 'approved' })).toMatchObject({
+        status: 403, body: { errors: [{ code: 'FORBIDDEN' }] },
+      });
+
+      expect((await db.select().from(agentApprovals).where(eq(agentApprovals.id, parked.agentId)))[0]).toEqual(before);
+      expect((await db.select().from(aiApprovals).where(eq(aiApprovals.id, parked.legacyId)))[0]).toMatchObject({ status: 'pending', decidedBy: null });
+      expect((await db.select().from(agentRuns).where(eq(agentRuns.id, parked.runId)))[0]!.status).toBe('awaiting_approval');
+      expect(await db.select().from(agentToolCalls).where(eq(agentToolCalls.runId, parked.runId))).toHaveLength(1);
+      expect(await minted()).toHaveLength(0);
+
+      expect((await post(admin, path(parked), { decision: 'approved' })).status).toBe(200);
+      expect(await minted()).toHaveLength(1);
+    });
+
     it('holds for a row parked before the policy was stamped', async () => {
       const parked = await parkKey();
       await db.update(agentApprovals).set({ approvalPolicy: 'before_execute' }).where(eq(agentApprovals.id, parked.agentId));
