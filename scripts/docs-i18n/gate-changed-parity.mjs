@@ -49,6 +49,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCALES, DOCS_ROOT } from './config.mjs';
+import { isMainModule } from './is-main.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** `docs/en/features/x.md` and `docs/vi/features/x.md` both map to `features/x.md`. */
@@ -185,6 +186,6 @@ stated reason.`);
 
 // Only run when invoked directly, so the pure helpers above can be imported
 // by the tripwire in scripts/__tests__/.
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+if (isMainModule(import.meta.url)) {
   main();
 }
