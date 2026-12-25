@@ -55,6 +55,28 @@ export interface WebhookVerifyResult {
   deliveryId: string | null;
 }
 
+/** One file to write in a commit (UTF-8 text). */
+export interface CommitFile {
+  path: string;
+  content: string;
+}
+
+export interface CommitFilesInput {
+  branch: string;
+  message: string;
+  files: CommitFile[];
+  /** Expected head of `branch`; the commit is made on top of it. */
+  parentSha: string;
+}
+
+export interface CreatePullRequestInput {
+  head: string;
+  base: string;
+  title: string;
+  body: string;
+  draft?: boolean;
+}
+
 /** Thrown by an adapter when a capability is not supported by that provider. */
 export class ProviderUnsupportedError extends Error {
   readonly code = 'PROVIDER_UNSUPPORTED';
@@ -62,6 +84,22 @@ export class ProviderUnsupportedError extends Error {
     super(`${provider} does not support ${method}`);
     this.name = 'ProviderUnsupportedError';
   }
+}
+
+/** Decode a base64 file body as UTF-8 (`atob` alone mangles non-ASCII). */
+export function decodeBase64Utf8(b64: string): string {
+  const bin = atob(b64.replace(/\n/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+/** Encode UTF-8 text as base64. */
+export function encodeBase64Utf8(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
 }
 
 /** Thrown when a provider API call fails (auth, rate-limit, network). */
@@ -102,6 +140,20 @@ export interface GitProvider {
     ref?: string,
   ): Promise<string | null>;
   verifyWebhook(input: WebhookVerifyInput): Promise<WebhookVerifyResult>;
+
+  // ── Write-back (#349). The credential is the integration's stored token;
+  // adapters never put it in an error message. ──────────────────────────────
+  getDefaultBranch(repo: RepoRef): Promise<string>;
+  /** Head commit sha of a branch, or null when the branch does not exist. */
+  getBranchHead(repo: RepoRef, branch: string): Promise<string | null>;
+  /** Create `branch` at `fromSha`. Throws ProviderApiError 409 when it exists. */
+  createBranch(repo: RepoRef, branch: string, fromSha: string): Promise<void>;
+  /** One commit on `branch` (on top of `parentSha`) writing every file. */
+  commitFiles(repo: RepoRef, input: CommitFilesInput): Promise<{ sha: string }>;
+  createPullRequest(
+    repo: RepoRef,
+    input: CreatePullRequestInput,
+  ): Promise<{ number: number; url: string }>;
 }
 
 /** Parse `owner/repo` (or `group/subgroup/repo`) into a {@link RepoRef}. */

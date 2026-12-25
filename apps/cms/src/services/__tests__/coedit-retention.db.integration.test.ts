@@ -132,7 +132,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing retention — DB integrat
   it('re-seeds an idle document whose history outgrew its content, keeping the row and moving the generation on', async () => {
     const before = await padHistory();
     await age(COEDIT_IDLE_RETENTION_DAYS + 1);
-    expect(await sweep()).toEqual({ expired: 0, reseeded: 1 });
+    expect(await sweep()).toEqual({ expired: 0, reseeded: 1, purged: 0 });
     const row = (await docRow())!;
     expect(row.generation).toBe(2);
     expect(row.state.byteLength).toBeLessThan(before / 10);
@@ -151,12 +151,12 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing retention — DB integrat
     // Recent (positive control for the window).
     await padHistory();
     await age(COEDIT_IDLE_RETENTION_DAYS - 1);
-    expect(await sweep()).toEqual({ expired: 0, reseeded: 0 });
+    expect(await sweep()).toEqual({ expired: 0, reseeded: 0, purged: 0 });
     // Idle but small: nothing to gain.
     await db.delete(coeditDocuments).where(eq(coeditDocuments.siteId, SITE));
     await service().open(key());
     await age(COEDIT_IDLE_RETENTION_DAYS + 1);
-    expect(await sweep()).toEqual({ expired: 0, reseeded: 0 });
+    expect(await sweep()).toEqual({ expired: 0, reseeded: 0, purged: 0 });
     expect((await docRow())!.generation).toBe(1);
   });
 
@@ -164,20 +164,33 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing retention — DB integrat
     await pendingEdit(' world');
     await padHistory();
     await age(365);
-    expect(await sweep()).toEqual({ expired: 0, reseeded: 0 });
+    expect(await sweep()).toEqual({ expired: 0, reseeded: 0, purged: 0 });
     expect(await pendingRows()).toBe(1);
     expect(await service().checkpoint(key())).toMatchObject({ status: 'checkpointed' });
     const [item] = await db.select({ data: items.data }).from(items).where(eq(items.id, itemId));
     expect((item!.data as Record<string, unknown>).body).toEqual(para('hello world'));
   });
 
+  it('removes the documents of a field that became encrypted or classified on the next pass, however recent (#916)', async () => {
+    await pendingEdit(' secret');
+    // Protected by a path that does not purge (a direct write): the sweep is the safety net.
+    await db.update(fields).set({ classification: 'internal' }).where(and(eq(fields.siteId, SITE), eq(fields.name, 'body')));
+    expect(await sweep()).toEqual({ expired: 0, reseeded: 0, purged: 1 });
+    expect(await docRow()).toBeUndefined();
+    expect(await pendingRows()).toBe(0);
+    const logged = await db.select().from(activity).where(and(eq(activity.siteId, SITE), eq(activity.action, 'coedit.purged')));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]!.payload).toMatchObject({ field: 'body', reason: 'field-protected', documents: 1, discarded: 1 });
+    expect(await sweep()).toEqual({ expired: 0, reseeded: 0, purged: 0 });
+  });
+
   it('removes an idle document whose field is gone, and records the updates it could not store', async () => {
     await pendingEdit(' lost');
     await db.update(fields).set({ type: 'text' }).where(and(eq(fields.siteId, SITE), eq(fields.name, 'body')));
     await age(COEDIT_IDLE_RETENTION_DAYS - 1);
-    expect(await sweep()).toEqual({ expired: 0, reseeded: 0 }); // not idle yet
+    expect(await sweep()).toEqual({ expired: 0, reseeded: 0, purged: 0 }); // not idle yet
     await age(COEDIT_IDLE_RETENTION_DAYS + 1);
-    expect(await sweep()).toEqual({ expired: 1, reseeded: 0 });
+    expect(await sweep()).toEqual({ expired: 1, reseeded: 0, purged: 0 });
     expect(await docRow()).toBeUndefined();
     expect(await pendingRows()).toBe(0);
     const logged = await db.select().from(activity).where(and(eq(activity.siteId, SITE), eq(activity.action, 'coedit.expired')));
@@ -192,7 +205,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing retention — DB integrat
     expect(await db.select().from(coeditDocuments).where(eq(coeditDocuments.siteId, SITE))).toHaveLength(2);
     await db.delete(contentVersions).where(and(eq(contentVersions.siteId, SITE), eq(contentVersions.key, 'draft-2')));
     await age(COEDIT_IDLE_RETENTION_DAYS + 1);
-    expect(await sweep()).toEqual({ expired: 1, reseeded: 0 });
+    expect(await sweep()).toEqual({ expired: 1, reseeded: 0, purged: 0 });
     const left = await db.select().from(coeditDocuments).where(eq(coeditDocuments.siteId, SITE));
     expect(left.map((r) => r.versionKey)).toEqual(['']);
   });
@@ -202,10 +215,10 @@ describe.skipIf(!hasDbIntegrationUrl)('#854 co-editing retention — DB integrat
     await db.update(items).set({ deletedAt: new Date(Date.now() - 40 * DAY) }).where(eq(items.id, itemId));
     await age(COEDIT_IDLE_RETENTION_DAYS + 1);
     // Pending work: kept, so restoring the item lets the next checkpoint store it.
-    expect(await sweep()).toEqual({ expired: 0, reseeded: 0 });
+    expect(await sweep()).toEqual({ expired: 0, reseeded: 0, purged: 0 });
     expect(await pendingRows()).toBe(1);
     await db.delete(coeditUpdates).where(eq(coeditUpdates.siteId, SITE));
-    expect(await sweep()).toEqual({ expired: 1, reseeded: 0 });
+    expect(await sweep()).toEqual({ expired: 1, reseeded: 0, purged: 0 });
     expect(await docRow()).toBeUndefined();
   });
 });

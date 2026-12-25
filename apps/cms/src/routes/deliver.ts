@@ -28,6 +28,19 @@ import {
   resolveNegativeTtl,
 } from '../services/negative-cache';
 import { buildSeo } from '../services/seo-builder';
+import { isTranslatableField } from '@lumibase/contracts/schemas';
+import { hasBlocksFields, resolveBlockTemplates } from '../services/blocks';
+import { SchemaService } from '../services/schema-service';
+import {
+  LocaleRequestError,
+  flattenTranslatable,
+  localeCacheToken,
+  localeMetaOf,
+  resolveLocaleRequest,
+  localeReadSource,
+  type LocaleMeta,
+  type LocaleRead,
+} from '../services/locale-resolution';
 import { PERSONALISATION_VARY } from '../modules/personalisation/context';
 import {
   applyItemVariants,
@@ -123,11 +136,15 @@ function fieldExpression(name: string): SQL | undefined {
   }
 }
 
-export function buildSort(orderBy?: string) {
+export function buildSort(orderBy?: string, localized?: { fields: ReadonlySet<string>; locale: string }) {
   if (!orderBy) return [desc(schema.items.updatedAt)];
   const direction = orderBy.startsWith('-') ? 'desc' : 'asc';
   const field = orderBy.replace(/^-/, '');
-  const expression = fieldExpression(field);
+  // A translatable field sorts by its value in the requested language (#1164 LM6).
+  const expression =
+    localized?.fields.has(field) && SAFE_FIELD_NAME.test(field)
+      ? sql`${schema.items.data}->${field}->>${localized.locale}`
+      : fieldExpression(field);
   if (!expression) return [desc(schema.items.updatedAt)];
   return direction === 'desc' ? [desc(expression)] : [asc(expression)];
 }
@@ -256,6 +273,7 @@ async function hydrateSection(
   siteId: string,
   section: SectionConfig,
   withProvenance = false,
+  read: LocaleRead | null = null,
 ) {
   const base = {
     id: section.id,
@@ -288,12 +306,16 @@ async function hydrateSection(
     };
   }
 
+  // Locale resolution (#1164 LM6): the collection's fields say which values are language maps.
+  const localized = read ? await localizedCollection(db, siteId, section.source.collection) : null;
+
   const rows = await db
     .select({
       id: schema.items.id,
       status: schema.items.status,
       sort: schema.items.sort,
       data: schema.items.data,
+      translationStatus: schema.items.translationStatus,
       createdAt: schema.items.createdAt,
       updatedAt: schema.items.updatedAt,
     })
@@ -315,7 +337,7 @@ async function hydrateSection(
     .orderBy(
       ...(!section.source.orderBy && (collection.meta as Record<string, unknown> | null)?.manualSort === true
         ? [asc(schema.items.sort), asc(schema.items.createdAt), asc(schema.items.id)]
-        : buildSort(section.source.orderBy)),
+        : buildSort(section.source.orderBy, read && localized ? { fields: localized.translatable, locale: read.locale } : undefined)),
     )
     .limit(clampLimit(section.source.limit));
 
@@ -323,6 +345,14 @@ async function hydrateSection(
     ? { jsonLdType: typeof section.source.seo === 'object' ? section.source.seo.jsonLdType : undefined }
     : undefined;
   const withheld = rows.length > 0 ? await withheldFieldNames(db, collection.id) : [];
+  if (read && localized) {
+    for (const row of rows) {
+      const source = localeReadSource(localized.fields, row.data as Record<string, unknown>, read, (row as { translationStatus?: unknown }).translationStatus);
+      row.data = flattenTranslatable(localized.fields, source, read, row.id, localized.blockTemplates);
+    }
+  }
+  // The status is used to resolve the read; it is not part of the payload.
+  for (const row of rows) delete (row as { translationStatus?: unknown }).translationStatus;
   const items = rows.map((row) => serializeItem(withoutFields(row as DeliveryItemRow, withheld), seoOption));
 
   if (withProvenance) {
@@ -343,6 +373,20 @@ async function hydrateSection(
       ...base.data,
       items,
     },
+  };
+}
+
+/** Fields of a section's collection, for flattening its items to one language. */
+async function localizedCollection(db: Variables['db'], siteId: string, collection: string) {
+  const schemaService = new SchemaService({ db, siteId });
+  const compiled = await schemaService.getCompiled(collection);
+  if (!compiled) return null;
+  return {
+    fields: compiled.fields,
+    translatable: new Set(compiled.fields.filter((f) => isTranslatableField(f)).map((f) => f.name)),
+    blockTemplates: hasBlocksFields(compiled.fields)
+      ? await resolveBlockTemplates(compiled.fields, (name) => schemaService.getCompiled(name))
+      : undefined,
   };
 }
 
@@ -496,6 +540,7 @@ async function buildPagePayload(
   withProvenance: boolean,
   personal?: PayloadPersonalisation,
   experiments: DeliveryExperiments = NO_EXPERIMENTS,
+  read: LocaleRead | null = null,
 ) {
   const audienceId = personal?.audience.audience?.id;
   const pageVariant = audienceId
@@ -506,13 +551,14 @@ async function buildPagePayload(
   const layout = (page.layoutConfig ?? {}) as LayoutConfig;
   const sections = layout.sections ?? [];
   const resolved = await Promise.all(
-    sections.map((section) => hydrateSection(db, siteId, section, withProvenance)),
+    sections.map((section) => hydrateSection(db, siteId, section, withProvenance, read)),
   );
   const payload: {
     page: { title: string; slug: string };
     sections: typeof resolved;
     personalisation?: { audience: string | null; variants: string[] };
     experiments?: Array<{ key: string; arm: string }>;
+    locale?: LocaleMeta;
   } = {
     page: {
       title: page.title,
@@ -530,6 +576,27 @@ async function buildPagePayload(
   if (experiments.active) {
     const applied = applyItemExperiments(payload, experiments, pageRow.id);
     if (applied.length > 0) payload.experiments = applied;
+  }
+  if (read) {
+    // An audience variant or an experiment arm may have put a language map
+    // back over a flattened field; flatten those items once more. (A flat JSON
+    // value whose keys are all language codes is the one shape this second
+    // pass can misread; it only runs when a variant or an arm is active.)
+    if (personal?.audience.active || experiments.active) {
+      for (let i = 0; i < sections.length; i += 1) {
+        const collection = sections[i]?.source?.collection;
+        const items = (payload.sections[i]?.data as { items?: unknown } | undefined)?.items;
+        if (!collection || !Array.isArray(items)) continue;
+        const localized = await localizedCollection(db, siteId, collection);
+        if (!localized) continue;
+        const translatableOnly = localized.fields.filter((f) => localized.translatable.has(f.name));
+        for (let j = 0; j < items.length; j += 1) {
+          const item = items[j] as Record<string, unknown>;
+          items[j] = flattenTranslatable(translatableOnly, item, read, String(item['id'] ?? ''));
+        }
+      }
+    }
+    payload.locale = localeMetaOf(read);
   }
   return payload;
 }
@@ -582,6 +649,24 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
   // The site comes from the path, not `withTenant`; scope to it (B130).
   await prepareSiteDatabase(c, siteId);
   const db = scopedDbFor(c, siteId);
+  // Locale resolution (#1164 LM6), before any cache tier: a language the site
+  // does not serve is an error, never a new cache variant.
+  let localeRead: LocaleRead | null = null;
+  try {
+    localeRead = await resolveLocaleRequest(db, siteId, {
+      locale: c.req.query('locale'),
+      fallback: c.req.query('fallback'),
+      translations: c.req.query('translations'),
+    });
+  } catch (err) {
+    if (!(err instanceof LocaleRequestError)) throw err;
+    c.header('Cache-Control', 'no-store');
+    // The public answer does not list the site's languages.
+    return c.json({ errors: [{ code: err.code, message: 'The requested locale or fallback is not served by this site.' }] }, 400);
+  }
+  const localeToken = localeCacheToken(localeRead);
+  /** A fresh copy per build: `fallbacks` is filled while the payload is built. */
+  const freshLocale = (): LocaleRead | null => (localeRead ? { ...localeRead, fallbacks: new Map() } : null);
   const withProvenance = c.req.query('provenance') === 'true';
   const hasCredentials = Boolean(c.req.header('authorization'));
   const isPreview = c.req.query('preview') === 'true' || c.req.query('draft') === 'true';
@@ -638,7 +723,7 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
   const payloadPersonal = personal.active ? { repo: personalRepo, audience: personal } : undefined;
 
   // One key per real variant, shared by match/put and the purge index (#622 B2).
-  const canonicalEdgeUrl = canonicalDeliverEdgeUrl(c.req.url);
+  const canonicalEdgeUrl = canonicalDeliverEdgeUrl(c.req.url, localeToken);
   const audienceEdgeUrl = personal.active ? edgeUrlWithAudience(canonicalEdgeUrl, personal.token) : canonicalEdgeUrl;
   const edgeUrl = experiments.active ? edgeUrlWithExperiments(audienceEdgeUrl, experiments.token) : audienceEdgeUrl;
   const edgeRequest = new Request(edgeUrl, { method: 'GET' });
@@ -648,7 +733,8 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
   const useDeliverCache = policy.cacheable && !isPreview;
   const appCache = useDeliverCache ? runtime?.cache : undefined;
   const variantHash = await deliveryVariantHash({
-    locale: c.req.query('locale'),
+    // The resolved chain, not the raw parameters: `fr-ca` and `fr-CA` share a copy.
+    locale: localeToken,
     lang: c.req.query('lang'),
     provenance: withProvenance ? 'true' : undefined,
     audience: personal.active ? personal.token : undefined,
@@ -765,14 +851,14 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
   if (!policy.cacheable) {
     c.header('Cache-Control', policy.cacheControl);
     recordExposure();
-    const uncached = await buildPagePayload(db, siteId, page, withProvenance, payloadPersonal, experiments);
+    const uncached = await buildPagePayload(db, siteId, page, withProvenance, payloadPersonal, experiments, freshLocale());
     experimentsHeader(c, uncached);
     return c.json(uncached);
   }
 
   if (isPreview) {
     c.header('Cache-Control', 'no-store');
-    return c.json(await buildPagePayload(db, siteId, page, withProvenance));
+    return c.json(await buildPagePayload(db, siteId, page, withProvenance, undefined, NO_EXPERIMENTS, freshLocale()));
   }
 
   const fingerprint = await contentFingerprint(db, siteId);
@@ -780,6 +866,8 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
     siteId,
     slug,
     withProvenance,
+    // The resolved language chain: another language is another representation.
+    ...(localeToken ? [`locale:${localeToken}`] : []),
     page.updatedAt,
     fingerprint.maxUpdatedAt,
     fingerprint.visibleCount,
@@ -799,7 +887,7 @@ deliverRouter.get('/page/:site_id/:slug', async (c) => {
   }
 
   recordExposure();
-  const body = await buildPagePayload(db, siteId, page, withProvenance, payloadPersonal, experiments);
+  const body = await buildPagePayload(db, siteId, page, withProvenance, payloadPersonal, experiments, freshLocale());
   experimentsHeader(c, body);
   if (appCache && appCacheKey) {
     try {

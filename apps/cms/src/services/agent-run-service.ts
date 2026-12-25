@@ -59,6 +59,12 @@ export function safeRequestId(value: unknown): string | null {
 }
 
 export interface AgentRunEnvelope {
+  /**
+   * Set by the MCP endpoint when a `tools/call` carried a progress token
+   * (#347). Stored on the run so the caller's event stream can report its
+   * later status transitions. Attribution only — never an authorization input.
+   */
+  mcp?: { progressToken: string | number; principal: string };
   /** Attribution only; authorization is re-resolved from the stored principal. */
   organizationId?: string;
   requestId?: string;
@@ -378,7 +384,10 @@ export class AgentRunService {
         budget: envelope.budget ?? {},
         policySnapshotHash: envelope.policySnapshotHash ?? null,
         status: envelope.status ?? 'running',
-        metrics: { requestId: safeRequestId(envelope.requestId) },
+        metrics: {
+          requestId: safeRequestId(envelope.requestId),
+          ...(envelope.mcp ? { mcp: { progressToken: envelope.mcp.progressToken, principal: envelope.mcp.principal } } : {}),
+        },
       })
       .returning();
 
@@ -1076,6 +1085,15 @@ export class AgentRunService {
             })
             .where(and(eq(agentGoals.siteId, this.siteId), eq(agentGoals.id, goal.id)));
         }
+
+        // A human retry overrides a deferral backoff: left in place,
+        // `deferredUntil` would keep the goal out of dispatch for up to an hour
+        // after this run, and `deferredStreak` would keep reading as "in
+        // deferral" (goal-deferral.ts). The row is already locked above.
+        await tx
+          .update(agentGoals)
+          .set({ metadata: sql`coalesce(${agentGoals.metadata}, '{}'::jsonb) - 'deferredUntil' - 'deferredStreak'` })
+          .where(and(eq(agentGoals.siteId, this.siteId), eq(agentGoals.id, goal.id)));
 
         // The retry is a human decision to possibly repeat a side effect; who
         // made it is recorded with the row it created, atomically.

@@ -33,6 +33,12 @@ import { ensureAdministratorMfaPolicy, finalizeSiteProvisioning, provisionSite, 
 
 import { and, eq, sql } from 'drizzle-orm';
 import { SETUP_INVITE_ROLES, type SetupInviteRole } from '@lumibase/contracts';
+import {
+  LANGUAGE_REGISTRY_SETTING_KEY,
+  buildLanguageRegistry,
+  canonicalizeLanguageCode,
+  defaultSiteLanguage,
+} from '@lumibase/contracts/schemas';
 import { DEFAULT_SITE_ID } from './site-constants';
 import {
   adminBackupCodes,
@@ -708,6 +714,23 @@ export class SetupService {
             siteId: DEFAULT_SITE_ID,
             key: CONTENT_OS_SETTINGS_KEY,
             value: CONTENT_OS_FLAG_DEFAULTS,
+            scope: 'site',
+          })
+          .onConflictDoNothing();
+
+        // ── 8d. Seed the language registry with the language chosen in the
+        //        wizard (epic #1164, ADR-1164 §3). A site with no `locales`
+        //        row already reads as "default language only"; the row makes
+        //        the registry explicit and gives Settings → Languages a base
+        //        to edit. Re-entrant runs keep whatever is stored.
+        await tx
+          .insert(settings)
+          .values({
+            siteId: DEFAULT_SITE_ID,
+            key: LANGUAGE_REGISTRY_SETTING_KEY,
+            value: buildLanguageRegistry([
+              defaultSiteLanguage(canonicalizeLanguageCode(projectValue.defaultLanguage) ?? 'en'),
+            ]) as unknown as Record<string, unknown>,
             scope: 'site',
           })
           .onConflictDoNothing();

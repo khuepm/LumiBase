@@ -19,9 +19,13 @@ import {
   sameItemData,
   type PublicationState,
 } from './publication-state';
-import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gt, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import type { PgSelect } from 'drizzle-orm/pg-core';
 import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
+import { isTranslatableField, type ValidationLanguages } from '@lumibase/contracts/schemas';
+import { readLanguageRegistry } from './language-registry';
+import { flattenTranslatable, localeReadSource, localizeFilter, localizeSort, type LocaleRead } from './locale-resolution';
 import {
   ItemIntegrityError,
   applyFieldDefaults,
@@ -38,9 +42,12 @@ import {
   type QueueProvider,
   type RealtimeProvider,
 } from '@lumibase/runtime';
-import { buildSearchDocument } from './search-document';
+import { buildSearchDocument, type SearchLocalization } from './search-document';
+import { searchLocalizationFor } from './search-localization';
 import {
   RETRIEVAL_RECONCILE_JOB,
+  ensureConfigured,
+  makeConfiguredSet,
   retrievalReconcileJobs,
   searchSnapshotHash,
   type SearchIndexJob,
@@ -58,16 +65,33 @@ import { containsPattern, endsWithPattern, startsWithPattern } from './like-patt
 import {
   FIELD_FORBIDDEN_CODE,
   MAX_FILTER_DEPTH,
+  collectFilterFields,
   findUnreadableQueryField,
   isFieldReadable,
   readableFieldSet,
+  sortTokenField,
+  topLevelField,
 } from './filter-guard';
 import { PermissionService, type CompiledPermission, type PermissionAction } from './permission-service';
-import { applyFieldMask, evaluate, type MagicContext } from './permission-dsl';
+import { applyFieldMask, evaluate, type ItemsTable, type MagicContext } from './permission-dsl';
+import { relatedRows, relationFilterClause, relationHop, relationSortExpression, type RelationHopTarget, type RelationHops } from './relation-query';
 import { sqlInList } from './sql-in-list';
 import type { PolicyRule } from '@lumibase/contracts';
 import { diffFields, type Change } from '@lumibase/contracts';
 import { isZonedDateTimeField, normalizeZonedDateTime, ZonedDateTimeError } from '@lumibase/contracts/field';
+import {
+  changedLanguages,
+  changedTranslations,
+  forbiddenLanguages,
+  languageStatus,
+  nextTranslationStatus,
+  translationStatusOf,
+  translationStatusView,
+  type SettableTranslationStatus,
+  type TranslationStatus,
+  type TranslationStatusMap,
+} from '@lumibase/contracts/field';
+import { siteLanguageCodes } from './language-registry';
 import { CryptoService, DecryptionError, SingleKeyProvider, type CryptoContext } from './crypto-service';
 import {
   newEnvelopeRecordCipher,
@@ -98,8 +122,14 @@ import { AuditLogger } from '../modules/audit/logger';
 import { writeFieldAccessLog as enqueueFieldAccessLog } from '../modules/audit/field-access';
 import { FirebaseSyncService } from '../modules/lumibase-firebase-sync';
 import { WriteCoalescer } from './load-guard-service';
-import type { CompiledField, PrimaryKeyType, StorageMode } from './schema-service';
+import type { CompiledCollection, CompiledField, PrimaryKeyType, StorageMode } from './schema-service';
 import { formatSafeError } from '@lumibase/contracts/utils';
+import {
+  RealtimePermissionGroupStore,
+  buildMaskedVariants,
+  type CollectionGroup,
+  type RealtimeItemImage,
+} from '../realtime/permission-groups';
 import {
   dispatchItemRevalidation,
   invalidateItemsTag,
@@ -132,8 +162,12 @@ import {
   type TreeQuery,
 } from './tree-service';
 import { isEnvironmentSite } from './environments/isolation';
+import { mergeTranslatablePatch } from './translatable-patch';
 
 const BULK_INSERT_CHUNK = 100;
+
+/** Search indexes this process configured on the direct (no queue) indexing path. */
+const DIRECT_CONFIGURED_INDEXES = makeConfiguredSet();
 
 export function bulkMaxItems(env?: Record<string, string | undefined>): number {
   const raw = env?.LUMIBASE_BULK_MAX ?? process.env.LUMIBASE_BULK_MAX ?? '500';
@@ -174,6 +208,12 @@ export interface ListItemsParams {
    * whose data was edited after their last publish.
    */
   modifiedSincePublish?: boolean;
+  /**
+   * Resolved locale request (#1164 LM6). Translatable fields come back as one
+   * flat value, filter and sort on them use the requested language, and
+   * `locale.fallbacks` is filled with the fields that fell back.
+   */
+  locale?: LocaleRead | null;
 }
 
 export type ItemFilterOp =
@@ -246,11 +286,19 @@ export interface ItemWriteOptions {
    * recorded on the revision as `contributors`. Omit for an ordinary write.
    */
   revisionContributors?: string[];
+  /**
+   * Workflow status for translated values this write sets (#1164 LM12), for
+   * example `machine` for values a translation provider produced. A changed
+   * value without an entry here goes back to draft.
+   */
+  translationStatus?: Array<{ field: string; language: string; status: SettableTranslationStatus }>;
 }
 
 /** Out-parameter for `detail`: values the caller needs that projection may drop. */
 export interface ItemDetailMeta {
   version?: number;
+  /** In: resolved locale request (#1164 LM6); its `fallbacks` is filled by the read. */
+  locale?: LocaleRead | null;
 }
 
 /** A revision named in a comparison (#686). */
@@ -298,10 +346,40 @@ const UNSAFE_ALIASES = new Set(['__proto__', 'constructor', 'prototype']);
 interface CryptoRecordOpts {
   dekWrapped?: string | null;
   wrappedDek?: string | null;
+  /**
+   * The collection's compiled schema, when the caller already holds it. A
+   * caller that runs `processCrypto` once per row of a page passes it so the
+   * schema is read once per page instead of once per row.
+   */
+  compiled?: CompiledCollection | null;
+}
+
+/** One problem of a refused write, addressed to a field and, for a translatable field, a language. */
+export interface ItemErrorIssue {
+  field: string;
+  code: string;
+  message: string;
+  locale?: string;
+}
+
+/** Workflow status of an item's translations (#1164 LM12). */
+export interface ItemTranslationStatus {
+  /** `{ [field]: { [language]: status } }` for every translatable field and site language. */
+  fields: Record<string, Record<string, TranslationStatus>>;
+  /** One status per language: the least advanced among its values. */
+  languages: Record<string, TranslationStatus>;
+  /** Languages the caller may write; `null` = every language. */
+  writableLanguages: string[] | null;
 }
 
 export class ItemServiceError extends Error {
-  constructor(public code: string, message: string, public status = 400) {
+  constructor(
+    public code: string,
+    message: string,
+    public status = 400,
+    /** Per-field detail, so a client can mark the field and the language tab (#1164). */
+    public issues?: ItemErrorIssue[],
+  ) {
     super(message);
     this.name = 'ItemServiceError';
   }
@@ -697,6 +775,7 @@ export function buildFilter(
   types?: FieldTypeMap,
   geo: GeoDialect = HAVERSINE_DIALECT,
   depth = 0,
+  hops?: RelationHops,
 ): SQL | undefined {
   if (!filter) return undefined;
   if (depth > MAX_FILTER_DEPTH) {
@@ -706,14 +785,14 @@ export function buildFilter(
 
   if (filter._and?.length) {
     const sub = filter._and
-      .map((f) => buildFilter(f, types, geo, depth + 1))
+      .map((f) => buildFilter(f, types, geo, depth + 1, hops))
       .filter((c): c is SQL => c !== undefined);
     if (sub.length) clauses.push(sql.join(sub, sql` and `));
   }
 
   if (filter._or?.length) {
     const sub = filter._or
-      .map((f) => buildFilter(f, types, geo, depth + 1))
+      .map((f) => buildFilter(f, types, geo, depth + 1, hops))
       .filter((c): c is SQL => c !== undefined);
     if (sub.length) clauses.push(sql`(${sql.join(sub, sql` or `)})`);
   }
@@ -721,6 +800,17 @@ export function buildFilter(
   for (const [key, value] of Object.entries(filter)) {
     if (key === '_and' || key === '_or') continue;
     if (!value || typeof value !== 'object') continue;
+    // One m2o hop (#1256 TB07): compare inside the related item. The inner
+    // filter gets no hops, so a key never crosses a second relation.
+    const through = relationHop(key, hops);
+    if (through) {
+      if (clauses.length >= MAX_FILTER_CLAUSES) {
+        throw new ItemServiceError('INVALID_FILTER', 'Filter has too many clauses.');
+      }
+      const inner = buildFilter({ [through.rest]: value } as ItemFilter, through.hop.types, geo, depth + 1);
+      if (inner) clauses.push(relationFilterClause(through.hop, inner));
+      continue;
+    }
     const expr = filterExpression(key, types);
     for (const [op, raw] of Object.entries(value as Record<string, unknown>)) {
       if (clauses.length >= MAX_FILTER_CLAUSES) {
@@ -803,20 +893,115 @@ export function buildFilter(
   return sql.join(clauses, sql` and `);
 }
 
-/** Compile sort tokens to ORDER BY expressions (exported for #738 tests). */
-export function buildSort(sort?: string[], types?: FieldTypeMap): SQL[] {
-  if (!sort?.length) return [desc(items.updatedAt)];
-  return sort.map((token) => {
+/**
+ * Related values for the relation tokens of a sort: one subquery per token
+ * (`select id, <value> from lumibase_items where <related rows>`), left-joined
+ * on the foreign key. Returns the join step and each token's value column.
+ */
+function relatedSortValues(
+  db: Database,
+  sort: string[] | undefined,
+  hops: RelationHops | undefined,
+): { values: ReadonlyMap<string, SQL>; join: <Q extends PgSelect>(q: Q) => Q } | undefined {
+  if (!hops || !sort?.length) return undefined;
+  const subs: Array<{ name: string; base: string; sub: ReturnType<typeof relatedValueSubquery> }> = [];
+  for (const token of sort) {
+    const name = token.replace(/^[-+]/, '');
+    const through = relationHop(name, hops);
+    if (!through || subs.some((s) => s.name === name)) continue;
+    subs.push({ name, base: through.hop.base, sub: relatedValueSubquery(db, through.hop, through.rest, `lb_sort_${subs.length}`) });
+  }
+  if (subs.length === 0) return undefined;
+  return {
+    values: new Map(subs.map((s) => [s.name, sql`${s.sub.v}`])),
+    join: (q) => {
+      let joined = q;
+      for (const s of subs) joined = joined.leftJoin(s.sub, eq(s.sub.id, sql`${items.data}->>${s.base}`)) as unknown as typeof q;
+      return joined;
+    },
+  };
+}
+
+function relatedValueSubquery(db: Database, hop: RelationHopTarget, field: string, name: string) {
+  return db
+    .select({ id: items.id, v: sql`${relatedSortValue(items, field, hop.types)}`.as('v') })
+    .from(items)
+    .where(relatedRows(hop, items))
+    .as(name);
+}
+
+/**
+ * Value of `field` on a related row (alias `t`) for a relation sort: a
+ * structural column, or the data field cast by its declared type like a
+ * top-level sort (a timezone-aware datetime by its instant).
+ */
+function relatedSortValue(t: ItemsTable, field: string, types: FieldTypeMap): SQL {
+  switch (field) {
+    case 'id':
+      return sql`${t.id}`;
+    case 'status':
+      return sql`${t.status}`;
+    case 'sort':
+      return sql`${t.sort}`;
+    case 'created_at':
+      return sql`${t.createdAt}`;
+    case 'updated_at':
+      return sql`${t.updatedAt}`;
+    case 'user_created':
+      return sql`${t.userCreated}`;
+    case 'user_updated':
+      return sql`${t.userUpdated}`;
+    default:
+      break;
+  }
+  const segments = resolveFieldPath(field);
+  if (segments.length > 1) return sql`${t.data}#>>${bindArrayLiteral(segments)}`;
+  const base = isZonedKey(field, types)
+    ? sql`coalesce(${t.data}#>>${bindArrayLiteral([field, 'instant'])}, ${t.data}->>${field})`
+    : sql`${t.data}->>${field}`;
+  const kind = castKindForFieldType(types.get(field));
+  return kind && kind !== 'text' ? castExpression(base, kind) : base;
+}
+
+/**
+ * Compile sort tokens to ORDER BY expressions (exported for #738 tests). The
+ * result always ends in a unique key, so the order is total.
+ */
+export function buildSort(
+  sort?: string[],
+  types?: FieldTypeMap,
+  hops?: RelationHops,
+  /** Joined related values by sort token name (`ItemService.list`); else a correlated subquery. */
+  joined?: ReadonlyMap<string, SQL>,
+): SQL[] {
+  if (!sort?.length) return [desc(items.updatedAt), asc(items.id)];
+  let sortsById = false;
+  const order = sort.flatMap((token) => {
     const dir = token.startsWith('-') ? desc : asc;
     const name = token.replace(/^[-+]/, '');
+    if (name === 'id') sortsById = true;
+    // The manual order (#690) breaks `sort` ties by creation, exactly like
+    // `manualSortOrder()` and the reorder service's neighbour lookup — so a
+    // row dragged "after X" in a list sorted by `sort` lands where it was shown.
+    if (name === 'sort') return [dir(items.sort), dir(items.createdAt)];
+    const value = joined?.get(name);
+    if (value) return [dir(value as never)];
+    const through = relationHop(name, hops);
+    if (through) {
+      const { hop, rest } = through;
+      return [dir(relationSortExpression(hop, (t) => relatedSortValue(t, rest, hop.types)) as never)];
+    }
     // Cast_Rule for sort (json-field-search Req 9): only a top-level schema
     // field has a declared type; a sort token carries no value to infer from.
     const kind =
       STRUCTURAL_FIELDS.has(name) || name.includes('.') ? null : castKindForFieldType(types?.get(name));
     const base = filterExpression(name, types);
     const expr = kind && kind !== 'text' ? castExpression(base, kind) : base;
-    return dir(expr as never);
+    return [dir(expr as never)];
   });
+  // Unique tie-breaker (#1256): rows with equal sort values otherwise have no
+  // fixed order, so offset paging could repeat or skip them between pages.
+  return sortsById ? order : [...order, asc(items.id)];
 }
 
 export class ItemService {
@@ -837,6 +1022,11 @@ export class ItemService {
   private writeCoalescer: WriteCoalescer | null = null;
   /** Memoized per-site envelope-write decision (resolved at most once). */
   private envelopeWritePromise: Promise<boolean> | null = null;
+  /** Realtime permission groups per collection, memoized for this instance (#353). */
+  private readonly realtimeGroupCache = new Map<
+    string,
+    { at: number; value: Promise<{ permVersion: number; groups: CollectionGroup[] }> }
+  >();
 
   constructor(private readonly deps: ItemServiceDeps) {
     this.provenance = deps.provenance ?? { authorType: 'human' };
@@ -1150,7 +1340,8 @@ export class ItemService {
   async list(collectionName: string, params: ListItemsParams = {}) {
     const coll = await this.resolveCollection(collectionName);
     const perm = await this.perm(collectionName, 'read');
-    const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const knownFields = compiled?.fields.map((f) => f.name) ?? [];
     // Readable-field guard (#738): a filter / sort may only name fields the
     // caller can read. Checked before any query runs, from the permission and
     // the query alone, so the refusal cannot depend on (or leak) stored data.
@@ -1168,7 +1359,22 @@ export class ItemService {
         403,
       );
     }
+    // One m2o hop in a filter / sort key (#1256 TB07), guarded against the
+    // related collection's read permission. Loaded only for dotted keys.
+    const hops = await this.relationHopsFor(collectionName, params.filter, params.sort);
     const permClause = this.permissions?.whereFor(perm) ?? undefined;
+    // With a locale, a condition or sort on a translatable field reads the
+    // requested language (#1164 LM6). Done after the readable-field guard, which
+    // has already checked the field names as the caller wrote them.
+    const read = params.locale ?? null;
+    if (read) {
+      const translatable = await this.translatableFieldNames(collectionName);
+      params = {
+        ...params,
+        filter: localizeFilter(params.filter, translatable, read.locale),
+        sort: localizeSort(params.sort, translatable, read.locale),
+      };
+    }
     // PostGIS is probed only when a geo operator is used (#746), once per isolate.
     const geo = filterUsesGeo(params.filter) ? await resolveGeoDialect(this.deps.db) : HAVERSINE_DIALECT;
     const treeScope = params.tree
@@ -1180,7 +1386,7 @@ export class ItemService {
       isNull(items.deletedAt),
       params.status ? eq(items.status, params.status) : undefined,
       params.modifiedSincePublish ? eq(items.hasUnpublishedChanges, true) : undefined,
-      buildFilter(params.filter, coll.fieldTypes, geo),
+      buildFilter(params.filter, coll.fieldTypes, geo, 0, hops),
       treeScope?.where,
       permClause,
       publicationStateClause(this.deps.publicationState),
@@ -1189,19 +1395,29 @@ export class ItemService {
     const limit = Math.min(params.limit ?? 25, 200);
     const offset = params.offset ?? 0;
 
-    const rows = await this.deps.db
-      .select()
-      .from(items)
-      .where(where)
-      .orderBy(
-        ...(treeScope && !params.sort?.length
-          ? treeScope.order
-          : !params.sort?.length && isManualSort(coll.meta)
-            ? manualSortOrder()
-            : buildSort(params.sort, coll.fieldTypes)),
-      )
-      .limit(limit)
-      .offset(offset);
+    // A relation sort joins the related values once (a hash join) rather
+    // than running one subquery per listed row (#1256 TB07).
+    const sortJoins = relatedSortValues(this.deps.db, params.sort, hops);
+    const order =
+      treeScope && !params.sort?.length
+        ? treeScope.order
+        : !params.sort?.length && isManualSort(coll.meta)
+          ? manualSortOrder()
+          : buildSort(params.sort, coll.fieldTypes, hops, sortJoins?.values);
+    const rows = sortJoins
+      ? await sortJoins
+          .join(this.deps.db.select(getTableColumns(items)).from(items).$dynamic())
+          .where(where)
+          .orderBy(...order)
+          .limit(limit)
+          .offset(offset)
+      : await this.deps.db
+          .select()
+          .from(items)
+          .where(where)
+          .orderBy(...order)
+          .limit(limit)
+          .offset(offset);
 
     // `count(*)` is opt-out (Req 5): skip the extra aggregate when the caller
     // doesn't need a total. Default preserves the historical behaviour.
@@ -1230,19 +1446,81 @@ export class ItemService {
         false,
         degraded,
         undefined,
-        { dekWrapped: (r as Record<string, unknown>).dekWrapped as string | null },
+        { dekWrapped: (r as Record<string, unknown>).dekWrapped as string | null, compiled },
       );
       decrypted.push(r as ItemRow);
     }
     const expanded = params.fields || params.deep
-      ? await this.expandRelationFields(collectionName, decrypted, params.fields ?? [], params.deep)
+      ? await this.expandRelationFields(collectionName, decrypted, params.fields ?? [], params.deep, read)
       : decrypted;
+    if (read) await this.flattenRows(collectionName, expanded, read);
     const data = expanded.map((r) => (params.fields ? projectFields(r, params.fields) : r));
 
     return {
       data,
       meta: total === undefined ? { limit, offset } : { total, limit, offset },
     };
+  }
+
+  /**
+   * Relation hops for the dotted filter / sort keys of a list request whose
+   * first segment is the foreign key of an m2o relation of this collection
+   * (#1256 TB07). The foreign key itself was already checked readable by the
+   * query-field guard. Here, before any item is read: the caller needs `read`
+   * on the related collection, and the related field must be readable under
+   * that permission — otherwise the same refusal as for a hidden field
+   * (`FIELD_FORBIDDEN`), so a sort or filter cannot reveal related values.
+   * A dotted key whose first segment is no m2o field stays a JSON path.
+   */
+  private async relationHopsFor(
+    collectionName: string,
+    filter: ItemFilter | undefined,
+    sort: string[] | undefined,
+  ): Promise<RelationHops | undefined> {
+    const refs = [...collectFilterFields(filter), ...(sort ?? []).map(sortTokenField)].filter((r) => r.includes('.'));
+    if (refs.length === 0) return undefined;
+    const bases = [...new Set(refs.map(topLevelField))];
+    const rels = await this.deps.db
+      .select()
+      .from(relations)
+      .where(
+        and(
+          scopeSite(relations.siteId, this.deps.siteId),
+          eq(relations.manyCollection, collectionName),
+          eq(relations.type, 'm2o'),
+          inArray(relations.manyField, bases),
+        ),
+      );
+    if (rels.length === 0) return undefined;
+    const hops = new Map<string, RelationHopTarget>();
+    for (const rel of rels) {
+      if (hops.has(rel.manyField) || !bases.includes(rel.manyField)) continue;
+      const related = await this.schemaService.getCompiled(rel.oneCollection);
+      if (!related) continue;
+      const forbidden = (ref: string) =>
+        new ItemServiceError(FIELD_FORBIDDEN_CODE, `Field "${ref}" cannot be used in a filter or sort.`, 403);
+      const mine = refs.filter((r) => topLevelField(r) === rel.manyField);
+      let relatedPerm: CompiledPermission | null = null;
+      if (this.permissions) {
+        relatedPerm = await this.permissions.canAccess(rel.oneCollection, 'read');
+        if (!relatedPerm) throw forbidden(mine[0]!);
+      }
+      const readable = readableFieldSet(relatedPerm, related.fields.map((f) => f.name));
+      for (const ref of mine) {
+        const field = topLevelField(ref.slice(rel.manyField.length + 1));
+        if (!STRUCTURAL_FIELDS.has(field) && !isFieldReadable(readable, field)) throw forbidden(ref);
+      }
+      const permissions = this.permissions;
+      const state = this.deps.publicationState;
+      hops.set(rel.manyField, {
+        base: rel.manyField,
+        siteId: this.deps.siteId,
+        relatedCollectionId: related.id,
+        types: buildFieldTypeMap(related.fields),
+        scope: (t) => and(permissions?.whereFor(relatedPerm, t) ?? undefined, publicationStateClause(state, new Date(), t)),
+      });
+    }
+    return hops.size > 0 ? hops : undefined;
   }
 
   async detail(
@@ -1274,8 +1552,13 @@ export class ItemService {
     const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
     const masked = perm && this.permissions ? this.permissions.maskItem(perm, row as ItemRow, knownFields) : row;
     masked.data = await this.processCrypto(collectionName, masked.data as Record<string, unknown>, 'decrypt', (masked as ItemRow).id, false, false, undefined, { dekWrapped: (masked as Record<string, unknown>).dekWrapped as string | null });
-    if (!fields && !deep) return masked;
-    const [expanded] = await this.expandRelationFields(collectionName, [masked as ItemRow], fields ?? [], deep);
+    const read = meta?.locale ?? null;
+    if (!fields && !deep) {
+      if (read) await this.flattenRows(collectionName, [masked as ItemRow], read);
+      return masked;
+    }
+    const [expanded] = await this.expandRelationFields(collectionName, [masked as ItemRow], fields ?? [], deep, read);
+    if (read) await this.flattenRows(collectionName, [(expanded ?? masked) as ItemRow], read);
     return fields ? projectFields(expanded ?? masked as ItemRow, fields) : expanded ?? masked;
   }
 
@@ -1332,6 +1615,8 @@ export class ItemService {
        * key type. Taken ids answer `409 ITEM_ID_EXISTS` as usual.
        */
       fixedId?: string;
+      /** See {@link ItemWriteOptions.translationStatus}. */
+      translationStatus?: ItemWriteOptions['translationStatus'];
     } = {},
   ) {
     const coll = await this.resolveCollection(collectionName);
@@ -1420,6 +1705,7 @@ export class ItemService {
       await this.assertItemIdAvailable(recordId);
     }
     const integrityFields = (await this.schemaService.getCompiled(collectionName))?.fields;
+    const l10n = await this.languageWrite(collectionName, perm, null, data, undefined, opts.translationStatus);
     const row = await runSiteTransaction(this.deps.db, this.deps.siteId, async (tx) => {
       const placement = tree
         ? await this.placeNewTreeItem(tx, coll.id, tree, recordId, {
@@ -1442,6 +1728,7 @@ export class ItemService {
           publishAt,
           unpublishAt,
           ...publicationStamps(null, { status, dataChanged: true }),
+          translationStatus: l10n.status,
           dekWrapped: cryptoOut.wrappedDek ?? null,
           userCreated: this.deps.userId ?? null,
           userUpdated: this.deps.userId ?? null,
@@ -1452,7 +1739,7 @@ export class ItemService {
         siteId: this.deps.siteId,
         collectionId: coll.id,
         itemId: inserted.id,
-        delta: { before: null, after: encryptedData },
+        delta: { before: null, after: encryptedData, ...(l10n.locales.length ? { locales: l10n.locales } : {}) },
         userId: this.deps.userId ?? null,
         authorType: this.provenance.authorType,
         createdByRunId: this.provenance.runId ?? null,
@@ -1481,7 +1768,7 @@ export class ItemService {
     // integrity policy sends back to draft is never announced as published.
     await this.contentIntegrityGate(collectionName, row, row.status === 'published');
     await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData);
-    await this.publishRealtimeEvent(collectionName, 'create', row.id);
+    await this.publishRealtimeEvent(collectionName, 'create', row.id, { after: toRealtimeImage(row) });
     await this.dispatchFirebaseSync(collectionName, 'create', row.id, row.data as Record<string, unknown>);
     await this.dispatchFlowEvent(collectionName, 'create', row.id, row.data as Record<string, unknown>);
     await this.writeCdcEvent(collectionName, 'create', row.id, row.data as Record<string, unknown>);
@@ -1507,6 +1794,8 @@ export class ItemService {
       unpublishAt: string | Date | null;
     }>,
     opts: ItemWriteOptions = {},
+    /** `false` for PUT and revision restore: a language map is written as given. */
+    mergeLanguages = true,
   ) {
     const expectedVersions = opts.expectedVersions;
     const coll = await this.resolveCollection(collectionName);
@@ -1560,6 +1849,12 @@ export class ItemService {
 
     const currentData = await this.processCrypto(collectionName, rawRow.data as Record<string, unknown>, 'decrypt', id, true, false, undefined, { dekWrapped: (rawRow as Record<string, unknown>).dekWrapped as string | null });
 
+    // A partial language map updates only the languages it names (QA
+    // 2026-12-19 finding 8); the rest of the write sees the merged maps.
+    if (patch.data && mergeLanguages) {
+      const fields = (await this.schemaService.getCompiled(collectionName))?.fields ?? [];
+      patch = { ...patch, data: mergeTranslatablePatch(fields, currentData, patch.data) };
+    }
     const merged: Record<string, unknown> = patch.data
       ? { ...currentData, ...patch.data }
       : currentData;
@@ -1628,6 +1923,14 @@ export class ItemService {
         )
       : null;
     const cryptoOut: CryptoRecordOpts = {};
+    const l10n = await this.languageWrite(
+      collectionName,
+      perm,
+      currentData,
+      finalData,
+      (rawRow as { translationStatus?: unknown }).translationStatus,
+      opts.translationStatus,
+    );
     const encryptedFinal = await this.processCrypto(collectionName, finalData, 'encrypt', id, true, false, undefined, cryptoOut);
 
     // Law Zero: human edits on intent-governed collections pin the fields
@@ -1656,6 +1959,7 @@ export class ItemService {
             publishRequested: patch.status === 'published',
           }),
           dekWrapped: cryptoOut.wrappedDek ?? null,
+          translationStatus: l10n.status,
           ...(effectiveWindow
             ? { publishAt: effectiveWindow.publishAt, unpublishAt: effectiveWindow.unpublishAt }
             : {}),
@@ -1690,7 +1994,11 @@ export class ItemService {
         siteId: this.deps.siteId,
         collectionId: coll.id,
         itemId: id,
-        delta: { before: rawRow.data as Record<string, unknown>, after: encryptedFinal },
+        delta: {
+          before: rawRow.data as Record<string, unknown>,
+          after: encryptedFinal,
+          ...(l10n.locales.length ? { locales: l10n.locales } : {}),
+        },
         userId: this.deps.userId ?? null,
         authorType: this.provenance.authorType,
         createdByRunId: this.provenance.runId ?? null,
@@ -1733,7 +2041,11 @@ export class ItemService {
       rawRow.firstPublishedAt == null && row.firstPublishedAt != null,
     );
     await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData);
-    await this.publishRealtimeEvent(collectionName, 'update', row.id);
+    await this.publishRealtimeEvent(collectionName, 'update', row.id, {
+      // The row rule reads the values as the write path saw them (decrypted).
+      before: toRealtimeImage({ ...rawRow, data: currentData }),
+      after: toRealtimeImage(row),
+    });
     await this.dispatchFirebaseSync(collectionName, 'update', row.id, row.data as Record<string, unknown>);
     await this.dispatchFlowEvent(collectionName, 'update', row.id, row.data as Record<string, unknown>);
     await this.writeCdcEvent(
@@ -1774,16 +2086,239 @@ export class ItemService {
     const blockTemplates = hasBlocksFields(compiled.fields)
       ? await resolveBlockTemplates(compiled.fields, (name) => this.schemaService.getCompiled(name))
       : undefined;
-    const result = validateItem(compiled.fields, data, { partial, layout, context, current, blockTemplates });
+    const languages = await this.validationLanguages(compiled.fields, blockTemplates);
+    const result = validateItem(compiled.fields, data, { partial, layout, context, current, blockTemplates, languages });
     if (!result.ok) {
       throw new ItemServiceError(
         'VALIDATION',
         result.issues.map((i) => `${i.field}: ${i.message}`).join('; '),
         400,
+        result.issues.map((i) => ({ field: i.field, code: i.code, message: i.message, ...(i.locale ? { locale: i.locale } : {}) })),
       );
     }
     if (partial || !layout) return result.data;
     return applyHiddenValuePolicy(compiled.fields, result.data, layout).data;
+  }
+
+  /**
+   * Per-language side of an item write (#1164 LM12). Refuses a change to a
+   * translation in a language the principal's permission does not cover
+   * (`403 LOCALE_FORBIDDEN`), and returns what the write records: the
+   * languages it changed and the status map after it.
+   */
+  private async languageWrite(
+    collectionName: string,
+    perm: CompiledPermission | null,
+    before: Record<string, unknown> | null,
+    after: Record<string, unknown>,
+    currentStatus?: unknown,
+    set?: ItemWriteOptions['translationStatus'],
+  ): Promise<{ locales: string[]; status: TranslationStatusMap }> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const changes = changedTranslations(compiled?.fields ?? [], before, after);
+    const asked = (set ?? []).filter((entry) => !changes.some((c) => c.field === entry.field && c.language === entry.language));
+    const forbidden = forbiddenLanguages([...changes, ...asked], perm?.locales);
+    if (forbidden.length > 0) {
+      throw new ItemServiceError(
+        'LOCALE_FORBIDDEN',
+        `You may not write ${forbidden.length === 1 ? 'the language' : 'the languages'} ${forbidden.map((code) => `"${code}"`).join(', ')} in "${collectionName}".`,
+        403,
+        [...changes, ...asked]
+          .filter((change) => forbidden.includes(change.language))
+          .map((change) => ({
+            field: change.field,
+            code: 'LOCALE_FORBIDDEN',
+            locale: change.language,
+            message: `Language "${change.language}" is not writable.`,
+          })),
+      );
+    }
+    return {
+      locales: changedLanguages(changes),
+      status: nextTranslationStatus((currentStatus ?? {}) as TranslationStatusMap, changes, set ?? []),
+    };
+  }
+
+  /** Per-collection languages for the search document (#1164 LM7), read once per service. */
+  private readonly searchLocalizations = new Map<string, Promise<SearchLocalization | null>>();
+
+  private searchLocalization(collectionName: string): Promise<SearchLocalization | null> {
+    let pending = this.searchLocalizations.get(collectionName);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const compiled = await this.schemaService.getCompiled(collectionName);
+          if (!compiled) return null;
+          return await searchLocalizationFor(this.deps.db, this.deps.siteId, compiled.fields, (name) => this.schemaService.getCompiled(name));
+        } catch (err) {
+          // The item is still indexed, without per-language fields, and the
+          // languages are read again on the next write.
+          this.searchLocalizations.delete(collectionName);
+          console.error('[item-service] search languages unavailable; indexing without them', { collectionName, err: formatSafeError(err) });
+          return null;
+        }
+      })();
+      this.searchLocalizations.set(collectionName, pending);
+    }
+    return pending;
+  }
+
+  /**
+   * The workflow status of an item's translations (#1164 LM12): per field and
+   * language, one status per language, and the languages this principal may
+   * write (`null` = all).
+   */
+  async translationStatus(collectionName: string, id: string): Promise<ItemTranslationStatus> {
+    const coll = await this.resolveCollection(collectionName);
+    const readPerm = await this.perm(collectionName, 'read');
+    const [row] = await this.deps.db
+      .select({ data: items.data, translationStatus: items.translationStatus })
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          eq(items.id, id),
+          isNull(items.deletedAt),
+          this.permissions?.whereFor(readPerm) ?? undefined,
+        ),
+      )
+      .limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', 'Item not found.', 404);
+    return this.translationStatusOfRow(collectionName, row.data as Record<string, unknown>, row.translationStatus);
+  }
+
+  private async translationStatusOfRow(collectionName: string, data: Record<string, unknown>, stored: unknown): Promise<ItemTranslationStatus> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const languages = await siteLanguageCodes(this.deps.db, this.deps.siteId);
+    const fields = translationStatusView(compiled?.fields ?? [], data, stored as TranslationStatusMap, languages);
+    // Without a permission service (internal callers) or with admin access there is no limit.
+    const updatePerm = this.permissions ? await this.permissions.canAccess(collectionName, 'update').catch(() => null) : null;
+    return {
+      fields,
+      languages: Object.fromEntries(languages.map((language) => [language, languageStatus(fields, language)])),
+      writableLanguages: updatePerm?.locales ?? null,
+    };
+  }
+
+  /**
+   * Set the workflow status of an item's translations in one language (#1164
+   * LM12). Needs `update` on the item and write access to the language. Only
+   * values that exist are marked; the item's data and version do not change.
+   */
+  async setTranslationStatus(
+    collectionName: string,
+    id: string,
+    input: { language: string; status: SettableTranslationStatus; fields?: string[] },
+  ): Promise<ItemTranslationStatus> {
+    const coll = await this.resolveCollection(collectionName);
+    const perm = await this.perm(collectionName, 'update');
+    const where = and(
+      scopeSite(items.siteId, this.deps.siteId),
+      eq(items.collectionId, coll.id),
+      eq(items.id, id),
+      isNull(items.deletedAt),
+      this.permissions?.whereFor(perm) ?? undefined,
+    );
+    const [row] = await this.deps.db.select({ data: items.data, translationStatus: items.translationStatus }).from(items).where(where).limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', 'Item not found.', 404);
+    const languages = await siteLanguageCodes(this.deps.db, this.deps.siteId);
+    if (!languages.includes(input.language)) {
+      throw new ItemServiceError('VALIDATION', `"${input.language}" is not a language of this site.`, 400);
+    }
+    if (forbiddenLanguages([{ language: input.language }], perm?.locales).length > 0) {
+      throw new ItemServiceError('LOCALE_FORBIDDEN', `You may not write the language "${input.language}" in "${collectionName}".`, 403);
+    }
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const data = row.data as Record<string, unknown>;
+    const stored = row.translationStatus as TranslationStatusMap;
+    const set = (compiled?.fields ?? [])
+      .filter((field) => !input.fields || input.fields.includes(field.name))
+      .filter((field) => translationStatusOf(stored, data, field.name, input.language) !== 'missing')
+      .map((field) => ({ field: field.name, language: input.language, status: input.status }));
+    const next = nextTranslationStatus(stored, [], set);
+    await this.deps.db.update(items).set({ translationStatus: next }).where(where);
+    return this.translationStatusOfRow(collectionName, data, next);
+  }
+
+  /**
+   * Send a page of a collection's items to the search index again (#1164 LM7):
+   * after the site's languages or fallback chains change, or for content
+   * indexed before per-language search. Keyset-paged by id; call again with
+   * `nextCursor` until it is `null`. Not permission-checked: the route is
+   * for site admins. Soft-deleted items are skipped.
+   */
+  async reindexSearch(
+    collectionName: string,
+    opts: { cursor?: string | null; limit?: number } = {},
+  ): Promise<{ indexed: number; nextCursor: string | null }> {
+    const coll = await this.resolveCollection(collectionName);
+    const limit = Math.min(Math.max(opts.limit ?? 200, 1), 500);
+    const rows = await this.deps.db
+      .select()
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          isNull(items.deletedAt),
+          opts.cursor ? gt(items.id, opts.cursor) : undefined,
+        ),
+      )
+      .orderBy(asc(items.id))
+      .limit(limit);
+    for (const row of rows) {
+      const storedData = row.data;
+      const decrypted = await this.processCrypto(collectionName, row.data as Record<string, unknown>, 'decrypt', row.id, false, false, undefined, {
+        dekWrapped: (row as Record<string, unknown>).dekWrapped as string | null,
+      });
+      await this.indexItem(collectionName, row.id, decrypted, storedData);
+    }
+    return { indexed: rows.length, nextCursor: rows.length === limit ? rows[rows.length - 1]!.id : null };
+  }
+
+  /** Names of the collection's translatable fields (#1164 LM6). */
+  private async translatableFieldNames(collectionName: string): Promise<Set<string>> {
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    return new Set((compiled?.fields ?? []).filter((f) => isTranslatableField(f)).map((f) => f.name));
+  }
+
+  /**
+   * Replace each translatable value of `rows` by its value for `read`
+   * (requested language, then the fallback chain), in place. Runs after
+   * masking and decryption, so a field the caller cannot read stays absent.
+   */
+  private async flattenRows(collectionName: string, rows: ItemRow[], read: LocaleRead): Promise<void> {
+    if (rows.length === 0) return;
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    if (!compiled) return;
+    const blockTemplates = hasBlocksFields(compiled.fields)
+      ? await resolveBlockTemplates(compiled.fields, (name) => this.schemaService.getCompiled(name))
+      : undefined;
+    for (const row of rows) {
+      const source = localeReadSource(compiled.fields, row.data as Record<string, unknown>, read, (row as { translationStatus?: unknown }).translationStatus);
+      row.data = flattenTranslatable(compiled.fields, source, read, row.id, blockTemplates);
+    }
+  }
+
+  /**
+   * The site's languages, for validating translatable fields (#1164). Read
+   * only when the collection, or a block it can hold, has such a field.
+   */
+  private async validationLanguages(
+    fields: readonly CompiledField[],
+    blockTemplates?: ReadonlyMap<string, CompiledField[]>,
+  ): Promise<ValidationLanguages | undefined> {
+    const anyTranslatable =
+      fields.some((f) => isTranslatableField(f)) ||
+      [...(blockTemplates?.values() ?? [])].some((template) => template.some((f) => isTranslatableField(f)));
+    if (!anyTranslatable) return undefined;
+    const registry = await readLanguageRegistry(this.deps.db, this.deps.siteId);
+    return {
+      defaultLanguage: registry.defaultLanguage,
+      enabled: registry.languages.filter((l) => l.enabled).map((l) => l.code),
+      known: registry.languages.map((l) => l.code),
+    };
   }
 
   /**
@@ -1805,7 +2340,9 @@ export class ItemService {
       await assertManyToOneTargets(tx, scope, entries);
     } catch (err) {
       if (err instanceof ItemIntegrityError) {
-        throw new ItemServiceError(err.code, err.message, err.status);
+        throw new ItemServiceError(err.code, err.message, err.status, [
+          { field: err.field, code: err.code, message: err.message, ...(err.locale ? { locale: err.locale } : {}) },
+        ]);
       }
       throw err;
     }
@@ -1828,7 +2365,7 @@ export class ItemService {
     body: { data: Record<string, unknown>; status?: string; sort?: number },
     opts: ItemWriteOptions = {},
   ) {
-    return this.patch(collectionName, id, { data: body.data, status: body.status, sort: body.sort }, opts);
+    return this.patch(collectionName, id, { data: body.data, status: body.status, sort: body.sort }, opts, false);
   }
 
   async softDelete(collectionName: string, id: string) {
@@ -1880,16 +2417,18 @@ export class ItemService {
         .returning({ id: items.id });
       if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
     }
+    // The rows as they were, for the realtime row-rule decision (#353).
+    const deletedImages = await this.loadRealtimeImages(coll.id, [id, ...cascaded]);
     // Descendants removed by a `cascade` tree delete get the same side effects.
     for (const childId of cascaded) {
       await this.writeActivity('delete', coll.name, childId, { cascadedFrom: id });
       await this.deindexItem(collectionName, childId);
-      await this.publishRealtimeEvent(collectionName, 'delete', childId);
+      await this.publishRealtimeEvent(collectionName, 'delete', childId, { before: deletedImages.get(childId) });
       await this.writeCdcEvent(collectionName, 'delete', childId, null);
     }
     await this.writeActivity('delete', coll.name, id, {});
     await this.deindexItem(collectionName, id);
-    await this.publishRealtimeEvent(collectionName, 'delete', id);
+    await this.publishRealtimeEvent(collectionName, 'delete', id, { before: deletedImages.get(id) });
     await this.dispatchFirebaseSync(collectionName, 'delete', id, {});
     await this.dispatchFlowEvent(collectionName, 'delete', id, {});
     await this.writeCdcEvent(collectionName, 'delete', id, null);
@@ -2158,7 +2697,10 @@ export class ItemService {
     await this.writeActivity('update', coll.name, id, {
       move: { from: result.from, to: input.parentId, position: input.position ?? null },
     });
-    await this.publishRealtimeEvent(collectionName, 'update', id);
+    // A move changes position only, so one image stands for both sides of the
+    // row-rule decision (#353).
+    const movedImage = (await this.loadRealtimeImages(coll.id, [id])).get(id);
+    await this.publishRealtimeEvent(collectionName, 'update', id, { before: movedImage, after: movedImage });
     await this.writeCdcEvent(collectionName, 'update', id, null, ['parent_id', 'path', 'sort']);
     await this.afterWriteInvalidation(collectionName);
     return {
@@ -2402,6 +2944,8 @@ export class ItemService {
     const knownFields = await this.getKnownWritableFields(collectionName);
 
     type Prepared = {
+      /** Languages this item's translations are written in (#1164 LM12). */
+      locales: string[];
       recordId: string;
       encryptedData: Record<string, unknown>;
       status: string;
@@ -2443,7 +2987,9 @@ export class ItemService {
       if (primaryKey.id) {
         await this.assertItemIdAvailable(primaryKey.id);
       }
+      const l10n = await this.languageWrite(collectionName, perm, null, data);
       prepared.push({
+        locales: l10n.locales,
         recordId,
         encryptedData,
         status,
@@ -2485,7 +3031,7 @@ export class ItemService {
             siteId: this.deps.siteId,
             collectionId: coll.id,
             itemId: p.recordId,
-            delta: { before: null, after: p.encryptedData },
+            delta: { before: null, after: p.encryptedData, ...(p.locales.length ? { locales: p.locales } : {}) },
             userId: this.deps.userId ?? null,
             authorType: this.provenance.authorType,
             createdByRunId: this.provenance.runId ?? null,
@@ -2524,7 +3070,7 @@ export class ItemService {
       );
       row.data = decrypted;
       await this.indexItem(collectionName, row.id, decrypted, storedData);
-      await this.publishRealtimeEvent(collectionName, 'create', row.id);
+      await this.publishRealtimeEvent(collectionName, 'create', row.id, { after: toRealtimeImage(row) });
       await this.dispatchFirebaseSync(collectionName, 'create', row.id, decrypted);
       await this.dispatchFlowEvent(collectionName, 'create', row.id, decrypted);
       await this.writeCdcEvent(collectionName, 'create', row.id, decrypted);
@@ -2676,7 +3222,7 @@ export class ItemService {
     }
     const data: Record<string, unknown> = {};
     for (const key of keys) data[key] = key in snapshot ? snapshot[key] : null;
-    return (await this.patch(collectionName, itemId, { data })) as ItemRow;
+    return (await this.patch(collectionName, itemId, { data }, {}, false)) as ItemRow;
   }
 
   /**
@@ -2744,6 +3290,7 @@ export class ItemService {
     rows: ItemRow[],
     fields: string[],
     deep?: DeepQuery,
+    read: LocaleRead | null = null,
   ): Promise<ItemRow[]> {
     const selections = parseRelationFieldSelections(fields, deep);
     if (rows.length === 0 || selections.length === 0) return rows;
@@ -2762,15 +3309,15 @@ export class ItemService {
       const selected = selections.find((selection) => selection.alias === alias);
       if (!selected) continue;
       if (rel.type === 'm2o' && rel.manyCollection === collectionName) {
-        await this.expandManyToOne(rows, rel, selected);
+        await this.expandManyToOne(rows, rel, selected, read);
         continue;
       }
       if (rel.type === 'o2m' && rel.oneCollection === collectionName) {
-        await this.expandOneToMany(rows, rel, selected);
+        await this.expandOneToMany(rows, rel, selected, read);
         continue;
       }
       if (rel.type === 'm2m' && rel.manyCollection === collectionName) {
-        await this.expandManyToMany(rows, rel, selected);
+        await this.expandManyToMany(rows, rel, selected, read);
       }
     }
     return rows;
@@ -2780,6 +3327,7 @@ export class ItemService {
     rows: ItemRow[],
     rel: RelationMetadata,
     selected: RelationFieldSelection,
+    read: LocaleRead | null = null,
   ): Promise<void> {
     const alias = relationAlias(rel);
     const foreignIds = uniqueStrings(rows.map((row) => row.data?.[rel.manyField]));
@@ -2787,7 +3335,7 @@ export class ItemService {
       assignRelation(rows, alias, () => null);
       return;
     }
-    const byId = await this.loadRelatedByIds(rel.oneCollection, foreignIds, selected.fields);
+    const byId = await this.loadRelatedByIds(rel.oneCollection, foreignIds, selected.fields, read);
     assignRelation(rows, alias, (row) => {
       const foreignId = row.data?.[rel.manyField];
       return typeof foreignId === 'string' ? byId.get(foreignId) ?? null : null;
@@ -2798,6 +3346,7 @@ export class ItemService {
     rows: ItemRow[],
     rel: RelationMetadata,
     selected: RelationFieldSelection,
+    read: LocaleRead | null = null,
   ): Promise<void> {
     const alias = relationAlias(rel);
     const parentIds = uniqueStrings(rows.map((row) => row.id));
@@ -2823,7 +3372,7 @@ export class ItemService {
         publicationStateClause(this.deps.publicationState),
       ),
     );
-    const projected = await this.projectRelatedRows(rel.manyCollection, relatedRows, relatedPerm, selected.fields);
+    const projected = await this.projectRelatedRows(rel.manyCollection, relatedRows, relatedPerm, selected.fields, read);
     const byParent = new Map<string, Record<string, unknown>[]>();
     for (const related of relatedRows) {
       const parentId = related.data?.[rel.manyField];
@@ -2840,6 +3389,7 @@ export class ItemService {
     rows: ItemRow[],
     rel: RelationMetadata,
     selected: RelationFieldSelection,
+    read: LocaleRead | null = null,
   ): Promise<void> {
     const alias = relationAlias(rel);
     if (!rel.junctionCollection || !rel.junctionManyField || !rel.junctionOneField) {
@@ -2877,7 +3427,7 @@ export class ItemService {
     );
     const targetIds = uniqueStrings(junctionRows.map((row) => row.data?.[rel.junctionOneField!]));
     const targetById = targetIds.length > 0
-      ? await this.loadRelatedByIds(rel.oneCollection, targetIds, selected.fields)
+      ? await this.loadRelatedByIds(rel.oneCollection, targetIds, selected.fields, read)
       : new Map<string, Record<string, unknown>>();
     const bySource = new Map<string, Record<string, unknown>[]>();
     for (const junction of junctionRows) {
@@ -2929,6 +3479,7 @@ export class ItemService {
     collectionName: string,
     ids: string[],
     fields: string[],
+    read: LocaleRead | null = null,
   ): Promise<Map<string, Record<string, unknown>>> {
     const relatedCollection = await this.resolveCollection(collectionName);
     const relatedPerm = await this.perm(collectionName, 'read');
@@ -2946,7 +3497,7 @@ export class ItemService {
           publicationStateClause(this.deps.publicationState),
         ),
       );
-    return this.projectRelatedRows(collectionName, relatedRows as ItemRow[], relatedPerm, fields);
+    return this.projectRelatedRows(collectionName, relatedRows as ItemRow[], relatedPerm, fields, read);
   }
 
   private async projectRelatedRows(
@@ -2954,16 +3505,23 @@ export class ItemService {
     rows: ItemRow[],
     perm: CompiledPermission | null,
     fields: string[],
+    read: LocaleRead | null = null,
   ): Promise<Map<string, Record<string, unknown>>> {
-    const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
-    const byId = new Map<string, Record<string, unknown>>();
+    const compiled = await this.schemaService.getCompiled(collectionName);
+    const knownFields = compiled?.fields.map((f) => f.name) ?? [];
+    const readable: ItemRow[] = [];
     for (const row of rows) {
       const masked = perm && this.permissions
         ? this.permissions.maskItem(perm, row, knownFields)
         : row;
-      masked.data = await this.processCrypto(collectionName, masked.data as Record<string, unknown>, 'decrypt', masked.id, false, false, undefined, { dekWrapped: (masked as unknown as Record<string, unknown>).dekWrapped as string | null });
-      byId.set(masked.id, projectRelatedRow(masked, fields));
+      masked.data = await this.processCrypto(collectionName, masked.data as Record<string, unknown>, 'decrypt', masked.id, false, false, undefined, { dekWrapped: (masked as unknown as Record<string, unknown>).dekWrapped as string | null, compiled });
+      readable.push(masked);
     }
+    // One pass for the whole page, after masking and decryption, rather than
+    // one schema read per related row.
+    if (read) await this.flattenRows(collectionName, readable, read);
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const row of readable) byId.set(row.id, projectRelatedRow(row, fields));
     return byId;
   }
 
@@ -3020,6 +3578,8 @@ export class ItemService {
           data,
           dataHash: await searchSnapshotHash(storedData),
         };
+        const l10n = await this.searchLocalization(collectionName);
+        if (l10n) job.l10n = l10n;
         if (this.retrievalBatch) {
           job.retrievalBatched = true;
           const ids = this.retrievalBatch.get(collectionName) ?? [];
@@ -3028,8 +3588,14 @@ export class ItemService {
         }
         await this.deps.queue.enqueue('content-indexing', 'search:index', job);
       } else if (this.deps.search) {
-        await this.deps.search.index(searchIndexName(this.deps.siteId, collectionName), [
-          buildSearchDocument(collectionName, id, data),
+        const indexName = searchIndexName(this.deps.siteId, collectionName);
+        // The same settings the queue worker applies, so `_l10nv` is filterable.
+        // A settings failure must not keep the document out of the index.
+        await ensureConfigured(this.deps.search, indexName, DIRECT_CONFIGURED_INDEXES).catch((err: unknown) => {
+          console.warn('[item-service] search index settings not applied', { collectionName, err: formatSafeError(err) });
+        });
+        await this.deps.search.index(indexName, [
+          buildSearchDocument(collectionName, id, data, await this.searchLocalization(collectionName)),
         ]);
       }
     } catch (err) {
@@ -3088,36 +3654,109 @@ export class ItemService {
   }
 
   /**
-   * Publish an item mutation event to SiteRoom for realtime fan-out.
+   * Permission groups subscribed principals of `collection` belong to, with
+   * the permission version they are served under. Memoized briefly, so a bulk
+   * write does not query once per row.
+   */
+  private realtimeGroupsFor(collection: string): Promise<{ permVersion: number; groups: CollectionGroup[] }> {
+    const cached = this.realtimeGroupCache.get(collection);
+    // Short-lived: a subscriber that connects mid-instance (a long import, a
+    // background worker) must start receiving within seconds.
+    if (cached && Date.now() - cached.at < REALTIME_GROUP_MEMO_MS) return cached.value;
+    const value = (async () => {
+      const permVersion = await PermissionService.currentVersion(this.deps.cache, this.deps.siteId);
+      const groups = await new RealtimePermissionGroupStore(this.deps.db, this.deps.siteId).forCollection(
+        collection,
+        permVersion,
+      );
+      return { permVersion, groups };
+    })();
+    this.realtimeGroupCache.set(collection, { at: Date.now(), value });
+    // A failed load must not poison later publishes of this instance.
+    value.catch(() => this.realtimeGroupCache.delete(collection));
+    return value;
+  }
+
+  /**
+   * Item images for the realtime row-rule decision, by id (soft-deleted rows
+   * included — a delete is evaluated against the row as it was). `data` is as
+   * stored; encrypted fields never reach the wire (withheld by the publisher).
+   */
+  private async loadRealtimeImages(collectionId: string, ids: string[]): Promise<Map<string, RealtimeItemImage>> {
+    const out = new Map<string, RealtimeItemImage>();
+    if (ids.length === 0 || (!this.deps.realtime && !this.deps.realtimeNamespace)) return out;
+    try {
+      const rows = await this.deps.db
+        .select({
+          id: items.id,
+          data: items.data,
+          status: items.status,
+          sort: items.sort,
+          userCreated: items.userCreated,
+          userUpdated: items.userUpdated,
+          createdAt: items.createdAt,
+          updatedAt: items.updatedAt,
+        })
+        .from(items)
+        .where(and(scopeSite(items.siteId, this.deps.siteId), eq(items.collectionId, collectionId), inArray(items.id, ids)));
+      for (const row of rows) out.set(row.id, toRealtimeImage(row));
+    } catch (err) {
+      // No image → restricted groups get nothing for these ids (fail-closed).
+      console.error('[item-service] realtime image load failed', { err: formatSafeError(err) });
+    }
+    return out;
+  }
+
+  /**
+   * Publish an item mutation event to the realtime hub.
    * Non-critical: errors are caught and logged, never blocking the main response.
    *
-   * SECURITY (spec realtime-subscriptions Req 2, §fan-out): a studio
-   * collection-broadcast reaches every session subscribed to `collection`,
-   * whose per-collection read grant and field mask are NOT re-evaluated at the
-   * hub. So the event carries ONLY the change signal (`collection`/`action`/
-   * `itemId`) — never `row.data`. The Studio client treats it as an
-   * invalidation trigger and re-fetches through the permission-enforced
-   * `/items` API, which applies row RBAC + field masking. This makes
-   * fan-out masking correct by construction: no row content ever crosses the
-   * wire (or sits in hub/DO memory) without going through authorization.
+   * SECURITY (#353, spec realtime-subscriptions Req 2): a studio collection
+   * broadcast reaches every session subscribed to `collection`, and the hub
+   * cannot evaluate permissions. So the envelope itself carries NO row
+   * content (`payload: null`); what a subscriber receives is the variant
+   * `buildMaskedVariants` computed for its permission group — the row rule
+   * evaluated against the item before and after this write, the payload
+   * masked with the group's field whitelist, encrypted fields withheld. A
+   * group that may not see the row gets nothing, not even the item id.
+   *
+   * `change` supplies the item images. Without the image a decision needs,
+   * only groups with no row rule receive a data-free signal. If the groups
+   * cannot be loaded, nothing is published (fail-closed).
    */
   private async publishRealtimeEvent(
     collection: string,
     action: 'create' | 'update' | 'delete',
     itemId: string,
+    change: { before?: RealtimeItemImage | null; after?: RealtimeItemImage | null } = {},
   ): Promise<void> {
-    const event = {
-      type: 'event' as const,
-      plane: 'studio' as const,
-      collection,
-      action,
-      itemId,
-      // Empty payload: subscribers re-fetch under their own RBAC (see doc-block).
-      // Never `row.data` — that would bypass per-subscriber field masking.
-      payload: null,
-      actorUserId: this.deps.userId ?? undefined,
-    };
+    if (!this.deps.realtime && !this.deps.realtimeNamespace) return;
     try {
+      // Nothing is listening (e.g. Cloudflare without the SITE_ROOM binding).
+      if (this.deps.realtime && this.deps.realtime.isAvailable?.() === false) return;
+      const { permVersion, groups } = await this.realtimeGroupsFor(collection);
+      const compiled = await this.schemaService.getCompiled(collection);
+      const masked = buildMaskedVariants({
+        siteId: this.deps.siteId,
+        permVersion,
+        action,
+        before: change.before ?? null,
+        after: change.after ?? null,
+        knownFields: compiled?.fields.map((f) => f.name) ?? [],
+        withheldFields: new Set(compiled?.fields.filter((f) => f.encrypted).map((f) => f.name) ?? []),
+        groups,
+      });
+      const event = {
+        type: 'event' as const,
+        plane: 'studio' as const,
+        collection,
+        action,
+        itemId,
+        // Row content travels only inside `masked.variants`, per group.
+        payload: null,
+        actorUserId: this.deps.userId ?? undefined,
+        masked,
+      };
       // Preferred path (ADR-002): runtime-agnostic provider.
       if (this.deps.realtime) {
         await this.deps.realtime.publish(this.deps.siteId, event);
@@ -3244,7 +3883,7 @@ export class ItemService {
   ): Promise<Record<string, unknown>> {
     if (!this.cryptoService || !this.keyProvider) return data;
     if (!data) return data;
-    const compiled = await this.schemaService.getCompiled(collectionName);
+    const compiled = opts?.compiled ?? (await this.schemaService.getCompiled(collectionName));
     if (!compiled) return data;
 
     const encryptedFields = compiled.fields.filter((f) => f.encrypted).map((f) => f.name);
@@ -3592,7 +4231,8 @@ export class ItemService {
     const blockTemplates = hasBlocksFields(compiled.fields)
       ? await resolveBlockTemplates(compiled.fields, (name) => this.schemaService.getCompiled(name))
       : undefined;
-    const result = validateItem(compiled.fields, subject, { partial: false, layout, context: subject, blockTemplates });
+    const languages = await this.validationLanguages(compiled.fields, blockTemplates);
+    const result = validateItem(compiled.fields, subject, { partial: false, layout, context: subject, blockTemplates, languages });
     return result.ok ? [] : result.issues;
   }
 
@@ -3864,6 +4504,32 @@ function generateUuid(): string {
     throw new ItemServiceError('UNSUPPORTED_PRIMARY_KEY', 'UUID generation requires Web Crypto randomUUID support.', 500);
   }
   return runtimeCrypto.randomUUID();
+}
+
+/** How long one service instance reuses a collection's realtime groups. */
+const REALTIME_GROUP_MEMO_MS = 2_000;
+
+/** Reduce an item row to what the realtime row-rule decision reads (#353). */
+function toRealtimeImage(row: {
+  id: string;
+  data: unknown;
+  status: string;
+  sort?: number | null;
+  userCreated?: string | null;
+  userUpdated?: string | null;
+  createdAt?: Date | null;
+  updatedAt?: Date | null;
+}): RealtimeItemImage {
+  return {
+    id: row.id,
+    data: (row.data ?? {}) as Record<string, unknown>,
+    status: row.status,
+    sort: row.sort ?? null,
+    userCreated: row.userCreated ?? null,
+    userUpdated: row.userUpdated ?? null,
+    createdAt: row.createdAt ?? null,
+    updatedAt: row.updatedAt ?? null,
+  };
 }
 
 export function buildPermissionSnapshot(input: {

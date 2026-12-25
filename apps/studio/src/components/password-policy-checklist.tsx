@@ -10,6 +10,7 @@ import {
   type PasswordStrengthScore,
   type PublicPasswordPolicy,
 } from '@lumibase/contracts/schemas';
+import { getActiveSite } from '@/lib/api';
 import { getApiBaseUrl } from '@/lib/api-base';
 
 /**
@@ -31,7 +32,7 @@ const FALLBACK_POLICY: PublicPasswordPolicy = toPublicPasswordPolicy(DEFAULT_PAS
 
 async function fetchPasswordPolicy(): Promise<PublicPasswordPolicy> {
   const res = await fetch(`${getApiBaseUrl()}/api/v1/auth/password-policy?realm=studio`, {
-    headers: { Accept: 'application/json', 'X-Lumi-Client': 'studio' },
+    headers: { Accept: 'application/json', 'X-Lumi-Client': 'studio', 'X-Lumi-Site': getActiveSite() },
   });
   if (!res.ok) throw new Error('Failed to load the password policy.');
   return ((await res.json()) as { data: PublicPasswordPolicy }).data;

@@ -32,7 +32,6 @@ import {
   releases,
   revisions,
   scopeSite,
-  settings,
   type Database,
 } from '@lumibase/database';
 import {
@@ -47,6 +46,7 @@ import { errors as joseErrors, jwtVerify, SignJWT } from 'jose';
 import { nanoid } from 'nanoid';
 import { PermissionService, type CompiledPermission } from './permission-service';
 import { SchemaService } from './schema-service';
+import { siteLanguageCodes } from './language-registry';
 
 export class PreviewServiceError extends Error {
   constructor(
@@ -325,15 +325,9 @@ export class PreviewService {
     return row?.id ?? null;
   }
 
-  /** Supported locales from the site's `locales` setting, or null when unset. */
-  private async supportedLocales(): Promise<string[] | null> {
-    const [row] = await this.deps.db
-      .select({ value: settings.value })
-      .from(settings)
-      .where(and(scopeSite(settings.siteId, this.deps.siteId), eq(settings.key, 'locales')))
-      .limit(1);
-    const supported = (row?.value as { supported?: unknown } | undefined)?.supported;
-    return Array.isArray(supported) ? supported.filter((l): l is string => typeof l === 'string') : null;
+  /** Languages registered for the site (the language registry, #1164). */
+  private supportedLocales(): Promise<string[]> {
+    return siteLanguageCodes(this.deps.db, this.deps.siteId);
   }
 
   // ── mint / manage (staff, authenticated) ───────────────────────────────
@@ -391,7 +385,7 @@ export class PreviewService {
 
     if (input.locale) {
       const supported = await this.supportedLocales();
-      if (supported && !supported.includes(input.locale)) {
+      if (!supported.includes(input.locale)) {
         throw new PreviewServiceError('VALIDATION', `Locale "${input.locale}" is not enabled for this site.`, 400);
       }
     }

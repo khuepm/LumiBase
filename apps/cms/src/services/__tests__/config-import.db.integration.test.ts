@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { collections, fields, settings, sites, type Database } from '@lumibase/database';
+import { collections, fields, settings, sites, webhooks, type Database } from '@lumibase/database';
 import { ENVIRONMENT_MARKER_KEY } from '../environments/isolation';
 import { ConfigExportService } from '../config-export-service';
 import { ConfigImportService } from '../config-import-service';
@@ -133,5 +133,48 @@ describe.skipIf(!hasDbIntegrationUrl)('ConfigImportService — DB integration', 
     await db.insert(settings).values({ siteId: SITE, key: ENVIRONMENT_MARKER_KEY, value: { originSiteId: 'site_origin' }, scope: 'system' });
     await service.apply(manifestWith([{ key: ENVIRONMENT_MARKER_KEY, value: { originSiteId: 'rewritten' }, scope: 'site' }, { key: 'site.theme', value: { color: 'green' }, scope: 'site' }]), 'merge');
     expect((await marker())?.value).toEqual({ originSiteId: 'site_origin' });
+  });
+
+  describe('schema scope + replace-managed (#348)', () => {
+    it('schema scope never touches webhooks or settings, even in replace-managed', async () => {
+      await db.insert(webhooks).values({ siteId: SITE, name: 'keep-me', url: 'https://hooks.example.test/a', actions: [], collections: [], headers: {}, status: 'active' });
+      await db.insert(settings).values({ siteId: SITE, key: 'site.theme', value: { color: 'blue' }, scope: 'site' });
+      const manifest = await new ConfigExportService({ db, siteId: SITE }).export({ scope: 'schema' });
+      manifest.managedScopes = ['articles'];
+      manifest.webhooks = [{ name: 'evil', url: 'https://evil.example.test', actions: ['create'], collections: [], headers: {}, status: 'active' }];
+      manifest.fields.push({ collection: 'articles', field: 'subtitle', type: 'string', interface: 'input' });
+
+      const service = new ConfigImportService({ db, siteId: SITE });
+      const dry = await service.dryRun(manifest, 'replace-managed', { scope: 'schema' });
+      expect(dry.valid).toBe(true);
+      expect(dry.diff?.webhooks.entries).toEqual([]);
+      expect(dry.diff?.settings.entries).toEqual([]);
+
+      const res = await service.apply(manifest, 'replace-managed', { scope: 'schema' });
+      expect(res.valid).toBe(true);
+      const hooks = (await db.select({ name: webhooks.name }).from(webhooks).where(eq(webhooks.siteId, SITE))).map((r) => r.name);
+      expect(hooks).toEqual(['keep-me']);
+      const theme = await db.select().from(settings).where(and(eq(settings.siteId, SITE), eq(settings.key, 'site.theme')));
+      expect(theme).toHaveLength(1);
+      const names = (await db.select({ name: fields.name }).from(fields).where(eq(fields.siteId, SITE))).map((r) => r.name).sort();
+      expect(names).toEqual(['subtitle', 'title']);
+    });
+
+    it('replace-managed deletes a managed collection the manifest dropped, only with allowDestructive', async () => {
+      const manifest = await new ConfigExportService({ db, siteId: SITE }).export({ scope: 'schema' });
+      manifest.collections = [];
+      manifest.fields = [];
+      manifest.managedScopes = ['articles'];
+      const service = new ConfigImportService({ db, siteId: SITE });
+
+      const blocked = await service.apply(manifest, 'replace-managed', { scope: 'schema' });
+      expect(blocked.valid).toBe(false);
+      expect(blocked.errors[0]?.code).toBe('DESTRUCTIVE_BLOCKED');
+      expect(await db.select().from(collections).where(eq(collections.siteId, SITE))).toHaveLength(1);
+
+      const res = await service.apply(manifest, 'replace-managed', { scope: 'schema', allowDestructive: true });
+      expect(res.valid).toBe(true);
+      expect(await db.select().from(collections).where(eq(collections.siteId, SITE))).toHaveLength(0);
+    });
   });
 });

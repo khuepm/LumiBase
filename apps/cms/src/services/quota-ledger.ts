@@ -92,3 +92,65 @@ export const DAY_MS = 86_400_000;
 export function secondsUntil(now: number, at: number): number {
   return Math.max(1, Math.ceil((at - now) / 1000));
 }
+
+/**
+ * Reads a site's quota setting (`aiGeneration`, `aiEmbedding`, `aiRerank`),
+ * which may only tighten the platform ceilings. Each field stands on its own,
+ * so one bad field cannot discard a valid sibling (a `0` kill switch next to a
+ * typo stays a kill switch). A field that is present but not an integer at or
+ * above its minimum reads as that minimum, the tightest value; a value that is
+ * not an object at all reads as every field at its minimum. Absent fields are
+ * left out, so the platform ceiling applies to them.
+ */
+export function parseSiteLimits<K extends string>(
+  value: unknown,
+  minimums: Readonly<Record<K, number>>,
+  label: string,
+  settingKey: string,
+): Partial<Record<K, number>> {
+  const keys = Object.keys(minimums) as K[];
+  if (value === undefined || value === null) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    console.warn(`[${label}] malformed "${settingKey}" setting; every site limit reads as its tightest value`);
+    return Object.fromEntries(keys.map((key) => [key, minimums[key]])) as Record<K, number>;
+  }
+  const record = value as Record<string, unknown>;
+  const out: Partial<Record<K, number>> = {};
+  for (const key of keys) {
+    if (!Object.hasOwn(record, key) || record[key] === undefined) continue;
+    const field = record[key];
+    if (typeof field === 'number' && Number.isInteger(field) && field >= minimums[key]) {
+      out[key] = field;
+    } else {
+      console.warn(`[${label}] malformed "${settingKey}.${key}"; it reads as ${minimums[key]}`);
+      out[key] = minimums[key];
+    }
+  }
+  return out;
+}
+
+/**
+ * Write-time check for the same settings (`assertSettingWritable`): what
+ * {@link parseSiteLimits} would have to read as its tightest value is refused
+ * instead of stored. A plain object of known fields, each a whole number at or
+ * above its minimum. `null` when the value is acceptable, else the problem.
+ */
+export function checkSiteLimits<K extends string>(
+  value: unknown,
+  minimums: Readonly<Record<K, number>>,
+  settingKey: string,
+): string | null {
+  const fields = Object.keys(minimums);
+  const shape = `{ ${fields.map((f) => `"${f}"?: integer`).join(', ')} }`;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return `${settingKey} must be an object ${shape}.`;
+  }
+  for (const [field, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!fields.includes(field)) return `${settingKey}.${field} is not a known limit; expected ${shape}.`;
+    const min = minimums[field as K];
+    if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < min) {
+      return `${settingKey}.${field} must be a whole number of at least ${min}.`;
+    }
+  }
+  return null;
+}

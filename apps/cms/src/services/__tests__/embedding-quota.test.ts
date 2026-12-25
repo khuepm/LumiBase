@@ -30,11 +30,11 @@ describe('embedding quota', () => {
     warn.mockRestore();
   });
 
-  it('lets a site tighten, never raise, and ignores a malformed setting', () => {
+  it('lets a site tighten, never raise, and reads a malformed field as its tightest value', () => {
     const platform = { requestsPerHour: 10, budgetPerDay: 100 };
     expect(effectiveEmbeddingQuota(platform, { requestsPerHour: 5, budgetPerDay: 1_000 })).toEqual({ requestsPerHour: 5, budgetPerDay: 100 });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect(parseEmbeddingSettings({ requestsPerHour: 'lots' })).toEqual({});
+    expect(parseEmbeddingSettings({ requestsPerHour: 'lots' })).toEqual({ requestsPerHour: 0 });
     warn.mockRestore();
   });
 

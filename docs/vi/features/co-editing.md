@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-08T06:26:05.760Z
+version: 11
+lastUpdated: 2026-12-23T18:49:44.554Z
 translatedFrom: en
-sourceHash: a3d08c9dd4562670
+sourceHash: f63f304d9dbdfa80
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-08T06:26:05.760Z
-codeVerifiedHash: a3d08c9dd4562670
-codeVerifiedClaims: 40
+codeVerified: 2026-12-23T18:49:44.554Z
+codeVerifiedHash: f63f304d9dbdfa80
+codeVerifiedClaims: 48
 ---
 
 # Cùng chỉnh sửa field
@@ -103,6 +103,13 @@ kiểm tra rằng mọi bản sao hội tụ dù update tới theo thứ tự n�
 - Field có phân loại độ nhạy khác `none`, và field được mã hoá, không được cùng
   chỉnh sửa: tài liệu Yjs mang theo lịch sử của nó, thứ không thể che riêng cho
   từng người.
+- Khi một field từng được cùng chỉnh sửa về sau được mã hoá hoặc được gán phân
+  loại độ nhạy, các tài liệu cùng chỉnh sửa của nó (giá trị và lịch sử, lưu ở
+  dạng rõ) bị xoá ngay trong request đó, cho mọi item
+  (`apps/cms/src/services/coedit-purge.ts`), và lượt quét hằng giờ xoá những gì
+  một đường khác còn để lại. Activity log ghi lại việc này (`coedit.purged`:
+  bao nhiêu tài liệu và update chưa lưu, của ai). Người đang mở field nhận
+  `NOT_COEDITABLE` và từ đó Studio lưu field cùng với item.
 - Một giá trị đã lưu vượt giới hạn cấu trúc (hơn 20.000 phần tử và text node,
   hoặc lồng sâu quá 64 cấp; REST nhận nhiều hơn) cũng không được cùng chỉnh
   sửa: `GET /state` trả `409 NOT_COEDITABLE` và không tạo gì, và Studio sửa
@@ -113,6 +120,19 @@ kiểm tra rằng mọi bản sao hội tụ dù update tới theo thứ tự n�
   giây và được Studio gia hạn khi field còn mở. Nếu một người mất quyền đọc,
   việc gia hạn bị từ chối và phòng ngừng gửi field cho họ trong vòng một phút
   đó. Thao tác ghi được kiểm tra ở mỗi request.
+- Một thay đổi quyền không phải chờ hết phút đó. Mỗi thay đổi về role, policy,
+  dòng quyền hay liên kết của chúng (`bumpPermissionVersion`) báo cho phòng;
+  phòng yêu cầu mọi field đang mở gia hạn grant ngay (`doc.error` với
+  `DOC_GRANT_RENEW`) và loại mọi thành viên không quay lại với grant mới trong
+  10 giây (`REGRANT_GRACE_MS`). Người vừa mất quyền bị từ chối grant mới; những
+  người khác gia hạn và không bỏ lỡ gì. Nếu tín hiệu bị mất (phòng khởi động
+  lại, hoặc một replica Docker mất liên lạc với các replica khác), thời hạn một
+  phút ở trên vẫn áp dụng.
+- Một thao tác ghi bị từ chối (update, checkpoint hay reset trên field mà người
+  đó không được cập nhật) không ảnh hưởng gì tới những người cùng chỉnh sửa
+  khác và được ghi vào activity log (`coedit.denied`: ai, field nào, thao tác
+  nào, không bao giờ ghi nội dung), tối đa 5 lần mỗi phút cho mỗi người và tài
+  liệu.
 - Mỗi grant chỉ dùng để tham gia một lần, và cho biết người giữ nó có được sửa
   field hay không. Chỉ khi đó phòng mới chuyển tiếp con trỏ (awareness) của họ.
   Phòng phân tích từng frame awareness và chỉ chuyển tiếp mục của chính người
@@ -210,7 +230,8 @@ một tài liệu mà họ vốn được sửa là rủi ro được chấp nh�
 ## Studio
 
 - Field được cùng chỉnh sửa có một dòng trạng thái dưới editor: đã lưu, đang
-  lưu, offline (thay đổi được giữ và sẽ đồng bộ), tạm dừng vì server yêu cầu
+  lưu, đã lưu nhưng cập nhật trực tiếp tạm dừng (socket đang kết nối lại),
+  offline (thay đổi được giữ và sẽ đồng bộ), tạm dừng vì server yêu cầu
   chậm lại (gửi lại sau khoảng chờ nó đưa trong `Retry-After`), đã bị thay ở nơi
   khác, chưa lưu được vì item từ chối các thay đổi, quá lớn để cùng chỉnh sửa
   (được lưu cùng item), hoặc chưa lưu được.
@@ -221,7 +242,32 @@ một tài liệu mà họ vốn được sửa là rủi ro được chấp nh�
   đều được giữ, cũ nhất trước. Không có gì bị bỏ: khi có 10 phiên bản chưa quyết
   định, field ngừng nhận nhập liệu cho tới khi người sửa áp dụng hoặc bỏ một
   phiên bản.
-- Con trỏ và vùng chọn của mỗi người khác hiện kèm tên và một màu.
+- Con trỏ và vùng chọn của mỗi người khác hiện kèm tên và một màu. Con trỏ là
+  một vạch mảnh và tên treo phía trên nó, ngoài dòng chữ, nên con trỏ của người
+  khác không bao giờ đẩy đoạn văn bạn đang đọc. Đó là vị trí tương đối theo văn
+  bản, nên nó vẫn ở đúng ký tự khi ai đó chèn chữ phía trước.
+- Cùng chỉnh sửa cần kênh realtime, và Studio xử lý việc thiếu nó theo hai cách
+  (`apps/studio/src/modules/content/coedit.tsx`):
+  - **Kênh không bao giờ mở.** Nếu socket chưa mở sau 8 giây kể từ field cùng
+    chỉnh sửa đầu tiên (`REALTIME_GRACE_MS`: proxy hoặc native host chặn
+    WebSocket, CMS không có realtime hub), mọi field rich-text quay về cách lưu
+    bình thường với optimistic lock (`If-Match` và bước gộp bản nháp cũ). Những
+    gì đã gõ trong lúc đó nằm trong form, và một dòng dưới field cho biết cùng
+    chỉnh sửa trực tiếp không khả dụng.
+  - **Kênh rớt sau khi đã mở.** Field vẫn được cùng chỉnh sửa. Thay đổi của bạn
+    vẫn được lưu khi bạn gõ, còn thay đổi của người khác được lấy qua HTTP mỗi
+    5 giây cho tới khi socket trở lại; dòng trạng thái cho biết cập nhật trực
+    tiếp đang tạm dừng. Khi mất mạng hoàn toàn, trạng thái là offline, và mọi
+    thứ được gộp khi kết nối lại.
+- Field cùng chỉnh sửa được miễn [soft lock](./editorial-ux.md): huy hiệu focus
+  vẫn cho biết ai đang ở trong field, nhưng field không bao giờ thành chỉ-đọc vì
+  người khác đang gõ, và gõ vào nó không lấy lock nào. Khi cùng chỉnh sửa đang
+  hoạt động, banner "cũng đang làm việc trên item này" nói rằng các field
+  rich-text được gộp và chỉ các field khác mới có thể ghi đè lên nhau.
+- Trong native host desktop hoặc mobile không có gì khác: các lời gọi HTTP và
+  realtime ticket đi qua `getApiClient()`, và địa chỉ socket lấy từ
+  `getApiBaseUrl()` (`apps/studio/src/lib/coedit/socket.ts`). Webview không mở
+  được socket sẽ dùng cơ chế dự phòng ở trên.
 - **Save** lưu các field khác như trước và checkpoint các field cùng chỉnh sửa.
   Một checkpoint chỉ đổi field cùng chỉnh sửa không làm hiện banner "đã bị người
   khác thay đổi" cho các field còn lại.
@@ -266,7 +312,7 @@ Frame realtime, trên socket studio sẵn có:
 | Chiều | Frame |
 |---|---|
 | Client → phòng | `{ type: 'doc.join', doc, grant }` (gửi lại với grant mới để gia hạn), `{ type: 'doc.leave', doc }`, `{ type: 'doc.awareness', doc, update }` |
-| Phòng → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`, `DOC_READ_ONLY`, `DOC_INVALID_AWARENESS`) |
+| Phòng → client | `doc.joined`, `doc.left`, `doc.update` (`{ doc, generation, update }`), `doc.reset` (`{ doc, generation }`), `doc.awareness`, `doc.error` (`DOC_FORBIDDEN`, `DOC_GRANT_EXPIRED`, `DOC_GRANT_RENEW`, `DOC_NOT_JOINED`, `DOC_LIMIT`, `DOC_INVALID`, `DOC_READ_ONLY`, `DOC_INVALID_AWARENESS`) |
 
 Bản thân socket chỉ mở được bằng realtime ticket (`typ: "realtime"`, từ
 `POST /api/v1/realtime/ticket`); doc grant hay bất kỳ token nào khác được ký
@@ -296,9 +342,21 @@ chỗ trong một isolate Workers 128 MB.
 
 - **Giá trị rich-text đa ngôn ngữ** (field `json` chứa `{ locale: document }`)
   chưa được cùng chỉnh sửa; id của tài liệu đã có sẵn locale cho lúc đó.
-- **Docker nhiều node**: hub trong process chỉ chuyển tiếp giữa các phiên trên
-  cùng process. Thay đổi vẫn được lưu và gộp ở lần đồng bộ lại kế tiếp, nhưng
-  update trực tiếp giữa hai replica cần hub dùng chung của #354.
+- **Nhiều replica Docker**: update đã lưu, việc chuyển sang generation mới và
+  tín hiệu đổi quyền tới được người đang sửa trên mọi replica qua transport
+  realtime (Redis, hoặc Postgres `LISTEN/NOTIFY`; xem
+  [Nhiều replica Docker](./websockets-realtime.md#nhiều-replica-docker)).
+  Hai thứ chỉ nằm trong một replica:
+  - Con trỏ và vùng chọn chỉ được chuyển giữa những người kết nối tới cùng một
+    replica. Người ở hai replica khác nhau thấy văn bản của nhau, nhưng không
+    thấy con trỏ của nhau.
+  - Giới hạn số kết nối cho mỗi tài liệu trong bảng ở trên được từng replica
+    đếm riêng.
+
+  Khi không có transport (`LUMIBASE_REALTIME_TRANSPORT=memory`, hoặc không có
+  Redis lẫn URL database), hay khi transport đang ngừng hoạt động, update từ
+  replica khác không tới ngay. Chúng vẫn được lưu, và Studio lấy về khi gia hạn
+  doc grant, khoảng 45 giây một lần.
 - **Phòng Studio chia theo region** nhận sự kiện item và frame cùng chỉnh sửa
   theo cùng một cách: qua phòng của site.
 
@@ -327,9 +385,12 @@ Update đang chờ của một tài liệu còn sống không bao giờ bị b�
 sửa kế tiếp, và checkpoint của người đó lưu chúng.
 
 Kiểm chứng bằng `apps/cms/src/services/__tests__/coedit-service.db.integration.test.ts`,
-`apps/cms/src/services/__tests__/coedit-retention.db.integration.test.ts` và
-`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` trên PostgreSQL,
-và đầu-cuối, với hai trình duyệt cùng gõ vào một field của một CMS thật, bằng
-`apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
+`apps/cms/src/services/__tests__/coedit-retention.db.integration.test.ts`,
+`apps/cms/src/routes/__tests__/coedit.db.integration.test.ts` và, với hai
+người tham gia có quyền khác nhau,
+`apps/cms/src/routes/__tests__/coedit-permissions.db.integration.test.ts` trên PostgreSQL,
+và đầu-cuối, với hai trình duyệt cùng gõ vào một field của một CMS thật (gộp,
+vị trí con trỏ của người khác, 10 giây offline, và dự phòng khi không có
+WebSocket), bằng `apps/studio/e2e/coedit.e2e.mjs` (`pnpm -F @lumibase/studio test:e2e:coedit`
 với một CMS chạy với `LUMIBASE_RELEASE_FLAGS=co-editing=on`; đặt
 `COEDIT_E2E_CMS` là URL của nó).

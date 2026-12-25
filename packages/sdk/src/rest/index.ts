@@ -1,4 +1,6 @@
 import { LumiClient } from "../client";
+import { appendLocale } from "./locale-query";
+import type { LocaleReadOptions } from "../types";
 import {
   DefaultSchema,
   ListItemsParams,
@@ -62,6 +64,7 @@ export function search<Schema extends DefaultSchema>(query: string, params?: Sea
     const qs = new URLSearchParams();
     qs.set("q", query);
     if (params?.collection) qs.set("collection", params.collection);
+    if (params?.locale) qs.set("locale", params.locale);
     if (params?.filter) qs.set("filter", params.filter);
     if (params?.sort?.length) qs.set("sort", params.sort.join(","));
     if (params?.limit !== undefined) qs.set("limit", String(params.limit));
@@ -69,6 +72,21 @@ export function search<Schema extends DefaultSchema>(query: string, params?: Sea
 
     const res = await client.rawRequest<unknown>(`/api/v1/search?${qs.toString()}`);
     return res as unknown as SearchResponse;
+  };
+}
+
+/**
+ * Send one page of a collection to the search index again (site admins).
+ * Needed after the site's languages or fallback chains change. Call again
+ * with `nextCursor` until it is `null`.
+ */
+export function reindexSearch(collection: string, options: { cursor?: string | null; limit?: number } = {}) {
+  return async (client: LumiClient): Promise<{ collection: string; indexed: number; nextCursor: string | null }> => {
+    const res = await client.rawRequest<{ collection: string; indexed: number; nextCursor: string | null }>(
+      "/api/v1/search/reindex",
+      { method: "POST", body: JSON.stringify({ collection, ...options }) },
+    );
+    return res.data;
   };
 }
 
@@ -87,6 +105,7 @@ export function readItems<
     if (params?.offset !== undefined) qs.set("offset", String(params.offset));
     if (params?.status) qs.set("status", params.status);
     if (params?.meta) qs.set("meta", params.meta);
+    if (params) appendLocale(qs, params);
 
     const s = qs.toString();
     const query = s ? `?${s}` : "";
@@ -100,12 +119,16 @@ export function readItem<
   Schema extends DefaultSchema,
   Collection extends keyof Schema & string,
   Row = ItemRow<Schema[Collection] extends Record<string, unknown> ? Schema[Collection] : Record<string, unknown>>
->(collection: Collection, id: string, fields?: string[]) {
+>(collection: Collection, id: string, fields?: string[], options?: LocaleReadOptions) {
   return async (client: LumiClient<Schema>): Promise<Row> => {
+    const qs = new URLSearchParams();
+    if (fields?.length) qs.set("fields", fields.join(","));
+    if (options) appendLocale(qs, options);
+    const query = qs.toString();
     // The endpoint answers `{ data: Row }`; unwrap it so the runtime value
     // matches the declared `Row` (it used to hand back the envelope).
     const res = await client.rawRequest<Row>(
-      `/api/v1/items/${collection}/${id}${fields?.length ? `?fields=${fields.join(",")}` : ""}`
+      `/api/v1/items/${collection}/${id}${query ? `?${query}` : ""}`
     );
     return res.data;
   };
@@ -511,3 +534,5 @@ export function generateAgentApp(input: AgentGenerateAppInput) {
     return res.data;
   };
 }
+
+export { createSseParser, followCdcEvents, type CdcFollowParams } from "./cdc-stream";

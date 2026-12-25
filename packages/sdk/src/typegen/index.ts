@@ -54,7 +54,8 @@ function generateSingleFile(manifest: TypegenManifest, branded: boolean, importS
     .map((coll) => {
       const base = generateCollectionInterface(coll, branded, known);
       const expanded = generateExpandedType(coll);
-      return [base, expanded].filter(Boolean).join('\n\n');
+      const localized = generateLocalizedType(coll);
+      return [base, expanded, localized].filter(Boolean).join('\n\n');
     })
     .join('\n\n');
 
@@ -68,7 +69,16 @@ ${manifest.collections.map((c) => `  ${c.name}: ${capitalize(c.name)};`).join('\
 
   const schemaType = 'export type LumibaseSchema = LumibaseCollections;';
 
-  const body = [richText, collectionInterfaces, blockTypes, collectionsMap, schemaType].filter(Boolean).join('\n\n');
+  // Read with `locale` (#1164 LM6): the same collections, translatable fields flat.
+  const localizedMap = manifest.collections.some(hasTranslatableField)
+    ? `export interface LumibaseLocalizedCollections {
+${manifest.collections
+        .map((c) => `  ${c.name}: ${capitalize(c.name)}${hasTranslatableField(c) ? 'Localized' : ''};`)
+        .join('\n')}
+}`
+    : '';
+
+  const body = [richText, collectionInterfaces, blockTypes, collectionsMap, schemaType, localizedMap].filter(Boolean).join('\n\n');
   return `${imports}\n\n${body}`;
 }
 
@@ -95,6 +105,35 @@ function generateCollectionInterface(
   return `export interface ${capitalize(coll.name)} {
 ${fields}
 }`;
+}
+
+function hasTranslatableField(coll: TypegenCollection): boolean {
+  return coll.fields.some((f) => fieldShape(f).kind === 'localized');
+}
+
+/**
+ * `<Collection>Localized`: the collection as a read with `locale` returns it.
+ * Each translatable field is one language's value, or `null` when no language
+ * of the fallback chain has one. Fields inside blocks keep their map type here.
+ */
+function generateLocalizedType(coll: TypegenCollection): string {
+  const localized = coll.fields.flatMap((f) => {
+    const shape = fieldShape(f);
+    return shape.kind === 'localized' ? [{ field: f, value: shape.value }] : [];
+  });
+  if (localized.length === 0) return '';
+  const t = capitalize(coll.name);
+  const names = localized.map(({ field }) => JSON.stringify(field.name)).join(' | ');
+  const fields = localized
+    .map(({ field, value }) => {
+      const flat = value === 'richtext' ? 'RichTextDocument | null' : value === 'json' ? 'unknown' : 'string | null';
+      return `  ${field.name}${field.required ? '' : '?'}: ${field.encrypted ? `${flat} | '***'` : flat};`;
+    })
+    .join('\n');
+  return `/** \`${t}\` as read with \`locale\`: one value per translatable field. */
+export type ${t}Localized = Omit<${t}, ${names}> & {
+${fields}
+};`;
 }
 
 function generateExpandedType(coll: TypegenCollection): string {
@@ -196,7 +235,7 @@ function mapFieldTypeToTs(
   if (shape.kind === 'localized' || shape.kind === 'file' || shape.kind === 'files') {
     const wire =
       shape.kind === 'localized'
-        ? 'Partial<Record<Locale, string>>'
+        ? `Partial<Record<Locale, ${shape.value === 'richtext' ? 'RichTextDocument' : shape.value === 'json' ? 'unknown' : 'string'}>>`
         : shape.kind === 'file'
           ? 'string'
           : 'string[]';

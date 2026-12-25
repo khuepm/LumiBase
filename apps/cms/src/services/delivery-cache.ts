@@ -178,11 +178,13 @@ const DELIVER_EDGE_KEY_PARAMS = ['locale', 'lang', 'provenance', 'preview'] as c
  * parameters that vary the payload, in a fixed order and normalised, gives one
  * key per real variant.
  */
-export function canonicalDeliverEdgeUrl(rawUrl: string): string {
+export function canonicalDeliverEdgeUrl(rawUrl: string, resolvedLocale?: string): string {
   const url = new URL(rawUrl);
   const q = url.searchParams;
   const normalised: Record<(typeof DELIVER_EDGE_KEY_PARAMS)[number], string | null> = {
-    locale: q.get('locale') || null,
+    // The resolved language chain when the handler has one (#1164 LM6): the
+    // key then also covers `fallback`, and spellings of one language share it.
+    locale: resolvedLocale ?? (q.get('locale') || null),
     lang: q.get('lang') || null,
     // Mirrors the handler: only the literal 'true' turns these on.
     provenance: q.get('provenance') === 'true' ? 'true' : null,

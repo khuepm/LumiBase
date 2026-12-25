@@ -19,6 +19,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CollectionResource, FieldResource } from '@lumibase/sdk';
 import {
   GripVertical,
+  Languages,
   Lock,
   Plus,
   Trash2,
@@ -30,6 +31,7 @@ import {
 import { useState } from 'react';
 import { getApiClient } from '@/lib/api';
 import { FieldInspector, type FieldFormState } from './field-inspector';
+import { TranslationsWizard } from './translations-wizard';
 
 interface FieldsTabProps {
   collectionName: string;
@@ -39,6 +41,7 @@ export function FieldsTab({ collectionName }: FieldsTabProps) {
   const client = getApiClient();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<FieldFormState | null>(null);
+  const [translating, setTranslating] = useState(false);
 
   const fieldsQuery = useQuery({
     queryKey: ['fields', collectionName],
@@ -209,15 +212,28 @@ export function FieldsTab({ collectionName }: FieldsTabProps) {
             {systemFields.length > 0 && ` · ${systemFields.length} system`}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNewField}
-          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add field
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setTranslating(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+          >
+            <Languages className="h-3.5 w-3.5" />
+            Translations
+          </button>
+          <button
+            type="button"
+            onClick={openNewField}
+            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add field
+          </button>
+        </div>
       </div>
+      {translating && (
+        <TranslationsWizard collectionName={collectionName} fields={fields} onClose={() => setTranslating(false)} />
+      )}
 
       {fieldsQuery.isLoading && (
         <div className="space-y-2">

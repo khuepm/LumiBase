@@ -1,0 +1,193 @@
+{
+  "title": "Ngôn ngữ",
+  "intro": "Các ngôn ngữ mà site xuất bản nội dung. Field dịch được có một giá trị cho mỗi ngôn ngữ, và khi thiếu giá trị thì delivery đi theo chuỗi fallback của ngôn ngữ đó.",
+  "loading": "Đang tải danh sách ngôn ngữ…",
+  "loadError": "Không tải được danh sách ngôn ngữ của site.",
+  "readOnly": "Chỉ quản trị viên của site mới đổi được ngôn ngữ.",
+  "columns": {
+    "language": "Ngôn ngữ",
+    "direction": "Hướng chữ",
+    "enabled": "Bật",
+    "fallback": "Fallback về",
+    "completeness": "Nội dung"
+  },
+  "default": "Mặc định",
+  "makeDefault": "Đặt làm mặc định",
+  "direction": {
+    "ltr": "Trái sang phải",
+    "rtl": "Phải sang trái"
+  },
+  "directionOf": "Hướng chữ của {{name}}",
+  "nameOf": "Tên của {{code}}",
+  "enabledOf": "Bật {{name}}",
+  "enabledHint": "Ngôn ngữ đang tắt vẫn sửa được nhưng không được phục vụ.",
+  "dragHandle": "Sắp xếp lại {{name}}",
+  "moveUp": "Đưa {{name}} lên",
+  "moveDown": "Đưa {{name}} xuống",
+  "remove": "Xóa {{name}}",
+  "defaultLocked": "Không thể tắt hoặc xóa ngôn ngữ mặc định. Hãy chọn ngôn ngữ khác làm mặc định trước.",
+  "fallback": {
+    "none": "Chỉ ngôn ngữ mặc định",
+    "add": "Thêm fallback…",
+    "addFor": "Thêm fallback cho {{name}}",
+    "empty": "Không còn ngôn ngữ nào đang bật",
+    "removeOne": "Bỏ fallback về {{target}}",
+    "implicit": "rồi {{code}}"
+  },
+  "completeness": {
+    "value": "{{percent}}% ({{filled}}/{{total}})",
+    "nothing": "Chưa có gì để dịch",
+    "label": "Mức hoàn thành nội dung của {{name}}"
+  },
+  "add": {
+    "title": "Thêm ngôn ngữ",
+    "search": "Tìm theo tên hoặc gõ mã ngôn ngữ",
+    "placeholder": "vd: French, pt-BR",
+    "custom": "Thêm “{{code}}” làm ngôn ngữ tùy chỉnh",
+    "noMatch": "Không có ngôn ngữ nào khớp. Hãy gõ mã BCP-47, ví dụ fr hoặc pt-BR.",
+    "allAdded": "Mọi ngôn ngữ gợi ý đã được thêm. Hãy gõ mã BCP-47 để thêm ngôn ngữ khác.",
+    "submit": "Thêm"
+  },
+  "added": "Đã thêm {{name}}.",
+  "addedGenerate": "Dịch nội dung hiện có sang ngôn ngữ này bằng locale generator",
+  "removeDialog": {
+    "title": "Xóa {{name}}?",
+    "counting": "Đang kiểm tra lượng nội dung dùng ngôn ngữ này…",
+    "unused": "Không có nội dung nào dùng ngôn ngữ này.",
+    "used": "{{items}} item và {{strings}} translation string đang có giá trị ở ngôn ngữ này.",
+    "kept": "Xóa ngôn ngữ không xóa các giá trị đó. Chúng vẫn được lưu, nhưng không còn hiển thị trong Studio hoặc được phục vụ.",
+    "confirm": "Xóa ngôn ngữ",
+    "cancel": "Hủy"
+  },
+  "saveError": "Không lưu được: {{message}}",
+  "wizard": {
+    "title": "Bản dịch",
+    "intro": "Chọn các field lưu một giá trị cho mỗi ngôn ngữ. Giá trị hiện có được chuyển theo; hãy xem số lượng trước khi ghi.",
+    "close": "Đóng",
+    "noFields": "Collection này chưa có field tuỳ chỉnh. Hãy thêm field trước.",
+    "cancel": "Huỷ",
+    "review": "Xem thay đổi",
+    "counting": "Đang đếm…",
+    "apply": "Áp dụng",
+    "applying": "Đang áp dụng…",
+    "nothingToChange": "Chưa có gì thay đổi.",
+    "reviewTitle": "Những gì sẽ thay đổi (ngôn ngữ mặc định: {{language}})",
+    "enableCount": "{{count}} item được lưu giá trị dưới {{language}}.",
+    "disableCount": "{{count}} item chỉ giữ giá trị {{language}}.",
+    "losingCount": "{{count}} item trong đó có ngôn ngữ khác.",
+    "losingWarning": "Giá trị ở các ngôn ngữ khác {{language}} bị xoá khỏi những field này. Không hoàn tác được tại đây.",
+    "revisionsNote": "Item đã xoá cũng được chuyển đổi. Các revision đã lưu giữ nguyên dạng lúc lưu.",
+    "refusal": {
+      "TRANSLATABLE_TYPE_UNSUPPORTED": "Kiểu field này không dịch được.",
+      "TRANSLATABLE_RELATION": "Relation không dịch được. Hãy dùng field file có bản dịch hoặc các item riêng.",
+      "TRANSLATABLE_ENCRYPTED": "Field mã hoá và pii/phi không dịch được.",
+      "TRANSLATABLE_PRIMARY_KEY": "Field hệ thống không dịch được."
+    }
+  },
+  "editor": {
+    "switcherLabel": "Ngôn ngữ của item này",
+    "languageTitle": "{{name}}: đã điền {{pct}}% field dịch được",
+    "default": "mặc định",
+    "disabled": "tắt",
+    "openInMine": "Mở item bằng ngôn ngữ của tôi ({{code}})",
+    "openInMineUnavailable": "Ngôn ngữ Studio của bạn không phải ngôn ngữ của site này",
+    "splitDefault": "Mở collection này ở chế độ Translation"
+  },
+  "matrix": {
+    "tabStrings": "Chuỗi",
+    "tabMatrix": "Nội dung",
+    "intro": "Mỗi ô là tỉ lệ field dịch được của item đã có giá trị ở ngôn ngữ đó. Chọn một ô để mở item ở ngôn ngữ đó.",
+    "collection": "Collection",
+    "noCollections": "Collection này không có field dịch được.",
+    "noCollectionsHint": "Đánh dấu field là dịch được ở Data model → Fields → Translations.",
+    "noCollectionsOption": "Không có collection",
+    "noLanguages": "Site này chưa có ngôn ngữ nào. Thêm ở Settings → Languages.",
+    "loading": "Đang tải item…",
+    "loadError": "Không tải được item.",
+    "empty": "Collection này chưa có item nào.",
+    "item": "Item",
+    "cell": "{{item}}, {{language}}: {{pct}}%",
+    "showing": "Đang hiện {{shown}} trên {{total}} item.",
+    "previous": "Trước",
+    "next": "Sau"
+  },
+  "metadata": {
+    "title": "Tên theo ngôn ngữ",
+    "introField": "Tên của field này ở từng ngôn ngữ giao diện. Ô để trống sẽ dùng label, note và placeholder ở trên. Tên API không đổi.",
+    "introCollection": "Tên của collection này ở từng ngôn ngữ giao diện. Ô để trống sẽ dùng tên của chính collection. Tên API không đổi.",
+    "languageTabs": "Ngôn ngữ giao diện",
+    "hasText": ", đã có chữ",
+    "noText": ", trống",
+    "keys": {
+      "field": {
+        "label": "Label",
+        "note": "Note",
+        "placeholder": "Placeholder"
+      },
+      "collection": {
+        "label": "Tên số ít",
+        "pluralLabel": "Tên số nhiều",
+        "note": "Note"
+      }
+    },
+    "choices": "Nhãn lựa chọn",
+    "choiceLabel": "Nhãn của lựa chọn {{value}}",
+    "pickString": "Dùng một translation string",
+    "pickStringFor": "Dùng một translation string cho {{label}}",
+    "refHint": "Hiển thị translation string “{{key}}” theo ngôn ngữ của người xem.",
+    "stringsTitle": "Chuỗi trong namespace “{{namespace}}” ({{language}})",
+    "stringsLoading": "Đang tải translation string…",
+    "stringsError": "Không tải được translation string.",
+    "stringsEmpty": "Namespace “{{namespace}}” chưa có translation string nào. Thêm ở Settings → Translations.",
+    "close": "Đóng",
+    "saved": "Đã lưu tên.",
+    "save": "Lưu tên",
+    "saveError": "Không lưu được tên."
+  },
+  "strings": {
+    "missingOnly": "Chỉ chuỗi còn thiếu",
+    "nothingMissing": "{{language}} đã có đủ chuỗi của namespace này.",
+    "referenceTitle": "Chuỗi dùng để dịch và ngôn ngữ của nó",
+    "translate": "Dịch",
+    "exportJson": "JSON",
+    "exportCsv": "CSV",
+    "import": "Import",
+    "exported": "Đã export {{count}} chuỗi.",
+    "exportError": "Không export được chuỗi.",
+    "imported": "Đã import: {{created}} mới, {{updated}} cập nhật.",
+    "importError": "Không import được file."
+  },
+  "ai": {
+    "button": "Dịch bằng AI",
+    "title": "Dịch bằng AI",
+    "close": "Đóng",
+    "intro": "Dịch các trường của mục này từ một ngôn ngữ sang các ngôn ngữ khác. Bản dịch được điền vào biểu mẫu để bạn xem lại.",
+    "from": "Dịch từ",
+    "to": "Sang",
+    "fields": "Trường",
+    "noSource": "Không có trường dịch được nào có nội dung bằng {{name}}.",
+    "onlyEmpty": "Chỉ điền những trường chưa có bản dịch",
+    "notSaved": "Chưa có gì được lưu cho đến khi bạn lưu mục.",
+    "translate": "Dịch",
+    "cancel": "Hủy",
+    "running": "Đang dịch…",
+    "done": "Số trường đã dịch: {{count}}",
+    "nothingToDo": "Không có gì để dịch",
+    "cancelled": "Đã hủy",
+    "failed": "Dịch không thành công.",
+    "retry": "Thử lại {{name}}",
+    "notWritable": "(bạn không được sửa ngôn ngữ này)"
+  },
+  "status": {
+    "label": "Trạng thái của {{code}}",
+    "missing": "Thiếu",
+    "machine": "Dịch máy",
+    "draft": "Bản nháp",
+    "review": "Đang duyệt",
+    "approved": "Đã duyệt",
+    "readOnly": "Bạn không được sửa ngôn ngữ này",
+    "setTo": "Đặt thành",
+    "saveFirst": "Lưu mục trước khi đổi trạng thái",
+    "failed": "Không đổi được trạng thái."
+  }
+}

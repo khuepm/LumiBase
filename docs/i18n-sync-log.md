@@ -2,6 +2,204 @@
 
 Append-only history of automated EN ⇄ VI documentation syncs. Each run records language detection, preserved content and translation actions so no source content is silently lost.
 
+## 2026-12-23T20:04:06.960Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 241
+
+Summary — up-to-date: 239, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-23T18:35:11.680Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 241
+
+Summary — up-to-date: 239, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-23T16:17:16.099Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 241
+
+Summary — up-to-date: 239, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-23T16:04:18.775Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 241
+
+Summary — up-to-date: 239, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-21T03:28:08.809Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 241
+
+Summary — up-to-date: 239, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-19T10:55:13.371Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 241
+
+Summary — up-to-date: 239, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-19T10:32:39.133Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 240
+
+Summary — up-to-date: 238, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-19T10:14:37.302Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 240
+
+Summary — up-to-date: 238, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-19T09:53:33.527Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 239
+
+Summary — up-to-date: 237, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-19T09:16:02.973Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 239
+
+Summary — up-to-date: 237, translated: 0, preserved: 0, conflicts: 0, planned: 2
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-19T08:58:32.305Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 239
+
+Summary — up-to-date: 236, translated: 0, preserved: 0, conflicts: 0, planned: 3
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-19T08:36:58.974Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 239
+
+Summary — up-to-date: 236, translated: 0, preserved: 0, conflicts: 0, planned: 3
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
+## 2026-12-18T21:22:32.430Z — mode `preserve-only` (effective `preserve-only`)
+
+Engine: `claude` · API key: absent · files scanned: 239
+
+Summary — up-to-date: 236, translated: 0, preserved: 0, conflicts: 0, planned: 3
+
+### Pending / performed translations
+
+| File | Direction | Reason |
+|------|-----------|--------|
+| `README.md` | vi → en | source changed since last sync |
+| `ai-skills.md` | en → vi | source changed since last sync |
+| `features/studio-dashboard.md` | en → vi | source changed since last sync |
+
+---
+
 ## 2026-12-17T15:29:04.305Z — mode `preserve-only` (effective `preserve-only`)
 
 Engine: `claude` · API key: absent · files scanned: 239

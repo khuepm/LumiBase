@@ -270,3 +270,60 @@ describe('buildSiteSchema nested relations', () => {
     expect(result.data?.authors_by_id).toEqual({ name: 'Ada', posts: [] });
   });
 });
+
+describe('locale resolution (#1164 LM6)', () => {
+  const localizedPosts = collection('posts', [{ ...field('title', 'string'), translatable: true }, field('author_id', 'string')]);
+  const localizedAuthors = collection('authors', [{ ...field('bio', 'text'), translatable: true }]);
+  const m2o = [{ type: 'm2o', manyCollection: 'posts', manyField: 'author_id', oneCollection: 'authors' }];
+  const read = () => ({ locale: 'vi', chain: ['vi', 'en'], fallbacks: new Map<string, Record<string, string>>() });
+
+  it('types a translatable field as JSON and returns the stored map without a locale', async () => {
+    const schema = await buildSiteSchema(fakeSchemaService([localizedPosts]));
+    expect(printSchema(schema)).toMatch(/title: JSON/);
+    const list = vi.fn(async () => ({ data: [row({ id: 'p1', data: { title: { en: 'Hi', vi: 'Chào' } } })] }));
+    const result = await graphql({ schema, source: `query { posts { title _locale } }`, contextValue: ctxWith({ list }) });
+    expect(result.errors).toBeUndefined();
+    expect(result.data?.posts).toEqual([{ title: { en: 'Hi', vi: 'Chào' }, _locale: null }]);
+    expect((list.mock.calls[0] as unknown[])[1]).toMatchObject({ locale: null });
+  });
+
+  it('passes the resolved locale to the list, to nested relations, and reports fallbacks per item', async () => {
+    const schema = await buildSiteSchema(fakeSchemaService([localizedAuthors, localizedPosts], m2o));
+    const resolved = read();
+    const resolveLocale = vi.fn(async () => resolved);
+    const list = vi.fn(async (_c: string, params: { locale?: typeof resolved | null }) => {
+      params.locale?.fallbacks.set('p1', { title: 'en' });
+      return { data: [row({ id: 'p1', data: { title: 'Hi', author_id: 'a1' } })] };
+    });
+    const detail = vi.fn(async () => row({ id: 'a1', data: { bio: 'Nhà văn' } }));
+    const result = await graphql({
+      schema,
+      source: `query { posts(locale: "vi", fallback: "en") { title _locale author { bio _locale } } }`,
+      contextValue: { ...ctxWith({ list, detail }), resolveLocale } as GraphQLContext,
+    });
+    expect(result.errors).toBeUndefined();
+    expect(resolveLocale).toHaveBeenCalledWith({ locale: 'vi', fallback: 'en' });
+    expect(result.data?.posts).toEqual([
+      {
+        title: 'Hi',
+        _locale: { locale: 'vi', fallbacks: { title: 'en' } },
+        author: { bio: 'Nhà văn', _locale: { locale: 'vi', fallbacks: {} } },
+      },
+    ]);
+    expect(detail).toHaveBeenCalledWith('authors', 'a1', undefined, undefined, { locale: resolved });
+  });
+
+  it('an unsupported locale is a GraphQL error with the REST code', async () => {
+    const { LocaleRequestError } = await import('../../services/locale-resolution');
+    const schema = await buildSiteSchema(fakeSchemaService([localizedPosts]));
+    const resolveLocale = vi.fn(async () => {
+      throw new LocaleRequestError('LOCALE_NOT_SUPPORTED', '"de" is not an enabled language of this site.');
+    });
+    const result = await graphql({
+      schema,
+      source: `query { posts_by_id(id: "p1", locale: "de") { title } }`,
+      contextValue: { ...ctxWith({ detail: vi.fn() }), resolveLocale } as GraphQLContext,
+    });
+    expect(result.errors?.[0]?.extensions).toMatchObject({ code: 'LOCALE_NOT_SUPPORTED', status: 400 });
+  });
+});

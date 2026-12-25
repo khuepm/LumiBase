@@ -10,6 +10,247 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Added
+- **Forms** (epic #870): form definitions with versioned consent text (`/api/v1/forms`, optional `forms` section in
+  Config-as-Code), public endpoints `GET /api/v1/forms/:formId/public` and `POST /api/v1/forms/:formId/submissions`
+  (honeypot, minimum fill time, per-IP and per-form limits, optional Turnstile/hCaptcha, encrypted answers), and a
+  submissions inbox with masked personal data, CSV/JSON export, per-form retention and erasure/export by email.
+  After the visitor is answered a submission goes to the Change Feed (`form.submission.created`), to Flows (the
+  `formSubmission` trigger) and to the form's notification recipients. Studio: **Settings → Forms** (builder, preview,
+  inbox) and the `lumibase_forms` / `lumibase_form_submissions` permission entries. SDK: `readForm`, `submitForm`,
+  `mountForm`, wrappers for Vue, Svelte and Astro, and the `form_embed` block. Migration `0094_forms` (new tables only).
+  See ADR-870.
+
+## [2.6.0] - 2026-12-24
+
+### Version
+- `v2.6.0`
+
+### Date
+- `2026-12-24`
+
+### Highlights
+- **A language registry per site** (epic #1164): enabled languages with fallbacks, one language switcher for the whole
+  item, per-language write permissions and translation status, real machine translation, and Studio in right-to-left
+  languages.
+- **MCP on the 2026-07-28 revision** (epic #361): resources, prompt templates per site, an event stream and
+  `subscriptions/listen`, next to the older revisions.
+- **GitOps** (part of epic #362): apply schema and intents from the repository behind the approval gate, write back as a pull
+  request, and per-PR preview environments.
+- **End-user authentication** (#1202, #1248, #1250): SDK auth client and hosted login, generic OIDC providers, guest
+  accounts, captcha, and shorter access tokens.
+- **Realtime and Change Feed** (epic #363): updates cross Docker replicas, events are masked per subscriber, and
+  settings changes are events too.
+- **Security hardening**: per-site budgets for machine translation, reranking, agent dispatch and flows, and a stricter
+  guard on outbound requests.
+- Presigned uploads work again; they were always refused from v2.2.1 through v2.5.2.
+
+### Upgrade notes
+- Apply the migrations, then re-apply `rls-policies.sql` if you use it.
+- Docker: a flow `http` step or an extension that calls an internal service by name (`http://n8n:5678`), or any address
+  in `100.64.0.0/10`, needs that host in `OUTBOUND_ALLOW_PRIVATE_HOSTS`. An invalid entry in that variable stops the
+  server at startup.
+- Docker: the bundled object storage is now RustFS instead of MinIO, and the production overlay no longer runs with
+  default credentials; read both entries under Changed before you recreate the containers.
+- Frontend (end-user) access tokens last 15 minutes instead of 30 days; clients must use the refresh token.
+- `/api/v1/tm` needs the two translation permissions. Migration `0093` grants them to policies that could already
+  update content.
+- A flow that ran more than 60 times a minute, or a site past the default machine-translation budget, now gets `429`.
+- Known limit: over MCP, a site API key cannot use the schema and access tools of the stdio server
+  (`403 APP_ACCESS_DENIED`). Use the HTTP endpoint or a user session for those.
+- Known limit: the "forgot admin path" page does not send its email yet (#1346). Recover with a setup backup code
+  at `/recovery/backup-code`.
+
+### Added
+- **Studio interface languages** (epic #1164, LM14). A per-user **Text direction** choice (automatic, left to right, right to left) saved as `preferences.textDirection`; `pnpm studio-locales:check` fails CI when a bundled interface language lacks a key of `en`; a documented process for adding an interface language.
+- **Preview language** (epic #1164, LM13). Studio's preview pane has a language switcher limited to the site's enabled languages; the choice fills the `{locale}` variable of the collection's preview URL template and is carried in the preview token.
+- **Per-language write permissions and translation status** (epic #1164, LM12). A `create`/`update` permission row takes `locales`; a write to another language's value is refused with `403 LOCALE_FORBIDDEN` on REST, GraphQL and MCP. Every translated value has a status (`missing`, `machine`, `draft`, `review`, `approved`) read and set through `/api/v1/items/:collection/:id/translation-status`; `translations=approved` on a locale read returns approved translations only; revisions record the languages a write changed. Studio shows the status in the item editor, makes unassigned languages read-only, and has a "Writable languages" box on permission rows. Migration `0091_language_permissions_status`.
+- **Real machine translation** (epic #1164, LM11). Two providers replace the placeholders: `llm` (the site's language model, through the AI provider settings, quota and metering) and `deepl` (`DEEPL_API_KEY`). `POST /api/v1/tm/translate-item` translates an item's field values into one language without saving; rich text keeps its structure and slugs stay URL-safe. Studio's item editor has a "Translate with AI" dialog with per-language retry and cancel, Flows have a `translate` operation, and the SDK has `tm.translateItem`. **Changed:** the `echo`, `openai` and `workers-ai` provider names are gone; with no provider configured `POST /api/v1/tm/translate` answers `503 MT_NOT_CONFIGURED` instead of placeholder text.
+- **Translation strings: fallback, bulk upsert, import and export** (epic #1164, LM10). `GET /api/v1/translations` takes `fallback=true` (a key the language lacks comes from its fallback chain, then the default language) and `missing=<language>` (the strings that language lacks). New `POST /api/v1/translations/bulk` (up to 2000 strings, keyed by language + namespace + key), `GET /api/v1/translations/export` and `POST /api/v1/translations/import` (JSON and CSV, with `dryRun`). The Studio Translations page gains a "Missing only" filter, export and import. SDK: `translations.list({ fallback, missing })`, `bulkUpsert`, `export`, `import`. XLIFF is not included.
+- **Schema labels per interface language** (epic #1164, LM9). Studio shows collection names, field labels, notes, placeholders and choice labels from the `translations` of the collection or field, by the person's interface language (`pt-BR`, then `pt`, then the original text). A label can be a `$t:<key>` reference to a translation string in the `field` namespace. The raw JSON editor for `translations` in Data Model is replaced by a per-language form, for fields (Storage tab) and collections (Display template tab), with a translation-string picker on every input. API names and responses are unchanged. The stdio MCP field tools now pass `translatable`.
+- **Item-level language in the editor** (epic #1164, LM8). The item editor has one language switcher for the whole item: picking a language there or on any field's tab moves every `translatable` field, each language shows the share of translatable fields filled, and a field's input follows the language's text direction. Items open in the site's default language, or in the person's Studio language with "Open items in my language"; a collection can open on Translation mode. Both choices are stored in the browser. The Translations module gains a **Content** tab: an item × language matrix whose cells open the editor on that language. The completion badge in the collection list view is not part of this change.
+- **Language registry** (epic #1164, LM2). The site setting `locales` is now a validated registry:
+  `{ version, languages[{ code, name, direction, enabled, fallback }], supported }`, with BCP-47 codes stored in
+  canonical form, an explicit order, a per-language fallback chain (no loops, enabled targets only) and the default
+  language (`sites.default_language`) always present and enabled. New API `GET/POST /api/v1/languages`,
+  `PATCH/DELETE /api/v1/languages/:code`, `PUT /api/v1/languages/order`, `PUT /api/v1/languages/default`,
+  `GET /api/v1/languages/:code/usage` and `GET /api/v1/languages/catalog`; reads for any member, writes for site
+  admins. Removing a language never deletes content and answers `409 LANGUAGE_IN_USE` with the counts until
+  `?confirm=true`. `POST /api/v1/settings` validates the `locales` key by the same rules. SDK `client.languages`.
+  The setup wizard seeds the registry with the language chosen at install. Decisions: ADR-1164.
+  Studio gains **Settings → Languages** (LM3): searchable add, drag or arrow reorder, enable/disable, default,
+  fallback chain editor, removal with a usage report, and content completeness per language
+  (`GET /api/v1/languages/completeness`, site admin; `GET /api/v1/languages/:code/usage` is site admin too).
+  Fields gain a **`translatable` flag** (LM4, migration `0090_fields_translatable`): allowed on `string`, `text`,
+  `richtext`, `json` and `file` fields, set automatically on `translatable-text` fields. `POST
+  /api/v1/collections/:name/translatable` (+ `/preview`) turns it on or off for several fields and converts stored
+  values both ways with an affected-item count; Studio adds **Data Model → Fields → Translations** and edits any
+  flagged field one language at a time. Export, duplicate, typegen, OpenAPI, environment promotion and the locale
+  generator read the flag instead of the interface name. **Upgrade:** a write to a translatable field must send an
+  object keyed by language code; a flat value is refused (`translatable_map_expected`).
+  Translatable fields are validated **per language** (LM5): `required` asks for the default language, or every
+  enabled language with `options.translatableRequired: "all"`; `unique` is checked per language; a refused write
+  returns `issues[{ field, code, message, locale? }]` and Studio opens the language tab that has the problem.
+  **Upgrade:** a write in a language that is not in the site's registry is refused (`locale_not_supported`).
+  Reads resolve a language (LM6): `?locale=` (with `fallback=true|false|<codes>`) on items REST, GraphQL
+  (`locale` / `fallback` arguments, `_locale` field) and page delivery returns one value per translatable field,
+  filters and sorts in that language, and reports which fields fell back in `meta.locale`. Without `locale`
+  nothing changes. Delivery cache keys and ETags use the resolved language chain. SDK: `locale` / `fallback` on
+  `list`, `detail`, `readItems`, `readItem`; typegen emits `<Collection>Localized`.
+  **Upgrade:** in GraphQL a field flagged `translatable` is now typed `JSON` (it holds a language map).
+  Search can run in one language (LM7): `GET /api/v1/search?locale=` matches and returns translatable fields in
+  that language, with the fallback chain applied at index time; `POST /api/v1/search/reindex` rebuilds a
+  collection page by page; `lumibase reindex` writes the per-language text.
+  **Upgrade:** run `lumibase reindex` (or the reindex endpoint) once for collections with translatable fields,
+  and again after changing languages or fallback chains; until then `meta.reindexRequired` names the collection.
+  **Upgrade:** Studio and the server no longer assume English and Vietnamese when a site has no `locales` setting;
+  such a site now has its default language only. Migration `0089_language_registry_backfill` writes
+  `[default language, en, vi]` for every existing site without the setting, so existing sites keep the languages they
+  were shown. Data only, re-runnable. Remove a language you do not use in the registry afterwards.
+- **PR preview environments hardened (#352, still opt-in).** Per-site concurrency quota
+  (`sync_config.previewMaxConcurrent`, default 5), a hard 7-day expiry, an hourly sweep on both runtimes that removes
+  expired previews, previews of closed PRs and orphaned preview sites, rollback of a half-built site when provisioning
+  fails, a `lumibase/preview` commit status on the PR head, and a seed strategy (`sync_config.previewSeed`: `snapshot`,
+  `subset` or `schema`). Turning previews on by default waits for staging verification.
+- **git-sync agent proposes CI fixes (#351, opt-in).** With `sync_config.ciFix: true`, a failed CI run starts the
+  `git-sync` agent: the stored log is secret-masked and given to the model as untrusted data, the model may read a few
+  files at the failing commit, and a valid proposal becomes a **draft** PR on a fresh `lumibase/fix-ci-<run>` branch —
+  never a push to an existing branch. CI and repository-automation files and `lumibase/` config can be neither read nor
+  changed. Bounded by turns, files and model cost; gated by the kill switch, the `git:pr` grant (≥ L1) and the
+  load-guard write budget; three failed attempts on one job open an `agent_incident` instead of retrying.
+- **GitOps auto-reconcile on merge (#350).** A verified push or merged PR/MR to the tracked branch now runs the GitOps
+  sync in the background at that commit: intents are reconciled, schema changes become a pending approval requested by
+  the `git-sync` agent (never applied), and the result is posted as the `lumibase/gitops-reconcile` commit status.
+  Triggers are coalesced per integration and skipped while agents are frozen. **On by default** for connected
+  integrations — opt out with `sync_config.autoSync: false`; `sync_config.branch` picks the tracked branch.
+- **YAML GitOps config (#350).** `lumibase/intents` and `lumibase/schema` may be `.json`, `.yaml` or `.yml`. YAML is
+  parsed with the JSON schema only (no aliases or custom tags); two variants of the same file are an error.
+- **GitOps write-back as a pull request (#349).** `POST /integrations/git/:id/gitops/export` (Studio: GitOps sync →
+  Export to repository) writes `lumibase/schema.json`, `lumibase/intents.json` and `lumibase/access.json` (roles and
+  policies only) to a `lumibase/sync-<timestamp>` branch and opens a PR, or updates the open sync PR. Output is
+  deterministic, so an unchanged site opens nothing; API keys, tokens, user/key bindings, webhooks and settings are never
+  exported, and the default branch is never written. Opt-in auto-export after schema changes
+  (`sync_config.autoExport`) opens a draft PR when the `git-sync` role holds `git:pr` at L1 or above. Re-syncing an
+  unchanged intent now reports `unchanged` and writes nothing. GitHub/GitLab file reads now decode UTF-8 correctly.
+- **GitOps schema apply from the repository, behind the approval gate (#348).** `POST /integrations/git/:id/gitops/sync`
+  now also reads `lumibase/schema.json` (the config manifest format) and turns a non-empty schema diff into a pending
+  approval instead of applying it. A signed-in person approves it in Studio (Settings → Git repositories → GitOps
+  sync) or through `POST /integrations/git/:id/gitops/approvals/:approvalId/decide`; destructive entries need
+  `confirmDestructive`, the diff must still match the site (`PLAN_STALE` otherwise), and each touched collection gets a
+  `schema` provenance row for the commit. `webhooks` and `settings` in the file are ignored. `POST
+  /integrations/git/:id/gitops/schema/plan` is the dry run.
+- **Read-only GraphQL for the public realm (#356).** On a site with public access, a request with no credential
+  reaches `/api/v1/graphql` as the anonymous principal the REST read paths use. It is served a schema with no
+  `Mutation` and no `Subscription` type that names only the collections the `public` role may read; any non-query
+  operation is refused at validation (`PUBLIC_READ_ONLY`). Every read goes through `ItemService` with the `public`
+  role (site scope, published rows, field masks, soft-delete filter, `live` cohort). Introspection stays off in every
+  environment unless the site opened its API description to the public realm (`PUT /api/v1/openapi/config`), field
+  suggestions are removed from errors, and the limits are tighter: depth 8 (`LUMIBASE_GQL_PUBLIC_MAX_DEPTH`), cost 300
+  (`LUMIBASE_GQL_PUBLIC_MAX_COST`). Sites without public access keep answering `401`; signed-in callers are unchanged.
+- **Role inheritance through `roles.parentId` (#357, ADR-357).** A role now inherits the permission rows of every
+  policy attached to its ancestor roles, in addition to its own (additive; nothing is overridden). `adminAccess` and
+  `appAccess` never inherit, from an ancestor's role column or from its policies, and the `public` role never
+  inherits. An inherited policy keeps its IP guard, validity window and `enforceTfa`. A cycle or a chain deeper than
+  8 levels makes the role inherit nothing. `POST/PATCH /api/v1/roles` refuse such a parent with `400`
+  (`ROLE_PARENT_SELF`, `ROLE_PARENT_NOT_FOUND`, `ROLE_PARENT_CYCLE`, `ROLE_PARENT_TOO_DEEP`, `ROLE_PARENT_PUBLIC`),
+  access import validates the tree, and deleting a role detaches its children. `GET /api/v1/roles/:id` returns
+  `inherited` and `inheritance.status`; `GET /api/v1/permissions/me` returns `inheritedRoles`; Studio's role page
+  gains an "Inherits from" panel. **Upgrade note:** until now the evaluator ignored `parent_id`. If a site set it as
+  grouping metadata, members of the child role gain the ancestors' permission rows after upgrading. Review
+  `SELECT site_id, id, name, parent_id FROM lumibase_roles WHERE parent_id IS NOT NULL;` first. No migration.
+- **Policies are the only source of Admin access / App access (#358, migration `0088`).** The permission evaluator
+  no longer ORs `roles.admin_access`/`app_access` into the result. Every role that carries a flag gets one flag-only
+  managed policy (`policies.managedRoleId`) with the exact same values and no guard; the database keeps it in step on
+  every write to the role (trigger `lumibase_roles_flag_policy_sync`) and restores it if any writer deletes or edits
+  it (`lumibase_policies_managed_heal`). Role columns stay writable as the place to set the flags. Editing, deleting,
+  re-attaching or detaching a managed policy by hand answers `409 ROLE_FLAG_POLICY_MANAGED`; Studio shows it
+  read-only; access export leaves it out. Publishable keys, pooled end-user roles and share links now screen every
+  policy a role confers. **Upgrade note:** no manual step and no change in who has access. Policies from the old
+  manual `backfill:role-policies` run (`legacy_role_flags_*`) are adopted when untouched. `backfill:role-policies`
+  is now `verify` (post-check, must return no row) and repair; its `rollback` command is gone, because deleted managed
+  policies come back. To undo the migration use the SQL in the header of `0088_role_flag_policies.sql`.
+- Permission rows of one principal now merge in policy order (ancestors first, then `priority`), so `presets` and
+  `validation` from a later policy reliably override an earlier one; the order used to follow the database's row order.
+- **MCP `subscriptions/listen`** (revision 2026-07-28): a modern POST whose response is an SSE stream —
+  `notifications/subscriptions/acknowledged` first, then `notifications/tools/list_changed` and
+  `notifications/prompts/list_changed` for the types the client opted in to, each tagged with the subscription id;
+  the server ends it after 5 minutes with the request's result. No event ids (the revision has no `Last-Event-ID`).
+  `server/discover` reports `tools.listChanged` and `prompts.listChanged` on the site plane. The legacy `GET`
+  stream is unchanged for 2025-06-18 clients (#347).
+- **MCP prompt-list change notifications**: the event stream (`GET /api/v1/mcp`) also sends
+  `notifications/prompts/list_changed` when the prompt list the caller is offered changes (a Site Skill activated,
+  archived, shared or unshared, its listed arguments edited, an extension prompt added or removed), following the
+  same rule as `prompts/list`. `initialize` now reports `prompts.listChanged: true` on the site plane. Stream ids
+  issued before this change still resume (#345).
+- **MCP revision 2026-07-28** on `POST /api/v1/mcp`, next to the legacy `2025-06-18`/`2025-03-26` (dual-era, same
+  URL, same governance). A request whose `_meta` names `2026-07-28` is served statelessly: `server/discover`,
+  `resultType` and `serverInfo` on every result, `ttlMs`/`cacheScope: "private"` on list results and on
+  `resources/read` (`ttlMs: 0`). The `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers must match the body,
+  or the request is refused with `400` / `-32020` before it is read; an unknown version is `400` / `-32022`.
+  Requests without that `_meta` behave as before. See `docs/en/mcp/index.md` (#344).
+- **MCP event stream**: `GET /api/v1/mcp` with `Accept: text/event-stream` opens the SSE half of Streamable HTTP
+  (same auth and `contentOs.mcp` flag as `POST`). It sends `notifications/tools/list_changed` when the site's tool
+  registry changes — `initialize` now reports `tools.listChanged: true` — and `notifications/progress` for a run
+  that outlives a `tools/call` sent with `_meta.progressToken` (approval, execution, failure), to the caller that
+  made it. `Last-Event-ID` resumes. The stream re-reads database state every 5 seconds and closes itself after
+  5 minutes; it does not use a Durable Object, so it behaves the same on Workers and multi-node Docker. See
+  `docs/en/mcp/index.md` (#347).
+- **MCP prompt templates per site**: a Site Skill can declare `arguments` (`{{name}}` in the body). `prompts/list`
+  lists them and `prompts/get` validates the client's arguments before interpolating — an undeclared, missing,
+  non-string or over-long argument is refused and nothing is rendered. `audience: capability` shares an MCP-only
+  prompt with callers that hold all of its required capabilities (API keys included); the default stays
+  admin-only. `POST /api/v1/agent/skills/starters` (Studio: **Add starter prompts**) installs Planner, Writer,
+  Translator, SEO and FactChecker prompts as drafts and never overwrites an existing skill. The stdio server
+  forwards prompt arguments. Migration `0085_site_skill_prompt_arguments` adds two columns with constant defaults;
+  existing skills keep their hash. See `docs/en/features/site-skills.md` (#345).
+- **MCP resources** on `POST /api/v1/mcp`: `resources/list`, `resources/read` and `resources/templates/list` serve
+  `lumibase://{siteId}/collections/{name}/schema`, `lumibase://{siteId}/items/{collection}/{id}` (field-masked by the
+  caller's permissions) and `lumibase://{siteId}/constitution/active`. A resource read runs through the agent harness
+  like a `tools/call`, so the token's capabilities, OAuth scopes, the kill switch and the per-site tool switch apply.
+  Three read tools back them and also appear in `tools/list`: `getCollection`, `getItem`, `getActiveConstitution`.
+  See `docs/en/mcp/index.md` (#344).
+- **Studio data tables (#1256).** The collection table stores its sort, filters, columns and column order in saved
+  views (user > role > global; opening a list never writes one). Headers sort by type with an `id` tie-breaker and
+  `aria-sort`; columns are added, hidden and reordered by mouse or keyboard; a manual-sort collection gets an Order
+  column with drag handles and Alt+↑/↓ (enabled under Data model → Display → Manual order); a search box and
+  type-aware filter operators and inputs; relation columns (`author.name`, to-many with a count) read with the list
+  request through `deep`. The other Studio list tables (users, roles, policies, API keys, collections, activity) share
+  the sortable header. See `docs/en/features/bookmarks-presets.md`.
+- **Sort and filter through a many-to-one relation** on item lists: `sort=author.name`,
+  `filter[author.name][_starts_with]=Ad`, one level deep. The related collection's field and row permissions and the
+  requested `publicationState` apply; an unreadable related field is refused with `403 FIELD_FORBIDDEN` before any
+  query runs, exactly like a hidden field (#1256).
+- **`GET /api/v1/activity?sort=`** sorts the activity log on the server (`created_at`, `user_id`, `action`,
+  `collection`, `ip`, `-` for descending); the SDK's `client.activity.list` takes `sort` (#1256).
+- **`settings.*` Change Feed events and a push transport** (#355). A write to a site setting now appends
+  `settings.create` / `settings.update` / `settings.delete` to the Change Feed (`collection` `settings:site`, `itemId`
+  = the key), from `POST`/`DELETE /settings`, the `upsertSetting`/`deleteSetting` agent skills and the dedicated config
+  endpoints (upload policy, DAM, OpenAPI, preview, envelope encryption). Secret values never reach the outbox: fields
+  named like a secret or a key, PEM blocks and URLs with credentials are stored as `[redacted]`. New
+  `GET /api/v1/cdc/stream` serves the same feed over Server-Sent Events — cursor-resumable through `Last-Event-ID`,
+  at-least-once, same filters, guard and retention as the pull API. `@lumibase/sdk` adds `followCdcEvents`, which
+  streams and falls back to long-polling on its own. Consumers with an empty `collections` filter start receiving
+  `settings.*` events.
+- **Realtime across Docker replicas** (#354). The Node realtime hubs of all replicas (and worker processes) now fan
+  out to each other, so a client on one replica receives mutations made on another: over Redis pub/sub when `REDIS_URL`
+  is set, otherwise over Postgres `LISTEN/NOTIFY`. Each subscriber gets an event exactly once (node-id skip-echo),
+  channels are per site, permission filtering runs on the receiving replica, and presence, field focus and soft locks
+  are shared across replicas. While the transport is down, cross-replica publishes are dropped and counted, never
+  buffered; after a reconnect each affected session gets one `resync` message so the client refetches. The Postgres
+  transport sends messages over the 8000-byte `NOTIFY` limit by reference through the new table
+  `lumibase_realtime_relay` (migration `0087`; re-apply `rls-policies.sql`) and needs a direct connection
+  (`LUMIBASE_REALTIME_DATABASE_URL`, default `DATABASE_SYSTEM_URL` then `DATABASE_URL`). `GET /health` reports
+  `realtime` and turns `degraded` while the link is down. New optional `LUMIBASE_REALTIME_TRANSPORT`
+  (`auto`|`redis`|`postgres`|`memory`) and `LUMIBASE_REALTIME_CHANNEL_PREFIX`. Cloudflare (`SiteRoom`) is unchanged.
+  See [Multiple Docker replicas](docs/en/features/websockets-realtime.md#multiple-docker-replicas).
+- **Realtime: per-subscriber masking on fan-out** (#353). A studio realtime event now carries the item
+  (`payload: { id, status, data }`) reduced to what the subscriber may read: the row rule is evaluated against the item
+  before and after the write and the fields are masked with the REST read's own mask, per permission group. A
+  subscriber who cannot see a row receives nothing for it (not even its id); a row that leaves a subscriber's view
+  arrives as a data-free `delete`; encrypted fields are never sent. After a role, policy or permission change, sessions
+  still on the old permission version get `PERMISSIONS_CHANGED` and are closed with WebSocket code `4403`
+  (`RealtimeClient` reconnects by itself). New table `lumibase_realtime_permission_groups` (migration `0086`; re-apply
+  `rls-policies.sql`). Before this, studio events were signal-only (`payload: null`) and were sent for every row of a
+  subscribed collection regardless of row rules.
 - **Identity service (`@lumibase/cms/identity`)**, a versioned facade (`IDENTITY_SERVICE_VERSION = 1`) for code
   that wraps the CMS: create, read, update and detach a site's identity pool; provision end users of that pool
   with or without a password, disable, enable, sign out everywhere, delete (soft) and hard-delete them; look them up by id or email.
@@ -128,6 +369,34 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   Evidence for ADR-016 R06 only — MongoDB is not a production datastore.
 
 ### Changed
+- **Docker: RustFS replaces MinIO as the bundled object storage.** MinIO's
+  community images can no longer be pulled (`minio/minio` and `minio/mc` are
+  gone from Docker Hub), so `docker compose up` failed on a fresh machine. The
+  `minio` and `minio-init` services are now `rustfs` (`rustfs/rustfs:1.0.7`) and
+  `rustfs-init` in every Compose file, and `S3_ENDPOINT` /
+  `IMGPROXY_S3_ENDPOINT` inside the network are `http://rustfs:9000`.
+  `MINIO_API_PORT` and `MINIO_CONSOLE_PORT` still work; `RUSTFS_API_PORT` and
+  `RUSTFS_CONSOLE_PORT` take precedence. **Upgrade step:** RustFS starts with a
+  new, empty volume (`rustfsdata`), so copy existing media as described in
+  `docs/en/deployment/docker.md` ("Moving media from MinIO to RustFS"), and
+  change `S3_ENDPOINT` if your own overrides point at `http://minio:9000`. The
+  old `miniodata` volume is not removed.
+  `rustfs-init` now also creates the `lumibase-backups` bucket (`S3_BACKUP_BUCKET`)
+  that `docker/scripts/backup.sh` and the backup guide write to.
+- **Docker production: object storage no longer runs with `minioadmin`.**
+  `docker-compose.prod.yml` passed the operator's `S3_ACCESS_KEY` / `S3_SECRET_KEY`
+  to imgproxy only, so the bundled storage, its init job and the CMS kept the
+  well-known development pair. All four now use the operator's pair, Compose
+  refuses to start while either key is unset, and the RustFS console is off in
+  production. **Upgrade step:** set `S3_ACCESS_KEY` and `S3_SECRET_KEY` in
+  `docker/.env` before `up -d`; when copying media from MinIO, use the
+  per-side credentials shown in `docs/en/deployment/docker.md`.
+- **Docker monitoring overlay:** the `pg-backup` service listed S3 settings with
+  `minioadmin` that its image never reads (it backs up to the `backupdata` volume
+  only). They are removed; use `docker/scripts/backup.sh` for an off-site copy.
+- `GET /api/v1/mcp` no longer answers `405`: it opens the MCP event stream. Without `Accept: text/event-stream` it
+  answers `406 NOT_ACCEPTABLE`; an organization key still gets `405`. Self-hosted reverse proxies must pass
+  `text/event-stream` through unbuffered (the response sets `X-Accel-Buffering: no`) (#347).
 - **Sign-in answers for end users of a site's own identity pool** (#1250): a locked account is answered exactly like a
   wrong password (`401 INVALID_CREDENTIALS`, same work and body) instead of `423 ACCOUNT_LOCKED`; staff and default-pool
   accounts are unchanged. A wrong second factor (TOTP, recovery code, email code, passkey) no longer spends the MFA
@@ -151,10 +420,144 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **`POST /api/v1/users/:id/impersonate`** and the SDK's `users.impersonate`: a mock that returned a token nothing
   accepted (#1250).
 ### Security
+- **An anomaly lock no longer confirms the password of an end user in a site's own pool.** With `anomalyAction: "lock"`
+  the sign-in answered `423 ANOMALY_LOCK` only when the password was right. A pooled account now gets the same
+  `401 INVALID_CREDENTIALS` as a wrong password; the account is still locked and its owner still gets the recovery
+  email. Staff and accounts in the default pool keep the `423` (#1252).
+- **Bounded machine translation, agent dispatch and flow tools.** DeepL, shared by every site on an instance, had no
+  budget: every DeepL call (`/api/v1/tm/translate`, `/tm/translate-item`, locale generation, the `translate` Flow
+  operation) is now charged to a per-site budget before it is sent (`MT_SITE_REQUESTS_PER_HOUR`,
+  `MT_SITE_CHARS_PER_DAY`, `MT_PRINCIPAL_REQUESTS_PER_HOUR`; a site may only tighten them in its
+  `machineTranslation` setting, each field read on its own; fails closed). An item translation is sized and
+  reserved against that budget before its first paid call, batched per DeepL request and kept for 24 hours in an
+  exact-match result cache (never translation memory, never fuzzy-matched), so a retry or repeat never pays twice; an
+  empty DeepL answer fails only its text; background work gets at most half the budget, and one user or API key at
+  most `MT_PRINCIPAL_CHARS_PERCENT` (default 50) of the site's daily characters (a job that fits the share but not
+  today's remainder is a `429` with `Retry-After`; one larger than the whole share is a `429` without it, asking to
+  split the job or raise the share); the
+  cache key includes the LLM model, and its reads and writes run concurrently. Invalid `machineTranslation`
+  settings are refused on write and read as `0`. `/api/v1/tm` refuses
+  publishable API keys and frontend sessions (`403`) and now requires the `lumibase_translation_memory` and
+  `lumibase_machine_translation` permissions; it caps a text at 20,000 characters and an item translation at 500
+  texts / 100,000 characters (`413 MT_REQUEST_TOO_LARGE`); fuzzy lookups rank each text's candidates by a cheap bound
+  and compare best-first within a per-request cell budget (lengths in code points; recall equal to a full scan up to the per-text candidate limit, measured exact
+  on 100–5,000 entries with 100 texts per request; above it, e.g. 20,000 or 50,000 entries, a near match closer in
+  length than the limit can be missed and the lookup reports `limited`, never a silent miss; an indexed similarity
+  search is the follow-up; a locale suggestion approved on its own is stored as `human` and matches fuzzily, one approved
+  through `decide-bulk` stays `mt`;
+  `meta.limited` when a budget cuts one short, exposed by the SDK's `tm.lookupWithMeta` and shown in Studio; threshold
+  floor 50) and a site holds at most `TM_MAX_ENTRIES_PER_SITE` entries (`409 TM_FULL`).
+  Locale generation jobs no longer pay again for values that already have a suggestion, pause (progress kept) when
+  a budget refuses, fail a single value that can never fit instead of the whole job, rotate fairly across sites and
+  cancel immediately while paused; one site's failing job no longer aborts the tick. Studio surfaces Learn-TM failures
+  (`TM_FULL`, `403`) and gates the translation-memory page, menu and suggestions on the permissions.
+  Reconciler dispatch has one time budget per tick across all database passes, advances at least one goal per
+  visited site and counts work it leaves behind (`lumibase_agent_dispatch_deferred_total`); a repeatedly deferred
+  goal backs off (from the run's finish, jittered, filtered in SQL, capped at one hour) and is never blocked for it:
+  it resumes on its own, its streak is visible as `metadata.deferredStreak` / `deferredUntil` and in
+  `lumibase_agent_goal_deferrals_total`, and a human retry clears the backoff; a site whose dispatch pass fails is
+  counted (`failedSites`, `lumibase_agent_dispatch_site_failures_total`); reconciler runs are admitted through the `agent.runs` entitlement. The agent write budget is
+  an atomic shared counter per scope and per site with platform ceilings (`AGENT_MAX_WRITES_PER_MINUTE` 600,
+  `AGENT_SITE_MAX_WRITES_PER_MINUTE` 1200) that a run's `maxWritesPerMinute` may only lower; a missing or invalid
+  value no longer means unlimited. A write the budget denies on a synchronous path (Copilot, MCP) settles its run as
+  `cancelled` / `deferred` at once; every harness (REST, MCP, chat and flow workers) reads the ceilings from the
+  deployment env, so Workers bindings apply. Agent writes require the shared counter (Redis / `PAGEVIEW_COUNTER`) and
+  fail closed without it.
+  The SSRF guard refuses IPv4-mapped / -compatible / 6to4 / NAT64 / Teredo IPv6 forms of private addresses, the
+  reserved IPv4 ranges (CGNAT, `0/8`, benchmarking, multicast) and trailing-dot hosts; every guarded outbound call
+  resolves the hostname, refuses a name that does not resolve and on Docker/Node connects only to the addresses it
+  checked (DNS rebinding); redirects are followed by hand with the check on every hop (at most 5; a cross-origin
+  hop, meaning any change of scheme, host or port including `http`→`https` and apex↔`www.`, drops Authorization,
+  Cookie and Proxy-Authorization, exactly as fetch does). On Docker/Node the request is undici's `fetch` over a
+  per-request connection pool that may only connect to the vetted addresses, so a malformed status (`HTTP/1.1 999`) no
+  longer crashes the process and default headers, decoding and timeouts match `fetch`; the transport also keeps an
+  unread response body alive across garbage collection, sends a `FormData` body as multipart, and refuses a literal-IP
+  URL that is not among the vetted addresses. Metadata addresses are compared by bytes; ECS `169.254.170.2`, EKS Pod
+  Identity `169.254.170.23` / `fd00:ec2::23`, Azure `168.63.129.16`, Oracle `192.0.0.192` and GCP `fd20:ce::254` join
+  the metadata set, which is refused with its embedded IPv6 forms (mapped, compatible, NAT64 including
+  `64:ff9b:1::/48`, 6to4, Teredo) even inside an allowlisted range; `OUTBOUND_ALLOW_PRIVATE_HOSTS` fails startup on an
+  entry naming a metadata address or host, malformed IPs, leading-zero octets (`010.0.0.1`) or prefix lengths
+  (`/08`; IPv6 groups such as `fd00::0001` are
+  unaffected), IPv6 zone ids, TLD wildcards (a two-label rule, not a public-suffix list) and CIDRs with host bits. The Flow `http` step reads at most 1 MiB; extension bundle verification, the sandbox
+  bundle download and extension `ctx.fetch` go through the same guard with timeouts and streaming caps, and an MCP
+  tool timeout aborts its requests. On Cloudflare Workers the guard applies its literal URL checks only: Workers has
+  no DNS API and no way to choose the connect address. Unattended flow runs are capped per flow and per site
+  (`FLOW_RUNS_PER_MINUTE`, `FLOW_SITE_RUNS_PER_HOUR`, and `FLOW_SITE_SCHEDULED_RUNS_PER_HOUR` for schedules), so a
+  flow that triggers itself stalls; a refused event or scheduled run is re-enqueued to a later window and, if it
+  still cannot run, recorded as a `skipped` run (one row per flow, hour and refusal code, written by a
+  deterministic-id upsert) and counted in `lumibase_flow_run_refusals_total`; a run whose accounting is still
+  unavailable on the queue's last delivery is recorded the same way instead of vanishing into the dead-letter queue; a run has a 5-minute active-execution budget that sleeps do not consume
+  (`FLOW_RUN_MAX_ACTIVE_MS`) and a graph has at most 200 nodes. **Upgrading:** `168.63.129.16` (Azure wireserver) and the other new metadata
+  addresses are now refused, and an `OUTBOUND_ALLOW_PRIVATE_HOSTS` entry that is malformed, uses a leading-zero
+  octet or prefix length or a zone id, or names a metadata address or host now stops the server at startup; a flow or
+  extension request that relied on `Authorization` or `Cookie` surviving an `http`→`https` or apex↔`www.` redirect
+  must target the final URL; a stored `maxWritesPerMinute` above `AGENT_MAX_WRITES_PER_MINUTE` is clamped to the ceiling; a site that sent more than the
+  defaults to DeepL, or a flow that ran more than 60 times a minute, now gets `429`; migration `0093_translation_permissions_backfill` grants the two
+  translation permissions to every policy with content `update` (and TM `delete` with content `delete`), live within
+  ~60 s; other principals get `403` on `/api/v1/tm` until granted; `MT_PRINCIPAL_CHARS_PERCENT=100` restores the old
+  per-user character behaviour; `translate-item` results drop `memory.notSaved` and add `cached` and `failed`; an existing `machineTranslation`
+  setting with a string, negative or fractional field now reads as `0` (that limit switched off) until it is fixed —
+  list such sites with `SELECT site_id, value FROM lumibase_settings WHERE key = 'machineTranslation' AND CASE WHEN jsonb_typeof(value) <> 'object' THEN true ELSE EXISTS (SELECT 1 FROM jsonb_each(value) f(name, v) WHERE f.name IN ('requestsPerHour','charsPerDay','principalRequestsPerHour','principalCharsPercent') AND CASE jsonb_typeof(f.v) WHEN 'null' THEN false WHEN 'number' THEN f.v::numeric < 0 OR f.v::numeric <> trunc(f.v::numeric) ELSE true END) END`;
+  migration 0093 grants only to policies that existed when it ran and had `update` on a real collection, so a policy
+  created later, or one whose only `update` is on a pseudo-collection, needs the grant from the Translation group of
+  the Access screen; locale suggestions approved unedited before this version are `mt` entries and stay exact-only
+  until their origin is set to `human`; on Docker an internal service reached by
+  name (`http://n8n:5678`) from a flow `http` step or extension, or any destination in `100.64.0.0/10`, must be
+  listed in `OUTBOUND_ALLOW_PRIVATE_HOSTS` (CDC webhooks, revalidation, commerce and federation already refused
+  hostnames resolving to RFC 1918 addresses).
+- **Reranking is charged to a per-site budget.** A governed-retrieval rerank call reached the paid provider without any quota, unlike generation and embedding. Every rerank call is now charged before it is sent (`services/rerank-quota.ts`): `AI_SITE_RERANK_REQUESTS_PER_HOUR` (default 1000) and `AI_SITE_RERANK_TOKENS_PER_DAY` (default 5,000,000 estimated billed tokens, counted as query tokens × documents + document tokens and settled with the provider-reported usage); the `aiRerank` site setting (`requestsPerHour`, `budgetPerDay`) can only tighten them, `0` turns reranking off, and accounting that is unavailable refuses the call. A refusal makes no provider call and returns the engine's order with `degraded: rerank-quota`. One call sends at most 100 candidates and a query of at most 2000 characters. A provider failure during rerank answers in the engine's order too (`degraded: rerank-failed`, charge kept), is logged with its status and counted in `lumibase_ai_rerank_failures_total{reason}`; a rerank call times out after 10 seconds. New metric `lumibase_ai_rerank_refusals_total`. **Also changed for `aiGeneration` and `aiEmbedding`:** each field of a site quota setting is now read on its own, and a field that is present but invalid reads as its tightest value (`0`, `1` for `maxConcurrent`) instead of discarding the whole setting, which silently dropped a valid `0` kill switch next to a typo; every generic settings writer (`POST /settings`, the `upsertSetting` skill, config import, restore) now refuses such a value with `400 SETTING_INVALID`. **Upgrade note:** a row written before this release with a non-integer field (for example `"100"` as a string) now reads as `0` and switches that feature off for the site; find such rows with `SELECT site_id, key, value FROM lumibase_settings WHERE key IN ('aiGeneration', 'aiEmbedding', 'aiRerank') AND (jsonb_typeof(value) <> 'object' OR EXISTS (SELECT 1 FROM jsonb_each(value) f WHERE jsonb_typeof(f.value) <> 'number' OR f.value::text !~ '^[0-9]+$'));` and rewrite them with whole numbers. No migration; no production caller enables reranking today (content assist does not), so this closes a latent path. See [Governed retrieval](docs/en/features/governed-retrieval.md).
+- **Co-editing: field permissions inside a session** (#916, epic #854). A rich-text field with a sensitivity
+  class (`classification` other than `none`) was still co-edited when it was not encrypted (`internal`): the check
+  read a property that does not exist. It is now refused like encrypted fields. When a field is encrypted or
+  classified after people co-edited it, its co-editing documents — the value and its history in clear — are removed
+  in that request and by the hourly sweep (`coedit.purged` in the activity log). A permission change now reaches open
+  co-editing sessions within 10 seconds instead of at the end of the one-minute grant (`doc.error` with
+  `DOC_GRANT_RENEW`). A refused co-editing write is recorded (`coedit.denied`). No migration, no new setting.
 - **Social sign-in requires an enrolled second factor.** `POST /auth/social/exchange` issued a full session (`amr: ["fed"]`) to an account that had a TOTP or passkey, and automatically linked a new provider identity to an existing account on a provider-verified email, so the second factor was not asked for. It now answers such an account (and every account on a site whose `auth.frontendMfa.mode` is `required`) with the password sign-in's `mfa_required` challenge — same body, token, 5-minute TTL, single use and verify endpoints — and the session opened after the factor has `amr: ["fed", <factor>]`. An automatic link is written only after the factor is verified. Linking a provider from the account (`POST /me/identities/{provider}/link`) takes a fresh `code` / `recoveryCode` / passkey proof when a factor is enrolled (`401 SECOND_FACTOR_REQUIRED` otherwise; passkey ceremony at `POST /me/identities/passkey-options`), and `complete` refuses a flow started without one (`403 STEP_UP_REQUIRED`). Accounts without a factor are unaffected. Clients that call `exchange` must handle the challenge as after a password; `@lumibase/sdk` adds `startSocialSignIn` / `exchangeSocialCode` returning the same `LoginResult` as `login`. See `docs/en/security/social-login.md` §2a.
 - **The emailed code no longer stands in for an enrolled TOTP or passkey.** `POST /auth/email-otp/send` and `/auth/verify-email-otp` accepted any frontend challenge on a site that offers the emailed code, so a challenge whose `methods` were `["totp"]` could be finished with a code sent to the account's mailbox — after a social sign-in, often the mailbox the provider had just proved. Both endpoints now answer `403 MFA_NOT_SUPPORTED` unless `email_otp` is a method the challenge could offer (nothing enrolled; after a social sign-in, any passkey counts).
 
 ### Fixed
+- **Studio: Settings → Encryption and the security audit log work again.** Both called the API without the session token
+  and the site header, so the server refused every request; the encryption page could not show or change envelope mode.
+  The password rules on the Security page now follow the instance policy instead of the built-in default.
+- **Invitation links work in a browser that has never opened the site.** The accept page sent no site, so the server
+  answered `X-Lumi-Site header is required` and an invited teammate could not set a password or join, unless a proxy
+  or the site's own domain named the site. The page now names the site of the invitation and signs in there.
+- **Studio: publishing no longer looks like someone else's edit.** After Publish or Unpublish the item editor said a newer
+  version had been saved by someone else. A version that changes nothing in the form is now followed silently.
+- Studio: the organization key and site id fields check their format again; their patterns were invalid in browsers that
+  compile them with the `v` flag, which skipped the check.
+- **Settings events arrive in the order the settings were written.** A `settings.*` Change Feed event was published
+  after the response, so two quick writes to one key could reach consumers swapped and leave them on the older value.
+  The write now waits for its event (#1317).
+- **MCP streams resume after a disconnect that came before the first notification.** The resume cursor was sent as a
+  bare `id` line, which SSE parsers drop, so a tool or prompt change made while the client was away was missed. A quiet
+  stream now opens with a `cursor` event that has an `id` and empty `data` (#892).
+- **Redis cache on Docker: concurrent first requests share one connection attempt.** While the first connection was
+  opening, every other command failed at once, so a cold replica could answer a shared-counter check as unavailable
+  (#1252).
+- **Presigned uploads are accepted again** (v2.2.1 through v2.5.2). `PUT /api/v1/files/upload/:key` on a URL from
+  `POST /api/v1/files/presigned-url` was always refused with `400 UPLOAD_UNSAFE_FILENAME (path_traversal)`, and
+  `POST /api/v1/files` refused every `filenameDisk`: the upload guard checked the whole site-scoped key
+  (`sites/<siteId>/files/…`) as a filename. A key is now checked as a key (`validateUploadStorageKey`: no control or
+  bidi character, `..`, `\`, leading `/` or empty segment) and its basename as the filename; `filenameDownload` is
+  still checked as a filename, and the MIME, extension and content checks are unchanged. Studio (TUS) was not
+  affected; the SDK's `files.getPresignedUrl` flow and direct API clients were.
+- **Config import `replace-managed` now deletes the collections its diff reports.** A managed collection missing from
+  the manifest was shown as a deletion in the dry run but kept on apply. It is now deleted, still only with
+  `allowDestructive`.
+- MCP `serverInfo.version` now reports the release version on both transports. The HTTP endpoint answered a
+  hardcoded `1.0.0` and the stdio server `0.9.0`, whatever was deployed (#361).
+- **Co-editing in the Studio item editor** (#917, epic #854). A co-edited rich-text field became read-only for the
+  second editor as soon as the first one typed, because the soft lock of editorial UX applied to it; co-edited fields
+  are now exempt from soft locks, and the "also working on this item" banner says which fields merge. Remote carets
+  had no styles (the name label sat inside the text and pushed it apart); the caret is now a thin line with the name
+  above it. When the realtime socket never opens (8 s), rich-text fields fall back to the normal save with its
+  optimistic lock; when it drops mid-session the field keeps merging over HTTP every 5 s and says so.
+- Item lists sorted by the manual-order column (`sort=sort`) now break ties by creation time and id, so paging through
+  items that share a `sort` value shows each one exactly once (#1256).
+- Saving a user's default list view now removes that user's older default rows for the collection, left over from
+  when Studio inserted a new default on every change. The newest one already won, so nothing visible changes (#1256).
 - **Backend templates and relation fields in Studio.** A template installed under a prefix or a name map now points its relation pickers and relation displays (`options.collection`, `displayOptions.collection`) at the renamed collections; before, a prefixed install offered the items of the unprefixed collection. The many-to-one picker shows the name of a saved value at once, including a value that is not on the first page of options; it showed the first characters of the id until it was opened. Item forms and list headers show a field's label when it has one. In a collection that has its own `status` field, the list names the system column `publication`, so the two are told apart. Install a template again to get the corrected picker targets: installed backends are not changed.
 - **Official backend template `wordpress-alike` 1.0.1** replaces 1.0.0 in the bundle. Its relation fields use the `relation-m2o` picker and the `relation` display; 1.0.0 declared `select-dropdown-m2o`, an interface Studio does not have, so those fields were a text box holding an id. Collections, fields, relations and the demo pack are otherwise the same. Requests that name `version: "1.0.0"` of the official template now answer not found: use `1.0.1`. A backend installed from 1.0.0 is not changed; set the interface of its relation fields in Data model, or install 1.0.1 under a prefix.
 - **SCIM writes are audited again.** Each successful SCIM write was logged with `user_id = 'scim'`, which fails the
@@ -167,6 +570,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   carries the fix yet. The template now declares the override for both npm and pnpm, so `npm audit` and
   `pnpm audit` are clean on a new project. Projects already created need the same override in their
   `package.json` and a reinstall.
+- **Astro starter: `css-select` raised to `^7.0.0` and `domutils` to `^4.1.0`.** Same path as `css-what`
+  (`astro > svgo`), for six `domutils` advisories, two of them high. `npm audit` and `pnpm audit` are clean on a new
+  project again; projects already created need the same overrides.
 
 - **Studio: "Agent request failed: 401" once the access token expired.** The Agent Harness page, Mission Control and several Settings, Automation, Presets, Insights and content version screens called the API with a bare `fetch` and the stored access token. When that short-lived token expired they failed with 401 while the rest of Studio kept working. They now go through the shared Studio client (new `studioFetch` helper), which refreshes the token and retries once, and signs out only when the refresh fails too.
 
@@ -189,6 +595,75 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   write; see `docs/en/architecture/platform-extension-points.md`, "Moving site domains to the default
   database"). Hosted auth pages accept `?site=` only on a shared host (`LUMIBASE_PUBLIC_URL`,
   `api.<free suffix>`, the other platform hosts, `localhost`).
+
+### Migrations
+- `0081_account_state_signals` through `0093_translation_permissions_backfill` (13). All add tables or columns, or
+  backfill data. `0092_cdc_occurred_at_millis` rewrites the Change Feed outbox tables under a lock, which is short
+  because retention keeps them small.
+
+## [2.5.2] - 2026-12-23
+
+### Version
+- `v2.5.2`
+
+### Date
+- `2026-12-23`
+
+### Highlights
+- Security release. Upgrade from any earlier version; there is no migration.
+
+### Security
+- **Insights panel queries read only what the caller may read ([GHSA-5p98-q9gx-frh9](https://github.com/khuepm/lumibase/security/advisories/GHSA-5p98-q9gx-frh9), High; affects 0.11.0–2.5.1).**
+  `POST /dashboards/:id/panels/preview` and `/panels/:panelId/data` aggregated every item of any collection on the
+  site, so a site member without `read` on a collection — a self-registered subscriber included — got its raw field
+  values back as `groupBy` labels. A panel query now needs `read` on the collection (`403 FORBIDDEN`), applies the
+  same row rule as `/items`, and may name only the fields that permission exposes (`400 INVALID_FIELD`). Creating,
+  editing and deleting dashboards and panels now needs Studio access. Reported by EQSTLab.
+- **A member-portal magic link no longer signs in or adds an account that reaches beyond the site ([GHSA-5w6p-c3mm-h248](https://github.com/khuepm/lumibase/security/advisories/GHSA-5w6p-c3mm-h248), Medium; affects 2.5.0–2.5.1).**
+  `POST /portal/magic-link/verify` opened a `frontend` session for, and added as a subscriber, an organization owner
+  or member, a member of another site and, with `LUMIBASE_DB_RLS=enforce`, staff of another site, because the
+  "subscriber-only" check ignored organization membership, accepted other sites' subscriber memberships and read
+  memberships through the site-scoped request db. The check now reads with the system db, and outside a site identity
+  pool a magic link opens only an account that belongs to this site alone and to no organization; any other account
+  gets `409 PASSWORD_LOGIN_REQUIRED` and is not added to the site.
+
+### Upgrade notes
+- Insights: clients that query panels need `read` on the panel's collection and may group or aggregate only fields
+  that permission exposes; dashboard and panel writes need Studio access.
+- Member Portal: an organization member or a member of another site who used a magic link on a site outside an
+  identity pool now signs in with a password instead (`409 PASSWORD_LOGIN_REQUIRED`). Memberships added by a magic
+  link before this release are not removed; review them under Members if needed.
+
+### Migrations
+- None
+
+## [2.5.1] - 2026-12-19
+
+### Version
+- `v2.5.1`
+
+### Date
+- `2026-12-19`
+
+### Highlights
+- Security release. Upgrade from any earlier version; there is no migration.
+
+### Security
+- **Social sign-in no longer reaches the Studio without the account's second factor ([GHSA-xmq9-28v6-283v](https://github.com/khuepm/lumibase/security/advisories/GHSA-xmq9-28v6-283v), Critical; affects 2.1.0–2.5.0).**
+  A social sign-in opens a `frontend` session, but `/auth/refresh` resolved the realm again on every renewal and
+  renewed it as `studio` for an account with Studio access. Whoever held a Google, Apple or GitHub account linked to a
+  staff account got into the Studio without its TOTP or passkey, on every site without `enforceTfa`, and the session
+  carried the staff role into the content API from the first token. A renewal now narrows the realm but never widens
+  it: a `frontend` family of an account that has Studio access on the site is revoked with `401 SIGN_IN_REQUIRED`, and
+  `/auth/social/exchange` refuses a staff account of the site with `403 SOCIAL_SIGN_IN_NOT_ALLOWED` (sign in at
+  `/auth/login`). A member promoted into the Studio since signing in now signs in again once.
+
+### Upgrade notes
+- A member who was given Studio access after signing in with a social account, an emailed code, a magic link or a site passkey is signed out at the next token renewal and signs in again at `/auth/login`.
+- Clients that call `POST /auth/social/exchange` for a staff account now get `403 SOCIAL_SIGN_IN_NOT_ALLOWED`; staff sign in through the Studio.
+
+### Migrations
+- None
 
 ## [2.5.0] - 2026-12-13
 

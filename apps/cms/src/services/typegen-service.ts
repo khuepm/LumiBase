@@ -31,6 +31,8 @@ export interface TypegenField {
    * (#753) and the live OpenAPI document (#745).
    */
   interface?: string;
+  /** The field stores one value per language; `type` is the type of one language (ADR-1164 §2). */
+  translatable?: boolean;
   required: boolean;
   nullable: boolean;
   readonly: boolean;
@@ -101,6 +103,7 @@ export class TypegenService {
           name: f.name,
           type: f.type,
           interface: f.interface,
+          ...(f.translatable ? { translatable: true } : {}),
           required: f.required,
           nullable: f.nullable,
           readonly: f.readonly,

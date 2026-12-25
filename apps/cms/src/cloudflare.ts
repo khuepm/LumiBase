@@ -183,7 +183,7 @@ export default Sentry.withSentry(
         Promise.all([import('./services/locale-generation-service'), import('./routes/locale-generation')])
           .then(([{ runLocaleJobTick }, { localeJobDeps }]) =>
             perDatabase('locale-generation', (pass) =>
-              runLocaleJobTick({ ...localeJobDeps(pass.db, env as unknown as Bindings), tenantGate }, {
+              runLocaleJobTick({ ...localeJobDeps(pass.db, env as unknown as Bindings, runtime.cache), tenantGate }, {
                 budgetMs: 25_000,
                 scope: pass.scope,
               }), sweepDeps),
@@ -319,6 +319,14 @@ export default Sentry.withSentry(
               runScheduledOrphanSweep({ db: pass.db, storage: runtime.storage, scope: pass.scope }), sweepDeps),
           )
           .catch(() => console.error('[orphan-sweep] failed')),
+      );
+      // Expired, closed-PR and orphaned PR preview sites (#352).
+      ctx.waitUntil(
+        import('./modules/git-integration/preview')
+          .then(({ runScheduledPreviewSweep }) =>
+            perDatabase('preview-sweep', (pass) => runScheduledPreviewSweep({ db: pass.db, scope: pass.scope }), sweepDeps),
+          )
+          .catch(() => console.error('[preview-sweep] failed')),
       );
       // Weekly "what went live" digest to site admins (#989).
       ctx.waitUntil(

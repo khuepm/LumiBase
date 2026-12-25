@@ -1,4 +1,4 @@
-export type AccessCollectionGroupId = 'content' | 'schema' | 'access' | 'extension' | 'ai' | 'deploy' | 'sensitive';
+export type AccessCollectionGroupId = 'content' | 'schema' | 'access' | 'extension' | 'ai' | 'translation' | 'deploy' | 'sensitive';
 
 export type AccessCollectionOption = {
   name: string;
@@ -55,6 +55,14 @@ const FORM_COLLECTIONS = ['lumibase_forms', 'lumibase_form_submissions'] as cons
 /** Pseudo-collections gating paid AI usage (#511: `lumibase_ai_decisions` → `create`). */
 const AI_COLLECTIONS = ['lumibase_ai_decisions'] as const;
 /**
+ * Translation memory and machine translation (`/api/v1/tm`):
+ * `lumibase_translation_memory` read / create / update / delete entries;
+ * `lumibase_machine_translation` create = run a paid translation (it also
+ * needs translation-memory read). Their own group: memory entries are
+ * served verbatim as translations, and translating spends a paid provider.
+ */
+const TRANSLATION_COLLECTIONS = ['lumibase_translation_memory', 'lumibase_machine_translation'] as const;
+/**
  * Pseudo-collections gating deploys (#743): `lumibase_deploy:<scope>` with
  * `create` = deploy:trigger:<scope>, `update` = deploy:approve:<scope>. Any
  * environment key or target id is a valid scope; these are the defaults.
@@ -69,6 +77,7 @@ const DEPLOY_COLLECTIONS = [
 const SYSTEM_CONTRACT_COLLECTIONS = [
   ...DELIVERY_COLLECTIONS,
   ...FORM_COLLECTIONS,
+  ...TRANSLATION_COLLECTIONS,
   ...SCHEMA_COLLECTIONS,
   ...ACCESS_COLLECTIONS,
   ...EXTENSION_ACCESS_TARGETS,
@@ -83,6 +92,8 @@ const SYSTEM_LABELS: Record<string, string> = {
   lumibase_forms: 'Forms',
   lumibase_form_submissions: 'Form answers (personal data)',
   lumibase_ai_decisions: 'AI decisions',
+  lumibase_machine_translation: 'Machine translation (paid; create = translate)',
+  lumibase_translation_memory: 'Translation memory',
   'lumibase_deploy:*': 'Deploy: every environment',
   'lumibase_deploy:preview': 'Deploy: preview',
   'lumibase_deploy:staging': 'Deploy: staging',
@@ -93,6 +104,7 @@ const SCHEMA_SET = new Set<string>(SCHEMA_COLLECTIONS);
 const ACCESS_SET = new Set<string>(ACCESS_COLLECTIONS);
 const EXTENSION_SET = new Set<string>(EXTENSION_ACCESS_TARGETS);
 const AI_SET = new Set<string>(AI_COLLECTIONS);
+const TRANSLATION_SET = new Set<string>(TRANSLATION_COLLECTIONS);
 const DEPLOY_PREFIX = 'lumibase_deploy:';
 const SENSITIVE_SET = new Set<string>(SENSITIVE_COLLECTIONS);
 const SYSTEM_CONTRACT_SET = new Set<string>(SYSTEM_CONTRACT_COLLECTIONS);
@@ -123,6 +135,11 @@ export const ACCESS_COLLECTION_GROUPS: Record<AccessCollectionGroupId, Omit<Acce
     label: 'AI usage',
     hint: 'Use of paid AI decision providers.',
   },
+  translation: {
+    id: 'translation',
+    label: 'Translation',
+    hint: 'Translation memory entries (read/create/update/delete) and paid machine translation (create = translate; also needs memory read).',
+  },
   deploy: {
     id: 'deploy',
     label: 'Deployments',
@@ -150,6 +167,7 @@ export function buildAccessCollectionGroups(
     access: [],
     extension: [],
     ai: [],
+    translation: [],
     deploy: [],
     sensitive: [],
   };
@@ -172,7 +190,7 @@ export function buildAccessCollectionGroups(
   // page builder grant (`lumibase_pages`) follows them.
   grouped.content.sort((a, b) => Number(a.fromSystemContract) - Number(b.fromSystemContract));
 
-  return (['content', 'schema', 'access', 'extension', 'ai', 'deploy', 'sensitive'] as const)
+  return (['content', 'schema', 'access', 'extension', 'ai', 'translation', 'deploy', 'sensitive'] as const)
     .map((id) => ({ ...ACCESS_COLLECTION_GROUPS[id], options: grouped[id] }))
     .filter((group) => group.options.length > 0);
 }
@@ -184,6 +202,7 @@ export function firstCollectionOption(groups: AccessCollectionGroup[]): string {
 function collectionGroupFor(name: string): AccessCollectionGroupId {
   if (SENSITIVE_SET.has(name)) return 'sensitive';
   if (AI_SET.has(name)) return 'ai';
+  if (TRANSLATION_SET.has(name)) return 'translation';
   if (name.startsWith(DEPLOY_PREFIX)) return 'deploy';
   if (EXTENSION_SET.has(name)) return 'extension';
   if (ACCESS_SET.has(name)) return 'access';

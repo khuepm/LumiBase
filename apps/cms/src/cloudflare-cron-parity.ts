@@ -77,7 +77,7 @@ const contentScheduler: Sweep = async ({ db, runtime, scope, tenantGate }) => {
 /** Reconciler goal dispatch: turns reconciler goals into agent runs. */
 const goalDispatch: Sweep = async ({ db, runtime, scope, tenantGate }) => {
   const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
-  const summary = await runGoalDispatchTick({ db, queue: runtime.queue, scope, tenantGate });
+  const summary = await runGoalDispatchTick({ db, queue: runtime.queue, scope, tenantGate, runtime });
   if (summary.dispatched > 0 || summary.blocked > 0 || summary.completed > 0) {
     console.log('[goal-dispatch] pass', JSON.stringify(summary));
   }

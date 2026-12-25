@@ -91,7 +91,12 @@ export class CloudflareQueueProvider implements QueueProvider {
    * }
    * ```
    */
-  async handleMessage<T>(queueName: string, body: QueueMessage<T>): Promise<void> {
+  async handleMessage<T>(
+    queueName: string,
+    body: QueueMessage<T>,
+    /** `message.attempts` and the consumer's `max_retries + 1`, so a handler can tell its last delivery. */
+    delivery?: { attempt?: number; maxAttempts?: number },
+  ): Promise<void> {
     const handler = this.handlers.get(queueName);
     if (!handler) {
       throw new Error(`No handler registered for queue: ${queueName}`);
@@ -102,6 +107,8 @@ export class CloudflareQueueProvider implements QueueProvider {
       name: body.jobName,
       data: body.data,
       status: 'active',
+      ...(delivery?.attempt !== undefined ? { attempt: delivery.attempt } : {}),
+      ...(delivery?.maxAttempts !== undefined ? { maxAttempts: delivery.maxAttempts } : {}),
     };
 
     await handler(job as Job<unknown>);

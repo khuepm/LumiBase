@@ -1,10 +1,10 @@
 ---
-version: 50
-lastUpdated: 2026-12-18T16:01:01.824Z
+version: 56
+lastUpdated: 2026-12-25T07:09:25.130Z
 sourceLang: en
-contentHash: 9bb1651728c1cd2a
-codeVerified: 2026-12-18T16:01:01.824Z
-codeVerifiedHash: 9bb1651728c1cd2a
+contentHash: d5b95bfa8e09c915
+codeVerified: 2026-12-25T07:09:25.130Z
+codeVerifiedHash: d5b95bfa8e09c915
 codeVerifiedClaims: 22
 ---
 
@@ -32,6 +32,7 @@ Schema files are split by domain:
 | `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
+| `realtime.ts` | `lumibase_realtime_permission_groups`, `lumibase_realtime_relay` |
 | `ai.ts` | `lumibase_ai_approvals`, `lumibase_agent_*` |
 | `firebase-sync.ts` | `lumibase_firebase_sync_pipelines`, `lumibase_firebase_sync_log` |
 | `external-auth.ts` | `lumibase_auth_external_issuers` |
@@ -159,6 +160,7 @@ Storage modes are intentionally explicit:
 | `display` | text | display formatter key |
 | `options`, `displayOptions`, `validation`, `conditions`, `translations` | jsonb |
 | `required`, `readonly`, `hidden`, `encrypted`, `versioned`, `rawEnabled` | boolean |
+| `translatable` | boolean, default `false` | The value is stored per language in `items.data[field][code]` |
 | `classification` | text | Data sensitivity (Req 5): `none`/`internal`/`pii`/`phi`. `pii`/`phi` must be `encrypted=true`; drives default masking, `read_decrypted` gating, and `field_access_log` audit. |
 | `sortOrder` | integer |
 | `width`, `group` | text |
@@ -187,7 +189,8 @@ Compiled schemas expose generated system fields in addition to user-defined rows
 | `id` | text | unique per site |
 | `siteId`, `collectionId` | text FK |
 | `status` | text | `draft`/`published`/`archived` |
-| `data` | jsonb | values keyed by field.name |
+| `data` | jsonb | values keyed by field.name. A `translatable` field holds a per-language map `{ "<code>": value }` |
+| `translationStatus` | jsonb, default `{}` | Status of translated values, `{ "<field>": { "<code>": "machine"\|"review"\|"approved" } }` (migration `0091`). `missing` and `draft` are derived, not stored. See [Translations & i18n](./features/translations-i18n.md) |
 | `version` | integer, default 0 | Optimistic-concurrency counter: incremented by every write that changes the item's content (data, status, pins, soft delete including tree cascade, crypto-shred, moving the item in a tree, a field rename moving its value to the new key); descendant path rebases, sibling sort renumbering and key-rotation re-encryption leave it alone. Served as the item's `ETag`; `If-Match` compares against it. |
 | `sort` | integer |
 | `userCreated`, `userUpdated` | text FK users |
@@ -274,18 +277,20 @@ SDK generation uses this manifest to emit base collection interfaces and `Collec
 ## 3. Permissions (`access.ts`)
 
 ### `roles`
-- `id`, `siteId`, `name`, `description`, `icon`, `adminAccess` boolean, `appAccess` boolean.
-- Note: `adminAccess/appAccess` are legacy compatibility flags. New RBAC work migrates these flags to policies so roles remain grouping units. See [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
+- `id`, `siteId`, `name`, `description`, `icon`, `parentId`, `adminAccess` boolean, `appAccess` boolean.
+- `parentId` (no foreign key) makes the role inherit the permission rows of its ancestors' policies; elevation flags never inherit. See [ADR-357](./architecture/decisions/adr-357-role-inheritance.md).
+- Note: `adminAccess/appAccess` are where a role's flags are set; the evaluator does not read them. Since migration `0088` the database mirrors them into the role's managed policy (below), which is what grants access. See [Role Flag to Policy Flag Migration](./features/role-policy-flag-migration.md).
 
 ### `policies`
 - `id`, `siteId`, `name`, `description`, `rules jsonb`. A standalone policy can be attached to many roles/users.
-- Explicit flags: `adminAccess`, `appAccess`, `enforceTfa`, `ipAllow`, `ipDeny`, `validFrom`, `validUntil`. These are the new source of truth for admin/app/TFA/IP/time guards.
+- Explicit flags: `adminAccess`, `appAccess`, `enforceTfa`, `ipAllow`, `ipDeny`, `validFrom`, `validUntil`. These are the only source of admin/app/TFA/IP/time guards.
+- `managedRoleId` (FK `roles`, cascade, unique when set): marks the flag-only policy the database keeps for that role's `adminAccess/appAccess` (triggers `lumibase_roles_flag_policy_sync` and `lumibase_policies_managed_heal`, migration `0088`). Read-only through the API.
 
 ### `role_policies` / `user_policies`
 - Many-to-many with `priority`. `user_policies` allows attaching a policy straight to a user (overriding the role).
 
 ### `permissions`
-- `id`, `siteId`, `policyId`, `collection`, `action` (`create`/`read`/`update`/`delete`/`share`), `permissions jsonb` (row-level rule DSL), `validation jsonb`, `presets jsonb`, `fields text[]` (field-level allow list, `*` = all).
+- `id`, `siteId`, `policyId`, `collection`, `action` (`create`/`read`/`update`/`delete`/`share`), `permissions jsonb` (row-level rule DSL), `validation jsonb`, `presets jsonb`, `fields text[]` (field-level allow list, `*` = all), `locales jsonb` (languages a `create`/`update` row may write in translatable fields; `null` = every language, migration `0091`).
 
 ### `refresh_tokens` (migration `0005`, physical `lumibase_refresh_tokens`)
 - `id`, `siteId`, `userId`, `audience` (`studio`/`frontend`), `tokenHash` (sha256, unique — plaintext never stored), `familyId` (rotation chain), `replacedBy`, `expiresAt`, `revokedAt`, `lastIp`, `lastUserAgent`, `amr` (jsonb, nullable — migration `0044`), `createdAt`.
@@ -409,6 +414,15 @@ Indexes: `(siteId, name)`, `(publisher, publishedAt)`, `marketplaceSlug`.
 - `lumibase_coedit_updates`: updates acknowledged since the last checkpoint. `id`, `siteId`, `documentId` (cascade), `generation`, `updateId` (unique per document: a retried request is stored once), `update bytea`, `userId → users (set null)`, `createdAt`.
 - Both are under `site_isolation` RLS (migration 0074). Cursors and selections are not persisted: they are only relayed by the realtime room. See [Field co-editing](./features/co-editing.md).
 
+### `realtime_permission_groups` (realtime fan-out masking, #353)
+- `lumibase_realtime_permission_groups`: one row per permission group and collection. `id`, `siteId`, `groupKey` (fingerprint of a principal's read permissions, carried by the studio realtime ticket), `collection` (name), `permVersion` (site permission version the group was compiled under), `rule jsonb` (row rule with principal-bound variables resolved; `null` = every row), `fields jsonb` (field whitelist), `createdAt`, `lastSeenAt`. Unique `(siteId, groupKey, collection, permVersion)`; index `(siteId, collection, permVersion)`.
+- Written when a studio ticket is issued, read by the item write path to mask each realtime event per group. Rows two or more permission versions behind, or not seen for 30 days, are pruned on the next ticket.
+- Under `site_isolation` RLS (migration 0086). See [Realtime / WebSocket](./features/websockets-realtime.md).
+
+### `realtime_relay` (realtime between Docker replicas, #354)
+- `lumibase_realtime_relay`: bodies of cross-replica realtime messages too large for a Postgres `NOTIFY` payload (8000 bytes). `id` (random UUID from the transport), `siteId`, `origin` (node id of the publishing hub), `body text` (the wire message), `createdAt`. Index `(siteId, createdAt)`. `UNLOGGED`, no foreign keys; rows are removed about a minute later.
+- Used only by the Postgres `LISTEN/NOTIFY` transport of the Docker runtime. Under `site_isolation` RLS (migration 0087).
+
 ## 10. AI Copilot and Agent Harness (`ai.ts`)
 
 The existing Copilot tables provide chat/HITL history. The Agent Harness extends
@@ -521,7 +535,7 @@ See [features/firebase-sync.md](./features/firebase-sync.md). Migration: `0000_l
 
 | Table | Purpose |
 |---|---|
-| `lumibase_cdc_change_events` | Append-only transactional outbox: one row per committed mutation (`resource` `item`/`collection`/`field`/`setting` — default `item`, migration `0008`; `collection`, `item_id`, `operation`, masked `payload`, `changed_fields`, actor/source, `occurred_at`). The envelope `type` is `<plural-resource>.<operation>`. Feed order = keyset `(occurred_at, id)` — nanoid PKs carry no order. Indexes `(site_id, occurred_at, id)` and `(site_id, collection, occurred_at, id)`. |
+| `lumibase_cdc_change_events` | Append-only transactional outbox: one row per committed mutation (`resource` `item`/`collection`/`field`/`setting` — default `item`, migration `0008`; `collection`, `item_id`, `operation`, masked `payload`, `changed_fields`, actor/source, `occurred_at` — millisecond precision, the same unit as the feed cursor, migration `0092`). The envelope `type` is `<plural-resource>.<operation>`. Feed order = keyset `(occurred_at, id)` — nanoid PKs carry no order. Indexes `(site_id, occurred_at, id)` and `(site_id, collection, occurred_at, id)`. |
 | `lumibase_cdc_subscriptions` | Consumer registry + checkpoint (`cursor_occurred_at` + `cursor_id`), kind `pull`/`webhook`/`extension`, status `active`/`paused`/`dead`/`stale`, filters, `consecutive_failures`. Unique `(site_id, name)`. |
 | `lumibase_cdc_deliveries` | Append-only delivery-attempt log per batch (attempt, status, http status, bounded error message, duration). Pruned on the same retention window as the outbox. |
 

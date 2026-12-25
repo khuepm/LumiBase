@@ -1,22 +1,33 @@
 import type { FieldResource } from '@lumibase/sdk';
+import { TRANSLATABLE_TEXT_INTERFACE, isTranslatableField } from '@lumibase/contracts/field';
 
 /**
  * Translation helpers for the content editor.
  *
- * A translatable field uses the `translatable-text` interface and stores its
- * value as a per-locale map inside `item.data[fieldName]`
- * (e.g. `{ en: 'Hello', vi: 'Xin chào' }`). This is the existing convention —
- * see `interfaces/translatable-text.tsx`. These helpers centralise how we
+ * A translatable field carries the `translatable` flag and stores its value
+ * as a per-locale map inside `item.data[fieldName]`
+ * (e.g. `{ en: 'Hello', vi: 'Xin chào' }`). These helpers centralise how we
  * detect such fields and read/write a single locale so Translation mode,
  * the suggestion popover, and completion % all agree.
  */
 
-/** Interface id that marks a field as per-locale translatable. */
-export const TRANSLATABLE_INTERFACE = 'translatable-text';
+/** Interface that renders every language of a translatable string at once. */
+export const TRANSLATABLE_INTERFACE = TRANSLATABLE_TEXT_INTERFACE;
 
-/** Fields that hold a per-locale value map, in editor order. */
+/** Every field that holds a per-locale value map, in editor order. */
+export function allTranslatableFields(fields: FieldResource[]): FieldResource[] {
+  return fields.filter((f) => isTranslatableField(f));
+}
+
+/**
+ * Translatable fields whose value in one language is a string, in editor
+ * order. Translation mode, suggestions, translation memory and completion %
+ * work on text; a translatable rich-text or file field is edited in the form.
+ */
 export function translatableFields(fields: FieldResource[]): FieldResource[] {
-  return fields.filter((f) => f.interface === TRANSLATABLE_INTERFACE);
+  return allTranslatableFields(fields).filter(
+    (f) => f.type === 'string' || f.type === 'text' || f.interface === TRANSLATABLE_TEXT_INTERFACE,
+  );
 }
 
 /** Coerce a raw field value to its `{ locale: text }` map (empty when absent/scalar). */
@@ -89,4 +100,26 @@ export function tmLearnEntries(opts: {
     out.push({ sourceLang: sourceLocale, targetLang: targetLocale, sourceText, targetText });
   }
   return out;
+}
+
+/**
+ * What to tell the editor when learning their translations into translation
+ * memory did not fully work (round 2). The save itself already succeeded, so
+ * this is a notice, not an error: `null` when every entry was learned.
+ * `TM_FULL` (the site's row cap) and a 403 are named, because neither goes
+ * away by retrying.
+ */
+export function learnTmFailureNotice(results: ReadonlyArray<PromiseSettledResult<unknown>>): string | null {
+  const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected').map((r) => r.reason as unknown);
+  if (failures.length === 0) return null;
+  const code = (error: unknown): string | undefined =>
+    (error as { body?: { errors?: Array<{ code?: unknown }> } } | null)?.body?.errors?.[0]?.code as string | undefined;
+  const status = (error: unknown): number | undefined => (error as { status?: unknown } | null)?.status as number | undefined;
+  const lead = `Your translations were saved, but ${failures.length} of ${results.length} could not be added to translation memory:`;
+  if (failures.some((e) => code(e) === 'TM_FULL')) {
+    return `${lead} this site's translation memory is full. Delete entries in Settings → Translation memory, or ask an operator to raise TM_MAX_ENTRIES_PER_SITE.`;
+  }
+  if (failures.some((e) => status(e) === 403)) return `${lead} you do not have permission to add entries.`;
+  const message = failures.find((e): e is Error => e instanceof Error)?.message;
+  return `${lead} ${message ?? 'the request failed'}.`;
 }

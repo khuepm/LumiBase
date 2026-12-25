@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { and, eq, like, sql } from 'drizzle-orm';
 import { MemoryCacheProvider, MemoryRateLimiter, type KeyProvider } from '@lumibase/runtime';
@@ -389,8 +389,16 @@ describe.skipIf(!hasDbIntegrationUrl)('members — abuse bounds', () => {
       }
       const token = await signUnsubscribeToken({ siteId: A, memberId: many[0]!.id }, SECRET);
       const statuses = [];
-      for (let i = 0; i < 12; i += 1) {
-        statuses.push((await app(`198.51.100.${20 + i}`).request(`/api/v1/portal/email/unsubscribe?token=${encodeURIComponent(token)}`, { method: 'POST', body: 'List-Unsubscribe=One-Click' })).status);
+      // The per-token bucket is a wall-clock minute: pin the clock inside one
+      // minute so the 12 requests cannot straddle a boundary and reset it.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(Math.floor(Date.now() / 60_000) * 60_000 + 60_000 + 1_000);
+        for (let i = 0; i < 12; i += 1) {
+          statuses.push((await app(`198.51.100.${20 + i}`).request(`/api/v1/portal/email/unsubscribe?token=${encodeURIComponent(token)}`, { method: 'POST', body: 'List-Unsubscribe=One-Click' })).status);
+        }
+      } finally {
+        vi.useRealTimers();
       }
       expect(statuses).toEqual([...Array(10).fill(200), 429, 429]);
     }, 60_000);

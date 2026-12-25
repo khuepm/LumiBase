@@ -1,3 +1,4 @@
+import { studioFetch } from '@/lib/api';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useCallback, useId, useMemo, useState } from 'react';
 import {
@@ -281,8 +282,8 @@ function toAuditError(status: number, body: unknown): AuditError {
  * Returns the `{ items, nextCursor }` `data` envelope, or throws an
  * {@link AuditError} on any non-200 response.
  *
- * Uses `credentials: 'same-origin'` so the session cookie rides along
- * (matching the recovery pages' fetch conventions).
+ * Goes through `studioFetch`: the endpoint takes the session as a Bearer
+ * token plus the site header, not as a cookie.
  */
 export async function fetchAuditLogPage(
   filters: AuditFilters,
@@ -293,9 +294,8 @@ export async function fetchAuditLogPage(
 
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await studioFetch(url, {
       method: 'GET',
-      credentials: 'same-origin',
       headers: { Accept: 'application/json' },
     });
   } catch {
@@ -343,9 +343,8 @@ export async function downloadAuditExport(filters: AuditFilters): Promise<void> 
 
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await studioFetch(url, {
       method: 'GET',
-      credentials: 'same-origin',
       headers: { Accept: 'application/x-ndjson' },
     });
   } catch {

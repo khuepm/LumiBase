@@ -1,11 +1,11 @@
 ---
-version: 9
-lastUpdated: 2026-12-18T16:01:03.523Z
+version: 13
+lastUpdated: 2026-12-25T07:09:32.436Z
 sourceLang: en
-contentHash: e8f5da0faf1faf2b
-codeVerified: 2026-12-18T16:01:03.523Z
-codeVerifiedHash: e8f5da0faf1faf2b
-codeVerifiedClaims: 90
+contentHash: 0c0e009ec671f5dc
+codeVerified: 2026-12-25T07:09:32.436Z
+codeVerifiedHash: 0c0e009ec671f5dc
+codeVerifiedClaims: 92
 ---
 
 # Anti-Abuse Mechanisms & Best Practices
@@ -226,7 +226,10 @@ enforce isolation in the database so a missing `.where()` cannot leak data.
   (`LUMIBASE_GQL_DEFAULT_LIST_SIZE` when absent/variable, clamped to
   `LUMIBASE_GQL_MAX_LIST_MULTIPLIER`). Both run in every environment, validated
   before any resolver; introspection is disabled when `LUMIBASE_ENV` is
-  `production`. See [`graphql-api-spec.md`](../api/graphql-api-spec.md#abuse-guards).
+  `production`. Anonymous (public-realm) callers get a read-only schema of the
+  collections they may read, depth 8 and cost 300 (`LUMIBASE_GQL_PUBLIC_MAX_*`),
+  no introspection unless the site opened it, and no field suggestions. See
+  [`graphql-api-spec.md`](../api/graphql-api-spec.md#abuse-guards).
 - **Pagination** — list queries clamp the page size (e.g.
   `Math.min(params.limit ?? 25, 200)` in `item-service.ts`; `PANEL_MAX_LIMIT`,
   CDC feed `max(500)`), so a caller cannot request an unbounded page.
@@ -261,15 +264,22 @@ credentials.
   literal-string checks), `resolveAndValidateOutboundUrl()` (adds DNS
   resolution), and the `guardedFetch()` wrapper. It blocks `localhost`/
   `.localhost`, RFC 1918 / link-local / loopback ranges, cloud metadata
-  endpoints (`169.254.169.254`, `100.100.100.200`, `metadata.google.internal`),
+  endpoints (`169.254.169.254`, `169.254.170.2`, `169.254.170.23`,
+  `168.63.129.16`, `100.100.100.200`, `192.0.0.192`, `fd00:ec2::254`,
+  `fd00:ec2::23`, `fd20:ce::254`, `metadata.google.internal`),
   `user:pass@` URLs, and any protocol other than `http`/`https`.
 - **DNS-rebinding defence:** `guardedFetch()` / `resolveAndValidateOutboundUrl()`
   additionally **resolve the hostname and re-check every resolved IP** against
   the private/loopback/metadata ranges, so a public name that points at
-  `169.254.169.254` or `10.0.0.5` is rejected. Resolution uses a lazily-loaded
-  `node:dns` resolver on Node and is skipped on Workers (best-effort by default;
-  set `requireDnsResolution` to fail closed when resolution can't run). The
-  resolver is injectable (`options.resolve`) for testing.
+  `169.254.169.254` or `10.0.0.5` is rejected. On Node the runtime's pinned
+  transport (`createNodePinnedTransport`, wired in `serve.ts`) resolves the name
+  and `guardedFetch()` connects only to the checked addresses; a name that does
+  not resolve is refused. Redirects are followed by hand with the check on every
+  hop (at most 5); a cross-origin hop (any change of scheme, host or port) drops
+  Authorization, Cookie and Proxy-Authorization, exactly as fetch does. Trailing-dot hosts, 6to4, Teredo and local-use NAT64 are
+  refused. Operators open internal hosts with `OUTBOUND_ALLOW_PRIVATE_HOSTS`. On
+  Workers only the literal checks apply. The resolver is injectable
+  (`options.resolve`) for testing.
 - **Rule:** any feature that fetches a user-provided URL (imports, webhooks,
   avatar fetch, …) must route through `guardedFetch()` / `validateOutboundUrl()`.
 

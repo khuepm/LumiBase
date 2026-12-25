@@ -133,6 +133,18 @@ describe.skipIf(!hasDbIntegrationUrl)('forms admin — DB integration', () => {
       expect(await count()).toBe(0);
     });
 
+    it('a schema-scoped import neither changes nor deletes a form', async () => {
+      await admin()('POST', '/', CONTACT);
+      const svc = new ConfigImportService({ db, siteId: A, formCapabilities: caps });
+      const full = await new ConfigExportService({ db, siteId: A }).export();
+      const renamed = { ...full, forms: [{ ...full.forms![0]!, name: 'Renamed' }] };
+      expect((await svc.dryRun(renamed, 'replace-all', { scope: 'schema' })).diff?.forms?.entries ?? []).toEqual([]);
+      await svc.apply(renamed, 'replace-all', { scope: 'schema', allowDestructive: true });
+      await svc.apply({ ...full, forms: [] }, 'replace-all', { scope: 'schema', allowDestructive: true });
+      const rows = await db.select().from(formDefinitions).where(and(eq(formDefinitions.siteId, A), eq(formDefinitions.key, 'contact')));
+      expect(rows.map((r) => r.name)).toEqual([CONTACT.name]);
+    });
+
     it('refuses an active form this deployment cannot run, before writing', async () => {
       await admin()('POST', '/', CONTACT);
       const manifest = await new ConfigExportService({ db, siteId: A }).export({ scope: 'forms' });

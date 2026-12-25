@@ -415,6 +415,7 @@ describe('cron path — every sweep runs once per database (B247)', () => {
       'runScheduledRotation',
       'runScheduledRefreshTokenPrune',
       'runScheduledOrphanSweep',
+      'runScheduledPreviewSweep',
       'runWeeklyContentDigest',
       'runScheduledReviewRunPurge',
       'runImportTick',

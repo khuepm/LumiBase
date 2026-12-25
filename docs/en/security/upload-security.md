@@ -1,10 +1,10 @@
 ---
-version: 8
+version: 10
 sourceLang: en
-lastUpdated: 2026-11-29T10:10:27.806Z
-contentHash: f6bcc7158c8ec6df
-codeVerified: 2026-11-29T10:10:27.806Z
-codeVerifiedHash: f6bcc7158c8ec6df
+lastUpdated: 2026-12-23T16:29:08.190Z
+contentHash: 4b6549709a83002b
+codeVerified: 2026-12-23T16:29:08.190Z
+codeVerifiedHash: 4b6549709a83002b
 codeVerifiedClaims: 16
 ---
 
@@ -165,8 +165,18 @@ with `400 UPLOAD_UNSAFE_FILENAME`:
 - a dangerous extension in **any** position (`shell.php.png`, `x.html.jpg`,
   `invoice.pdf.exe`) — see `DANGEROUS_FILENAME_EXTENSIONS`.
 
+A storage key is a path, not a filename: the `:key` of
+`PUT /api/v1/files/upload/:key` and the `filenameDisk` of `POST /api/v1/files`
+(`sites/<siteId>/files/<ts>_<random>_<name>`). `validateUploadStorageKey` refuses
+control and bidi characters, `..`, `\`, a leading `/` and an empty segment
+anywhere in the key, then applies `validateUploadFilename` to the basename (the
+part after the last `/`). `filenameDownload` is checked as a filename. Before
+this fix the whole key was checked as a filename, so every presigned upload was
+refused as `path_traversal` (v2.2.1 through v2.5.2). `POST /api/v1/files/presigned-url`
+runs the same key check, so it never mints a URL the upload would refuse.
+
 The last extension must still match the declared MIME type
-(`415 UPLOAD_EXTENSION_MISMATCH`).
+(`415 UPLOAD_EXTENSION_MISMATCH`); for a key, the basename's extension is used.
 
 ## 5. Serving policy
 

@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-11-16T15:44:56.235Z
+version: 5
+lastUpdated: 2026-12-20T08:54:32.903Z
 sourceLang: en
-contentHash: f09ac8ab62f698ae
-codeVerified: 2026-11-16T15:44:56.235Z
-codeVerifiedHash: f09ac8ab62f698ae
-codeVerifiedClaims: 8
+contentHash: fb4edf6b5266ab41
+codeVerified: 2026-12-20T08:54:32.903Z
+codeVerifiedHash: fb4edf6b5266ab41
+codeVerifiedClaims: 14
 ---
 
 # GraphQL API Specification
@@ -26,7 +26,7 @@ the same headers as REST:
 
 | Header | Required | Notes |
 |---|---|---|
-| `Authorization: Bearer <token>` | yes | Same tokens as REST (dev token, CF Access JWT, API key, custom JWT). |
+| `Authorization: Bearer <token>` | yes, unless the site serves the [public realm](#public-realm-anonymous) | Same tokens as REST (dev token, CF Access JWT, API key, custom JWT). |
 | `X-Lumi-Site: <siteId>` | yes (unless resolved by subdomain) | Tenant scope. |
 | `Content-Type: application/json` | yes for POST | Standard GraphQL-over-HTTP body. |
 
@@ -136,6 +136,36 @@ disabled outside development.
 > variable (`$n`) is scored at *default list size*, not its runtime value — a
 > deliberately conservative estimate. Raise `LUMIBASE_GQL_MAX_COST` if a
 > legitimate query is rejected.
+
+## Public realm (anonymous)
+
+When a site has enabled public access (it has a `public` role), a request with
+**no credential at all** reaches `/api/v1/graphql` (`GET` or `POST`) as the
+anonymous principal, the same one the REST read paths use (#356). What it gets:
+
+- **A read-only schema.** It has no `Mutation` and no `Subscription` type, so a
+  write cannot even be expressed. As a second guard, any non-query operation is
+  rejected at validation with `PUBLIC_READ_ONLY`, before a resolver runs.
+- **Only readable collections.** The schema names only the collections the
+  `public` role may `read`; relation fields to other collections are left out,
+  and `_collections` lists only those. Each collection type names only the
+  fields the role may read, so asking for a hidden field fails validation with
+  `Cannot query field`, exactly like a field that does not exist. A grant or
+  revoke shows up on the next request, not after the 60-second schema cache.
+- **The REST rules for every read.** Resolvers go through `ItemService` with the
+  `public` role: site scoping, row filters (published rows only by default),
+  field masks, soft-delete filtering, and the `live` publication cohort whatever
+  `publicationState` asks for.
+- **Introspection off**, in every environment, unless the site opened its API
+  description to the public realm (`PUT /api/v1/openapi/config` with
+  `{ "enabled": true, "realms": ["public", …] }`). GraphiQL is never served to
+  anonymous callers. "Did you mean …?" hints are removed from validation errors,
+  so field and type names cannot be guessed one hint at a time.
+- **Tighter limits**: depth 8 (`LUMIBASE_GQL_PUBLIC_MAX_DEPTH`) and cost 300
+  (`LUMIBASE_GQL_PUBLIC_MAX_COST`); list size and multiplier as above.
+
+A site without public access keeps answering `401 UNAUTHENTICATED`. Signed-in
+callers and API keys are unchanged.
 
 ## Examples
 

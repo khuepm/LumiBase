@@ -21,14 +21,16 @@
  *   re-parented onto the copy (their own unique fields reset the same way).
  *   `'none'` copies the item alone.
  * - **Translations.** `translations: false` keeps only the `locale` (default:
- *   the site's default locale) of every `translatable-text` field.
+ *   the site's default locale) of every translatable field.
  * - **Audit.** One `item_duplicated` audit event names the source and the copy.
  */
 import { and, eq, or } from 'drizzle-orm';
-import { relations, scopeSite, settings, type Database } from '@lumibase/database';
+import { relations, scopeSite, type Database } from '@lumibase/database';
 import { AuditLogger } from '../modules/audit/logger';
 import { ItemServiceError, type ItemRow, type ItemService } from './item-service';
 import type { SchemaService } from './schema-service';
+import { readLanguageRegistry } from './language-registry';
+import { isTranslatableField } from './translatable';
 
 export type DuplicateRelationsMode = 'none' | 'reference' | 'deep';
 
@@ -59,7 +61,6 @@ export interface DuplicateDeps {
   maxRelated?: number;
 }
 
-const TRANSLATABLE_INTERFACE = 'translatable-text';
 const DEFAULT_MAX_RELATED = 200;
 const MAX_SUFFIX_ATTEMPTS = 50;
 
@@ -121,7 +122,7 @@ export class ItemDuplicateService {
     for (const field of compiled.fields) {
       if (!(field.name in out)) continue;
       const value = out[field.name];
-      if (keepLocale && field.interface === TRANSLATABLE_INTERFACE && value && typeof value === 'object' && !Array.isArray(value)) {
+      if (keepLocale && isTranslatableField(field) && value && typeof value === 'object' && !Array.isArray(value)) {
         const kept = (value as Record<string, unknown>)[keepLocale];
         out[field.name] = kept === undefined ? {} : { [keepLocale]: kept };
       }
@@ -215,15 +216,7 @@ export class ItemDuplicateService {
   }
 
   private async defaultLocale(): Promise<string> {
-    const [row] = await this.deps.db
-      .select({ value: settings.value })
-      .from(settings)
-      .where(and(eq(settings.key, 'locales'), scopeSite(settings.siteId, this.deps.siteId)))
-      .limit(1);
-    const value = row?.value as { default?: unknown; supported?: unknown } | undefined;
-    if (typeof value?.default === 'string') return value.default;
-    if (Array.isArray(value?.supported) && typeof value.supported[0] === 'string') return value.supported[0];
-    return 'en';
+    return (await readLanguageRegistry(this.deps.db, this.deps.siteId)).defaultLanguage;
   }
 }
 

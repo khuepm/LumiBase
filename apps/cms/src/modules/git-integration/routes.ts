@@ -10,8 +10,9 @@
  *                        disjoint from the authenticated routes, so the public
  *                        mount cannot shadow them.
  */
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { nanoid } from 'nanoid';
+import { z } from 'zod';
 import { and, desc, eq } from 'drizzle-orm';
 import { gitCiRuns, gitPullRequests } from '@lumibase/database';
 import {
@@ -38,8 +39,29 @@ import { getProvider, type ProviderDeps } from './providers/factory';
 import { parseRepoFullName } from './providers/types';
 import { getOrFetchLog } from './ci-log-store';
 import { validatePullRequest } from './validation';
-import { queryProvenance } from './provenance';
+import { queryProvenance, recordProvenance } from './provenance';
 import { syncFromRepo } from './gitops';
+import { runGitOpsExport } from './gitops-export-runner';
+import {
+  GitOpsApprovalStore,
+  GitOpsSchemaError,
+  GitOpsSchemaService,
+  gitopsSchemaImporter,
+  planSchemaFromRepo,
+  type ProposeOutcome,
+  type SchemaPlan,
+} from './gitops-schema';
+import {
+  approvalDeciderFromAuth,
+  approvalRequesterFromAuth,
+  effectiveCapabilityServiceForRequest,
+  resolvePrincipalCapabilities,
+  standardCallerCapabilities,
+} from '../../services/governed-capabilities';
+import {
+  resolveApprovalRequester,
+  type ApprovalRequester,
+} from '../../services/approval-requester';
 import { ensureGitSyncAutonomyBaseline } from './autonomy';
 import { handleWebhook } from './webhook/handler';
 
@@ -420,6 +442,190 @@ gitRouter.post('/:id/pull-requests/:number/validate', async (c) => {
   return c.json({ data: { ...result, statusPosted: posted } });
 });
 
+// ── GitOps schema apply (#348) ─────────────────────────────────────────────
+
+function schemaImporter(c: Context<AppEnv>) {
+  return gitopsSchemaImporter(c.get('db'), c.get('siteId'), c.get('runtime')?.cache);
+}
+
+/** Live capabilities of a stored requester (null when it can no longer act). */
+async function requesterCapabilitiesFor(
+  c: Context<AppEnv>,
+  requester: ApprovalRequester,
+): Promise<string[] | null> {
+  if (requester.kind === 'agentRole') {
+    const res = await resolveApprovalRequester(
+      { db: c.get('db'), siteId: c.get('siteId'), cache: c.get('runtime')?.cache },
+      requester,
+    );
+    return res.allowed ? res.capabilities : null;
+  }
+  return standardCallerCapabilities(
+    await resolvePrincipalCapabilities(effectiveCapabilityServiceForRequest(c), requester.ref),
+  );
+}
+
+export function gitopsSchemaServiceFor(
+  c: Context<AppEnv>,
+  integrationId: string,
+): GitOpsSchemaService {
+  const db = c.get('db');
+  const siteId = c.get('siteId');
+  return new GitOpsSchemaService({
+    store: new GitOpsApprovalStore({ db, siteId }),
+    importer: schemaImporter(c),
+    recordProvenance: (row) =>
+      recordProvenance(db, { siteId, integrationId, changeType: 'schema', ...row }),
+    requesterCapabilities: (requester) => requesterCapabilitiesFor(c, requester),
+    audit: (event, metadata) => void audit(c, event, integrationId, metadata),
+  });
+}
+
+async function proposeSchema(
+  c: Context<AppEnv>,
+  integrationId: string,
+  plan: SchemaPlan,
+  commitSha: string,
+): Promise<ProposeOutcome | { status: 'requester_unknown' }> {
+  const requestedBy = approvalRequesterFromAuth(c.get('auth'), c.get('siteId'));
+  // An unidentifiable caller must not park work that later runs (#472).
+  if (!requestedBy) return { status: 'requester_unknown' };
+  return gitopsSchemaServiceFor(c, integrationId).propose(plan, {
+    integrationId,
+    commitSha,
+    requestedBy,
+  });
+}
+
+function schemaError(c: Context<AppEnv>, err: unknown) {
+  if (err instanceof GitOpsSchemaError) {
+    return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status);
+  }
+  throw err;
+}
+
+/** Dry run: the repo schema diff + risk evaluation. Never writes. */
+gitRouter.post('/:id/gitops/schema/plan', async (c) => {
+  const svc = service(c, c.get('siteId'));
+  if (!svc) return notConfigured(c);
+  const row = await svc.getRow(c.req.param('id'));
+  if (!row) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+  let provider;
+  try {
+    provider = await getProvider(row, providerDeps(c));
+  } catch (e) {
+    return c.json(
+      { errors: [{ code: 'PROVIDER_ERROR', message: (e as Error).message }] },
+      502,
+    );
+  }
+  const plan = await planSchemaFromRepo(
+    provider,
+    parseRepoFullName(row.repoFullName),
+    schemaImporter(c),
+    c.req.query('ref') || undefined,
+  );
+  const { manifest: _manifest, ...view } = plan;
+  return c.json({ data: view });
+});
+
+gitRouter.get('/:id/gitops/approvals', async (c) => {
+  const svc = service(c, c.get('siteId'));
+  if (!svc) return notConfigured(c);
+  const integration = await svc.get(c.req.param('id'));
+  if (!integration) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+  const status = c.req.query('status') ?? 'pending';
+  const data = await gitopsSchemaServiceFor(c, integration.id).list(
+    integration.id,
+    status === 'all' ? undefined : status,
+  );
+  return c.json({ data });
+});
+
+const GitOpsDecisionSchema = z.object({
+  decision: z.enum(['approved', 'rejected']),
+  reason: z.string().max(1000).optional(),
+  confirmDestructive: z.boolean().optional(),
+});
+
+gitRouter.post('/:id/gitops/approvals/:approvalId/decide', async (c) => {
+  const svc = service(c, c.get('siteId'));
+  if (!svc) return notConfigured(c);
+  const integration = await svc.get(c.req.param('id'));
+  if (!integration) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+  const parsed = GitOpsDecisionSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: [{ code: 'VALIDATION', message: parsed.error.message }] }, 400);
+  }
+  const decider = approvalDeciderFromAuth(c.get('auth'));
+  try {
+    const data = await gitopsSchemaServiceFor(c, integration.id).decide(
+      integration.id,
+      c.req.param('approvalId'),
+      parsed.data.decision,
+      // The router is site-admin only, so the decider holds `admin`.
+      { ...decider, capabilities: ['admin'] },
+      { confirmDestructive: parsed.data.confirmDestructive, reason: parsed.data.reason },
+    );
+    return c.json({ data });
+  } catch (err) {
+    return schemaError(c, err);
+  }
+});
+
+// ── GitOps write-back (#349) ───────────────────────────────────────────────
+
+const GitOpsExportSchema = z
+  .object({
+    base: z.string().min(1).max(255).optional(),
+    draft: z.boolean().optional(),
+  })
+  .strict();
+
+gitRouter.post('/:id/gitops/export', async (c) => {
+  const svc = service(c, c.get('siteId'));
+  if (!svc) return notConfigured(c);
+  const row = await svc.getRow(c.req.param('id'));
+  if (!row) return c.json({ errors: [{ code: 'NOT_FOUND' }] }, 404);
+  const parsed = GitOpsExportSchema.safeParse((await c.req.json().catch(() => ({}))) ?? {});
+  if (!parsed.success) {
+    return c.json({ errors: [{ code: 'VALIDATION', message: parsed.error.message }] }, 400);
+  }
+  let provider;
+  try {
+    provider = await getProvider(row, providerDeps(c));
+  } catch (e) {
+    return c.json(
+      { errors: [{ code: 'PROVIDER_ERROR', message: (e as Error).message }] },
+      502,
+    );
+  }
+  try {
+    const result = await runGitOpsExport({
+      db: c.get('db'),
+      siteId: c.get('siteId'),
+      row,
+      provider,
+      triggeredBy: 'a Studio user',
+      base: parsed.data.base,
+      draft: parsed.data.draft,
+    });
+    await audit(c, 'git_gitops_exported', row.id, {
+      status: result.status,
+      branch: result.branch,
+      prNumber: result.prNumber,
+      files: result.status === 'no_changes' ? [] : result.files.map((f) => f.path),
+    });
+    return c.json({ data: result }, result.status === 'opened' ? 201 : 200);
+  } catch (e) {
+    // Provider errors name the API path and status only — never the token.
+    return c.json(
+      { errors: [{ code: 'PROVIDER_ERROR', message: (e as Error).message }] },
+      502,
+    );
+  }
+});
+
 gitRouter.post('/:id/gitops/sync', async (c) => {
   const svc = service(c, c.get('siteId'));
   if (!svc) return notConfigured(c);
@@ -446,12 +652,22 @@ gitRouter.post('/:id/gitops/sync', async (c) => {
     },
     ref,
   );
+  // Schema half (#348): never applied here — a non-empty diff becomes a
+  // pending approval.
+  const plan = await planSchemaFromRepo(
+    provider,
+    parseRepoFullName(row.repoFullName),
+    schemaImporter(c),
+    ref,
+  );
+  const schema = await proposeSchema(c, row.id, plan, ref ?? 'HEAD');
   await audit(c, 'git_gitops_synced', row.id, {
     found: result.found,
     applied: result.applied.length,
     goalsCreated: result.goalsCreated,
+    schema: schema.status,
   });
-  return c.json({ data: result });
+  return c.json({ data: { ...result, schema } });
 });
 
 gitRouter.get('/:id/provenance', async (c) => {
@@ -469,7 +685,7 @@ gitRouter.get('/:id/provenance', async (c) => {
 });
 
 async function audit(
-  c: Parameters<typeof getGitConfig>[0],
+  c: Context<AppEnv>,
   event: string,
   integrationId: string,
   metadata: Record<string, unknown>,

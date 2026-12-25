@@ -80,6 +80,7 @@ export interface FieldRowLike {
   readonly?: boolean | null;
   hidden?: boolean | null;
   encrypted?: boolean | null;
+  translatable?: boolean | null;
   classification?: string | null;
   versioned?: boolean | null;
   rawEnabled?: boolean | null;
@@ -201,6 +202,8 @@ function serializeField(row: FieldRowLike): FieldConfig {
     readonly: row.readonly ?? undefined,
     hidden: row.hidden ?? undefined,
     encrypted: row.encrypted ?? undefined,
+    // Written only when set, so manifests of sites without translatable fields do not change.
+    translatable: row.translatable === true ? true : undefined,
     classification: row.classification ?? undefined,
     versioned: row.versioned ?? undefined,
     rawEnabled: row.rawEnabled ?? undefined,

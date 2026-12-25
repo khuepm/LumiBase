@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Hono } from 'hono';
 import { SignJWT } from 'jose';
 import { eq, inArray } from 'drizzle-orm';
-import { apiKeys, organizations, settings, siteSkills, sites, userSites, users, type Database } from '@lumibase/database';
+import { apiKeyPolicies, apiKeys, organizations, permissions, policies, settings, siteSkills, sites, userPolicies, userSites, users, type Database } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import type { AppEnv } from '../../env';
@@ -14,6 +14,7 @@ import { withControlPlaneAccessGuard } from '../../middleware/control-plane-acce
 import { createPlaintextToken } from '../../services/api-key-token';
 import { CONTENT_OS_SETTINGS_KEY } from '../../services/feature-flags';
 import type { GovernedCapabilityResolution } from '../../services/governed-capabilities';
+import { __resetPermissionProcessCacheForTests } from '../../services/permission-service';
 import { SiteSkillService } from '../../services/site-skill-service';
 import { provisionSite } from '../../services/site-provisioning';
 import { mcpRouter } from '../mcp';
@@ -61,6 +62,8 @@ const HOUSE_STYLE = {
   tools: [],
   collections: [],
   requiredCapabilities: [],
+  arguments: [],
+  audience: 'admin' as const,
   body: 'Write in active voice. Never use the word "utilize".',
 };
 
@@ -180,12 +183,162 @@ describe.skipIf(!hasDbIntegrationUrl)('Site Skills access — real middleware ch
     });
   });
 
+  describe('prompt templates shared by capability (#345)', () => {
+    const TRANSLATE = {
+      ...HOUSE_STYLE,
+      slug: 'translate-pass',
+      name: 'Translation pass',
+      description: 'Draft a translation pass',
+      surfaces: ['mcp' as const],
+      requiredCapabilities: ['items:read'],
+      audience: 'capability' as const,
+      arguments: [
+        { name: 'collection', description: 'Collection to translate', required: true },
+        { name: 'locale', description: '', required: false },
+      ],
+      body: 'Translate {{collection}} into {{ locale }}. Keep "{{collection}}" names.',
+    };
+
+    let readerKey: string;
+    let keySeq = 0;
+    /**
+     * Gives the member `read` on `posts` (→ the `items:read` capability) and
+     * mints a site API key holding the same policy. The key is new on every
+     * call: PermissionService keeps a short per-process bundle cache per
+     * principal, and a key id reused from an earlier test would still read as
+     * "no permissions" inside that window.
+     */
+    async function grantRead() {
+      await db.insert(policies).values({ id: 'pol_345_reader', siteId: SITE, name: '345 reader', key: '345-reader', adminAccess: false, appAccess: true });
+      await db.insert(permissions).values({ siteId: SITE, policyId: 'pol_345_reader', collection: 'posts', action: 'read', fields: ['*'] });
+      await db.insert(userPolicies).values({ userId: MEMBER, siteId: SITE, policyId: 'pol_345_reader' });
+      const key = await createPlaintextToken();
+      const id = `key_345_reader_${++keySeq}`;
+      await db.insert(apiKeys).values({ id, name: '345 reader key', siteId: SITE, prefix: key.prefix, tokenHash: key.tokenHash });
+      await db.insert(apiKeyPolicies).values({ siteId: SITE, apiKeyId: id, policyId: 'pol_345_reader', priority: 0 });
+      readerKey = key.token;
+      // Direct inserts bump no version pointer; drop the 5 s process cache so the grant is read.
+      __resetPermissionProcessCacheForTests();
+    }
+
+    beforeEach(async () => {
+      const skills = new SiteSkillService({ db, siteId: SITE, actor: { label: 'test' } });
+      await skills.create(TRANSLATE);
+      await skills.setStatus('translate-pass', 'active');
+    });
+
+    it.each([
+      ['a non-admin site member', () => member],
+      ['a site API key', () => readerKey],
+    ])('%s holding the capability sees the shared prompt — and only that one', async (_label, bearer) => {
+      await grantRead();
+      const list = await rpc(bearer(), 'prompts/list');
+      expect(list.json.result.prompts).toEqual([
+        {
+          name: 'translate-pass',
+          title: 'Translation pass',
+          description: 'Draft a translation pass',
+          arguments: [
+            { name: 'collection', required: true, description: 'Collection to translate' },
+            { name: 'locale', required: false },
+          ],
+        },
+      ]);
+      // The admin-only playbook stays hidden: sharing is per skill, not per caller.
+      expect((await rpc(bearer(), 'prompts/get', { name: 'house-style' })).json.error.message).toBe('Unknown prompt: house-style');
+      // REST still refuses this principal — the body is reachable only as a rendered prompt.
+      expect((await request('/api/v1/agent/skills', bearer())).status).toBe(403);
+    });
+
+    it.each([
+      ['a non-admin site member', () => member],
+      ['a site API key', () => siteKey],
+    ])('%s without the capability does not see the shared prompt', async (_label, bearer) => {
+      expect((await rpc(bearer(), 'prompts/list')).json.result.prompts).toEqual([]);
+      expect((await rpc(bearer(), 'prompts/get', { name: 'translate-pass', arguments: { collection: 'posts' } })).json.error.message)
+        .toBe('Unknown prompt: translate-pass');
+    });
+
+    it('validates arguments before interpolation and fails closed', async () => {
+      await grantRead();
+      const get = (args?: unknown) => rpc(member, 'prompts/get', { name: 'translate-pass', ...(args === undefined ? {} : { arguments: args }) });
+
+      const ok = await get({ collection: 'posts', locale: 'vi' });
+      expect(ok.json.result.messages).toEqual([
+        { role: 'user', content: { type: 'text', text: 'Translate posts into vi. Keep "posts" names.' } },
+      ]);
+      // An optional argument left out renders empty; a value is inserted as text, never re-expanded.
+      const nested = await get({ collection: '{{locale}}' });
+      expect(nested.json.result.messages[0].content.text).toBe('Translate {{locale}} into . Keep "{{locale}}" names.');
+
+      for (const bad of [
+        undefined, // required argument missing
+        {},
+        { collection: '' },
+        { collection: 'posts', extra: 'x' }, // undeclared argument
+        { collection: 42 },
+        { collection: 'x'.repeat(4001) },
+        ['posts'],
+      ]) {
+        const res = await get(bad);
+        expect(res.json.result, JSON.stringify(bad)?.slice(0, 60)).toBeUndefined();
+        expect(res.json.error.code).toBe(-32602);
+      }
+      // A prompt without arguments accepts none.
+      const playbook = await rpc(admin, 'prompts/get', { name: 'house-style', arguments: { anything: 'x' } });
+      expect(playbook.json.error.code).toBe(-32602);
+    });
+
+    it('a shared prompt cannot leave the MCP surface or drop its capability', async () => {
+      for (const patch of [{ surfaces: [] }, { surfaces: ['mcp', 'copilot'] }, { requiredCapabilities: [] }, { body: 'Use {{undeclared}}' }]) {
+        const res = await request('/api/v1/agent/skills/translate-pass', admin, 'PATCH', patch);
+        expect(res.status, JSON.stringify(patch)).toBe(400);
+        expect(res.json.errors[0].code).toBe('VALIDATION');
+      }
+      const created = await request('/api/v1/agent/skills', admin, 'POST', { ...HOUSE_STYLE, slug: 'open', audience: 'capability' });
+      expect(created.status).toBe(400);
+    });
+
+    it('starter prompts install as drafts, once, and never overwrite a site skill', async () => {
+      // The site already owns one of the starter slugs.
+      const own = new SiteSkillService({ db, siteId: SITE, actor: { label: 'test' } });
+      await own.create({ ...HOUSE_STYLE, slug: 'check-facts', body: 'Our own fact-check rules.' });
+
+      const first = await request('/api/v1/agent/skills/starters', admin, 'POST');
+      expect(first.status, JSON.stringify(first.json)).toBe(200);
+      expect(first.json.meta).toEqual({ created: 4, unchanged: 1 });
+      expect(first.json.data.map((r: { slug: string; action: string; status: string }) => [r.slug, r.action, r.status])).toEqual([
+        ['plan-content-work', 'created', 'draft'],
+        ['draft-content', 'created', 'draft'],
+        ['translate-content', 'created', 'draft'],
+        ['review-seo', 'created', 'draft'],
+        ['check-facts', 'unchanged', 'draft'],
+      ]);
+      expect((await own.get('check-facts')).body).toBe('Our own fact-check rules.');
+      const installed = await own.get('translate-content');
+      expect(installed).toMatchObject({ source: 'package', sourceRef: 'lumibase/role-library@1', audience: 'capability', surfaces: ['mcp'], status: 'draft' });
+
+      const again = await request('/api/v1/agent/skills/starters', admin, 'POST');
+      expect(again.json.meta).toEqual({ created: 0, unchanged: 5 });
+
+      // Drafts are not offered; activation by an admin is what publishes one.
+      await grantRead();
+      expect((await rpc(member, 'prompts/list')).json.result.prompts.map((p: { name: string }) => p.name)).toEqual(['translate-pass']);
+      await own.setStatus('translate-content', 'active');
+      // The translator starter needs items:write as well, which the member lacks.
+      expect((await rpc(member, 'prompts/list')).json.result.prompts.map((p: { name: string }) => p.name)).toEqual(['translate-pass']);
+      expect((await rpc(admin, 'prompts/list')).json.result.prompts.map((p: { name: string }) => p.name).sort())
+        .toEqual(['house-style', 'translate-content', 'translate-pass']);
+    });
+  });
+
   describe('every write needs a control-plane admin', () => {
     const writes = [
       ['POST', '', { ...HOUSE_STYLE, slug: 'other' }],
       ['PATCH', '/house-style', { body: 'hijacked' }],
       ['POST', '/house-style/archive', undefined],
       ['POST', '/import', { documents: [{ content: '# x' }] }],
+      ['POST', '/starters', undefined],
       ['POST', '/house-style/versions/1/restore', undefined],
       ['DELETE', '/house-style', undefined],
     ] as const;

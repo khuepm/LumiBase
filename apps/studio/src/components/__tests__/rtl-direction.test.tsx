@@ -4,6 +4,7 @@
  * written to `<html dir>`; content fields follow the CONTENT locale's
  * direction independently of the UI.
  */
+import { registryOf } from '@/test/language-registry';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -26,7 +27,7 @@ const client = {
     if (path === '/api/v1/me/preferences') return { data: preferences };
     throw new Error(`unexpected ${path}`);
   },
-  settings: { get: async () => ({ data: { value: { supported: locales } } }) },
+  languages: { get: async () => ({ data: registryOf(locales) }) },
   me: { updatePreferences },
 };
 
@@ -141,7 +142,7 @@ describe('content fields follow the CONTENT locale, not the UI', () => {
   });
 
   it('side-by-side translation mode sets each pane to its locale direction', async () => {
-    const f = field({ interface: 'translatable-text' });
+    const f = field({ interface: 'translatable-text', translatable: true });
     render(
       wrap(
         <TranslationMode fields={[f]} draft={{ title: { en: 'Hello', ar: 'مرحبا' } }} onChange={vi.fn()} sourceLocale="en" targetLocale="ar" readOnly />,

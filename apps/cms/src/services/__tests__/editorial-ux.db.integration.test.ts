@@ -42,6 +42,10 @@ async function seed(db: Database, postsMeta: Record<string, unknown> = {}): Prom
     id: SITE,
     name: '668 editorial',
   });
+  // The site translates into en + vi; a write in a language outside the registry is refused (#1164).
+  await db.execute(
+    sql`INSERT INTO lumibase_settings (id, site_id, key, value) VALUES ('set_668_editorial_loc', ${SITE}, 'locales', ${JSON.stringify({ supported: ['en', 'vi'] })}::jsonb)`,
+  );
   const [posts] = await db
     .insert(collections)
     .values({ siteId: SITE, name: POSTS, label: 'Posts', meta: postsMeta })
@@ -63,7 +67,7 @@ async function seed(db: Database, postsMeta: Record<string, unknown> = {}): Prom
     { siteId: SITE, collectionId: posts!.id, name: 'title', type: 'string', interface: 'input' },
     { siteId: SITE, collectionId: posts!.id, name: 'slug', type: 'string', interface: 'input', unique: true },
     { siteId: SITE, collectionId: posts!.id, name: 'author', type: 'string', interface: 'input' },
-    { siteId: SITE, collectionId: posts!.id, name: 'headline', type: 'json', interface: 'translatable-text' },
+    { siteId: SITE, collectionId: posts!.id, name: 'headline', type: 'json', interface: 'translatable-text', translatable: true },
     { siteId: SITE, collectionId: authors!.id, name: 'name', type: 'string', interface: 'input' },
     { siteId: SITE, collectionId: comments!.id, name: 'body', type: 'string', interface: 'input' },
     { siteId: SITE, collectionId: comments!.id, name: 'post', type: 'string', interface: 'input' },
@@ -461,6 +465,17 @@ describe.skipIf(!hasDbIntegrationUrl)('#668 editorial UX — DB integration', ()
       expect(await order(s)).toBe('abcd');
       await reorder.reorder(POSTS, postsId, ids[0]!, { after: ids[2]! });
       expect(await order(s)).toBe('bcad');
+    });
+
+    it('an explicit sort=sort list shows ties in the same order the reorder service uses (#1256)', async () => {
+      const { svc: s, reorder, ids } = await manual();
+      await db.update(items).set({ sort: 0 }).where(eq(items.siteId, SITE));
+      const explicit = async () =>
+        (await s.list(POSTS, { sort: ['sort'] })).data.map((d) => (d as { data: { title: string } }).data.title).join('');
+      expect(await explicit()).toBe(await order(s));
+      // What the Studio shows is what a drop "after c" acts on.
+      await reorder.reorder(POSTS, postsId, ids[0]!, { after: ids[2]! });
+      expect(await explicit()).toBe('bcad');
     });
 
     it('refuses to place an item next to itself and records no revision', async () => {

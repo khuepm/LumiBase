@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import type { FieldResource, ItemFilter } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { useSiteLocales } from './use-site-locales';
-import { TRANSLATABLE_INTERFACE } from './translatable-fields';
+import { allTranslatableFields } from './translatable-fields';
 
 /**
  * Export dialog (#727): pick format, fields, locales and relation mode, then
@@ -71,7 +71,7 @@ export function ExportDialog({ collection, fields, filter, onClose }: ExportDial
   const client = getApiClient();
   const siteLocales = useSiteLocales();
   const candidates = useMemo(() => exportableFields(fields), [fields]);
-  const hasTranslatable = candidates.some((f) => f.interface === TRANSLATABLE_INTERFACE);
+  const hasTranslatable = allTranslatableFields(candidates).length > 0;
 
   const [format, setFormat] = useState<ExportFormat>('csv');
   const [selected, setSelected] = useState<string[]>(() => candidates.map((f) => f.name));

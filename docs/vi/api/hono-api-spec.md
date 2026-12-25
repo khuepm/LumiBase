@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 94
-lastUpdated: 2026-12-18T16:00:56.704Z
+version: 108
+lastUpdated: 2026-12-25T07:09:16.700Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9e47787a70a666d8
+sourceHash: 86d74cd45dd55278
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-18T16:00:56.704Z
-codeVerifiedHash: 9e47787a70a666d8
-codeVerifiedClaims: 940
+codeVerified: 2026-12-25T07:09:16.700Z
+codeVerifiedHash: 86d74cd45dd55278
+codeVerifiedClaims: 974
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -109,9 +109,9 @@ Phản hồi lỗi:
 | `limit` | `limit=25` | Số mục mỗi trang (tối đa 200) |
 | `aggregate[count]` | `aggregate[count]=*` | Các hàm gom nhóm (aggregate) |
 | `groupBy` | `groupBy=status` | Gom nhóm kết quả aggregate |
-| `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau |
+| `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau; quan hệ to-many còn nhận `deep[tags][limit]` |
 
-> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. Xem [features/search.md](../features/search.md).
+> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. `locale=<code>` tìm và trả về field translatable theo một ngôn ngữ; `POST /api/v1/search/reindex` (site admin) dựng lại document của một collection theo từng trang. Xem [features/search.md](../features/search.md).
 
 ### Toán tử bộ lọc (Filter operators)
 
@@ -132,6 +132,8 @@ Phản hồi lỗi:
 | `_near`, `_within_bbox` | Trường geopoint: trong bán kính `{ lat, lng, radius }` mét / trong khung `[minLng, minLat, maxLng, maxLat]` — xem [Trường geopoint](../features/geopoint.md) |
 
 **Tìm kiếm bên trong JSON.** Một key trường lọc có thể là **đường dẫn dấu chấm** vào trường JSON/JSONB lồng nhau — ví dụ `filter={"metadata.author.country":{"_eq":"VN"}}` biên dịch thành tra cứu `data #>> '{metadata,author,country}'`. Các phân đoạn đường dẫn bị giới hạn trong `[A-Za-z0-9_]` và được bind dưới dạng tham số (an toàn trước SQL injection); độ sâu tối đa là 8. Các toán tử `_json_contains` / `_has_*` chạy trên JSONB và sử dụng index GIN hiện có. Các key cấp cao nhất và các trường cấu trúc hoạt động chính xác như trước.
+
+**Sắp xếp và lọc qua quan hệ.** Khi phân đoạn đầu của key có dấu chấm là một quan hệ many-to-one của collection, key đó chỉ một field của item liên kết thay vì đường dẫn JSON: `sort=author.name`, `filter[author.name][_starts_with]=Ad`. Chỉ một cấp; quan hệ to-many không sắp xếp hay lọc được. Người dùng cần quyền đọc collection liên kết và field đó, nếu không request bị từ chối với `403 FIELD_FORBIDDEN` trước khi chạy truy vấn — cùng câu trả lời như với field bị ẩn của collection. Chỉ những dòng liên kết người dùng được đọc, trong `publicationState` được yêu cầu, mới tham gia; item có dòng liên kết nằm ngoài phạm vi đó được sắp như thể field rỗng và không khớp. Xem [Editorial UX](../features/editorial-ux.md#sorting-and-filtering-through-a-relation).
 
 **So sánh theo kiểu (Cast_Rule).** Giá trị item được lưu dạng JSONB, nên phép so sánh thô là so sánh chuỗi (`'10' > '9'` là false). Vì vậy `_eq`, `_neq`, `_in`, `_nin`, `_gt`, `_gte`, `_lt` và `_lte` ép kiểu cả hai vế theo kiểu dữ liệu:
 
@@ -259,6 +261,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 | `GET` | `/api/v1/me/automated-decisions` | bearer | Các bản sửa đổi do Agent tạo trên nội dung của người dùng (GDPR Art. 22) |
 | `GET` | `/api/v1/retention` | admin | Báo cáo khoảng thời gian lưu trữ (retention horizon) đã cấu hình |
 | `POST` | `/api/v1/retention/run` | admin | Cắt tỉa `activity` + `notifications` đã xử lý vượt quá thời gian lưu trữ |
+| `GET` | `/api/v1/activity?limit=&offset=&sort=` | site-admin | Activity log, mới nhất trước. `sort`: `created_at`, `user_id`, `action`, `collection` hoặc `ip`, tiền tố `-` cho DESC; giá trị bằng nhau xếp theo bản mới nhất, rồi id |
 
 Các endpoint `/auth/refresh` + `/auth/logout` lấy từ Cookie yêu cầu header `X-LumiBase-Refresh` (chống CSRF). Refresh token được cung cấp dưới dạng `httpOnly` cookie và trong response body; xem `docs/en/security/user-management.md` §4d để biết TTL theo từng realm và env cookie cross-domain (`REFRESH_COOKIE_SAMESITE`/`_DOMAIN`/`_SECURE`).
 
@@ -342,7 +345,7 @@ lỗi mà các đường này thêm vào:
 | `MAGIC_LINK_INVALID` | 401 | Link đăng nhập không tồn tại, hết hạn hoặc đã dùng |
 | `PASSKEY_NOT_ENABLED` | 403 | Passkey frontend đang tắt với site này |
 | `PASSKEY_REALM_MISMATCH` | 403 | Passkey frontend của một tài khoản đăng nhập qua Studio |
-| `SETTING_INVALID` | 400 | `POST /settings` với giá trị `auth.frontendMfa` không hợp lệ |
+| `SETTING_INVALID` | 400 | `POST /settings` với giá trị `auth.frontendMfa` không hợp lệ, hoặc một setting quota AI (`aiGeneration`, `aiEmbedding`, `aiRerank`) có field không xác định hoặc không phải số nguyên lớn hơn hoặc bằng mức tối thiểu |
 
 **Quản lý chấp thuận (Consent management)** (`:type` ∈ `marketing` · `analytics` · `personalization` · `functional` · `sale_share`):
 
@@ -780,6 +783,8 @@ Trường nằm dưới collection của nó. Không có route `/api/v1/fields` 
 | `GET` | `/api/v1/collections/:name/fields` | Liệt kê các trường trong collection (`schema:read`) |
 | `PUT` | `/api/v1/collections/:name/fields/:field` | Tạo hoặc cập nhật một trường (`schema:update`) |
 | `DELETE` | `/api/v1/collections/:name/fields/:field` | Xóa trường (`schema:delete`); query `force`, `backupToRevisions`, `confirmRiskyChange` |
+| `POST` | `/api/v1/collections/:name/translatable/preview` | Việc bật hoặc tắt bản dịch sẽ làm gì (#1164): body `{ enable?, disable? }` (tên trường), trả về `{ collection, defaultLanguage, fields[{ field, action, changed, items, losingTranslations, refusal }] }`. Không ghi gì (`schema:read`) |
+| `POST` | `/api/v1/collections/:name/translatable` | Đặt hoặc bỏ cờ `translatable` trên nhiều trường và chuyển đổi giá trị đã lưu: bật thì bọc mỗi giá trị thành `{ [defaultLanguage]: value }`, tắt thì giữ giá trị của ngôn ngữ mặc định. Từ chối toàn bộ khi có một trường không dịch được (`schema:update`) |
 
 Tên trường lấy từ đường dẫn. `PUT` tạo trường khi chưa có và cập nhật khi đã
 có; gửi `renameFrom` để đổi tên một trường đang có (giá trị trong các item
@@ -873,11 +878,11 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET` | `/api/v1/items/:collection` | Liệt kê các mục (có phân trang, bộ lọc) |
+| `GET` | `/api/v1/items/:collection` | Liệt kê các mục (có phân trang, bộ lọc). `?locale=<code>&fallback=true\|false\|<code,code>` trả về mỗi field translatable dưới dạng một giá trị, lọc và sắp xếp theo ngôn ngữ đó, và thêm `meta.locale: { locale, fallback[], fallbacks: { <itemId>: { <fieldPath>: <code> } } }`; `400 LOCALE_NOT_SUPPORTED` ([Translations và i18n](../features/translations-i18n.md)) |
 | `POST` | `/api/v1/items/:collection` | Tạo mục (hoặc mảng cho hàng loạt) |
 | `GET` | `/api/v1/items/:collection/export` | Xuất collection dạng CSV hoặc JSON theo luồng ([Data export](../features/data-export.md)) |
-| `GET` | `/api/v1/items/:collection/:id` | Lấy một mục duy nhất; trả `ETag` |
-| `PATCH` | `/api/v1/items/:collection/:id` | Cập nhật một phần; tôn trọng `If-Match` |
+| `GET` | `/api/v1/items/:collection/:id` | Lấy một mục duy nhất; trả `ETag`. Với `?locale=` (và `fallback=` tùy chọn) field translatable là một giá trị, phản hồi thêm `meta.locale`, và không gửi `ETag` |
+| `PATCH` | `/api/v1/items/:collection/:id` | Cập nhật một phần; tôn trọng `If-Match`. Map ngôn ngữ của field translatable được gộp vào giá trị đang lưu; `null` cho một ngôn ngữ xoá ngôn ngữ đó |
 | `PUT` | `/api/v1/items/:collection/:id` | Thay thế hoàn toàn; tôn trọng `If-Match` |
 | `DELETE` | `/api/v1/items/:collection/:id` | Xóa mục — **409 nếu bị chặn bởi phụ thuộc** |
 | `GET` | `/api/v1/items/:collection/:id/dependents` | Liệt kê các bản ghi tham chiếu tới mục này |
@@ -885,6 +890,8 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 | `POST` | `/api/v1/items/:collection/:id/reorder` | Sắp xếp thủ công trên collection có `meta.manualSort`: `{ after: id \| null }` hoặc `{ before: id }` ([Editorial UX](../features/editorial-ux.md#sắp-xếp-thủ-công)) |
 | `POST` | `/api/v1/items/:collection/:id/duplicate` | Lưu thành bản sao: một bản sao `draft` với trường duy nhất được thêm hậu tố (`relations` trong body; xem bên dưới) |
 | `POST` | `/api/v1/items/:collection/:id/move` | Di chuyển một item cùng cây con của nó trong collection dạng cây; liệt kê với `?tree=children\|subtree\|ancestors` ([Collection phân cấp](../features/hierarchical-collections.md)) |
+| `GET` | `/api/v1/items/:collection/:id/translation-status` | Trạng thái bản dịch của item theo field và ngôn ngữ, một trạng thái cho mỗi ngôn ngữ, và `writableLanguages` (`null` = tất cả) |
+| `PATCH` | `/api/v1/items/:collection/:id/translation-status` | `{ language, status, fields? }` → đánh dấu các giá trị đang có của một ngôn ngữ là `machine`, `draft`, `review` hoặc `approved`. `403 LOCALE_FORBIDDEN` với ngôn ngữ mà người gọi không được ghi |
 | `GET` | `/api/v1/items/:collection/:id/revisions` | Liệt kê các bản sửa đổi (revisions) |
 | `POST` | `/api/v1/items/:collection/:id/revert` | Khôi phục lại một bản sửa đổi |
 | `GET` | `/api/v1/items/:collection/:id/revisions/compare?from=&to=` | So sánh theo trường giữa hai snapshot: `from` = id revision hoặc `empty` (mặc định), `to` = id revision hoặc `current` (mặc định); che theo quyền đọc ([Editorial UX](../features/editorial-ux.md#so-sánh-revision)) |
@@ -1135,8 +1142,8 @@ environment trả `X-Robots-Tag: noindex, nofollow`.
 |--------|------|-------------|
 | `GET` | `/api/v1/permissions/me` | Ma trận quyền hiệu lực của người dùng hiện tại |
 | `POST` | `/api/v1/permissions/check` | Debug: đánh giá một quy tắc policy |
-| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | CRUD Role |
-| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | CRUD Policy |
+| `GET/POST/PATCH/DELETE` | `/api/v1/roles` | CRUD Role. `parentId` khiến role kế thừa permission row của các tổ tiên ([ADR-357](../architecture/decisions/adr-357-role-inheritance.md)); role cha là chính nó, không thuộc site, tạo chu trình, vượt 8 cấp hoặc đặt trên role public sẽ trả `400` với `ROLE_PARENT_SELF` / `ROLE_PARENT_NOT_FOUND` / `ROLE_PARENT_CYCLE` / `ROLE_PARENT_TOO_DEEP` / `ROLE_PARENT_PUBLIC`. `GET /api/v1/roles/:id` thêm `inherited` và `inheritance.status` |
+| `GET/POST/PATCH/DELETE` | `/api/v1/policies` | CRUD Policy. Policy có `managedRoleId` mang cờ Admin access / App access của một role và do database giữ: sửa hoặc xóa nó, thêm dòng quyền hoặc user, gắn nó vào role khác hoặc API key, hay gỡ nó khỏi role của nó đều trả `409 ROLE_FLAG_POLICY_MANAGED` |
 | `GET/POST/DELETE` | `/api/v1/policies/:id/permissions` | Các quy tắc quyền trong một policy |
 | `POST` | `/api/v1/policies/:id/attach` | Gắn policy cho một role, user, hoặc team |
 
@@ -1251,8 +1258,11 @@ Phạm vi được suy ra từ các cột sở hữu: `userId` được đặt �
 | `POST` | `/api/v1/tm` | Upsert một mục |
 | `PATCH` | `/api/v1/tm/:id` | Sửa target/quality/source (phạm vi siteId, 404 cross-tenant) |
 | `DELETE` | `/api/v1/tm/:id` | Xóa một mục (phạm vi siteId) |
-| `POST` | `/api/v1/tm/lookup` | Trực quan khớp mờ tốt nhất `{ query, sourceLang, targetLang, threshold? }` → `{ match }` |
-| `POST` | `/api/v1/tm/translate` | Pipeline dịch máy `{ text, from, to }` (TM → thuật ngữ → nhà cung cấp) |
+| `POST` | `/api/v1/tm/lookup` | Trực quan khớp mờ tốt nhất `{ query, sourceLang, targetLang, threshold? }` → `{ match: { entry, score } | null }`, `meta { threshold, limited }` |
+| `POST` | `/api/v1/tm/translate` | Pipeline dịch máy `{ text, from, to, provider? }` (TM → thuật ngữ → nhà cung cấp). `503 MT_NOT_CONFIGURED` khi site chưa có nhà cung cấp dịch |
+| `POST` | `/api/v1/tm/translate-item` | `{ collection, from, to, values, provider? }` → giá trị field đã dịch cho một ngôn ngữ; không có gì được lưu |
+
+Mọi route `/api/v1/tm` từ chối publishable API key và session frontend (subscriber) với `403 FORBIDDEN`; caller khác cần quyền `lumibase_translation_memory` read (liệt kê, tra cứu), create, update hoặc delete, và `lumibase_machine_translation` `create` cùng quyền đọc memory cho `translate` và `translate-item` (quản trị site được miễn). `POST /tm` trả `409 TM_FULL` khi chạm `TM_MAX_ENTRIES_PER_SITE`. Một đoạn văn bản tối đa 20.000 ký tự; một lần gọi `translate-item` nhận tối đa 500 đoạn và 100.000 ký tự (`413 MT_REQUEST_TOO_LARGE`). Lệnh gọi DeepL được tính vào budget MT của site (`429 MT_QUOTA_EXCEEDED` / `MT_PRINCIPAL_QUOTA_EXCEEDED` / `MT_BUDGET_EXCEEDED` kèm `Retry-After`, `503 MT_QUOTA_UNAVAILABLE`); xem `MT_SITE_*` trong `deployment/environment-variables.md`. `translate` và `translate-item` dùng lại bản dịch đã trả phí của đúng văn bản đó (cùng provider và model, cặp ngôn ngữ, thuật ngữ và hướng dẫn văn phong) trong 24 giờ mà không tính phí (`cached`); kết quả của provider không bao giờ được ghi vào translation memory, mục `mt` (kết quả provider chưa được duyệt) chỉ được khớp chính xác, và gợi ý locale được duyệt riêng được lưu là `human` (gợi ý duyệt qua `decide-bulk` vẫn là `mt`). `MT_PRINCIPAL_QUOTA_EXCEEDED` kèm `Retry-After` nghĩa là job vừa với phần mỗi ngày của một user hoặc key nhưng không vừa phần còn lại trong ngày; không kèm `Retry-After` nghĩa là job lớn hơn cả phần đó (hãy chia nhỏ); `MT_BUDGET_EXCEEDED` không kèm `Retry-After` nghĩa là job lớn hơn cả budget ngày của site. Tra cứu mờ lấy ứng viên của từng đoạn theo độ dài gần nhất trước (code point), tối đa 5.000 mỗi đoạn: trong giới hạn đó kết quả bằng một lần quét toàn bộ; vượt quá thì bản khớp gần có thể bị bỏ lỡ (với chuỗi ngắn, khi vượt khoảng 5.000 mục), và khi đó `meta.limited` / `memory.limited` là `true`, cũng như khi giới hạn công việc cắt ngắn một lần tra cứu. Một lần bỏ lỡ không bao giờ im lặng. Tìm kiếm tương tự có chỉ mục (`pg_trgm`) là bước tiếp theo.
 
 `TM_DEFAULT_THRESHOLD = 75` (`@lumibase/contracts`). Học-TM (Studio) upsert các bản dịch người dùng khi lưu nếu `translations.learnTm` được bật. Xem `.kiro/specs/translation-memory-ui`.
 
@@ -1581,6 +1591,11 @@ Tất cả các tuyến được gắn dưới chuỗi đã xác thực; các ro
 | `GET` | `/api/v1/agent/receipts` | Agent receipts (#713): tổng hợp chỉ-đọc về run (theo status/agent, tỉ lệ lỗi), tool call theo skill × kết cục kèm latency p50, approval (status, người duyệt, latency p50/p90/trung bình), veto, câu hỏi `askUser`, lần con người bác bỏ, chi phí token/USD, drift, incident, autonomy grant và thăng cấp, chuỗi theo ngày và các ngưỡng cảnh báo bị vượt. `?since&until` (ISO, mặc định 30 ngày gần nhất, tối đa 180 ngày; `400 VALIDATION` / `WINDOW_TOO_WIDE`). Admin (control plane). Xem [agent receipts](../features/agent-receipts.md) |
 | `GET` | `/api/v1/agent/receipts/export` | CSV (`text/csv`) của `?kind=runs` (mặc định) \| `tool_calls` \| `approvals` trong cùng cửa sổ, tối đa 10.000 dòng (`X-Export-Rows`, `X-Export-Truncated`). Không bao giờ xuất input/output của tool; ô văn bản bắt đầu bằng `= + - @` được thêm tiền tố `'` |
 | `GET/PUT` | `/api/v1/agent/receipts/alerts` | Ngưỡng cảnh báo (`maxRunFailureRate`, `maxVetoRate`, `maxOverrideRate`, `maxApprovalLatencyP90Minutes`, `maxCostUsd`, `maxTokens`, `maxOpenDrift`, `maxIncidents`); khoá vắng thì không kiểm. Lưu ở setting `agent.receipts.alerts`; khoá lạ hoặc tỉ lệ ngoài 0–1 → `400 VALIDATION` |
+| `GET` | `/api/v1/languages` | Danh mục ngôn ngữ của site (#1164): `{ version, defaultLanguage, languages[{ code, name, direction, enabled, fallback }], supported }`. Mọi thành viên của site. `GET /api/v1/languages/catalog` liệt kê ngôn ngữ gợi ý; `GET /api/v1/languages/:code/usage` trả `{ items, strings }` đang có ở ngôn ngữ đó và `GET /api/v1/languages/completeness` trả `[{ code, filled, total, percent }]` trên mọi giá trị dịch được (cả hai cần site admin) |
+| `POST` | `/api/v1/languages` | Thêm ngôn ngữ `{ code, name?, direction?, enabled?, fallback? }`; `code` là tag BCP-47, được lưu ở dạng chuẩn. `201`; `400 VALIDATION` / `LANGUAGE_FALLBACK_*`; `409 LANGUAGE_DUPLICATE`. Site admin |
+| `PATCH` | `/api/v1/languages/:code` | Sửa `name`, `direction`, `enabled`, `fallback` (khóa không gửi thì giữ nguyên). `404 LANGUAGE_NOT_FOUND`; `409 LANGUAGE_DEFAULT_DISABLED`; `400 LANGUAGE_FALLBACK_SELF` / `_UNKNOWN` / `_DISABLED` / `_CYCLE`. Site admin |
+| `PUT` | `/api/v1/languages/order` \| `/default` | `{ codes }` sắp xếp lại (phải liệt kê đủ mọi ngôn ngữ, mỗi mã một lần, nếu không `400 LANGUAGE_ORDER_MISMATCH`); `{ code }` chọn một ngôn ngữ đã đăng ký làm mặc định của site (`sites.default_language`). Site admin |
+| `DELETE` | `/api/v1/languages/:code` | Xóa khỏi danh mục. Nội dung không bao giờ bị xóa: `409 LANGUAGE_IN_USE` kèm `usage` khi còn item hoặc translation string có giá trị ở ngôn ngữ đó, cho tới khi gọi lại với `?confirm=true`; `409 LANGUAGE_IS_DEFAULT` với ngôn ngữ mặc định. Site admin. Xem [translations](../features/translations-i18n.md) |
 | `POST` | `/api/v1/locale-generation/jobs` | Trình tạo bản dịch một lần cho locale mới (#714). Body `{ locale, sourceLocale? = 'en', collections, includeUi? = true, provider? }`; thêm locale vào setting `locales` và xếp hàng một job dịch các giá trị `translatable-text` và UI string `ui` còn thiếu (translation memory → glossary → MT) vào hàng đợi review. `202` kèm job; `400` `VALIDATION` / `NO_TRANSLATABLE_FIELDS` / `PROVIDER_UNAVAILABLE`; `409 JOB_ACTIVE`. Control plane (site administrator). Xem [locale generator](../features/locale-generator.md) |
 | `GET` | `/api/v1/locale-generation/jobs[/:id]` | Danh sách job với `status`, `cursor`, `counters`; một job có thêm `review` (suggestion theo trạng thái) |
 | `POST` | `/api/v1/locale-generation/jobs/:id/cancel` \| `/resume` | Huỷ job queued/running giữa hai chunk; đưa job failed/cancelled trở lại hàng đợi tại cursor (`409` nếu không) |
@@ -1970,6 +1985,8 @@ Bản dịch có thể tái sử dụng cung cấp dữ liệu cho pipeline MT (
 
 Dashboard do người dùng xây dựng gồm các panel tổng hợp trên các collection. Truy vấn panel được thực thi an toàn: mọi trường được tham chiếu phải nằm trong danh sách trắng trường của collection và truy vấn được giới hạn trong site đang hoạt động — không có đầu vào người dùng nào tới định danh SQL.
 
+Một truy vấn panel là một lần đọc collection của nó và chỉ trả về những gì người gọi đọc được qua `/items`: không có quyền `read` trên collection thì trả `403 { errors: [{ code: 'FORBIDDEN' }] }` (trước khi cho biết collection có tồn tại hay không), các hàng được thu hẹp bằng cùng luật lọc hàng, và một trường bị quyền che không dùng được làm `field`, `groupBy`, khoá trong `filter` hay `dateRange.field` (`400 INVALID_FIELD`). Người gọi chỉ được đọc một số hàng luôn đọc từ kho item, kể cả với panel dùng nguồn materialized. Tạo, sửa và xoá dashboard và panel cần một role có quyền vào Studio (hoặc quyền admin), nếu không trả `403 FORBIDDEN`; liệt kê, đọc và hai route truy vấn mở cho mọi principal của site.
+
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `GET` | `/api/v1/dashboards` | Liệt kê các dashboard |
@@ -2051,7 +2068,11 @@ Kết nối theo từng site tới các kho lưu trữ mã nguồn: theo dõi pu
 | `GET` | `/api/v1/integrations/git/:id/pull-requests/:number/ci` | Các lượt chạy CI cho tích hợp |
 | `POST` | `/api/v1/integrations/git/:id/pull-requests/:number/validate` | Xác thực cấu hình + gửi trạng thái commit `lumibase/content-validation` |
 | `GET` | `/api/v1/integrations/git/:id/ci-runs/:runId/logs` | Tải + cache log CI (lưu trữ blob) |
-| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Đối soát `lumibase/intents.json` vào các ý định nội dung (+ quét/đối soát sai lệch) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/sync` | Đối soát `lumibase/intents.json` vào các ý định nội dung (+ quét/đối soát sai lệch); `lumibase/schema.json` trở thành một approval schema đang chờ (`data.schema`) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/schema/plan` | Dry run: diff + rủi ro của `lumibase/schema.json` so với site (không ghi) |
+| `GET` | `/api/v1/integrations/git/:id/gitops/approvals` | Các approval schema GitOps đang chờ (`?status=all` để xem lịch sử) |
+| `POST` | `/api/v1/integrations/git/:id/gitops/approvals/:approvalId/decide` | Approve/reject một lần apply schema; `{ decision, reason?, confirmDestructive? }` — chỉ người đã đăng nhập |
+| `POST` | `/api/v1/integrations/git/:id/gitops/export` | Ghi ngược schema + intent + role/policy thành PR trên `lumibase/sync-<timestamp>`; `{ base?, draft? }` → `opened` / `updated` / `no_changes` |
 | `GET` | `/api/v1/integrations/git/:id/provenance` | Nguồn gốc `?collection=&itemId=` — commit/PR nào đã thay đổi một mục |
 
 Public (không có phiên làm việc; xác minh chữ ký hoặc trạng thái dùng một lần):
@@ -2180,7 +2201,7 @@ Không cần header `Authorization`. Quyền được áp dụng qua role `publi
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET` | `/api/v1/deliver/page/:slug` | Cung cấp dữ liệu trang trong 1 roundtrip |
+| `GET` | `/api/v1/deliver/page/:slug` | Cung cấp dữ liệu trang trong 1 roundtrip. `?locale=<code>&fallback=` làm phẳng field translatable của item trong section và thêm khóa `locale` ở cấp cao nhất; khóa cache và `ETag` dùng chuỗi ngôn ngữ đã phân giải; ngôn ngữ không hỗ trợ trả về `400 LOCALE_NOT_SUPPORTED` kèm `no-store` |
 | `GET` | `/api/v1/deliver/items/:collection` | Danh sách mục công khai |
 | `GET` | `/api/v1/deliver/menu/:key` | Cấu hình menu |
 
@@ -2296,7 +2317,8 @@ Gửi `X-Lumi-API-Version: 1` để ghim tới một phiên bản API cụ thể
 
 | Phương thức | Đường dẫn | Bảo vệ (Guard) | Mô tả |
 |---|---|---|---|
-| GET | `/cdc/events` | capability `cdc:subscribe` (admin mặc định có) | Sự kiện thay đổi được phân trang theo keyset. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (giây long-poll ≤25 — giữ lượt đọc đầu tiên rỗng cho đến khi có sự kiện). Trả về `{ data, meta: { nextCursor, hasMore } }`. Phong bì `type` là `<resource>.<operation>` (`items.*` nội dung, `collections.*`/`fields.*` schema). 400 cursor sai định dạng; 410 `CURSOR_EXPIRED` + `earliestCursor` vượt quá thời gian lưu trữ. |
+| GET | `/cdc/events` | capability `cdc:subscribe` (admin mặc định có) | Sự kiện thay đổi được phân trang theo keyset. Query: `cursor`, `collections` (CSV), `operations` (CSV), `limit` (≤500), `wait` (giây long-poll ≤25 — giữ lượt đọc đầu tiên rỗng cho đến khi có sự kiện). Trả về `{ data, meta: { nextCursor, hasMore } }`. Phong bì `type` là `<resource>.<operation>` (`items.*` nội dung, `collections.*`/`fields.*` schema, `settings.*` setting của site với secret đã được che). 400 cursor sai định dạng; 410 `CURSOR_EXPIRED` + `earliestCursor` vượt quá thời gian lưu trữ. |
+| GET | `/cdc/stream` | capability `cdc:subscribe` (admin mặc định có) | Cùng feed đó qua Server-Sent Events. Query: `cursor` (hoặc header `Last-Event-ID`), `from` (`earliest`\|`now`), `collections` (CSV), `operations` (CSV), `payload` (`snapshot`\|`reference`), `heartbeat` (giây, 5–60). Sự kiện: `change` (data = phong bì, `id` SSE = cursor của nó), `end` sau năm phút (kết nối lại), `error`. At-least-once; tiếp tục bằng id cuối. 400 cursor sai định dạng; 410 `CURSOR_EXPIRED` + `earliestCursor` trước khi stream mở. |
 | GET/POST | `/cdc/subscriptions` | site admin | Liệt kê (với độ trễ từng đăng ký) / tạo (tối đa 50 mỗi site → 403; trùng tên → 409; `kind=webhook` yêu cầu một webhook **có secret** → 400). |
 | GET/PATCH/DELETE | `/cdc/subscriptions/:id` | site admin | Chi tiết / cập nhật bộ lọc + tạm dừng/tiếp tục (chuyển trạng thái không hợp lệ → 409) / xóa (có audit). |
 | POST | `/cdc/subscriptions/:id/ack` | capability `cdc:subscribe` | Commit một checkpoint pull. Chỉ tiến lên — lùi lại → 409 `ACK_REGRESSION`. |

@@ -46,6 +46,9 @@ export class BullMQProvider implements QueueProvider {
           name: bullJob.name,
           data: bullJob.data as T,
           status: 'active',
+          // `attemptsMade` counts the failed attempts before this one.
+          attempt: bullJob.attemptsMade + 1,
+          maxAttempts: bullJob.opts.attempts ?? 1,
         });
       },
       { connection: this.connection as any },

@@ -1,10 +1,10 @@
 ---
 version: 9
-lastUpdated: 2026-12-18T16:00:56.451Z
+lastUpdated: 2026-12-17T11:36:25.141Z
 sourceLang: en
-contentHash: 802834793dca1b86
-codeVerified: 2026-12-18T16:00:56.451Z
-codeVerifiedHash: 802834793dca1b86
+contentHash: 639adcba964bbd5a
+codeVerified: 2026-12-25T07:09:10.754Z
+codeVerifiedHash: 639adcba964bbd5a
 codeVerifiedClaims: 10
 ---
 
@@ -84,6 +84,7 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 | Skill | Capability | Risk |
 |-------|-----------|------|
 | `listCollections` / `listItems` | `schema:read` / `items:read` | safe |
+| `getCollection` / `getItem` / `getActiveConstitution` | `schema:read` / `items:read` / `items:read` | safe |
 | `createCollection` / `createField` | `schema:create` / `schema:update` | dangerous |
 | `deleteCollection` / `deleteField` | `schema:delete` | dangerous · irreversible |
 | `createItem` / `updateItem` / `deleteItem` | `items:write`/`update`/`delete` | safe (delete via name) |

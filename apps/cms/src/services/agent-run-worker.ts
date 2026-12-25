@@ -19,6 +19,7 @@ import { backgroundAiScope, resolveBudgetedConfiguredLLM } from './ai-provider-r
 import { generationBudgetForJob } from './generation-quota';
 import type { LLMProviderEnv } from './llm-provider';
 import { SchemaService } from './schema-service';
+import { recordGoalDeferral } from './goal-deferral';
 import {
   emitAgentNotification,
   type AgentNotificationKind,
@@ -212,11 +213,23 @@ async function settleDeferralIfAny(
   runService: AgentRunService,
   runId: string,
   result: { status: string; message?: string } | undefined,
+  reconcilerGoal?: { db: Database; siteId: string; goalId: string },
 ): Promise<void> {
   if (!result || result.status !== 'denied') return;
   const message = result.message ?? '';
   if (!DEFERRAL_MARKERS.some((marker) => message.includes(marker))) return;
-  await runService.cancelRun(runId, DEFERRED_STOP_REASON);
+  // The harness settles a write-budget denial itself (so the synchronous paths
+  // do not leave a `running` run behind); then this is a no-op and the run is
+  // already the deferral to record.
+  const settled = (await runService.cancelRun(runId, DEFERRED_STOP_REASON))
+    ?? (await runService.getRun(runId).then((run) =>
+      run?.status === 'cancelled' && (run.metrics as Record<string, unknown> | null)?.['stopReason'] === DEFERRED_STOP_REASON ? run : null));
+  // Stamp the backoff on the goal now, so the dispatch query filters it out in
+  // SQL until it may run again (goal-deferral.ts). Best-effort: without the
+  // stamp the dispatcher computes the same wait on its next look.
+  if (settled && reconcilerGoal) {
+    await recordGoalDeferral(reconcilerGoal.db, reconcilerGoal.siteId, reconcilerGoal.goalId).catch(() => undefined);
+  }
 }
 
 /**
@@ -381,6 +394,9 @@ async function executeAgentRunJob(
     // queued run must be able to do exactly what the sync path does.
     keys: deps.keys,
     cache: deps.cache,
+    // Platform write ceilings (AGENT_MAX_WRITES_PER_MINUTE …): on Workers the
+    // bindings are not in `process.env`, so the worker's env is passed through.
+    env: deps.env,
     // A queued run that parks (an approval, or an `askUser` question, #710)
     // must reach a person the same way a request-path run does. No Durable
     // Object namespace here, so delivery is Web Push only; the inbox poll
@@ -440,7 +456,14 @@ async function executeAgentRunJob(
             : null,
       },
     );
-    await settleDeferralIfAny(runService, payload.runId, result);
+    await settleDeferralIfAny(
+      runService,
+      payload.runId,
+      result,
+      payload.origin === 'reconciler' && payload.goalId
+        ? { db: deps.db, siteId: payload.siteId, goalId: payload.goalId }
+        : undefined,
+    );
   } catch (err) {
     // The harness records expected failures itself; this guards the worker
     // against unexpected throws so the run never sticks in `running`.

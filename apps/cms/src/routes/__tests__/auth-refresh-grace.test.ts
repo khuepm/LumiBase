@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { decodeJwt } from 'jose';
-import { users, type Database } from '@lumibase/database';
+import { roles, userSites, users, type Database } from '@lumibase/database';
 import type { AppEnv } from '../../env';
 
 /**
@@ -35,12 +35,25 @@ const { authRouter } = await import('../auth');
 
 const JWT_SECRET = 'test-secret-for-refresh-tfa-0123456789abcdef';
 
+/**
+ * `staff`: the bootstrap admin (Studio realm). `member`: a site member whose
+ * role has no Studio access (frontend realm). A frontend family renews only
+ * for an account whose realm is frontend; the staff case is refused (401).
+ */
+let account: 'staff' | 'member' = 'staff';
+
 function fakeDb(): Database {
-  const user = { id: 'usr_1', email: 'admin@example.test', status: 'active', isBootstrap: true, tokenVersion: 2 };
+  const user = { id: 'usr_1', email: 'admin@example.test', status: 'active', isBootstrap: account === 'staff', tokenVersion: 2 };
+  const rows = (table: unknown): unknown[] => {
+    if (table === users) return [user];
+    if (account === 'member' && table === userSites) return [{ roleId: 'role_subscriber', organizationRole: null }];
+    if (account === 'member' && table === roles) return [{ appAccess: false }];
+    return [];
+  };
   return {
     select: () => ({
       from: (table: unknown) => ({
-        where: () => ({ limit: () => Promise.resolve(table === users ? [user] : []) }),
+        where: () => ({ limit: () => Promise.resolve(rows(table)) }),
       }),
     }),
   } as unknown as Database;
@@ -89,6 +102,7 @@ function outcome(extra: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  account = 'staff';
   h.rotate.mockReset();
   h.audit.mockReset();
   h.authEvent.mockReset();
@@ -129,6 +143,7 @@ describe('POST /auth/refresh — grace window wiring', () => {
   });
 
   it('records every grace answer: audit row and auth event, ids and a keyed UA hash only', async () => {
+    account = 'member';
     h.rotate.mockResolvedValue(outcome({ grace: true, graceAgeMs: 1234, audience: 'frontend' }));
     await refresh();
 
@@ -149,6 +164,18 @@ describe('POST /auth/refresh — grace window wiring', () => {
       graceAgeMs: 1234,
       userAgentHash: metadata.userAgentHash,
     });
+  });
+
+  it('does not hand a grace successor to a frontend family of an account with Studio access', async () => {
+    h.rotate.mockResolvedValue(outcome({ grace: true, graceAgeMs: 1234, audience: 'frontend' }));
+    const res = await buildApp().request(
+      '/api/v1/auth/refresh',
+      { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': UA }, body: JSON.stringify({ refreshToken: 'rt_1' }) },
+      { JWT_SECRET } as never,
+    );
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('SIGN_IN_REQUIRED');
+    expect(h.audit.mock.calls.some(([e]) => e.event === 'refresh_grace_used')).toBe(false);
   });
 
   it('records nothing for an ordinary renewal', async () => {

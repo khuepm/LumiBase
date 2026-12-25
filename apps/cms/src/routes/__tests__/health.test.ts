@@ -1,9 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { AppEnv } from '../../env';
 import { healthRouter } from '../health';
 
-function buildApp(options?: { unhealthy?: boolean; system?: 'up' | 'down'; cacheValues?: Record<string, string> }) {
+function buildApp(options?: {
+  unhealthy?: boolean;
+  system?: 'up' | 'down';
+  cacheValues?: Record<string, string>;
+  realtimeState?: 'connected' | 'disconnected';
+  realtimeTransport?: 'redis' | 'postgres' | 'in-process';
+  /** Delay before the search probe answers; `'hang'` never answers. */
+  searchDelayMs?: number | 'hang';
+}) {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
     c.set('runtime', {
@@ -27,6 +35,10 @@ function buildApp(options?: { unhealthy?: boolean; system?: 'up' | 'down'; cache
       },
       search: {
         getIndex: async () => {
+          if (options?.searchDelayMs === 'hang') await new Promise(() => {});
+          if (typeof options?.searchDelayMs === 'number') {
+            await new Promise((resolve) => setTimeout(resolve, options.searchDelayMs as number));
+          }
           if (options?.unhealthy) throw new Error('connection refused');
           throw new Error('index_not_found');
         },
@@ -40,6 +52,23 @@ function buildApp(options?: { unhealthy?: boolean; system?: 'up' | 'down'; cache
       queue: {
         enqueue: async () => (options?.unhealthy ? '' : 'job_1'),
       },
+      ...(options?.realtimeState
+        ? {
+            realtime: {
+              isAvailable: () => true,
+              publish: async () => {},
+              transportStatus: () => ({
+                transport: options.realtimeTransport ?? 'redis',
+                state: options.realtimeState,
+                nodeId: 'node-a',
+                publishedRemote: 0,
+                receivedRemote: 0,
+                droppedPublishes: 0,
+                rejectedMessages: 0,
+              }),
+            },
+          }
+        : {}),
     } as never);
     await next();
   });
@@ -151,6 +180,31 @@ describe('health routes', () => {
     expect(res.status).toBe(503);
   });
 
+  it('reports the realtime transport (#354); a Redis outage degrades /health but not readiness', async () => {
+    const up = await buildApp({ realtimeState: 'connected' }).request('/health/ready');
+    expect(up.status).toBe(200);
+    expect(await up.json()).toMatchObject({ status: 'healthy', realtime: { transport: 'redis', state: 'connected' } });
+
+    const down = await buildApp({ realtimeState: 'disconnected' }).request('/health/ready');
+    // Sessions on this replica still get events: stay in rotation, say degraded.
+    expect(down.status).toBe(200);
+    expect(await down.json()).toMatchObject({ status: 'degraded', realtime: { state: 'disconnected' } });
+  });
+
+  it('a disconnected Postgres realtime transport degrades too; the in-process hub never does', async () => {
+    const down = await buildApp({ realtimeState: 'disconnected', realtimeTransport: 'postgres' }).request('/health/ready');
+    expect(down.status).toBe(200);
+    expect(await down.json()).toMatchObject({ status: 'degraded', realtime: { transport: 'postgres', state: 'disconnected' } });
+
+    const local = await buildApp({ realtimeState: 'disconnected', realtimeTransport: 'in-process' }).request('/health');
+    expect(await local.json()).toMatchObject({ status: 'healthy' });
+  });
+
+  it('omits the realtime field when the runtime reports no transport', async () => {
+    const res = await buildApp().request('/health');
+    expect(await res.json()).not.toHaveProperty('realtime');
+  });
+
   it('answers /health/live at once without touching any dependency', async () => {
     // A runtime whose every dependency call throws if reached: liveness must
     // not depend on them (a down database used to keep the container
@@ -180,5 +234,38 @@ describe('health routes', () => {
     expect(await res.json()).toEqual({ status: 'ok' });
     expect(Date.now() - started).toBeLessThan(200);
     expect(touched).toEqual([]);
+  });
+
+  describe('search probe budget (slow remote Meilisearch)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function readyAfter(app: ReturnType<typeof buildApp>, ms: number) {
+      const pending = app.request('/health/ready');
+      await vi.advanceTimersByTimeAsync(ms);
+      return pending;
+    }
+
+    it('keeps readiness at 200 when search answers slowly but answers (1.5 s over a tunnel)', async () => {
+      vi.useFakeTimers();
+      const res = await readyAfter(buildApp({ searchDelayMs: 1500 }), 1500);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ status: 'healthy' });
+    });
+
+    it('still marks search unhealthy and readiness 503 when search never answers', async () => {
+      vi.useFakeTimers();
+      const res = await readyAfter(buildApp({ searchDelayMs: 'hang' }), 3000);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ status: 'degraded' });
+    });
+
+    it('/health/live answers without waiting on a hung search probe', async () => {
+      vi.useFakeTimers();
+      const res = await buildApp({ searchDelayMs: 'hang' }).request('/health/live');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ status: 'ok' });
+    });
   });
 });

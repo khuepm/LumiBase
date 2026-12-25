@@ -4,16 +4,43 @@ import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
+import {
+  TranslationImportError,
+  bulkUpsertTranslations,
+  listMissingTranslations,
+  listTranslationsWithFallback,
+  parseTranslationsCsv,
+  parseTranslationsJson,
+  translationBulkSchema,
+  translationsToCsv,
+  translationsToJson,
+} from '../services/translation-strings';
 
 export const translationsRouter = new Hono<AppEnv>();
 
 translationsRouter.get('/', async (c) => {
   const siteId = c.get('siteId');
   const db = c.get('db');
-  
+
   const namespace = c.req.query('namespace');
   const language = c.req.query('language');
-  
+  const fallback = c.req.query('fallback');
+  const missing = c.req.query('missing');
+
+  // `missing=<language>`: the strings that language still lacks (#1164 LM10).
+  if (missing) {
+    const rows = await listMissingTranslations(db, siteId, { language: missing, namespace: namespace || undefined });
+    return c.json({ data: rows, meta: { missing } });
+  }
+  // `fallback=true`: a key the language lacks comes from its fallback chain.
+  if (fallback === 'true' || fallback === '1') {
+    if (!language) {
+      return c.json({ errors: [{ code: 'VALIDATION', message: 'fallback needs a language' }] }, 400);
+    }
+    const { rows, chain } = await listTranslationsWithFallback(db, siteId, { language, namespace: namespace || undefined });
+    return c.json({ data: rows, meta: { language: chain[0], fallback: chain.slice(1) } });
+  }
+
   const q = db.select().from(translations).where(
     and(
       scopeSite(translations.siteId, siteId),
@@ -23,6 +50,73 @@ translationsRouter.get('/', async (c) => {
   );
   const rows = await q;
   return c.json({ data: rows });
+});
+
+// ── Bulk, import and export (#1164 LM10). Registered before `/:id`. ──────────
+
+function importFailure(error: unknown) {
+  if (error instanceof TranslationImportError) {
+    return { errors: [{ code: 'VALIDATION', message: error.message, ...(error.details.length > 0 ? { details: error.details } : {}) }] };
+  }
+  return null;
+}
+
+translationsRouter.post('/bulk', async (c) => {
+  const parsed = translationBulkSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: [{ code: 'VALIDATION', message: 'Invalid translation strings', details: parsed.error.issues }] }, 400);
+  }
+  const result = await bulkUpsertTranslations(c.get('db'), c.get('siteId'), parsed.data.entries);
+  return c.json({ data: result });
+});
+
+const exportQuerySchema = z.object({
+  format: z.enum(['json', 'csv']).default('json'),
+  namespace: z.string().optional(),
+  language: z.string().optional(),
+});
+
+translationsRouter.get('/export', async (c) => {
+  const query = exportQuerySchema.safeParse(c.req.query());
+  if (!query.success) return c.json({ errors: [{ code: 'VALIDATION', message: 'format must be "json" or "csv"' }] }, 400);
+  const { format, namespace, language } = query.data;
+  const rows = await c
+    .get('db')
+    .select()
+    .from(translations)
+    .where(
+      and(
+        scopeSite(translations.siteId, c.get('siteId')),
+        namespace ? eq(translations.namespace, namespace) : undefined,
+        language ? eq(translations.language, language) : undefined,
+      ),
+    );
+  const content = format === 'csv' ? translationsToCsv(rows) : `${JSON.stringify(translationsToJson(rows), null, 2)}\n`;
+  return c.json({ data: { format, filename: `translations.${format}`, count: rows.length, content } });
+});
+
+const importSchema = z.object({
+  format: z.enum(['json', 'csv']),
+  content: z.string().min(1).max(5_000_000),
+  /** Validate and count without writing. */
+  dryRun: z.boolean().optional(),
+});
+
+translationsRouter.post('/import', async (c) => {
+  const parsed = importSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: [{ code: 'VALIDATION', message: 'Expected { format: "json" | "csv", content }', details: parsed.error.issues }] }, 400);
+  }
+  try {
+    const entries = parsed.data.format === 'csv' ? parseTranslationsCsv(parsed.data.content) : parseTranslationsJson(parsed.data.content);
+    if (parsed.data.dryRun) return c.json({ data: { created: 0, updated: 0, total: entries.length, dryRun: true } });
+    const result = await bulkUpsertTranslations(c.get('db'), c.get('siteId'), entries);
+    return c.json({ data: { ...result, dryRun: false } });
+  } catch (error) {
+    const failure = importFailure(error);
+    if (failure) return c.json(failure, 400);
+    throw error;
+  }
 });
 
 translationsRouter.get('/:id', async (c) => {

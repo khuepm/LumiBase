@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 6
-lastUpdated: 2026-10-17T16:36:20.841Z
+version: 7
+lastUpdated: 2026-12-23T11:02:18.334Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a2b7adecef882822
+sourceHash: 483eeafb47b0180c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-17T16:36:20.841Z
-codeVerifiedHash: a2b7adecef882822
-codeVerifiedClaims: 56
+codeVerified: 2026-12-23T11:02:18.334Z
+codeVerifiedHash: 483eeafb47b0180c
+codeVerifiedClaims: 58
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -230,10 +230,12 @@ ngoài `withRateLimit` ở mức thô.
 Khắc phục đã áp: guard trước đây chỉ validate **chuỗi hostname** và không bắt được
 DNS-rebinding (một tên công khai resolve về một IP private). Đã thêm
 `resolveAndValidateOutboundUrl()`, nối vào `guardedFetch()`, hàm này resolve
-hostname rồi kiểm tra lại **mọi IP đã resolve** theo các dải bị chặn/private. Việc
-resolve dùng một resolver `node:dns` load lười trên Node và bị bỏ qua trên Workers
-(mặc định là best-effort; `requireDnsResolution` fail closed khi không resolve
-được). Resolver có thể inject để test.
+hostname rồi kiểm tra lại **mọi IP đã resolve** theo các dải bị chặn/private. Trên
+Node, transport ghim địa chỉ của runtime (`createNodePinnedTransport`, nối trong
+`serve.ts`) resolve tên và `guardedFetch()` chỉ kết nối tới các địa chỉ đã kiểm
+tra; tên không resolve được bị từ chối. Redirect được đi theo thủ công, kiểm tra
+ở mọi bước (tối đa 5). Operator mở host nội bộ bằng `OUTBOUND_ALLOW_PRIVATE_HOSTS`.
+Trên Workers chỉ áp các kiểm tra theo chuỗi. Resolver có thể inject để test.
 
 Còn lại: trên Workers, việc resolve DNS không có ở tầng app, nên phòng thủ chống
 rebinding ở đó dựa vào edge; các kiểm tra theo chuỗi ký tự vẫn áp ở mọi nơi.

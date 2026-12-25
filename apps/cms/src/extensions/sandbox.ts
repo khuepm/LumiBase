@@ -28,6 +28,8 @@
 
 import type { Database } from '@lumibase/database';
 import { guardedFetch, validateOutboundUrl } from '../services/ssrf-guard';
+import { readCappedBytes } from '../services/read-capped-body';
+import { withInvocationSignal } from './invocation-signal';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import {
   acquireExtensionProcess, ctxDispatcher, evictExtensionProcesses, evictOtherExtensionDigests, processKey, remoteModule, resolveExtensionRuntime,
@@ -391,17 +393,24 @@ export class ExtensionSandbox {
 
   /**
    * The bundle bytes for the out-of-process host: downloaded through the SSRF
-   * guard (DNS re-checked), redirects refused, at most 5 MB. Called once per
+   * guard (DNS re-checked), redirects refused, at most 5 MB read while
+   * streaming, a 20 s deadline. Called once per
    * load; the caller verifies and executes exactly what this returns.
    */
   protected async fetchBundleBytes(bundleUrl: string): Promise<Uint8Array> {
     // Only reachable for a `data:` URL that passed the trust policy (which
     // refuses them in production): decoded locally, no network.
     if (bundleUrl.startsWith('data:')) return decodeDataUrl(bundleUrl);
-    const res = await guardedFetch(bundleUrl, { redirect: 'error' }, { allowLocalhost: isLoopbackUrl(bundleUrl), allowPrivateNetwork: isLoopbackUrl(bundleUrl) });
+    const res = await guardedFetch(
+      bundleUrl,
+      { redirect: 'error', signal: AbortSignal.timeout(BUNDLE_DOWNLOAD_TIMEOUT_MS) },
+      { allowLocalhost: isLoopbackUrl(bundleUrl), allowPrivateNetwork: isLoopbackUrl(bundleUrl) },
+    );
     if (!res.ok) throw new SandboxLoadError(bundleUrl, `bundle download failed with HTTP ${res.status}`);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.byteLength > MAX_REMOTE_BUNDLE_BYTES) throw new SandboxLoadError(bundleUrl, 'bundle is larger than 5 MB');
+    // Capped while streaming: a huge or endless body is cancelled at 5 MB,
+    // never buffered whole first.
+    const bytes = await readCappedBytes(res.body, MAX_REMOTE_BUNDLE_BYTES);
+    if (!bytes) throw new SandboxLoadError(bundleUrl, 'bundle is larger than 5 MB');
     return bytes;
   }
 
@@ -492,14 +501,16 @@ export class ExtensionSandbox {
         },
       },
 
-      /** Outbound HTTP — guarded by http:fetch capability. */
+      /**
+       * Outbound HTTP — guarded by http:fetch capability, then by the same SSRF
+       * guard as flows: the URL and its resolved addresses are checked (and
+       * connected to on Node), redirects are followed by hand with the check
+       * on every hop, and the running call's deadline aborts the request.
+       */
       fetch: async (input: RequestInfo, init?: RequestInit) => {
         gate('http:fetch');
-        const guarded = validateOutboundUrl(requestInfoToUrl(input));
-        if (!guarded.allowed) {
-          throw new Error(guarded.reason ?? 'Outbound URL is not allowed.');
-        }
-        return globalThis.fetch(input, init);
+        const { url, init: merged } = await toGuardedRequest(input, init);
+        return guardedFetch(url, { ...merged, signal: withInvocationSignal(merged.signal) });
       },
 
       /** KV store — read and write guarded separately. */
@@ -602,6 +613,7 @@ export class ExtensionSandbox {
 
 
 const MAX_REMOTE_BUNDLE_BYTES = 5 * 1024 * 1024;
+const BUNDLE_DOWNLOAD_TIMEOUT_MS = 20_000;
 
 /**
  * Bundle bytes keyed by their own SHA-256, for pinned loads (see
@@ -689,10 +701,22 @@ function isLoopbackUrl(raw: string): boolean {
   }
 }
 
-function requestInfoToUrl(input: RequestInfo): string {
-  if (typeof input === 'string') return input;
-  if (input instanceof URL) return input.toString();
-  return input.url;
+/** A `fetch(input, init)` call as a URL string and one init (a `Request`'s fields first, `init` on top). */
+async function toGuardedRequest(input: RequestInfo | URL, init: RequestInit | undefined): Promise<{ url: string; init: RequestInit }> {
+  if (typeof input === 'string') return { url: input, init: { ...init } };
+  if (input instanceof URL) return { url: input.toString(), init: { ...init } };
+  const body = input.body && init?.body === undefined ? await input.arrayBuffer() : undefined;
+  return {
+    url: input.url,
+    init: {
+      method: input.method,
+      headers: input.headers,
+      redirect: input.redirect,
+      signal: input.signal,
+      ...(body ? { body } : {}),
+      ...init,
+    },
+  };
 }
 
 function validateExtensionBundleUrl(raw: string): { allowed: boolean; reason?: string } {

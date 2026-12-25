@@ -1,4 +1,5 @@
 import type { TypegenCollection, TypegenField, TypegenRelation } from '../typegen-service';
+import { TRANSLATABLE_TEXT_INTERFACE, isTranslatableField } from '../translatable';
 
 /** A JSON Schema 2020-12 object as embedded in an OpenAPI 3.1 document. */
 export type JsonSchema = Record<string, unknown>;
@@ -30,7 +31,7 @@ export const FIELD_TYPE_JSON_SCHEMA: Readonly<Record<string, JsonSchema>> = Obje
 });
 
 /** Interface ids with a wire shape different from their storage type. */
-export const TRANSLATABLE_INTERFACE = 'translatable-text';
+export const TRANSLATABLE_INTERFACE = TRANSLATABLE_TEXT_INTERFACE;
 export const FILE_INTERFACE = 'file';
 export const FILES_INTERFACE = 'files';
 
@@ -104,11 +105,14 @@ export function fieldSchema(field: TypegenField, ctx: FieldSchemaContext, shape:
         required: ['collection', 'item'],
       },
     };
-  } else if (field.interface === TRANSLATABLE_INTERFACE) {
+  } else if (isTranslatableField(field)) {
     schema = {
       type: 'object',
       description: 'Per-locale values keyed by locale code (e.g. `{ "en": "…", "vi": "…" }`).',
-      additionalProperties: { type: 'string' },
+      additionalProperties:
+        field.type === 'richtext' || (field.type === 'json' && field.interface !== TRANSLATABLE_INTERFACE)
+          ? {}
+          : { type: 'string' },
     };
   } else if (field.interface === FILE_INTERFACE) {
     const id: JsonSchema = { type: 'string', description: 'File id (`/api/v1/files/{id}`).' };

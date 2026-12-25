@@ -50,10 +50,18 @@ export const fieldDefinitionSchema = z.object({
   displayOptions: z.record(z.string(), z.unknown()).optional(),
   validation: z.record(z.string(), z.unknown()).optional(),
   conditions: z.array(z.unknown()).optional(),
+  translations: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('Label, note and placeholder per interface language: `{ "<code>": { "label": "…", "note": "…" } }`. The API name does not change.'),
   required: z.boolean().optional(),
   readonly: z.boolean().optional(),
   hidden: z.boolean().optional(),
   encrypted: z.boolean().optional(),
+  translatable: z
+    .boolean()
+    .optional()
+    .describe('Store one value per site language (`{ "<code>": value }`). Refused for system, relation, slug, encrypted and pii/phi fields.'),
   // Accepted by REST but missing here, so the SDK stripped them and a
   // `classification: "pii"` request returned success without classifying.
   classification: z.enum(['none', 'internal', 'pii', 'phi']).optional()

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
+import { getActiveSite } from '@/lib/api';
 import { setRuntimeApiBaseUrl } from '@/lib/api-base';
 import { AcceptInvitePage } from '../accept-invite-page';
 
@@ -43,6 +44,33 @@ describe('AcceptInvitePage', () => {
       password: 'Correct-Horse-Battery-9',
       firstName: 'Ada',
     });
+  });
+
+  it('names the site of the invitation, which a new browser does not know', async () => {
+    const token = `h.${btoa(JSON.stringify({ sub: 'u1', siteId: 'acme' })).replace(/=+$/, '')}.s`;
+    window.history.replaceState({}, '', `/accept-invite?token=${token}`);
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ data: { status: 'accepted', adminPath: null } }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<AcceptInvitePage />);
+    fill('Password', 'Correct-Horse-Battery-9');
+    fill('Confirm password', 'Correct-Horse-Battery-9');
+    fireEvent.click(screen.getByRole('button', { name: /Activate account/ }));
+
+    await screen.findByRole('link', { name: /Go to sign in/ });
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get('X-Lumi-Site')).toBe('acme');
+    expect(getActiveSite()).toBe('acme');
+
+    // The consent link for an existing account needs it as well.
+    cleanup();
+    window.history.replaceState({}, '', `/accept-invite?mode=join&token=${token}`);
+    render(<AcceptInvitePage />);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const [, join] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(new Headers(join.headers).get('X-Lumi-Site')).toBe('acme');
   });
 
   it('refuses mismatched passwords without calling the API', () => {

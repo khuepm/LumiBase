@@ -1,9 +1,10 @@
 import { patchSchema } from '../utils/patch-schema';
+import { emitSettingSaved } from '../modules/cdc/change-feed/settings-events';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, Bindings } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
-import { validateUploadFilename } from '@lumibase/contracts/schemas';
+import { validateUploadFilename, validateUploadStorageKey } from '@lumibase/contracts/schemas';
 import { ENTITLEMENT_DIMENSIONS, USAGE_KINDS } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { purgeEdgeByTag } from '@lumibase/runtime';
@@ -15,7 +16,7 @@ import {
   invalidateDeliverTag,
   invalidateItemsTag,
 } from '../services/content-invalidation';
-import { damSettingsUpdateSchema, saveDamSettings, type DamSettings } from '../services/files/dam-settings';
+import { DAM_SETTINGS_KEY, damSettingsUpdateSchema, saveDamSettings, type DamSettings } from '../services/files/dam-settings';
 import { canActOnFile, canPlaceInFolder, type FilesAccess, type FilesAction } from '../services/files/file-access';
 import {
   CaptionService,
@@ -291,6 +292,15 @@ filesRouter.post('/presigned-url', async (c) => {
   // The random part makes a key unguessable; the claim below is what makes it
   // single-owner and single-use.
   const key = `${filesKeyPrefix(siteId)}${Date.now()}_${nanoid(12)}_${filename}`;
+  // The upload guard checks this key (and its basename, which the timestamp
+  // and random id lengthen) on the PUT; never hand out a URL it would refuse.
+  const keyIssue = validateUploadStorageKey(key);
+  if (keyIssue) {
+    return c.json(
+      { errors: [{ code: 'UPLOAD_UNSAFE_FILENAME', message: `File name is not allowed (${keyIssue}).` }] },
+      400,
+    );
+  }
   await uploadClaimsFor(c.get('db')).issue(siteId, key, principal);
   const token = await signUploadToken({ key, siteId }, jwtSecret);
 
@@ -595,6 +605,7 @@ filesRouter.put('/settings', requireSiteAdmin(), async (c) => {
     const ctx = await filesContext(c);
     const next: DamSettings = { ...ctx.settings, ...patch } as DamSettings;
     const saved = await saveDamSettings(c.get('db'), ctx.siteId, next);
+    emitSettingSaved(c, DAM_SETTINGS_KEY, ctx.siteId);
     return c.json({ data: saved });
   } catch (err) {
     return handleError(c, err);

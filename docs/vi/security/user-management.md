@@ -1,13 +1,13 @@
 ---
-version: 45
-lastUpdated: 2026-12-17T13:19:46.630Z
+version: 47
+lastUpdated: 2026-12-20T08:44:44.417Z
 sourceLang: en
 translatedFrom: en
-sourceHash: da239049ae67fbb6
+sourceHash: a978be16891b01d5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T13:19:46.630Z
-codeVerifiedHash: da239049ae67fbb6
+codeVerified: 2026-12-20T08:44:44.417Z
+codeVerifiedHash: a978be16891b01d5
 codeVerifiedClaims: 220
 ---
 
@@ -335,6 +335,11 @@ Bức tường audience là **defense-in-depth**: kể cả khi một role bị 
 sai để cấp `appAccess`, một token `frontend` vẫn bị từ chối trước khi bundle
 policy được tra cứu.
 
+Bản thân việc đăng nhập là dùng chung, nên một tài khoản không có `appAccess`
+vẫn nhận được phiên. Khi request đầu tiên của Studio trả về `403 APP_ACCESS_DENIED`,
+Studio mở trang **No access to Studio** (`/no-access`, nằm dưới admin path nếu
+có), giải thích lý do từ chối và cho phép đăng xuất.
+
 **Chữ ký.** Mặc định token phiên dùng HS256 với `JWT_SECRET`. Một deployment
 có thể ký chúng bằng cặp khoá ES256, để dịch vụ khác kiểm được qua
 `/.well-known/jwks.json`; xem
@@ -568,6 +573,12 @@ Mô hình bảo mật (`services/auth/refresh-token.ts`, bảng
   auth `session.refresh_grace`, với id người dùng và id phiên, realm, tuổi của
   lần xoay tính bằng ms và một hash có khoá theo từng site của `User-Agent` —
   không token, không IP, không `User-Agent` gốc.
+- **Realm không bao giờ mở rộng** — mỗi lần gia hạn đều tính lại role và realm,
+  nên một role bị hạ khỏi Studio sẽ gia hạn thành `frontend`. Chiều ngược lại
+  bị từ chối: một family `frontend` (đăng nhập social, mã qua email, magic link,
+  passkey của site — không luồng nào yêu cầu yếu tố thứ hai của staff) mà tài
+  khoản giờ có quyền vào Studio ở site đó sẽ bị revoke với
+  `401 SIGN_IN_REQUIRED`, và người dùng đăng nhập lại qua `/auth/login`.
 
 **Transport — cả hai:** token được đặt như một cookie `httpOnly` (scope theo
 path `/api/v1/auth`) **và** được trả về trong body. Cookie hợp với ứng dụng

@@ -1,6 +1,6 @@
 {
   "name": "lumibase",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "description": "LumiBase - Edge-native Headless CMS (Turborepo monorepo)",
   "packageManager": "pnpm@9.12.0",
@@ -64,6 +64,7 @@
     "docs:nav:check": "node scripts/check-docs-nav.mjs",
     "docs:cmd:check": "node scripts/check-docs-commands.mjs",
     "logical-css:check": "node scripts/check-logical-css.mjs",
+    "studio-locales:check": "node scripts/check-studio-locales.mjs",
     "runtime:check": "node scripts/check-runtime-matrix.mjs",
     "check:all": "pnpm version:check && pnpm registry:check && pnpm imports:check && pnpm settings:check && pnpm drift:check && pnpm docs:nav:check && pnpm docs:cmd:check && pnpm logical-css:check && pnpm runtime:check && pnpm scripts:test",
     "scripts:test": "node --test \"scripts/__tests__/*.test.mjs\"",
@@ -75,12 +76,12 @@
     "enabled": false
   },
   "devDependencies": {
-    "glob": "^15.0.3",
+    "glob": "^15.0.9",
     "husky": "^9.1.7",
-    "js-yaml": "^5.6.0",
-    "turbo": "^2.11.14",
+    "js-yaml": "^5.6.1",
+    "turbo": "^2.11.17",
     "typescript": "^5.6.2",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.176.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -90,7 +91,7 @@
     ],
     "overrides": {
       "@graphql-tools/utils@11": "^12.0.3",
-      "@types/react": "19.3.3",
+      "@types/react": "19.3.4",
       "@types/react-dom": "19.3.0",
       "body-parser@2": "^2.4.0",
       "brace-expansion@1": "^1.1.16",

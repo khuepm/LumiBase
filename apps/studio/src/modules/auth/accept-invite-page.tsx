@@ -1,7 +1,9 @@
 import { CheckCircle2, LogIn, UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
+import { getActiveSite, setActiveSite } from '@/lib/api';
 import { getApiBaseUrl } from '@/lib/api-base';
+import { inviteTokenSite } from './invite-site';
 import { JoinSiteView } from './join-site-view';
 
 /**
@@ -75,10 +77,11 @@ function SetPasswordView({ token }: { token: string }) {
     }
     setStatus('submitting');
     setMessage(null);
+    const site = inviteTokenSite(token) ?? getActiveSite();
     try {
       const response = await fetch(`${getApiBaseUrl()}/api/v1/auth/accept-invite`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'X-Lumi-Site': site },
         body: JSON.stringify({
           token,
           password,
@@ -94,6 +97,8 @@ function SetPasswordView({ token }: { token: string }) {
       }
       const adminPath = (body as { data?: { adminPath?: string | null } } | null)?.data?.adminPath;
       setLoginHref(adminPath ? `${adminPath}/login` : '/');
+      // The server accepted the token, so its site is where they sign in.
+      setActiveSite(site);
       setStatus('accepted');
     } catch {
       setStatus('idle');

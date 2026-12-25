@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-10-26T15:56:00.639Z
+version: 11
+lastUpdated: 2026-12-19T09:55:21.596Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 4b8146f76f71569d
+sourceHash: b82897ef3f2fc376
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-26T15:56:00.639Z
-codeVerifiedHash: 4b8146f76f71569d
+codeVerified: 2026-12-19T09:55:21.596Z
+codeVerifiedHash: b82897ef3f2fc376
 codeVerifiedClaims: 28
 ---
 
@@ -39,12 +39,9 @@ Realm (staff / subscriber / public / integration)   ← authentication boundary
 - **Policy**: a reusable unit, attachable to multiple roles/users, with a priority order (lower `priority` = runs first, higher ones override later).
 - **Permission**: a specific `(collection, action)` rule with `permissions`, `validation`, `presets`, `fields`.
 
-> Design note 2026-06-03: Directus v11 moved `admin_access`, `app_access`, `enforce_tfa`, `ip_access` off the role and onto the policy. LumiBase still has `roles.adminAccess/appAccess`; treat this as a compatibility layer and migrate to policy flags so the role is only a grouping. For the detailed strategy see [Migrating role flags to policy flags](./role-policy-flag-migration.md).
+> Design note 2026-06-03: Directus v11 moved `admin_access`, `app_access`, `enforce_tfa`, `ip_access` off the role and onto the policy. Since migration `0088` (#358) LumiBase does too: the permission evaluator reads the flags from policies only. `roles.adminAccess/appAccess` stay writable but are only where the flags are set: the database keeps one flag-only managed policy (`managedRoleId`) per flagged role and refuses hand edits to it (`409 ROLE_FLAG_POLICY_MANAGED`). For details see [Migrating role flags to policy flags](./role-policy-flag-migration.md).
 
-> `roles.parentId` exists in the schema but the permission evaluator does not
-> read it — there is **no role inheritance**. A child role does not receive its
-> parent's policies. Treat the column as grouping metadata until an evaluator
-> change lands.
+> **Role inheritance (`roles.parentId`).** A child role gets the permission rows of every policy attached to its ancestor roles, in addition to its own (additive, never an override). `adminAccess`/`appAccess` are **not** inherited, from an ancestor's role column or from its policies; the `public` role never inherits. A cycle or a chain deeper than 8 levels makes the role inherit nothing (fail-closed). Details: [ADR-357](../architecture/decisions/adr-357-role-inheritance.md).
 
 ### 1.1. Non-staff realms: `public` and `subscriber`
 
@@ -267,12 +264,11 @@ backend.
   which can set any `Origin` — rejecting absent-origin requests would only break
   legitimate native/server callers without adding security.
 - `adminAccess`/`appAccess` cannot be attached to a publishable key
-  (`PUBLISHABLE_KEY_ELEVATION`), and **both halves** of a role binding are
-  screened. That matters because `PermissionService` grants admin when
-  **either** the `roles.admin_access` column **or** an active policy's
-  `admin_access` is set — so screening policies alone is not enough: a role
-  carrying the flag on its own column, with no elevated policy (or no policy at
-  all), would pass the screen and then grant admin at request time.
+  (`PUBLISHABLE_KEY_ELEVATION`), and every policy a role binding confers is
+  screened, including the managed policy that carries the role's own flags.
+  Since `PermissionService` grants admin only through an active policy's
+  `admin_access`, a role flagged on its own column is caught through its
+  managed policy.
 - A publishable key can never use AI decisions (`ai:decide`):
   `POST /api/v1/ai/decisions`, the `ai:decide` routes of draft review and Flows
   `ai:decision` nodes return `403 FORBIDDEN` even when a policy grants `create`

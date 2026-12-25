@@ -31,7 +31,7 @@ The monitoring overlay includes an automated backup service:
 docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
 ```
 
-The `pg-backup` service runs `pg_dump` on a configurable schedule and stores backups in MinIO/S3.
+The `pg-backup` service runs `pg_dump` on a configurable schedule and stores backups in the bundled RustFS or another S3-compatible store.
 
 ### Backup Service Configuration
 
@@ -84,13 +84,9 @@ pg_dump -h localhost -U lumibase -d lumibase -f backup_$(date +%Y%m%d_%H%M%S).sq
 pg_dump -h localhost -U lumibase -d lumibase --schema-only -f schema.sql
 ```
 
-### Upload to S3/MinIO
+### Upload to S3-compatible storage
 
 ```bash
-# Using the MinIO client (mc)
-mc alias set local http://localhost:9000 minioadmin minioadmin
-mc cp backup_20240115_020000.dump local/lumibase-backups/daily/
-
 # Using AWS CLI
 aws --endpoint-url http://localhost:9000 s3 cp \
   backup_20240115_020000.dump \
@@ -226,7 +222,7 @@ touch /var/lib/postgresql/data/recovery.signal
 
 ```ini
 # Recover to a specific timestamp
-restore_command = 'aws --endpoint-url http://minio:9000 s3 cp s3://lumibase-backups/wal/%f %p'
+restore_command = 'aws --endpoint-url http://rustfs:9000 s3 cp s3://lumibase-backups/wal/%f %p'
 recovery_target_time = '2024-01-15 14:30:00 UTC'
 recovery_target_action = 'promote'
 ```
@@ -307,7 +303,7 @@ docker compose start cms
 1. Provision new infrastructure (new Docker host or cluster)
 2. Pull the latest LumiBase Docker image
 3. Restore PostgreSQL from S3 backup
-4. Restore MinIO data from S3 backup (if using cross-region replication)
+4. Restore RustFS data from S3 backup (if using cross-region replication)
 5. Start all services
 6. Update DNS to point to new infrastructure
 7. Verify all services are healthy
@@ -322,7 +318,7 @@ cp .env.example .env
 # Edit .env with production values
 
 # Start infrastructure services
-docker compose up -d postgres redis minio meilisearch imgproxy
+docker compose up -d postgres redis rustfs rustfs-init meilisearch imgproxy
 
 # Restore database
 ./docker/scripts/restore.sh s3://lumibase-backups/daily/latest.dump
@@ -368,7 +364,7 @@ compared with the RTO target.
 date -u +"%Y-%m-%dT%H:%M:%SZ" | tee restore-drill-start.txt
 
 # 2. Start the dependencies in the isolated environment
-docker compose up -d postgres redis minio meilisearch imgproxy
+docker compose up -d postgres redis rustfs rustfs-init meilisearch imgproxy
 
 # 3. Restore the selected backup
 ./docker/scripts/restore.sh s3://lumibase-backups/daily/backup_20240115_020000.dump

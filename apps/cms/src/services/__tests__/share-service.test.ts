@@ -186,12 +186,14 @@ function successfulReadResults(overrides: { share?: Record<string, unknown>; ite
     [shareRow({ tokenHash: 'ignored', ...overrides.share })],
     [roleRow],
     [{ policyId: 'policy_share_read', priority: 100 }],
+    [], // managed flag policy of the share role (#358): none, it has no flag
     [policyRow],
     [permissionRow],
     [userRow],
     [roleRow],
     [],
     [{ policyId: 'policy_share_read', priority: 100 }],
+    [], // managed flag policy of the creator's role
     [],
     [policyRow],
     [creatorPermissionRow],

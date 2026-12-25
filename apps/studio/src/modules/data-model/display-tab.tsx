@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CollectionNamesSection } from './collection-names-section';
 import { useEffect, useState } from 'react';
 import { getApiClient } from '@/lib/api';
 import { DISPLAY_CATALOGUE } from '@/modules/content/displays/registry';
 import { DisplayTemplateEditor } from '@/modules/content/display-template-editor';
+import { ManualSortToggle } from './manual-sort-toggle';
 import { PageBlockToggle, PreviewUrlSection } from './preview-url-section';
 
 interface DisplayTabProps {
@@ -64,6 +66,8 @@ export function DisplayTab({ collectionName }: DisplayTabProps) {
     <div className="space-y-6">
       <PreviewUrlSection collectionName={collectionName} />
       <PageBlockToggle collectionName={collectionName} />
+      <CollectionNamesSection collectionName={collectionName} />
+      <ManualSortToggle collectionName={collectionName} />
 
       <section>
         <header className="mb-2 flex items-center justify-between">

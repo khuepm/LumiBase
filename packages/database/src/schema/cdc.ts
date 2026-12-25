@@ -154,8 +154,11 @@ export const cdcChangeEvents = pgTable(
     actorId: text('actor_id'),
     /** 'api' | 'agent' | 'flow' | 'system' */
     source: text('source').notNull(),
-    /** Keyset major key — DB clock, not app clock. */
-    occurredAt: timestamp('occurred_at').defaultNow().notNull(),
+    /**
+     * Keyset major key — DB clock, not app clock. Millisecond precision so the
+     * stored value equals the cursor's `occurredAtMs` (migration 0092).
+     */
+    occurredAt: timestamp('occurred_at', { precision: 3 }).defaultNow().notNull(),
   },
   (t) => ({
     siteCursorIdx: index('cdc_change_events_site_cursor_idx').on(
@@ -196,7 +199,7 @@ export const cdcSubscriptions = pgTable(
     operations: jsonb('operations').default([]).notNull(),
     /** 'reference' | 'snapshot' */
     payloadMode: text('payload_mode').default('reference').notNull(),
-    cursorOccurredAt: timestamp('cursor_occurred_at'),
+    cursorOccurredAt: timestamp('cursor_occurred_at', { precision: 3 }),
     cursorId: text('cursor_id'),
     /** 'active' | 'paused' | 'dead' | 'stale' */
     status: text('status').default('active').notNull(),

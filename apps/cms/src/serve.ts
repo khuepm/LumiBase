@@ -7,7 +7,8 @@ import type { Server as HttpServer } from 'node:http';
 // package root, because doing so put them in the Cloudflare Worker bundle and
 // broke Worker startup — see the note atop `packages/runtime/src/index.ts`.
 import { createRuntime, leaderLockedCallback } from '@lumibase/runtime/node';
-import { getSharedRealtimeHub } from '@lumibase/runtime/docker';
+import { createNodePinnedTransport, createRealtimeTransportFromEnv, getSharedRealtimeHub } from '@lumibase/runtime/docker';
+import { configureOutboundGuard } from './services/ssrf-guard';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Sql } from 'postgres';
 import { schema, type Database } from '@lumibase/database';
@@ -48,6 +49,14 @@ async function main() {
   // Every environment, not only production: a mistyped token lifetime must
   // fail the start, not silently issue tokens with another lifetime.
   assertSessionTtlConfig(process.env);
+  // SSRF guard (services/ssrf-guard.ts): resolve every outbound hostname,
+  // refuse private answers, and connect to the address that was checked (DNS
+  // rebinding). `OUTBOUND_ALLOW_PRIVATE_HOSTS` names the internal services an
+  // operator allows; an invalid entry fails the start here.
+  configureOutboundGuard({
+    transport: createNodePinnedTransport(),
+    allowPrivateHosts: process.env.OUTBOUND_ALLOW_PRIVATE_HOSTS,
+  });
 
   // Bootstrap Node observability before importing the Hono app so optional
   // OpenTelemetry auto-instrumentations can patch supported modules early.
@@ -150,6 +159,18 @@ async function main() {
   } else {
     console.log(`[lumibase-cms] HTTP API disabled (role=${role})`);
     workerHealthServer = startWorkerHealthServer(workerHealthPort);
+  }
+
+  // ── Realtime cross-replica transport (#354) ────────────────────────────────
+  // Every role attaches it: a worker-role process publishes realtime events
+  // (flows, digests) that must reach the WS sessions held by web replicas.
+  // Redis pub/sub when REDIS_URL is set, else Postgres LISTEN/NOTIFY on the
+  // database; LUMIBASE_REALTIME_TRANSPORT=memory keeps the hub in-process (the
+  // single-replica behaviour).
+  const realtimeTransport = createRealtimeTransportFromEnv(process.env as Record<string, string | undefined>);
+  if (realtimeTransport) {
+    getSharedRealtimeHub().attachTransport(realtimeTransport);
+    console.log(`[lumibase-cms] Realtime fan-out across replicas via ${realtimeTransport.status().transport}`);
   }
 
   // ── Realtime WebSocket server (realtime-audience-channels) ──────────────────
@@ -310,6 +331,12 @@ async function main() {
             ),
           )
           .catch((err) => console.error('[orphan-sweep] failed', formatSafeError(err)));
+        // Expired, closed-PR and orphaned PR preview sites (#352).
+        void import('./modules/git-integration/preview')
+          .then(({ runScheduledPreviewSweep }) =>
+            perDatabase('preview-sweep', (pass) => runScheduledPreviewSweep({ db: pass.db, scope: pass.scope })),
+          )
+          .catch((err) => console.error('[preview-sweep] failed', formatSafeError(err)));
         // Weekly "what went live" digest to site admins (#989).
         void import('./modules/content-integrity/digest')
           .then(({ runWeeklyContentDigest }) =>
@@ -814,7 +841,7 @@ async function main() {
         await perDatabase('coedit-retention', (pass) => sweepCoEditRetention({ db: pass.db, scope: pass.scope }))
           .then((summaries) => {
             for (const summary of summaries) {
-              if (summary.expired > 0 || summary.reseeded > 0) console.log('[coedit-retention] pass', JSON.stringify(summary));
+              if (summary.expired > 0 || summary.reseeded > 0 || summary.purged > 0) console.log('[coedit-retention] pass', JSON.stringify(summary));
             }
           })
           .catch((err) => {
@@ -913,7 +940,7 @@ async function main() {
       55_000,
       async () => {
         await perDatabase('locale-generation-resume', (pass) =>
-          runLocaleJobTick({ ...localeJobDeps(pass.db, process.env as unknown as Bindings), tenantGate }, {
+          runLocaleJobTick({ ...localeJobDeps(pass.db, process.env as unknown as Bindings, runtime.cache), tenantGate }, {
             budgetMs: 50_000,
             scope: pass.scope,
           }),
@@ -1062,16 +1089,20 @@ async function main() {
     );
   }
 
-  const { runGoalDispatchTick } = await import('./services/goal-dispatch-service');
-  const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue, tenantGate };
+  const { runGoalDispatchTick, GOAL_DISPATCH_TICK_BUDGET_MS } = await import('./services/goal-dispatch-service');
+  // `runtime` admits each dispatched run through the `agent.runs` entitlement.
+  const goalDispatchDeps = { db: rotatorDb, queue: runtime.queue, tenantGate, runtime };
   goalDispatchTask = cron.schedule(
     '* * * * *',
     leaderLockedCallback(
       'goal-dispatch',
       50_000,
       async () => {
+        // ONE deadline for the whole tick, shared by every database pass: a
+        // budget per pass added up past the 50 s leader lock with N databases.
+        const deadline = Date.now() + GOAL_DISPATCH_TICK_BUDGET_MS;
         await perDatabase('goal-dispatch', (pass) =>
-          runGoalDispatchTick({ ...goalDispatchDeps, db: pass.db, scope: pass.scope }),
+          runGoalDispatchTick({ ...goalDispatchDeps, db: pass.db, scope: pass.scope, deadline }),
         )
           .then((summaries) => {
             for (const summary of summaries) {
@@ -1216,6 +1247,11 @@ async function main() {
         await observability.shutdown();
       } catch (err) {
         console.error('[lumibase-cms] Error shutting down observability:', formatSafeError(err));
+      }
+      try {
+        await getSharedRealtimeHub().detachTransport();
+      } catch (err) {
+        console.error('[lumibase-cms] Error closing realtime transport:', formatSafeError(err));
       }
       try {
         await runtime.database.close();

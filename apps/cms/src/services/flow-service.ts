@@ -10,7 +10,8 @@
  */
 
 import type { CacheProvider, KeyProvider } from '@lumibase/runtime';
-import { validateOutboundUrl } from './ssrf-guard';
+import { guardedFetch, OutboundBlockedError, type HostnameResolver } from './ssrf-guard';
+import { readCappedText } from './read-capped-body';
 
 export interface FlowNode {
   id: string;
@@ -74,10 +75,14 @@ const OPERATION_DOCS: Record<string, { description: string; options?: Record<str
   },
   transform: { description: 'Merge fixed fields into the previous step output', options: { set: 'object — fields to set' } },
   http: {
-    description: 'Call an external HTTP endpoint (SSRF-guarded, 30s timeout)',
+    description:
+      'Call an external HTTP endpoint (SSRF-guarded, 30s timeout, response body capped at 1 MiB). Redirects are followed up to 5 hops, each hop SSRF-checked; a cross-origin hop (any change of scheme, host or port, including http to https and apex to www.) drops Authorization, Cookie and Proxy-Authorization while other headers follow, exactly as in fetch, and 303 (or 301/302 after POST) becomes a GET without a body. A blocked hop or a 6th redirect fails the step.',
     options: { url: 'string', method: 'GET|POST|PATCH|PUT|DELETE', headers: 'object', body: 'object' },
   },
-  sleep: { description: 'Pause the flow', options: { ms: 'number — milliseconds (max 60000)' } },
+  sleep: {
+    description: 'Pause the flow. Sleep time does not count against the run\'s active-execution budget.',
+    options: { ms: 'number — milliseconds (max 60000)' },
+  },
   mail: { description: 'Send an email notification', options: { to: 'string', subject: 'string' } },
   'drift-scan': {
     description: 'Scan one intent for content drift and open reconciler goals',
@@ -108,6 +113,18 @@ const OPERATION_DOCS: Record<string, { description: string; options?: Record<str
       questionKey: 'string — profile question that decides the branch',
       noulThreshold: "number 0.5–1 — noul questions: 'true' when ≥ t, 'false' when ≤ 1 − t, else 'unknown'",
       minConfidence: "number 0–1 — choice questions: below it the branch is 'unknown'",
+    },
+  },
+  translate: {
+    description:
+      "Translate an item's translatable fields into other languages of the site. Output only: it returns `translations` and never writes the item. Branches 'translated' | 'error'.",
+    options: {
+      collection: 'string — collection of the item (defaults to the trigger event)',
+      itemId: 'string — item id (defaults to input.itemId or the trigger event)',
+      from: "string — source language (defaults to the site's default language)",
+      to: 'string | string[] — target languages (defaults to every other language of the site)',
+      fields: 'string[] — only these fields (defaults to every translatable field with a source value)',
+      provider: "string — 'llm' or 'deepl' (defaults to the site's language model, then DeepL)",
     },
   },
   'ai:apply-tags': {
@@ -208,6 +225,36 @@ registerHandler('transform', async (ctx, options) => {
   return { ...(ctx.steps['previous'] ?? {}), ...(options['set'] as Record<string, unknown>) };
 });
 
+/** Largest response body the `http` operation reads (bytes). */
+export const FLOW_HTTP_MAX_BODY_BYTES = 1024 * 1024;
+/** Redirect hops the `http` operation follows, each one SSRF-checked. */
+export const FLOW_HTTP_MAX_REDIRECTS = 5;
+/** Most nodes one flow graph may have; each node runs at most once per run. */
+export const FLOW_MAX_NODES = 200;
+/**
+ * Default active-execution budget of one run (ms): time spent in nodes other
+ * than `sleep`. `FLOW_RUN_MAX_ACTIVE_MS` overrides it (1 000 – 3 600 000).
+ * Sleeps are bounded on their own: at most 60 s per node and FLOW_MAX_NODES
+ * nodes, so a run's total wall-clock time stays finite without this budget
+ * cutting off a flow that legitimately waits.
+ */
+export const FLOW_RUN_MAX_MS = 300_000;
+const FLOW_RUN_MAX_ACTIVE_MS_CEILING = 3_600_000;
+
+/** `FLOW_RUN_MAX_ACTIVE_MS` from the run's process env; an invalid value falls back with a warning. */
+export function flowRunActiveBudgetMs(processEnv: unknown): number {
+  const raw = processEnv && typeof processEnv === 'object'
+    ? (processEnv as Record<string, unknown>)['FLOW_RUN_MAX_ACTIVE_MS']
+    : undefined;
+  if (typeof raw !== 'string' || raw.trim() === '') return FLOW_RUN_MAX_MS;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1_000 || value > FLOW_RUN_MAX_ACTIVE_MS_CEILING) {
+    console.warn(`[flow] ignoring FLOW_RUN_MAX_ACTIVE_MS=${raw}; expected an integer in 1000..${FLOW_RUN_MAX_ACTIVE_MS_CEILING}`);
+    return FLOW_RUN_MAX_MS;
+  }
+  return value;
+}
+
 registerHandler('http', async (ctx, options) => {
   const url = String(options['url'] ?? '');
   const method = String(options['method'] ?? 'GET').toUpperCase();
@@ -215,32 +262,40 @@ registerHandler('http', async (ctx, options) => {
   const body = options['body'];
   if (!url) throw new Error('http operation requires url');
 
-  // Flow URLs are user-supplied; apply the same SSRF policy as the
-  // extension sandbox's http:fetch capability.
-  const guard = validateOutboundUrl(url);
-  if (!guard.allowed || !guard.url) {
-    throw new Error(
-      `http operation blocked: ${guard.reason ?? 'outbound URL is not allowed'}`,
-    );
-  }
-
   const parentSignal = ctx.env['_signal'] as AbortSignal | undefined;
   const timeoutSignal = AbortSignal.timeout(30_000);
   const signal = parentSignal
     ? AbortSignal.any([parentSignal, timeoutSignal])
     : timeoutSignal;
 
-  const res = await fetch(guard.url, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-    signal,
-  });
+  // Flow URLs are user-supplied. `guardedFetch` checks the URL and the
+  // addresses its hostname resolves to (connecting to the checked address on
+  // Node), and follows redirects by hand with the same check on every hop, so
+  // a public URL that answers 302 to an internal address is never fetched.
+  // `_resolveHost` is a server-side test seam.
+  let res: Response;
+  try {
+    res = await guardedFetch(
+      url,
+      { method, headers, body: body ? JSON.stringify(body) : undefined, signal, redirect: 'follow' },
+      {
+        resolve: ctx.env['_resolveHost'] as HostnameResolver | undefined,
+        maxRedirects: FLOW_HTTP_MAX_REDIRECTS,
+      },
+    );
+  } catch (err) {
+    if (err instanceof OutboundBlockedError) throw new Error(`http operation blocked: ${err.message}`);
+    throw err;
+  }
 
+  // The body is returned to the caller and stored in `flow_runs.steps`: cap it
+  // while streaming, so a huge or endless answer is never buffered.
+  const text = await readCappedText(res.body, FLOW_HTTP_MAX_BODY_BYTES);
   return {
     status: res.status,
     ok: res.ok,
-    body: await res.text(),
+    body: text ?? '',
+    ...(text === null ? { truncated: true } : {}),
   };
 });
 
@@ -413,6 +468,12 @@ registerHandler('ai:decision', async (ctx, options, node) => {
   return runAiDecisionNode(ctx, options, node);
 });
 
+registerHandler('translate', async (ctx, options) => {
+  // #1164 LM11: lazy like the other AI operations.
+  const { runTranslateNode } = await import('./flow-translate');
+  return runTranslateNode(ctx, options);
+});
+
 registerHandler('ai:apply-tags', async (ctx, options, node) => {
   // Jev J11 (#518): shadow-first metadata automation, lazy like ai:decision.
   const { runAutomationNode } = await import('./ai-automation-ops');
@@ -441,20 +502,84 @@ function branchOf(output: unknown): string | null {
   return typeof branch === 'string' && branch.length > 0 ? branch : null;
 }
 
+/**
+ * A deadline on ACTIVE execution: it runs while a node other than `sleep`
+ * executes and pauses during a sleep, so a flow that waits on purpose is not
+ * cut off while a run of slow requests still is.
+ */
+class ActiveDeadline {
+  private remaining: number;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private since = 0;
+
+  constructor(private readonly budgetMs: number, private readonly controller: AbortController) {
+    this.remaining = budgetMs;
+  }
+
+  resume(): void {
+    if (this.timer || this.controller.signal.aborted) return;
+    this.since = Date.now();
+    this.timer = setTimeout(() => this.expire(), Math.max(0, this.remaining));
+  }
+
+  pause(): void {
+    if (!this.timer) return;
+    clearTimeout(this.timer);
+    this.timer = null;
+    this.remaining -= Date.now() - this.since;
+    if (this.remaining <= 0) this.expire();
+  }
+
+  stop(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  private expire(): void {
+    this.timer = null;
+    this.controller.abort(new Error(`Flow run exceeded its active-execution budget of ${this.budgetMs} ms`));
+  }
+}
+
 export async function runFlow(graph: FlowGraph, input: Record<string, unknown>, env: Record<string, unknown> = {}): Promise<FlowRunResult> {
+  if (graph.nodes.length > FLOW_MAX_NODES) {
+    return { status: 'error', steps: {}, error: `Flow graph has ${graph.nodes.length} nodes; at most ${FLOW_MAX_NODES} are allowed` };
+  }
   const nodesById = new Map(graph.nodes.map((n) => [n.id, n]));
   const entry = graph.entry ?? graph.nodes[0]?.id;
   if (!entry) return { status: 'error', steps: {}, error: 'Empty flow graph' };
 
+  // Every run has a deadline: the caller's (manual runs) and the platform's
+  // active-execution budget, so an event or webhook run of slow requests
+  // cannot hold a worker for as long as its graph is long.
+  const controller = new AbortController();
+  const deadline = new ActiveDeadline(flowRunActiveBudgetMs(env['processEnv']), controller);
+  const parent = env['_signal'] as AbortSignal | undefined;
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
+  deadline.resume();
+  try {
+    return await executeGraph(nodesById, entry, input, { ...env, _signal: signal }, signal, deadline);
+  } finally {
+    deadline.stop();
+  }
+}
+
+async function executeGraph(
+  nodesById: Map<string, FlowNode>,
+  entry: string,
+  input: Record<string, unknown>,
+  env: Record<string, unknown>,
+  signal: AbortSignal,
+  deadline: ActiveDeadline,
+): Promise<FlowRunResult> {
   const ctx: FlowRunContext = { input, steps: {}, env };
   let cursor: string | null = entry;
   const visited = new Set<string>();
-  const signal = env['_signal'] as AbortSignal | undefined;
 
   while (cursor) {
     // A cancelled or timed-out run starts no further node, so no downstream
     // side effect runs after the caller gave up (J10, #517).
-    if (signal?.aborted) {
+    if (signal.aborted) {
       return { status: 'error', steps: ctx.steps, error: `Flow cancelled before node ${cursor}` };
     }
     if (visited.has(cursor)) {
@@ -469,7 +594,15 @@ export async function runFlow(graph: FlowGraph, input: Record<string, unknown>, 
     if (!handler) return { status: 'error', steps: ctx.steps, error: `Unknown operation: ${node.key}` };
 
     try {
-      const output = await handler(ctx, node.options ?? {}, node);
+      // Sleep time is not active execution (see ActiveDeadline).
+      const waits = node.key === 'sleep';
+      if (waits) deadline.pause();
+      let output: unknown;
+      try {
+        output = await handler(ctx, node.options ?? {}, node);
+      } finally {
+        if (waits) deadline.resume();
+      }
       ctx.steps[node.id] = output;
       ctx.steps['previous'] = output;
       const branches = node.branches;

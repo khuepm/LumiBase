@@ -67,7 +67,8 @@ export function usePermissions(): PermissionHelpers {
         sources: [{ policyId: 'admin', policyName: 'Admin bypass' }],
       };
     }
-    return bundle.byKey[`${collection}::${action}`] ?? null;
+    // `?.`: a malformed bundle (no `byKey`) denies instead of crashing the screen.
+    return bundle.byKey?.[`${collection}::${action}`] ?? null;
   };
 
   const can = (collection: string, action: PermissionAction): boolean => {

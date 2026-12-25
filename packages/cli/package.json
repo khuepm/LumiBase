@@ -1,6 +1,6 @@
 {
   "name": "lumibase",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "LumiBase in one package — the JS/TS client (re-exports @lumibase/sdk) plus the `lumibase` CLI: generate TypeScript types from a live schema, check your setup, scaffold a project.",
   "license": "Apache-2.0",
   "type": "module",
@@ -37,7 +37,7 @@
     "@lumibase/contracts": "workspace:*",
     "@lumibase/sdk": "workspace:*",
     "jiti": "^2.7.0",
-    "mongodb": "^7.0.0",
+    "mongodb": "^7.10.1",
     "picocolors": "^1.1.1"
   },
   "devDependencies": {

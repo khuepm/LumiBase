@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-10-17T16:36:19.353Z
+version: 3
+lastUpdated: 2026-12-12T19:32:27.316Z
 sourceLang: en
-contentHash: 2c8b40db1b62f0c8
-codeVerified: 2026-10-17T16:36:19.353Z
-codeVerifiedHash: 2c8b40db1b62f0c8
+contentHash: cb95d89b11c2af02
+codeVerified: 2026-12-19T14:13:46.959Z
+codeVerifiedHash: cb95d89b11c2af02
 codeVerifiedClaims: 24
 ---
 
@@ -83,7 +83,7 @@ These are the building blocks every topology composes. **[Platform]**
 ┌─ cell: shared ────────────────────────────────┐
 │ ingress (Caddy / your proxy)                  │
 │   → cms (image :X.Y.Z, N replicas)            │
-│   → postgres · redis · minio                  │
+│   → postgres · redis · rustfs                 │
 └───────────────────────────────────────────────┘
 tenant-a.com ─┐
 tenant-b.vn  ─┼─→ same ingress → Host-based site resolution
@@ -267,7 +267,7 @@ and the tenant's data export — plus standard PostgreSQL tooling:
   Core version is ≥ the tenant's pinned version first.
 - **Docker ↔ Workers (T1 ↔ T4):** the Core codebase is runtime-portable; the
   work is in the stateful services (Postgres ↔ Hyperdrive-fronted Postgres,
-  MinIO ↔ R2, Redis ↔ KV). Plan it as a data migration, not a code migration.
+  RustFS ↔ R2, Redis ↔ KV). Plan it as a data migration, not a code migration.
 
 Always rehearse on a staging lane with a copy of the tenant's data before the
 production window.

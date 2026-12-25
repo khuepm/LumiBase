@@ -62,3 +62,21 @@ export function validationErrorsFrom(err: unknown, knownFields: Iterable<string>
   }
   return out;
 }
+
+/**
+ * Field name → the languages a refused write complained about (#1164 LM5).
+ * Read from the structured `issues` of the error; an older server sends none
+ * and the result is empty.
+ */
+export function validationLocalesFrom(err: unknown): Record<string, string[]> {
+  const e = err as { body?: { errors?: Array<{ issues?: Array<{ field?: unknown; locale?: unknown }> }> } } | null;
+  const out: Record<string, string[]> = {};
+  for (const issue of e?.body?.errors?.[0]?.issues ?? []) {
+    if (typeof issue.field !== 'string' || typeof issue.locale !== 'string') continue;
+    const key = issue.field.split('.')[0] ?? '';
+    if (!key) continue;
+    const list = (out[key] ??= []);
+    if (!list.includes(issue.locale)) list.push(issue.locale);
+  }
+  return out;
+}

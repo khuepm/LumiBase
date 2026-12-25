@@ -1,3 +1,4 @@
+import { LocaleRequestError, localeMetaOf, resolveLocaleRequest } from '../services/locale-resolution';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
@@ -12,11 +13,11 @@ import {
 import { expectedVersionsFrom, formatItemEtag, parseIfMatch } from '../services/item-etag';
 import type { TreeQuery } from '../services/tree-service';
 import { itemServiceForRequest, permissionServiceForRequest } from '../services/item-service-factory';
+import { SETTABLE_TRANSLATION_STATUSES } from '@lumibase/contracts/field';
 import { ContentVersionError, ContentVersionService } from '../services/content-version-service';
 import { DependentsError, DependentsService, type ResolveAction } from '../services/dependents-service';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq } from 'drizzle-orm';
-import { scopeSite, settings } from '@lumibase/database';
 import {
   ExportError,
   planExport,
@@ -29,6 +30,7 @@ import { isPublicationState, PUBLICATION_STATES, type PublicationState } from '.
 import { ItemDuplicateService } from '../services/item-duplicate';
 import { ItemReorderService, isManualSort } from '../services/item-reorder';
 import { SchemaService } from '../services/schema-service';
+import { siteLanguageCodes } from '../services/language-registry';
 
 /**
  * /items/:collection — generic CRUD over the items store.
@@ -43,6 +45,12 @@ const filterSchema: z.ZodType<unknown> = z.lazy(() =>
 
 const listQuerySchema = z.object({
   fields: z.string().optional(),
+  // Locale resolution (#1164 LM6): one flat value per translatable field.
+  locale: z.string().max(64).optional(),
+  // `true` (registry chain, default), `false`, or a comma-separated list of languages.
+  fallback: z.string().max(512).optional(),
+  // `approved`: only approved translations (#1164 LM12). Needs `locale`.
+  translations: z.string().max(16).optional(),
   filter: z.string().optional(),
   sort: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
@@ -144,6 +152,13 @@ export function requestItemOptions(
 const buildService = (c: Context<AppEnv>) => itemServiceForRequest(c, requestItemOptions(c));
 
 const toError = (err: unknown) => {
+  if (err instanceof LocaleRequestError) {
+    return { status: err.status, body: { errors: [{ code: err.code, message: err.message }] } };
+  }
+  if (err instanceof ItemServiceError && err.issues?.length) {
+    // `issues` names each field and, for a translatable field, the language (#1164).
+    return { status: err.status, body: { errors: [{ code: err.code, message: err.message, issues: err.issues }] } };
+  }
   if (err instanceof ItemServiceError || err instanceof ContentVersionError) {
     return { status: err.status, body: { errors: [{ code: err.code, message: err.message }] } };
   }
@@ -177,7 +192,9 @@ itemsRouter.get('/:collection', async (c) => {
     const fields = parsed.data.fields ? parsed.data.fields.split(',') : undefined;
     const deep = parseDeepQueryParams(searchParams);
     const sort = parsed.data.sort ? parsed.data.sort.split(',') : undefined;
+    const locale = await resolveLocaleRequest(c.get('db'), c.get('siteId'), parsed.data);
     const result = await buildService(c).list(c.req.param('collection'), {
+      locale,
       fields,
       deep,
       filter,
@@ -189,6 +206,8 @@ itemsRouter.get('/:collection', async (c) => {
       tree,
       modifiedSincePublish: parsed.data.modifiedSincePublish === 'true',
     });
+    // `meta.locale` says which language each fallen-back field came from.
+    if (locale) return c.json({ ...result, meta: { ...result.meta, locale: localeMetaOf(locale) } });
     return c.json(result);
   } catch (err) {
     const { status, body } = toError(err);
@@ -245,18 +264,6 @@ const exportQuerySchema = z.object({
 const csvList = (v: string | undefined) =>
   v ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
 
-/** Site locales from the `locales` setting (`value.supported`), as Studio reads them. */
-async function siteLocales(c: Context<AppEnv>): Promise<string[]> {
-  const [row] = await c
-    .get('db')
-    .select({ value: settings.value })
-    .from(settings)
-    .where(and(eq(settings.key, 'locales'), scopeSite(settings.siteId, c.get('siteId'))))
-    .limit(1);
-  const supported = (row?.value as { supported?: unknown } | undefined)?.supported;
-  return Array.isArray(supported) ? supported.filter((l): l is string => typeof l === 'string') : ['en', 'vi'];
-}
-
 /**
  * GET /items/:collection/export — stream the collection as CSV or JSON.
  * Uses the caller's `read` permission (row filters and field masks apply), the
@@ -295,7 +302,7 @@ itemsRouter.get('/:collection/export', async (c) => {
       collection,
       schemaFields: meta.fields,
       relations: meta.relations,
-      siteLocales: await siteLocales(c),
+      siteLocales: await siteLanguageCodes(c.get('db'), c.get('siteId')),
       options,
     });
     // Relation reads are checked lazily during expansion, i.e. mid-stream;
@@ -368,8 +375,15 @@ itemsRouter.get('/:collection/:id', async (c) => {
   const fields = c.req.query('fields')?.split(',');
   const deep = parseDeepQueryParams(searchParams);
   try {
-    const meta: ItemDetailMeta = {};
+    const locale = await resolveLocaleRequest(c.get('db'), c.get('siteId'), {
+      locale: c.req.query('locale'),
+      fallback: c.req.query('fallback'),
+      translations: c.req.query('translations'),
+    });
+    const meta: ItemDetailMeta = { locale };
     const data = await buildService(c).detail(c.req.param('collection'), c.req.param('id'), fields, deep, meta);
+    // A flattened read is not the basis of a write, so it carries no ETag for If-Match.
+    if (locale) return c.json({ data, meta: { locale: localeMetaOf(locale) } });
     setItemEtag(c, meta.version);
     return c.json({ data });
   } catch (err) {
@@ -399,6 +413,43 @@ itemsRouter.patch('/:collection/:id', async (c) => {
     const data = await buildService(c).patch(c.req.param('collection'), c.req.param('id'), parsed.data, writeOptionsFrom(c));
     setItemEtag(c, (data as { version?: unknown }).version);
     return c.json({ data });
+  } catch (err) {
+    const { status, body } = toError(err);
+    return c.json(body, status as 400);
+  }
+});
+
+/**
+ * GET /items/:collection/:id/translation-status — workflow status of the
+ * item's translations per field and language, and the languages the caller
+ * may write (#1164 LM12).
+ */
+itemsRouter.get('/:collection/:id/translation-status', async (c) => {
+  try {
+    return c.json({ data: await buildService(c).translationStatus(c.req.param('collection'), c.req.param('id')) });
+  } catch (err) {
+    const { status, body } = toError(err);
+    return c.json(body, status as 400);
+  }
+});
+
+const translationStatusSchema = z.object({
+  language: z.string().min(2).max(35),
+  status: z.enum(SETTABLE_TRANSLATION_STATUSES),
+  fields: z.array(z.string().min(1)).max(500).optional(),
+});
+
+/**
+ * PATCH /items/:collection/:id/translation-status — mark the item's values in
+ * one language as `machine`, `draft`, `review` or `approved` (#1164 LM12).
+ */
+itemsRouter.patch('/:collection/:id/translation-status', async (c) => {
+  const parsed = translationStatusSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
+  }
+  try {
+    return c.json({ data: await buildService(c).setTranslationStatus(c.req.param('collection'), c.req.param('id'), parsed.data) });
   } catch (err) {
     const { status, body } = toError(err);
     return c.json(body, status as 400);

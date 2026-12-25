@@ -75,7 +75,7 @@ REDIS_URL=rediss://default:token@us1-abc-12345.upstash.io:6379
 ### S3 Endpoint Examples
 
 ```bash
-# MinIO (local development)
+# RustFS (local development)
 S3_ENDPOINT=http://localhost:9000
 
 # AWS S3 (set S3_REGION to the bucket's region)
@@ -186,7 +186,7 @@ The following values are pre-configured in `docker/.env.example` for local devel
 LUMIBASE_RUNTIME=docker
 DATABASE_URL=postgresql://lumibase:lumibase_dev@postgres:5432/lumibase
 REDIS_URL=redis://redis:6379
-S3_ENDPOINT=http://minio:9000
+S3_ENDPOINT=http://rustfs:9000
 S3_ACCESS_KEY=minioadmin
 S3_SECRET_KEY=minioadmin
 S3_BUCKET=lumibase-media

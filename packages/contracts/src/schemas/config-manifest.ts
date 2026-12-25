@@ -107,6 +107,8 @@ export const FieldConfigSchema = z
     readonly: z.boolean().optional(),
     hidden: z.boolean().optional(),
     encrypted: z.boolean().optional(),
+    /** The field stores one value per language (ADR-1164 §2). */
+    translatable: z.boolean().optional(),
     classification: z.string().nullable().optional(),
     versioned: z.boolean().optional(),
     rawEnabled: z.boolean().optional(),

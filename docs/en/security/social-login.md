@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-17T14:48:10.354Z
-contentHash: 45c827d2ac79aab9
-codeVerified: 2026-12-17T14:48:10.354Z
-codeVerifiedHash: 45c827d2ac79aab9
+version: 9
+lastUpdated: 2026-12-18T20:52:31.834Z
+contentHash: b903954b62126cdb
+codeVerified: 2026-12-18T20:52:31.834Z
+codeVerifiedHash: b903954b62126cdb
 codeVerifiedClaims: 62
 ---
 
@@ -90,6 +90,7 @@ account. On `exchange`:
 | Situation | Result |
 |---|---|
 | The provider identity is already linked | Sign in that account (it must be `active`). |
+| Same, but the account has Studio access on **this** site (or is the bootstrap admin) | `403 SOCIAL_SIGN_IN_NOT_ALLOWED` — a staff account signs in at `/auth/login`, where its second factor is challenged. Its linked identity still signs it in on sites where it is a member only. |
 | New identity, **no** account with this email | Create an `active` account with the site's `subscriber` role, link the identity. Requires a provider-verified email. |
 | New identity, an account with this email exists, the provider is a **built-in** one (Google, Apple, GitHub) and verified the email, the account verified its own address, and the account is a member-only account | Link automatically, then sign in. If the account has a second factor, nothing is linked until it is verified (§2a). |
 | Same, but the provider is a **generic** (site-configured) one, or the account's address is vouched for only by generic identities (no password, every linked identity from a generic provider) | `409 LINK_REQUIRES_SIGN_IN` — a site admin controls what a generic provider asserts (`email_verified`, `trustEmail`), so it never links into an existing account on its own: sign in, then link. |
@@ -120,6 +121,10 @@ A provider assertion proves control of a mailbox or provider account — a first
 factor, like a password. It never replaces a second factor the account has
 enrolled (`apps/cms/src/modules/social-auth/second-factor.ts`):
 
+- **Staff first.** An account with Studio access on the site (or the
+  bootstrap admin) is refused with `403 SOCIAL_SIGN_IN_NOT_ALLOWED` before
+  any challenge: it signs in at `/auth/login`. The challenge below is for
+  member accounts only.
 - **Sign-in.** When the account has a verified TOTP or any passkey, or the
   site's `auth.frontendMfa.mode` is `required`, `exchange` answers exactly
   what `/auth/login` answers after a correct password:

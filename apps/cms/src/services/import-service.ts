@@ -232,7 +232,7 @@ export async function createImportJob(input: {
   format: ExportFormat;
   mode: ImportMode;
   body: string;
-  schemaFields: Pick<CompiledField, 'name' | 'type' | 'interface'>[];
+  schemaFields: Pick<CompiledField, 'name' | 'type' | 'interface' | 'translatable'>[];
   principal: AuthenticatedPrincipalRef;
   createdBy: string | null;
   config: ImportConfig;
@@ -417,7 +417,7 @@ async function loadChunk(
   deps: ImportStepDeps,
   job: ImportJobRow,
   owner: string,
-  fields: Pick<CompiledField, 'name' | 'type' | 'interface'>[],
+  fields: Pick<CompiledField, 'name' | 'type' | 'interface' | 'translatable'>[],
 ): Promise<ImportRecord[]> {
   const [found] = await deps.db
     .select({ records: importChunks.records })

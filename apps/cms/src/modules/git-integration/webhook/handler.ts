@@ -10,7 +10,7 @@
  */
 import type { Context } from 'hono';
 import { and, eq } from 'drizzle-orm';
-import { gitIntegrations, gitWebhookEvents } from '@lumibase/database';
+import { gitIntegrations, gitPullRequests, gitWebhookEvents } from '@lumibase/database';
 import type { AppEnv } from '../../../env';
 import { scopedDbFor } from '../../../middleware/db';
 import { prepareSiteDatabase } from '../../../middleware/db-routing';
@@ -19,9 +19,18 @@ import { AuditLogger } from '../../audit/logger';
 import { AutonomyService } from '../../../services/autonomy-service';
 import { decryptSecretValue } from '../crypto';
 import { getGitConfig } from '../config';
-import { PreviewEnvManager } from '../preview';
+import { PreviewEnvManager, previewCommitStatus, previewPolicyFrom, type EnsurePreviewOutcome } from '../preview';
+import { parseRepoFullName } from '../providers/types';
+import { runDetached } from '../../../lib/detached';
+import { runMergeTrigger } from '../gitops-trigger';
+import { ciFailureFrom, ciSuccessJobKey, llmFixModel } from '../git-sync-agent';
+import { ciFixEnabled, resetFixAttempts, runGitSyncFix } from '../git-sync-runner';
+import { backgroundAiScope, resolveBudgetedConfiguredLLM } from '../../../services/ai-provider-resolution';
+import { generationBudgetForJob } from '../../../services/generation-quota';
+import { getProvider } from '../providers/factory';
 import { processEvent, type ProcessEventResult } from './processor';
 import type { WebhookProvider } from './verify';
+import type { GitProvider } from '../providers/types';
 import {
   extractRepoFullName,
   isWebhookProvider,
@@ -140,12 +149,9 @@ export async function handleWebhook(c: Context<AppEnv>): Promise<Response> {
     await runPreviewSideEffects(c, {
       db,
       siteId,
-      integrationId,
+      integration,
       isDev,
       outcome,
-      previewEnabled:
-        (integration.syncConfig as Record<string, unknown> | null)?.preview ===
-        true,
     });
     await runCiSideEffects({
       db,
@@ -155,6 +161,38 @@ export async function handleWebhook(c: Context<AppEnv>): Promise<Response> {
       outcome,
       requestId: c.get('requestId') ?? null,
     });
+    // Merge/push to the tracked branch → auto-reconcile (#350). Detached: a
+    // reconcile reads the repo and may take longer than the provider waits.
+    const cache = c.get('runtime').cache;
+    const resolveProvider = (row: typeof integration) =>
+      getProvider(row, { encryptionKey: cfg.encryptionKey ?? '', cache, githubApp: cfg.githubApp });
+    await runGitSyncSideEffects(c, {
+      db,
+      siteId,
+      integration,
+      provider,
+      event: result.event ?? 'unknown',
+      payload,
+      resolveProvider,
+    });
+    runDetached(
+      c,
+      runMergeTrigger({
+        db,
+        cache,
+        siteId,
+        row: integration,
+        provider,
+        event: result.event ?? 'unknown',
+        payload,
+        requestId: c.get('requestId') ?? null,
+        resolveProvider,
+      }).catch((err: unknown) => {
+        console.warn('[gitops-trigger] reconcile failed', {
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }),
+    );
     await db
       .update(gitWebhookEvents)
       .set({ processed: true, processedAt: new Date() })
@@ -216,6 +254,68 @@ async function runCiSideEffects(args: {
   }
 }
 
+/**
+ * The git-sync agent (#351): a failed CI run starts the fix loop in the
+ * background (opt-in, gated in `runGitSyncFix`); a green run of the same job
+ * clears its failure count. Best-effort.
+ */
+async function runGitSyncSideEffects(
+  c: Context<AppEnv>,
+  args: {
+    db: Database;
+    siteId: string;
+    integration: typeof gitIntegrations.$inferSelect;
+    provider: WebhookProvider;
+    event: string;
+    payload: Record<string, unknown>;
+    resolveProvider: (row: typeof gitIntegrations.$inferSelect) => Promise<GitProvider>;
+  },
+): Promise<void> {
+  const runtime = c.get('runtime');
+  const { db, siteId, integration } = args;
+  try {
+    const green = ciSuccessJobKey(args.provider, args.event, args.payload);
+    if (green) await resetFixAttempts(runtime.cache, siteId, integration.id, green);
+  } catch {
+    // a stale counter only delays the next fix attempt
+  }
+  const failure = ciFailureFrom(args.provider, args.event, args.payload);
+  if (!failure || !ciFixEnabled(integration)) return;
+  const env = (c.env ?? {}) as unknown as Record<string, unknown>;
+  runDetached(
+    c,
+    runGitSyncFix(
+      {
+        db,
+        cache: runtime.cache,
+        storage: runtime.storage,
+        siteId,
+        row: integration,
+        resolveProvider: args.resolveProvider,
+        requestId: c.get('requestId') ?? null,
+        resolveModel: async () => {
+          const llm = await resolveBudgetedConfiguredLLM(
+            backgroundAiScope({ runtime, env, siteId, db }),
+            generationBudgetForJob({
+              db,
+              siteId,
+              cache: runtime.cache,
+              principal: null,
+              env: env as Readonly<Record<string, string | undefined>>,
+            }),
+          );
+          return llm ? llmFixModel(llm.provider, llm.pricing) : null;
+        },
+      },
+      failure,
+    ).catch((err: unknown) => {
+      console.warn('[git-sync] fix loop failed', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }),
+  );
+}
+
 const CLOSED_ACTIONS = new Set(['closed', 'close', 'merge', 'merged']);
 
 /**
@@ -228,37 +328,56 @@ async function runPreviewSideEffects(
   args: {
     db: Database;
     siteId: string;
-    integrationId: string;
+    integration: typeof gitIntegrations.$inferSelect;
     isDev: boolean;
     outcome: ProcessEventResult;
-    previewEnabled: boolean;
   },
 ): Promise<void> {
-  if (!args.previewEnabled || !args.outcome.pr) return;
+  const syncConfig = args.integration.syncConfig as Record<string, unknown> | null;
+  if (syncConfig?.['preview'] !== true || !args.outcome.pr) return;
   const cfg = getGitConfig(c);
+  const runtime = c.get('runtime');
   const manager = new PreviewEnvManager({
     db: args.db,
     scopedDb: (id) => scopedDbFor(c, id),
-    runtime: c.get('runtime'),
+    runtime,
     siteId: args.siteId,
-    integrationId: args.integrationId,
+    integrationId: args.integration.id,
     publicBaseUrl: cfg.publicBaseUrl,
     isDev: args.isDev,
+    policy: previewPolicyFrom(syncConfig),
   });
   const pr = args.outcome.pr;
-  try {
-    if (CLOSED_ACTIONS.has(pr.action) || pr.state === 'closed' || pr.state === 'merged') {
+  if (CLOSED_ACTIONS.has(pr.action) || pr.state === 'closed' || pr.state === 'merged') {
+    try {
       await manager.destroy(pr.id);
-    } else {
-      await manager.ensureForPullRequest({
-        prId: pr.id,
-        number: pr.number,
-        state: pr.state,
-      });
+    } catch (err) {
+      console.warn('[git-preview] teardown failed', { err: err instanceof Error ? err.message : String(err) });
     }
+    return;
+  }
+  let result: EnsurePreviewOutcome | { status: 'error' };
+  try {
+    result = await manager.ensureForPullRequest({ prId: pr.id, number: pr.number, state: pr.state });
   } catch (err) {
-    console.warn('[git-preview] side-effect failed', {
-      err: err instanceof Error ? err.message : String(err),
+    console.warn('[git-preview] provisioning failed', { err: err instanceof Error ? err.message : String(err) });
+    result = { status: 'error' };
+  }
+  // Report on the PR head so a failure is never silent (#352). Best-effort.
+  try {
+    const [row] = await args.db
+      .select({ headSha: gitPullRequests.headSha })
+      .from(gitPullRequests)
+      .where(and(eq(gitPullRequests.siteId, args.siteId), eq(gitPullRequests.id, pr.id)))
+      .limit(1);
+    if (!row?.headSha) return;
+    const provider = await getProvider(args.integration, {
+      encryptionKey: cfg.encryptionKey ?? '',
+      cache: runtime.cache,
+      githubApp: cfg.githubApp,
     });
+    await provider.postCommitStatus(parseRepoFullName(args.integration.repoFullName), row.headSha, previewCommitStatus(result));
+  } catch {
+    // missing write scope must not fail the webhook
   }
 }

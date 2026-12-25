@@ -1,10 +1,10 @@
 ---
-version: 45
-lastUpdated: 2026-12-17T13:19:46.630Z
+version: 47
+lastUpdated: 2026-12-20T08:44:44.417Z
 sourceLang: en
-contentHash: da239049ae67fbb6
-codeVerified: 2026-12-17T13:19:46.630Z
-codeVerifiedHash: da239049ae67fbb6
+contentHash: a978be16891b01d5
+codeVerified: 2026-12-20T08:44:44.417Z
+codeVerifiedHash: a978be16891b01d5
 codeVerifiedClaims: 220
 ---
 
@@ -329,6 +329,11 @@ The audience wall is **defense-in-depth**: even if a role were
 misconfigured to grant `appAccess`, a `frontend` token is rejected before
 the policy bundle is consulted.
 
+Sign-in itself is shared, so an account without `appAccess` still gets a
+session. When Studio's first request answers `403 APP_ACCESS_DENIED`, Studio
+opens its **No access to Studio** page (`/no-access`, under the admin path
+when there is one), which explains the refusal and offers to sign out.
+
 **Signature.** Session tokens are HS256 over `JWT_SECRET` by default. A
 deployment can sign them with an ES256 key pair instead, so other services can
 verify them from `/.well-known/jwks.json`; see
@@ -560,6 +565,12 @@ Security model (`services/auth/refresh-token.ts`, table `lumibase_refresh_tokens
   row `refresh_grace_used` and the auth event `session.refresh_grace`, with
   the user and session ids, the realm, the rotation's age in ms and a keyed
   per-site hash of the `User-Agent` — no token, no IP, no raw `User-Agent`.
+- **Realm never widens** — every renewal resolves roles and realm again, so a
+  role demoted out of Studio renews as `frontend`. The reverse is refused: a
+  `frontend` family (social sign-in, email code, magic link, site passkey —
+  none of them challenges a staff second factor) whose account now has Studio
+  access on the site is revoked with `401 SIGN_IN_REQUIRED`, and the user signs
+  in again at `/auth/login`.
 
 **Transport — both:** the token is set as an `httpOnly` cookie (path-scoped
 to `/api/v1/auth`) **and** returned in the body. Cookie suits browser apps;

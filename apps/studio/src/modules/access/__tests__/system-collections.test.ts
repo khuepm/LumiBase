@@ -70,6 +70,14 @@ describe('access system collection grouping', () => {
     }
   });
 
+  it('offers the translation memory and paid machine translation grants (`/api/v1/tm`)', () => {
+    for (const isAdmin of [false, true]) {
+      const translation = buildAccessCollectionGroups(['posts'], isAdmin).find((group) => group.id === 'translation');
+      expect(translation?.options.map((option) => option.name)).toEqual(['lumibase_machine_translation', 'lumibase_translation_memory']);
+      expect(translation?.options.every((option) => option.fromSystemContract && !option.sensitive)).toBe(true);
+    }
+  });
+
   it('lists deploy grants in a Deployments group after AI usage (#743)', () => {
     const groups = buildAccessCollectionGroups(['lumibase_deploy:tgt_custom'], false);
     const ids = groups.map((group) => group.id);

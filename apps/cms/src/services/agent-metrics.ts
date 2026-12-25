@@ -113,6 +113,54 @@ export const agentWriteBudgetDenialsTotal = new Counter({
   registers: [register],
 });
 
+/**
+ * Write-budget checks that failed CLOSED because the shared counter could not
+ * answer (`no_counter`, `counter_error`, `counter_invalid`). Every one is a
+ * deferred write; a non-zero rate means the cache, not the budget, is limiting.
+ */
+export const agentWriteBudgetUnavailableTotal = new Counter({
+  name: 'lumibase_agent_write_budget_unavailable_total',
+  help: 'Agent write-budget checks denied because the shared counter was unavailable',
+  labelNames: ['reason'] as const,
+  registers: [register],
+});
+
+/**
+ * Reconciler dispatch work a tick left for the next one because its time
+ * budget ran out: `site` = sites not visited, `goal` = goals fetched but not
+ * reached. Sustained non-zero values mean dispatch is slower than the backlog.
+ */
+export const agentDispatchDeferredTotal = new Counter({
+  name: 'lumibase_agent_dispatch_deferred_total',
+  help: 'Reconciler dispatch sites/goals left for the next tick by the tick time budget',
+  labelNames: ['kind'] as const,
+  registers: [register],
+});
+
+/**
+ * Reconciler goal deferrals (a run the write budget or the load guard said
+ * "not now" to), by where the backoff stands: `growing` (1, 2, 4 … minutes) or
+ * `capped` (the hourly ceiling). A deferral never blocks a goal, so a sustained
+ * `capped` rate is the signal that goals are waiting out an outage — typically
+ * the shared counter (Redis / the Durable Object) being unavailable.
+ */
+export const agentGoalDeferralsTotal = new Counter({
+  name: 'lumibase_agent_goal_deferrals_total',
+  help: 'Reconciler goal deferrals by backoff state (growing or capped at one hour)',
+  labelNames: ['backoff'] as const,
+  registers: [register],
+});
+
+/**
+ * Sites whose reconciler dispatch pass threw. The tick logs and skips them; the
+ * site keeps its rotation key and goes first next tick.
+ */
+export const agentDispatchSiteFailuresTotal = new Counter({
+  name: 'lumibase_agent_dispatch_site_failures_total',
+  help: 'Reconciler dispatch site passes that failed with an error',
+  registers: [register],
+});
+
 // ── Content OS rollout metrics (content-os task 20.2; Req 9.5) ──────────────
 
 /**
