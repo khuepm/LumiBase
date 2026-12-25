@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { SignJWT } from 'jose';
 import { eq, inArray, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   apiKeyPolicies, apiKeys, collections, fields, items, permissions, policies, rolePolicies, roles, settings, sites, userSites, users, type Database,
 } from '@lumibase/database';
@@ -217,7 +217,7 @@ describe.skipIf(!hasDbIntegrationUrl)('search answers a caller like the items AP
     await expectSame(await session(ANN), [match]);
   });
 
-  it('an item outside its publication window', async () => {
+  it('publication dates count exactly as they do for the items API', async () => {
     const hour = 3_600_000;
     const at = (offset: number) => new Date(Date.now() + offset);
     await allow({});
@@ -254,6 +254,25 @@ describe.skipIf(!hasDbIntegrationUrl)('search answers a caller like the items AP
     await allow({});
     await expectSame(await session(ANN), all);
     expect((await get(null, '/api/v1/search?q=x&collection=posts&limit=201')).status).toBe(400);
+  });
+
+  it('checks 200 hits with as many queries as one hit', async () => {
+    const all = Array.from({ length: 200 }, (_, i) => `item-${i}`);
+    await db.insert(items).values(all.map((id) => ({ id, siteId: SITE, collectionId: posts, status: 'published', data: { title: 'x' } })));
+    await search.index(searchIndexName(SITE, 'posts'), all.map((id) => ({ id, title: 'x' })));
+    await allow({});
+    const queries = async (limit: number) => {
+      const select = vi.spyOn(db, 'select');
+      const { body } = await get(null, `/api/v1/search?q=x&collection=posts&limit=${limit}`);
+      expect(body.data).toHaveLength(limit);
+      const count = select.mock.calls.length;
+      select.mockRestore();
+      return count;
+    };
+    await queries(1); // fills the caches
+    const one = await queries(1);
+    expect(one).toBeGreaterThan(0);
+    expect(await queries(200)).toBe(one);
   });
 
   it('an id the engine returns as a number', async () => {

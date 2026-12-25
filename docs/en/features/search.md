@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-12-25T07:22:25.661Z
+version: 12
+lastUpdated: 2026-12-25T07:36:26.044Z
 sourceLang: en
-contentHash: 32faccaa21c41788
-codeVerified: 2026-12-25T07:22:25.661Z
-codeVerifiedHash: 32faccaa21c41788
+contentHash: 69934f946b6917b8
+codeVerified: 2026-12-25T07:36:26.044Z
+codeVerifiedHash: 69934f946b6917b8
 codeVerifiedClaims: 18
 ---
 
@@ -205,7 +205,7 @@ Through the API, page by page: `POST /api/v1/search/reindex` (site admin) with `
 | `removed` | Documents without a live item that this call removed. The engine applies removals later, so a document can be counted twice |
 | `orphanScan` | On the last page. `complete`: no document without a live item is left. `partial`: that could not be established, because the index kept changing or the search provider cannot list its documents; run it again at a quieter time |
 
-When no item of a page could be sent, or the engine cannot be reached for the check, the call answers `503`. Repeat it with the same cursor.
+When no item of a page could be sent, or the engine cannot be reached for the check, the call answers `503`. Repeat it with the same cursor. If the engine refuses the removal of an item deleted while a reindex runs, its document stays until the next reindex; search does not return it.
 
 ## SearchProvider interface
 
