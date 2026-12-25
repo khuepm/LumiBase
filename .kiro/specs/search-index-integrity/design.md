@@ -153,6 +153,38 @@ Thiết kế do implementer đề xuất ở vòng phản biện (O5), research 
 xoá (bằng chứng xoá không phụ thuộc engine); lần thử lại không ghi `data_erased` thứ hai với số
 đếm khác; `subjectHash` không đổi khi `scope` có thêm `searchPending`.
 
+### 4.6 Slice 1.7 — field mã hoá (Req 5c)
+
+Phía ghi:
+
+- `ItemService.indexItem` (`item-service.ts:3628`) bỏ các field `encrypted` của schema đã biên
+  dịch khỏi `data` **trước** khi dựng job hoặc tài liệu, ở cả hai nhánh (queue, trực tiếp).
+  `dataHash` không đổi (băm của dữ liệu đã lưu).
+- `searchLocalizationFor` (`services/search-localization.ts:44`) loại field mã hoá khỏi
+  `fields`, `blocks`, `plain` ⇒ không có lá `_l10n` / `_flat` và không vào
+  `attributesToSearchOn`.
+- Worker (`content-indexing-worker.ts`, `processSearchIndexJob`): đọc danh sách field mã hoá
+  của collection (cache theo batch) và bỏ chúng khỏi `payload.data` trước `buildSearchDocument`,
+  để job xếp hàng từ trước nâng cấp không ghi giá trị cũ.
+- Bỏ khoá, không ghi giá trị thay thế: một chuỗi thay thế vẫn là text tìm được và vẫn có thể
+  thành `_title`.
+
+Phía đọc (`routes/search.ts`), cho mọi người gọi, trước `maskSearchHit`:
+
+- lấy tập field mã hoá từ `schemaService.getCompiled(collection)`;
+- bỏ các khoá đó khỏi Hit; tính lại `deriveTitle(id, phần còn lại, _lang)`; nếu khác `_title`
+  đã lưu thì ghi đè `_title`. Không bỏ Hit: item vẫn đọc được, chỉ giá trị là không;
+- `unreadableSearchAttribute` coi field mã hoá là không đọc được với mọi người gọi (kể cả khi
+  `fields = ['*']`).
+
+Đã kiểm các đường lân cận **[Chỉ đọc]**: adapter không yêu cầu highlight/snippet/`_formatted`
+của engine (`packages/runtime/src/adapters/*/search.ts`); retrieval index bỏ qua field mã hoá
+và đọc dữ liệu đã lưu, không giải mã (`services/retrieval-index.ts:24,215`); embedding chỉ được
+tạo từ chunk của retrieval index. Không nơi nào trong ba đường đó cần đổi.
+
+Giới hạn còn lại sau slice này (B415): tài liệu cũ nằm trong engine tới khi operator reindex;
+trong lúc đó truy vấn không có `locale` vẫn có thể khớp trên chúng.
+
 ## 5. Ma trận quyền (sau Nhóm 1)
 
 | Người gọi | Collection không có quyền `read` | Row ngoài rule | Row đã xoá | Field ngoài whitelist | Hit của site khác |
@@ -250,7 +282,7 @@ Implementer thêm vào `.kiro/steering/out-of-scope-backlog.md` ở task tài li
 | B412 | Một số đường ghi `lumibase_items` không qua `ItemService` nên không phát job index | 2 (Req 7.3) |
 | B413 | Lỗi `enqueue` của job index không được thử lại; không có đối soát định kỳ (phần còn lại của B181) | 2 (Req 7, 8) |
 | B414 | Index không bị xoá khi xoá/đổi tên collection hoặc xoá site | 2 (Req 8.3) |
-| B415 | Cách tài liệu search xử lý field mã hoá | 2 (Req 9.2) |
+| B415 | Sau slice 1.7: index có từ trước nâng cấp cần operator reindex; chưa tự reindex khi nâng cấp hoặc khi một field được đổi thành `encrypted` | 2 (Req 9.2) |
 | B416 | Nội dung Hit là Snapshot, có thể chậm hơn row | 2 (Req 9.1) |
 | B417 | Consumer queue trên Workers có vẻ làm rơi `l10n` của job index (`cloudflare-content-queue.ts:46-51`) **[Chỉ đọc]** | 2 |
 | B418 | `apps/cms/scripts/reindex.ts`: phân trang OFFSET không ORDER BY, không xoá mồ côi | 2 |
@@ -283,6 +315,6 @@ B181 đóng một phần sau Nhóm 1 (phía đọc); đóng hẳn sau Nhóm 2. H
 - **OD-2 (đã chốt):** erasure, retention hard-delete và crypto-shred gỡ tài liệu ⇒ slice 1.5,
   v2.7.0 (§4.5). Mọi writer khác ⇒ Nhóm 2.
 - **OD-3 (đã chốt):** B415 và B417 ⇒ Nhóm 2, v2.8.0.
-- **OD-4 (còn mở):** điều phối yêu cầu chặn vòng lấy thêm; spec chọn **không có vòng** ở v2.7.0
-  (K5: một lần gọi engine, trang có thể ngắn). Nếu điều phối vẫn muốn lấp đầy trang ở v2.7.0
-  thì cần con trỏ mờ, và research đề nghị trần 3 lần gọi engine, tới trần thì trả trang ngắn.
+- **OD-4 (đã chốt):** không có vòng lấy thêm ở v2.7.0: một lần gọi engine, trang có thể ngắn
+  và được ghi trong docs; con trỏ mờ ở Nhóm 2.
+- **OD-5 (đã chốt):** field mã hoá ⇒ slice 1.7, v2.7.0 (§4.6).

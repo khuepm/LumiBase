@@ -17,7 +17,7 @@
 ## Thứ tự và phụ thuộc
 
 ```
-Nhóm 1 (v2.7.0):  G1-T1 ─► G1-T2 ─► G1-T3 ─► G1-T4 ─► G1-T6 (slice 1.5) ─► G1-T5
+Nhóm 1 (v2.7.0):  G1-T1 ─► G1-T2 ─► G1-T3 ─► G1-T4 ─► G1-T6 (slice 1.5) ─► G1-T7 (slice 1.7) ─► G1-T5
 Nhóm 2 (v2.8.0):  G2-T1 … G2-T6, độc lập với nhau, làm sau khi Nhóm 1 merge
 ```
 
@@ -140,6 +140,34 @@ Nhóm 1 không có migration, không flag, không đổi `packages/runtime`.
   không truyền provider vào `ErasureService` / `sweepRetention` ⇒ ca 1 đỏ; (c) nuốt lỗi gỡ ⇒
   ca 3, 4 đỏ; (d) bỏ phép kiểm DEK/row trong worker ⇒ ca 6 đỏ.
 - **Xong khi:** test xanh; đột biến ghi trong báo cáo; không có migration.
+
+### G1-T7 · 🔒 Slice 1.7: field mã hoá không vào tài liệu, không ra khỏi route (Req 5c)
+
+- **File:** `apps/cms/src/services/item-service.ts` (`indexItem`),
+  `services/search-localization.ts`, `services/content-indexing-worker.ts`,
+  `routes/search.ts` (`unreadableSearchAttribute`, bước bỏ field trước `maskSearchHit`).
+- **Làm:** design §4.6. Viết test **trước**, chạy trên code chưa sửa và ghi vào báo cáo rằng
+  các ca 1, 4, 5 đỏ; rồi mới sửa.
+- **Test:** mới `apps/cms/src/__tests__/search-encrypted-fields.db.integration.test.ts`
+  (Postgres thật, `EnvKeyProvider`, collection có một field thường và một field `encrypted`
+  đứng trước trong `data`; provider trong bộ nhớ):
+  1. người ghi có `read_decrypted`, người ghi không có, người ghi hệ thống, `bulk`,
+     `reindexSearch` do admin gọi: tài liệu trong provider không có khoá của field mã hoá,
+     `_title` không bằng giá trị của nó, không có lá `_l10n`/`_flat` của nó;
+  2. đường queue: payload của job `search:index` không có giá trị đó; một job dựng tay theo
+     dạng cũ (có giá trị) đi qua worker ⇒ tài liệu không có nó;
+  3. search theo `locale`: `attributesToSearchOn` gửi cho provider không có field mã hoá;
+  4. tài liệu **dạng cũ** ghi thẳng vào provider (có giá trị và `_title` bằng giá trị): Hit trả
+     cho người đọc thường, cho người có `read_decrypted` và cho admin đều không có khoá đó, và
+     `_title` là giá trị suy ra từ phần còn lại; đối chứng: items API của cùng người đọc;
+  5. `filter` và `sort` nhắc tới field mã hoá ⇒ 403 `FIELD_FORBIDDEN` với mọi người gọi; ở
+     cross-collection collection đó không được search;
+  6. collection không có field mã hoá: tài liệu và Hit không đổi so với trước (không hồi quy).
+- **Đột biến:** (a) bỏ bước bỏ field trong `indexItem` ⇒ ca 1, 2 đỏ; (b) bỏ bước bỏ field
+  trong worker ⇒ ca 2 (job dạng cũ) đỏ; (c) bỏ bước bỏ field ở route ⇒ ca 4 đỏ; (d) chỉ áp
+  bước ở route cho người không có `read_decrypted` ⇒ ca 4 (admin) đỏ; (e) bỏ nhánh field mã hoá
+  trong `unreadableSearchAttribute` ⇒ ca 5 đỏ.
+- **Xong khi:** test xanh; năm đột biến và kết quả "đỏ trước khi sửa" ghi trong báo cáo.
 
 ### G1-T5 · Tài liệu, CHANGELOG, DoD
 

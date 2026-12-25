@@ -1,7 +1,7 @@
 # Requirements Document — `search-index-integrity` (v2.7.0 · E16)
 
 > Status: **Spec phase 1** (research), đã cập nhật theo quyết định của điều phối và vòng phản
-> biện của implementer (2026-12-25). Nhóm 1, gồm cả slice 1.5, là **bắt buộc** cho v2.7.0: owner
+> biện của implementer (2026-12-25). Nhóm 1, gồm cả slice 1.5 và 1.7, là **bắt buộc** cho v2.7.0: owner
 > chốt không backport, bản sửa chỉ có ở v2.7.0.
 > Nguồn: `.kiro/specs/v2.7.0-portfolio/portfolio.md` §E16 · `agent-operability-contract.md` ·
 > backlog B181 (`.kiro/steering/out-of-scope-backlog.md`). Cây nguồn khảo sát: ứng viên v2.7.0 tại
@@ -174,6 +174,36 @@ tổ hợp hiện để lại tài liệu trong engine.
    lại tài liệu.
 8. Slice này SHALL NOT cần migration.
 
+### Requirement 5c — Field mã hoá không nằm trong tài liệu search (slice 1.7)
+
+**User Story:** Là owner của site, tôi muốn giá trị của field `encrypted` chỉ đi qua đường đọc
+có kiểm quyền giải mã, nên search không lưu và không trả chúng.
+
+Đã xác nhận bằng phép thử cục bộ đầu-cuối rằng search và items API có thể trả lời khác nhau cho
+field mã hoá (chi tiết đã gửi điều phối).
+
+#### Acceptance Criteria
+
+1. Tài liệu search SHALL NOT chứa field có `encrypted: true`, bất kể ai ghi và bằng đường nào
+   (`create`, `patch`, `bulk`, `reindexSearch`, ghi trực tiếp hay qua queue): không có khoá của
+   field, không có giá trị thay thế, không có lá `_l10n` / `_flat` của field, và `_title` SHALL
+   được suy ra từ dữ liệu đã bỏ các field đó.
+2. Payload của job `search:index` SHALL NOT chứa giá trị của field mã hoá. Worker SHALL bỏ các
+   field đó khỏi job đã nằm trong queue từ trước nâng cấp.
+3. Field mã hoá SHALL NOT nằm trong `attributesToSearchOn` của search theo ngôn ngữ.
+4. Route search SHALL bỏ field mã hoá khỏi mọi Hit **cho mọi người gọi**, kể cả admin và người
+   có `read_decrypted`, và SHALL thay `_title` bằng giá trị suy ra từ phần còn lại khi `_title`
+   đã lưu khác giá trị đó. Phép này chạy trước `maskSearchHit`. (Index có từ trước nâng cấp vẫn
+   chứa tài liệu cũ cho tới khi reindex.)
+5. Một `filter` hoặc `sort` nhắc tới field mã hoá SHALL bị từ chối như một attribute không đọc
+   được (`FIELD_FORBIDDEN`, 403; ở cross-collection thì collection đó bị bỏ qua), với mọi người
+   gọi.
+6. Upgrade note SHALL yêu cầu operator chạy `POST /search/reindex` cho mọi collection có field
+   mã hoá, và nói rõ rằng trước khi reindex một truy vấn vẫn có thể **khớp** trên tài liệu cũ
+   (Hit trả về thì đã được bỏ field). CHANGELOG SHALL ghi thay đổi hành vi: field mã hoá không
+   còn tìm được và không còn xuất hiện trong kết quả search.
+7. Slice này SHALL NOT cần migration.
+
 ## Requirements — Nhóm 2 (v2.8.0, không làm trong v2.7.0)
 
 Ghi ở mức đủ để lập kế hoạch; sẽ được viết lại thành tiêu chí kiểm được khi nhóm này bắt đầu.
@@ -204,7 +234,8 @@ Ghi ở mức đủ để lập kế hoạch; sẽ được viết lại thành 
 
 1. Tài liệu SHALL mang phiên bản của row; Hit có phiên bản khác Live row SHALL được dựng lại từ
    Live row hoặc bị bỏ.
-2. Tài liệu SHALL xử lý field mã hoá theo cùng chính sách với items API, kể cả sau `cryptoShred`.
+2. Phần còn lại của field mã hoá sau slice 1.7: tự reindex khi nâng cấp hoặc khi một field
+   được đổi thành `encrypted`, để không còn tài liệu cũ chờ operator.
 
 ### Requirement 10 — Trang đầy và con trỏ
 
