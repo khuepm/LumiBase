@@ -9,7 +9,23 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Fixed
+- **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
+  seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
+  could arrive reversed; on a database whose time zone is not UTC events arrived hours late. A subscription that had
+  received everything turned `stale`, and a pull consumer got 410, after a quiet week.
+- A replay requested during a delivery is no longer undone, a late delivery no longer moves the checkpoint back, and
+  pausing a subscription stops its running backlog.
+- One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
+
+### Changed
+- A new webhook or extension subscription starts at the head of the feed. Use replay to send it the retained history.
+- `POST /cdc/subscriptions/:id/ack` answers 409 `ACK_NOT_ALLOWED` for webhook and extension subscriptions, and
+  `POST …/dispatch` answers `dispatched: false` when this runtime cannot deliver that kind.
+
+### Upgrade
+- Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`. Re-apply
+  `packages/database/migrations/rls-policies.sql` after it.
 
 ## [2.6.0] - 2026-12-24
 

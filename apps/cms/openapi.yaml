@@ -2992,7 +2992,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: Ack regression (cursor rewind)
+          description: Ack regression (cursor rewind), or ACK_NOT_ALLOWED for a webhook or extension subscription
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

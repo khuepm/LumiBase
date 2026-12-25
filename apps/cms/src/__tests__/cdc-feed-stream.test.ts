@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Hono } from 'hono';
-import { decodeCdcCursor, encodeCdcCursor } from '@lumibase/contracts';
+import { decodeCdcCursor, encodeCdcCursor, type CdcCursor } from '@lumibase/contracts';
 import type { AppEnv } from '../env';
 import {
   createCdcFeedRouter,
@@ -77,9 +77,9 @@ interface Harness {
 
 function harness(
   events: StoredChangeEvent[],
-  opts: { maxSeconds?: number; batchSize?: number; frontend?: boolean; denied?: boolean; siteId?: string } = {},
+  opts: { maxSeconds?: number; batchSize?: number; frontend?: boolean; denied?: boolean; siteId?: string; pruned?: CdcCursor } = {},
 ): Harness {
-  const store = new InMemoryCdcEventStore([...events]);
+  const store = new InMemoryCdcEventStore([...events], opts.pruned ? { [SITE]: opts.pruned } : {});
   // Well past every seeded event, so the 2 s safety lag hides none of them.
   const clock = { ms: T0 + 60_000 };
   const onSleep: Array<() => void> = [];
@@ -244,7 +244,7 @@ describe('GET /stream — Change Feed over Server-Sent Events', () => {
   });
 
   it('answers 410 with the earliest cursor when the resume point predates retention', async () => {
-    const h = harness([event(1)]);
+    const h = harness([event(1)], { pruned: { occurredAtMs: T0 - 20 * 86_400_000, eventId: 'gone' } });
     const stale = encodeCdcCursor({ occurredAtMs: T0 - 30 * 86_400_000, eventId: 'old' });
     const res = await h.request('/stream', { 'Last-Event-ID': stale });
     expect(res.status).toBe(410);

@@ -99,6 +99,62 @@ Còn lại → gom vào spec `.kiro/specs/cdc-feed-roadmap/` (requirements/desig
 - Inbound CDC (ngoài → LumiBase) / two-way sync — roadmap D4/Nhóm D (tách spec riêng khi khởi động).
 - Partition bảng outbox theo tháng nếu volume lớn (design §14.4) — roadmap D5/Nhóm E.
 
+## Phase I — Rà soát 2026-12-25: phần còn hở trước bản lớn
+
+> Phase A–H đã tick, nhưng chạy trên Postgres thật thì các mục dưới đây chưa đạt.
+> `TCnn` là test trong `feed-delivery-cases` (đã có) và `feed-capture-cases` (đi cùng PR sửa I4)
+> (`apps/cms/src/modules/cdc/change-feed/__tests__/`). Tick khi test tương ứng xanh.
+
+### I1 — Không mất, không đảo event
+
+- [x] 18.1 Transaction dài hơn safety lag không làm mất event: `occurred_at` là giờ ghi (`lumibase_cdc_event_time()`, migration 0094) và giữ advisory lock mang tên giây đó tới khi commit; reader dừng trước lock cũ nhất. Lọc theo `tx_id < xmin` không đủ: TC36 mất event khi transaction bắt đầu trước lại commit trước. _Req 2.2, 1.6 · TC04, TC36_
+- [x] 18.2 Event trong cùng transaction giữ đúng thứ tự ghi: `id` tăng dần theo thời gian thay cho nanoid ngẫu nhiên. _Req 1.6 · TC05_
+- [x] 18.3 So sánh `id` bằng `COLLATE "C"` ở mọi truy vấn keyset và index, khớp `compareKeyset`. _Req 3.3 · TC06_
+- [x] 18.4 `occurred_at` luôn là UTC: ép `TimeZone=UTC` cho mọi connection, hoặc đổi sang `timestamptz` như Req 1.1. _Req 1.1, 2.1 · TC07_
+- [x] 18.5a Lỗi insert outbox nằm trong savepoint, không làm hỏng transaction của caller. _Req 1.3 · TC12_
+- [ ] 18.5b Ghi outbox trong cùng transaction với item và revision. _Req 1.2_
+- [x] 18.6 Cờ feed trong cache không ghi đè kết quả mới hơn khi subscription vừa được tạo. _Req 1.5 · TC13_
+
+### I2 — Checkpoint và vòng đời subscription
+
+- [x] 19.1 `stale` chỉ khi còn event khớp filter chưa giao và đã quá hạn. _Req 6.3, 6.4 · TC01_
+- [x] 19.2 410 chỉ khi thật sự có event sau cursor đã bị prune: lưu mốc prune cuối theo site. _Req 2.5 · TC02_
+- [x] 19.3 Prune chạy cho mọi site có event, kể cả site chỉ có consumer pull hoặc chỉ bật `cdc_feed.enabled`. _Req 6.1 · TC03_
+- [x] 19.4 `advanceCursor` là compare-and-set trên cursor cũ: replay không bị ghi đè, lane cũ không kéo lùi. _Req 6.2, 4.4 · TC08, TC09_
+- [x] 19.5 Lane kiểm lại `status` sau mỗi batch. _Req 3 · TC10_
+- [x] 19.6 Subscription mới bắt đầu từ head (theo design §3.2), hoặc sửa design nếu chọn gửi lại lịch sử. _Design §3.2 · TC11_
+- [x] 19.7a `ack` chỉ nhận `kind='pull'`. _Req 3.3 · TC31_
+- [ ] 19.7b `ack` từ chối cursor ở tương lai. _Req 3.3_
+- [ ] 19.8 Lag đếm theo filter của subscription. _Req 3.5_
+
+### I3 — Dispatcher
+
+- [x] 20.1a Site và subscription chạy song song, consumer đang chết không giữ phần còn lại. _Req 5.4 · TC14_
+- [ ] 20.1b Hẹn lần thử kế tiếp thay vì `sleep` trong lane. _Req 4.5_
+- [ ] 20.2 Lock sống lâu hơn một lượt giao, nhả đúng chủ. _Req 4.7 · TC09_
+- [x] 20.3a `POST …/dispatch` báo đúng khi không giao được loại đó. _Req 4.7 · TC17_
+- [ ] 20.3b `POST …/dispatch` trả lời trước khi backoff. _Req 4.7_
+- [ ] 20.4 Chuyển `dead`/`stale` phát qua notifications module; hiện chỉ ghi stderr. _Req 8.2_
+- [ ] 20.5 Áp `operations` và `payloadMode` mà extension khai báo trong `defineCdcSubscriber`. _Req 5.1_
+- [ ] 20.6 Cấp được `cdc:subscribe` cho role hoặc API key không phải admin; hiện API key luôn có `roles: []`. _Req 2.3, 7.3_
+
+### I4 — Mọi đường ghi đều sinh event
+
+- [ ] 21.1 Publish và unpublish theo lịch. _Req 1.2 · TC18, TC19_
+- [ ] 21.2 Editorial workflow. _Req 1.2 · TC20_
+- [ ] 21.3 `changedFields` có `status`; payload có trạng thái sau khi ghi. _Req 1.1 · TC21_
+- [ ] 21.4 Hard delete, retention và erasure phát `delete`. _Req 1.2 · TC22_
+- [ ] 21.5 `set_null` và `reassign` của item phụ thuộc. _Req 1.2 · TC23_
+- [ ] 21.6 `updateSchema` phát `collections.create|update`, không phát `fields.update` cho field không đổi. _TC24_
+- [ ] 21.7 Reorder, đổi cây, và data move khi đổi field: phát event hoặc ghi rõ trong docs là không phát.
+- [ ] 21.8 `deleteCollection`: tài liệu hoá rằng item bên trong không có event riêng, hoặc phát đủ.
+- [ ] 21.9 Actor đúng cho MCP, AI, config import và API key; hiện ghi `system`. _Req 1.1_
+
+### I5 — Test giữ hành vi
+
+- [ ] 22.1 TC14, TC15, TC16 chạy trong CI cùng nhóm `db-integration` (two-site, giao lại, một consumer chết). _Req 7.2, 4.4, 4.6_
+- [x] 22.2 Cập nhật các test dùng DB giả đang khoá hành vi cũ (`cdc-feed-outbox`, `cdc-dispatch-site-scope`, `cdc-feed-retention`, `cdc-feed-reader`).
+
 ## Task Dependency Graph
 
 ```json
