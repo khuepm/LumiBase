@@ -1,10 +1,10 @@
 ---
-version: 115
-lastUpdated: 2026-12-25T06:28:13.218Z
+version: 116
+lastUpdated: 2026-12-25T06:49:19.014Z
 sourceLang: en
-contentHash: 716a894fe0e07477
-codeVerified: 2026-12-25T06:28:13.218Z
-codeVerifiedHash: 716a894fe0e07477
+contentHash: 43b3eddafb736ae4
+codeVerified: 2026-12-25T06:49:19.014Z
+codeVerifiedHash: 43b3eddafb736ae4
 codeVerifiedClaims: 1004
 ---
 
@@ -113,7 +113,8 @@ Error response:
 > cross-collection (omit `collection`) queries and is diacritics-insensitive for
 > Vietnamese. `locale=<code>` searches and returns translatable fields in one
 > language; `POST /api/v1/search/reindex` (site admin) rebuilds a collection's
-> documents page by page. Hits are checked against the current items
+> documents page by page and removes those without a live item (`orphanScan`).
+> Encrypted fields cannot be searched and are not in the hits. Hits are checked against the current items
 > (`meta.liveChecked`), and `meta.failedCollections` names collections that could
 > not be searched. See [features/search.md](../features/search.md).
 

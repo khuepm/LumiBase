@@ -42,7 +42,7 @@ import {
   type QueueProvider,
   type RealtimeProvider,
 } from '@lumibase/runtime';
-import { buildSearchDocument, type SearchLocalization } from './search-document';
+import { buildSearchDocument, encryptedFieldNames, withoutFields, type SearchLocalization } from './search-document';
 import { searchLocalizationFor } from './search-localization';
 import {
   RETRIEVAL_RECONCILE_JOB,
@@ -2286,12 +2286,13 @@ export class ItemService {
    * after the site's languages or fallback chains change, or for content
    * indexed before per-language search. Keyset-paged by id; call again with
    * `nextCursor` until it is `null`. Not permission-checked: the route is
-   * for site admins. Soft-deleted items are skipped.
+   * for site admins. Soft-deleted items are skipped. `failed` counts the items
+   * of the page the engine or the queue did not accept.
    */
   async reindexSearch(
     collectionName: string,
     opts: { cursor?: string | null; limit?: number } = {},
-  ): Promise<{ indexed: number; nextCursor: string | null }> {
+  ): Promise<{ indexed: number; failed?: number; nextCursor: string | null }> {
     const coll = await this.resolveCollection(collectionName);
     const limit = Math.min(Math.max(opts.limit ?? 200, 1), 500);
     const rows = await this.deps.db
@@ -2307,14 +2308,13 @@ export class ItemService {
       )
       .orderBy(asc(items.id))
       .limit(limit);
+    let failed = 0;
     for (const row of rows) {
-      const storedData = row.data;
-      const decrypted = await this.processCrypto(collectionName, row.data as Record<string, unknown>, 'decrypt', row.id, false, false, undefined, {
-        dekWrapped: (row as Record<string, unknown>).dekWrapped as string | null,
-      });
-      await this.indexItem(collectionName, row.id, decrypted, storedData, (row as { dekWrapped?: string | null }).dekWrapped);
+      // Not decrypted: encrypted fields are not part of the search document.
+      const ok = await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, row.data, (row as { dekWrapped?: string | null }).dekWrapped);
+      if (!ok) failed += 1;
     }
-    return { indexed: rows.length, nextCursor: rows.length === limit ? rows[rows.length - 1]!.id : null };
+    return { indexed: rows.length - failed, ...(failed > 0 ? { failed } : {}), nextCursor: rows.length === limit ? rows[rows.length - 1]!.id : null };
   }
 
   /** Names of the collection's translatable fields (#1164 LM6). */
@@ -3697,14 +3697,16 @@ export class ItemService {
     data: Record<string, unknown>,
     storedData: unknown,
     dekWrapped: string | null | undefined,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
+      const compiled = await this.schemaService.getCompiled(collectionName);
+      const indexed = withoutFields(data, encryptedFieldNames(compiled?.fields ?? []));
       if (queueAccepts(this.deps.queue, 'content-indexing')) {
         const job: SearchIndexJob = {
           siteId: this.deps.siteId,
           collection: collectionName,
           id,
-          data,
+          data: indexed,
           dataHash: await searchSnapshotHash(storedData),
         };
         if (dekWrapped) job.envelope = true;
@@ -3725,12 +3727,14 @@ export class ItemService {
           console.warn('[item-service] search index settings not applied', { collectionName, err: formatSafeError(err) });
         });
         await this.deps.search.index(indexName, [
-          buildSearchDocument(collectionName, id, data, await this.searchLocalization(collectionName)),
+          buildSearchDocument(collectionName, id, indexed, await this.searchLocalization(collectionName)),
         ]);
       }
+      return true;
     } catch (err) {
       // Search indexing is non-critical — log and continue.
       console.error('[item-service] search index failed', { collectionName, id, err: formatSafeError(err) });
+      return false;
     }
   }
 

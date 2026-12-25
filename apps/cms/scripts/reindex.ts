@@ -5,7 +5,8 @@
  * Search indexes are tenant-scoped as `{siteId}__{collection}` (see
  * `searchIndexName`). This command walks the DB directly (not the HTTP API),
  * applies the default index settings (Vietnamese stop words, typo tolerance,
- * searchable attributes), and bulk-indexes enriched documents. Use it to:
+ * searchable attributes), bulk-indexes enriched documents, and removes the
+ * documents whose item is deleted, erased or in the trash. Use it to:
  *   - bootstrap indexes for an instance that predates auto-indexing, or
  *   - rebuild after the index-name scheme changed (old bare-named indexes are
  *     orphaned and should be dropped manually in MeiliSearch).
@@ -31,7 +32,7 @@
 export {};
 
 import { drizzle } from 'drizzle-orm/postgres-js';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull } from 'drizzle-orm';
 // Node CLI — `createRuntime` lives behind the `/node` subpath so it stays out
 // of the Cloudflare Worker bundle. See `packages/runtime/src/index.ts`.
 import { createRuntime } from '@lumibase/runtime/node';
@@ -41,7 +42,8 @@ import {
   type SearchProvider,
 } from '@lumibase/runtime';
 import { schema, collections, items, fields as fieldsTable } from '@lumibase/database';
-import { buildSearchDocument } from '../src/services/search-document';
+import { buildSearchDocument, encryptedFieldNames, withoutFields } from '../src/services/search-document';
+import { ORPHAN_SCAN_START, sweepOrphanedDocuments } from '../src/services/search-orphans';
 import { searchLocalizationFor } from '../src/services/search-localization';
 import { SchemaService } from '../src/services/schema-service';
 import type { Database } from '@lumibase/database';
@@ -95,7 +97,10 @@ async function reindexCollection(
     ? await searchLocalizationFor(db as unknown as Database, siteId, compiled.fields, (name) => schemaService.getCompiled(name))
     : null;
 
-  let offset = 0;
+  // Encrypted fields are not part of the search document.
+  const encrypted = encryptedFieldNames(compiled?.fields ?? []);
+
+  let after = '';
   let total = 0;
   for (;;) {
     const rows = await db
@@ -106,21 +111,36 @@ async function reindexCollection(
           eq(items.siteId, siteId),
           eq(items.collectionId, collectionId),
           isNull(items.deletedAt),
+          after ? gt(items.id, after) : undefined,
         ),
       )
-      .limit(BATCH_SIZE)
-      .offset(offset);
+      .orderBy(asc(items.id))
+      .limit(BATCH_SIZE);
     if (rows.length === 0) break;
 
     const docs = rows.map((r) =>
-      buildSearchDocument(collectionName, r.id, r.data as Record<string, unknown>, l10n),
+      buildSearchDocument(collectionName, r.id, withoutFields(r.data as Record<string, unknown>, encrypted), l10n),
     );
     await search.index(indexName, docs);
     total += rows.length;
-    offset += rows.length;
+    after = rows[rows.length - 1]!.id;
     if (rows.length < BATCH_SIZE) break;
   }
   console.log(`  [${indexName}] indexed ${total} document(s)`);
+
+  if (!search.documentIds) throw new Error(`this search provider cannot list documents: those of deleted items were not removed.`);
+  const sweepDeps = { search: search as SearchProvider & Required<Pick<SearchProvider, 'documentIds'>>, db: db as unknown as Database, siteId };
+  let removed = 0;
+  let cursor: string | null = ORPHAN_SCAN_START;
+  while (cursor) {
+    const page = await sweepOrphanedDocuments(sweepDeps, collectionName, cursor, BATCH_SIZE);
+    removed += page.removed;
+    cursor = page.nextCursor;
+    if (page.orphanScan === 'partial') {
+      throw new Error(`the index kept changing: documents of deleted items may be left. Run it again.`);
+    }
+  }
+  console.log(`  [${indexName}] removed ${removed} document(s) without a live item`);
   return total;
 }
 
@@ -157,11 +177,18 @@ async function main(): Promise<void> {
 
   console.log(`Reindexing ${collRows.length} collection(s)…`);
   let grand = 0;
+  const failed: string[] = [];
   for (const c of collRows) {
-    grand += await reindexCollection(search, db, c.siteId, c.id, c.name);
+    try {
+      grand += await reindexCollection(search, db, c.siteId, c.id, c.name);
+    } catch (err) {
+      failed.push(searchIndexName(c.siteId, c.name));
+      console.error(`  [${searchIndexName(c.siteId, c.name)}] failed`, err);
+    }
   }
-  console.log(`Done. ${grand} document(s) across ${collRows.length} collection(s).`);
-  process.exit(0);
+  console.log(`Done. ${grand} document(s) across ${collRows.length - failed.length} collection(s).`);
+  if (failed.length > 0) console.error(`Not complete, run it again for: ${failed.join(', ')}`);
+  process.exit(failed.length > 0 ? 1 : 0);
 }
 
 async function rebuildRetrieval(args: ReindexArgs, runtime: ReturnType<typeof createRuntime>): Promise<void> {

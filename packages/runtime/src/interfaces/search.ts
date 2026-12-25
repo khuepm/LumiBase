@@ -53,6 +53,13 @@ export interface SearchProvider {
   delete(collection: string, documentIds: string[]): Promise<void>;
   getIndex(collection: string): Promise<{ numberOfDocuments: number }>;
   /**
+   * A page of the ids of every document in the index, and how many documents
+   * it holds. Reads the engine's document listing, not a search, so it has no
+   * ceiling on `offset` (Meilisearch serves at most 1000 results per query by
+   * default). Optional: without it a caller cannot enumerate the index.
+   */
+  documentIds?(collection: string, options: { offset: number; limit: number }): Promise<{ ids: string[]; total: number }>;
+  /**
    * Apply index-level settings (searchable attributes, stop words, typo
    * tolerance, …). Idempotent — safe to call on every index bootstrap.
    */

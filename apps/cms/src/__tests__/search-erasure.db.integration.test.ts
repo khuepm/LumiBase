@@ -1,7 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { auditLog, collections, fields, items, settings, sites, type Database } from '@lumibase/database';
+import { auditLog, collections, erasureRequests, fields, items, settings, sites, type Database } from '@lumibase/database';
 import { EnvKeyProvider, searchIndexName, type QueueProvider, type SearchProvider } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from './helpers/db-harness';
 import type { AppEnv } from '../env';
@@ -156,6 +156,35 @@ describe.skipIf(!hasDbIntegrationUrl)('search removal on erasure and retention (
       await expect(svc.execute(request)).rejects.toMatchObject({ code: 'INVALID_STATE' });
     },
   );
+
+  it('a retry only removes documents: rows that match the filter by then are kept, and the evidence is not rewritten', async () => {
+    await create('ann');
+    const svc = erasure();
+    const request = await confirmed(svc, 'ann');
+    const [before] = await db.select().from(erasureRequests).where(eq(erasureRequests.id, request));
+    const { subjectHash } = before!;
+    expect(subjectHash).toBeTruthy();
+    search.failDelete = true;
+    expect(await svc.execute(request)).toMatchObject({ status: 'failed', recordCount: 1, subjectHash });
+    search.failDelete = false;
+    const later = await create('ann');
+    expect(await svc.execute(request)).toMatchObject({ status: 'completed', recordCount: 1, subjectHash });
+    expect(await db.select().from(items).where(eq(items.id, later.id))).toHaveLength(1);
+    expect(search.has(later.id)).toBe(true);
+    const erased = await audit('data_erased');
+    expect(erased).toHaveLength(1);
+    expect(erased[0]).toMatchObject({ recordCount: 1 });
+  });
+
+  it.each(['hard_delete', 'crypto_shred'] as const)('erasure (%s) leaves the index of another site alone', async (action) => {
+    const { id } = await create('ann');
+    const other = searchIndexName('site_e16_other', 'patients');
+    await search.index(other, [{ id }]);
+    const svc = erasure();
+    await svc.execute(await confirmed(svc, 'ann'), action);
+    expect(search.has(id)).toBe(false);
+    expect(search.docs.get(other)!.has(id)).toBe(true);
+  });
 
   it('a retry leaves the document of a new item that took the id', async () => {
     const { id } = await create('ann');

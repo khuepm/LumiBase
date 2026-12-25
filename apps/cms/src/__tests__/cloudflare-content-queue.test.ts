@@ -22,7 +22,7 @@ const search = vi.hoisted(() => ({
 const fake = vi.hoisted(() => ({
   settingsRows: [] as Array<{ value: unknown }>,
   /** The item row the indexing consumer re-reads (`null`: hard-deleted / unknown). */
-  itemRows: [] as Array<{ data: unknown; deletedAt: Date | null }>,
+  itemRows: [] as Array<{ data: unknown; deletedAt: Date | null; dekWrapped?: string | null }>,
 }));
 
 vi.mock('@lumibase/database', async (importOriginal) => {

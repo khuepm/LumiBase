@@ -1,11 +1,12 @@
 import type { Database } from '@lumibase/database';
 import { searchIndexName, type SearchProvider } from '@lumibase/runtime';
 import { Hono } from 'hono';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppEnv } from '../../env';
 import { searchRouter } from '../search';
 import { ItemService } from '../../services/item-service';
 import { PermissionService, type CompiledPermission } from '../../services/permission-service';
+import { SchemaService } from '../../services/schema-service';
 
 /** A permissive `read` grant on `articles` with no row-level rule. */
 const allowAll = {
@@ -21,6 +22,11 @@ const allowAll = {
 /** Every hit's item exists and is readable. */
 const allReadable = () =>
   vi.spyOn(ItemService.prototype, 'readableIds').mockImplementation(async (_collection, ids) => new Set(ids));
+
+/** No collection has an encrypted field. */
+beforeEach(() => {
+  vi.spyOn(SchemaService.prototype, 'getCompiled').mockImplementation(async (name) => ({ name, fields: [] }) as never);
+});
 
 /** DB mock whose `where().limit()` resolves to the supplied collection rows. */
 function makeDb(rows: unknown[]): Database {

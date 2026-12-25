@@ -1,4 +1,4 @@
-# Review log — `search-index-integrity` (v2.7.0 · E16, nhóm 1 + slice 1.5)
+# Review log — `search-index-integrity` (v2.7.0 · E16, nhóm 1 + slice 1.5, 1.7, 1.8)
 
 > Một vòng phản biện spec trước khi code, sau đó verdict trên diff thật. Lời văn trung tính (repo công khai).
 
@@ -34,6 +34,18 @@
 | `routes/health.ts` | Chỉ `getIndex` |
 | GraphQL, `routes/deliver.ts` | Không gọi search provider (`grep` toàn `apps/cms/src`) |
 
+## Vòng 2 — slice 1.7 và 1.8 (2026-12-25)
+
+| # | Chỗ trong spec | Phản biện | Bằng chứng | Cách làm |
+|---|---|---|---|---|
+| O6 | design §4.7 (con trỏ tiến theo số tài liệu được giữ, không bỏ sót khi engine xoá trễ) | Có thể bỏ sót. Phần đọc chồng lấn đếm tài liệu sống hai lần; khi lệnh xoá của nhiều trang cùng có hiệu lực, offset đã vượt phần chưa đọc | Trang 500: đọc 0-499 (100 mồ côi) ⇒ 400; đọc 400-899 trước khi xoá có hiệu lực ⇒ 800, trong khi phần chưa đọc bắt đầu ở 720. Ca `batch: 2`, `batch: 3` đỏ khi bỏ lượt quét lại | Một lượt nhiều trang có xoá, hoặc thấy tổng giảm, thì có lượt kế; `complete` chỉ khi cả lượt không thấy gì để xoá, hoặc một trang chứa cả index. Quá 10 lượt ⇒ `partial`. `documentIds` trả thêm `total` |
+| O7 | design §4.7 (dọn lỗi chỉ được log như hiện nay) | Không phải thành công: người gọi thấy `nextCursor: null` | Ca `a removal the engine refuses…` | `503`, gọi lại cùng con trỏ. Trang ghi có `failed` khi engine hoặc queue không nhận item |
+| O8 | design §4.7 (`orphans:<offset>` mở đầu ở request riêng) | Trang quét đầu chạy ngay trong request ghi cuối: collection nhỏ vẫn xong trong một lần gọi như trước | `search-locale` không đổi kỳ vọng | Mỗi request vẫn có tối đa một trang ghi và một lần liệt kê |
+| O9 | design §4.6 (thay `_title` khi khác giá trị suy ra) | Chỉ khi Hit còn mang field mã hoá. Với tài liệu mới, field rich text đã thành text thuần nên giá trị suy ra từ Hit có thể khác dù không có gì phải giấu | `withoutEncryptedFields` | `_title` chỉ có thể đến từ một field còn nằm trong tài liệu |
+| O10 | Req 5d với item đã crypto-shred | Row vẫn sống và items API vẫn trả field không mã hoá, nên reindex ghi lại tài liệu với đúng các field đó | Bản mã không còn DEK giống bản mã kế thừa không tiền tố, nên row không có dấu để nhận ra | Ghi rõ trong docs |
+
+Reindex không còn giải mã gì, nên không dừng ở item đã mất khoá.
+
 ## Kết quả thực hiện
 
 **Kiểm đột biến** (mỗi dòng: bỏ phép kiểm ⇒ số test đỏ; đã hoàn nguyên)
@@ -44,10 +56,13 @@
 | G1-T2 | (a) giữ mọi Hit · (b) rule trên Hit · (c) chỉ kiểm khi có rule | 20 · 19 · 10 (`search-live-check`, `search`, `search-hidden-fields`) |
 | G1-T3 | (a) nuốt lỗi Live check · (b) tổng của engine · (c) không báo `failedCollections` | 3 · 4 · 3 |
 | 1.5 | shred không xoá · hardDelete không báo · retry bỏ qua item mới · job thiếu `envelope` · nuốt lỗi engine · nuốt lỗi queue · worker bỏ qua DEK mất · retention thiếu engine · trạng thái che lỗi · route thiếu queue · cron thiếu engine · consumer Workers bỏ `envelope` | 3 · 5 · 1 · 1 · 4 · 1 · 1 · 3 · 4 · 1 · 1 · 1 |
+| 1.7 | không bỏ field ở `indexItem` · ở worker · tên field trong `l10n` của job cũ · ở route · route chỉ bỏ cho người bị hạn chế · `filter`/`sort` không xét · `searchLocalizationFor` giữ field · giữ `_title` | 5 · 1 · 1 · 3 · 2 · 3 · 1 · 3 (`search-encrypted-fields`; trước khi sửa: các ca ghi, Hit, `filter`/`sort` đều đỏ) |
+| 1.8 | chỉ dọn collection có ngôn ngữ · giấu lỗi dọn · tiến theo số id đã đọc · bỏ `scopeSite` · bỏ collection · tính cả thùng rác · không có lượt kế · không xét tổng giảm | 11 · 1 · 1 · 1 · 1 · 1 · 5 · 1 (`search-reindex-orphans`) |
 
 **Test có sẵn đã sửa** (chủ ý, đúng danh sách của tasks.md): `search.test.ts`, `search-hidden-fields.test.ts`,
 `search-locale.db.integration.test.ts`: spy `PermissionService.matches` chuyển thành spy `ItemService.readableIds` (ca locale chạy Live
 check thật), và app giả đặt `c.env = {}` vì route nay dựng `ItemService`. Kỳ vọng về kết quả không đổi.
+Slice 1.7: hai file route và `content-queue-fallback` dùng DB giả, nên thêm stub `SchemaService.getCompiled` (không field mã hoá).
 `cloudflare-cron-parity`, `cloudflare-content-queue`, `worker-queue-consumers.wiring`: chỉ thêm ca.
 
 **G1-T4, độ trễ.** Postgres 16 cục bộ, 1 000 000 dòng trong một collection (1,5 GB, 2 % đã soft delete), cache ấm. Câu SQL thật của
@@ -63,7 +78,8 @@ Scan trên `lumibase_items_pkey`.
 bỏ Live check; 200 Hit 5,25 ms so với 1,47 ms. Phần thêm gồm cả việc đọc schema của collection.
 
 **Meilisearch thật** (v1.7.6 cục bộ, cả hai adapter Docker và Workers): search qua nhiều collection, collection chưa từng index không bị
-báo lỗi, erasure xoá đúng một tài liệu; `search-locale` cũng xanh với engine này.
+báo lỗi, erasure xoá đúng một tài liệu; `search-locale` cũng xanh với engine này. Slice 1.8: 2 500 tài liệu,
+1 200 mồ côi, qua adapter Docker, adapter Workers và `scripts/reindex.ts`: còn đúng 1 300 tài liệu.
 
 **Giới hạn đã biết:** chưa đo trên Workers/Hyperdrive. `removed` nghĩa là engine
 đã nhận yêu cầu, vì Meilisearch áp dụng bất đồng bộ.

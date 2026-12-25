@@ -2,11 +2,12 @@ import type { Database } from '@lumibase/database';
 import type { SearchProvider } from '@lumibase/runtime';
 import { Hono } from 'hono';
 import * as fc from 'fast-check';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppEnv } from '../../env';
 import { maskSearchHit, searchRouter, unreadableSearchAttribute } from '../search';
 import { ItemService } from '../../services/item-service';
 import { PermissionService, type CompiledPermission } from '../../services/permission-service';
+import { SchemaService } from '../../services/schema-service';
 import { buildSearchDocument } from '../../services/search-document';
 
 /**
@@ -31,6 +32,11 @@ function perm(fields: string[], rule: CompiledPermission['rule'] = null): Compil
 /** Every hit's item exists and is readable. */
 const allReadable = () =>
   vi.spyOn(ItemService.prototype, 'readableIds').mockImplementation(async (_collection, ids) => new Set(ids));
+
+/** No collection has an encrypted field. */
+beforeEach(() => {
+  vi.spyOn(SchemaService.prototype, 'getCompiled').mockImplementation(async (name) => ({ name, fields: [] }) as never);
+});
 
 function makeDb(rows: unknown[]): Database {
   const fluent = {

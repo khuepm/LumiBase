@@ -5,10 +5,10 @@ import {
   type QueueProvider,
   type SearchProvider,
 } from '@lumibase/runtime';
-import { collections, items, scopeSite, type Database } from '@lumibase/database';
+import { collections, fields, items, scopeSite, type Database } from '@lumibase/database';
 import { formatSafeError } from '@lumibase/contracts/utils';
-import { and, eq } from 'drizzle-orm';
-import { buildSearchDocument, type SearchLocalization } from './search-document';
+import { and, eq, sql } from 'drizzle-orm';
+import { buildSearchDocument, withoutFields, type SearchLocalization } from './search-document';
 import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { retrievalEmbeddingDeferralsTotal } from '../routes/metrics';
 import { MAX_RECONCILE_BATCH, sha256Hex, type ReconcileBatchResult, type RetrievalIndexerDeps } from './retrieval-index';
@@ -129,6 +129,8 @@ export interface CurrentItemState {
   deletedAt: Date | null;
   /** The record's wrapped key; `null` when it has none. */
   dekWrapped?: string | null;
+  /** Encrypted fields of the collection now: never part of the document. */
+  encryptedFields?: string[];
 }
 
 export type CurrentItemReader = (ref: SearchRemoveJob) => Promise<CurrentItemState | null>;
@@ -161,7 +163,15 @@ export async function searchSnapshotHash(storedData: unknown): Promise<string> {
 export function dbCurrentItemReader(db: Database): CurrentItemReader {
   return async ({ siteId, collection, id }) => {
     const [row] = await db
-      .select({ data: items.data, deletedAt: items.deletedAt, dekWrapped: items.dekWrapped })
+      .select({
+        data: items.data,
+        deletedAt: items.deletedAt,
+        dekWrapped: items.dekWrapped,
+        encryptedFields: sql<string[]>`(
+          SELECT coalesce(json_agg(${fields.name}), '[]'::json) FROM ${fields}
+          WHERE ${fields.siteId} = ${collections.siteId} AND ${fields.collectionId} = ${collections.id} AND ${fields.encrypted}
+        )`,
+      })
       .from(items)
       .innerJoin(collections, eq(collections.id, items.collectionId))
       .where(
@@ -218,6 +228,7 @@ export async function processSearchIndexJob(
   configured: Set<string>,
   readCurrent?: CurrentItemReader,
 ): Promise<void> {
+  let { data, l10n } = payload;
   if (readCurrent) {
     const current = await readCurrent({ siteId: payload.siteId, collection: payload.collection, id: payload.id });
     if (!current || current.deletedAt || (payload.envelope && current.dekWrapped === null)) {
@@ -239,11 +250,18 @@ export async function processSearchIndexJob(
       });
       return;
     }
+    // A job queued before encrypted fields were left out still carries them.
+    const encrypted = new Set(current.encryptedFields ?? []);
+    if (encrypted.size > 0) {
+      const kept = (names: string[]) => names.filter((name) => !encrypted.has(name));
+      data = withoutFields(data, encrypted);
+      if (l10n) l10n = { ...l10n, fields: kept(l10n.fields), blocks: kept(l10n.blocks), plain: kept(l10n.plain) };
+    }
   }
   const indexName = searchIndexName(payload.siteId, payload.collection);
   await ensureConfigured(search, indexName, configured);
   await search.index(indexName, [
-    buildSearchDocument(payload.collection, payload.id, payload.data, payload.l10n),
+    buildSearchDocument(payload.collection, payload.id, data, l10n),
   ]);
 }
 

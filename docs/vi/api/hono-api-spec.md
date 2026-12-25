@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 114
-lastUpdated: 2026-12-25T06:28:13.218Z
+version: 115
+lastUpdated: 2026-12-25T06:49:19.014Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 716a894fe0e07477
+sourceHash: 43b3eddafb736ae4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T06:28:13.218Z
-codeVerifiedHash: 716a894fe0e07477
+codeVerified: 2026-12-25T06:49:19.014Z
+codeVerifiedHash: 43b3eddafb736ae4
 codeVerifiedClaims: 1004
 ---
 
@@ -111,7 +111,7 @@ Phản hồi lỗi:
 | `groupBy` | `groupBy=status` | Gom nhóm kết quả aggregate |
 | `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau; quan hệ to-many còn nhận `deep[tags][limit]` |
 
-> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. `locale=<code>` tìm và trả về field translatable theo một ngôn ngữ; `POST /api/v1/search/reindex` (site admin) dựng lại document của một collection theo từng trang. Các hit được kiểm với item hiện tại (`meta.liveChecked`), và `meta.failedCollections` nêu các collection không tìm được. Xem [features/search.md](../features/search.md).
+> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. `locale=<code>` tìm và trả về field translatable theo một ngôn ngữ; `POST /api/v1/search/reindex` (site admin) dựng lại document của một collection theo từng trang và xoá document không có item còn sống (`orphanScan`). Không tìm được theo field mã hoá và chúng không có trong hit. Các hit được kiểm với item hiện tại (`meta.liveChecked`), và `meta.failedCollections` nêu các collection không tìm được. Xem [features/search.md](../features/search.md).
 
 ### Toán tử bộ lọc (Filter operators)
 
