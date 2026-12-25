@@ -115,6 +115,8 @@ DECLARE
     'lumibase_backend_template_installations',
     -- Flow engine (visual-flow-builder + high-load async runs).
     'lumibase_flows', 'lumibase_flow_runs',
+    -- Flow history and flow mail ledger (E06, 0097).
+    'lumibase_flow_revisions', 'lumibase_flow_mail_sends',
     -- Draft review profiles, runs and feedback (Jev J05, site-isolated). The
     -- retention purge (apps/cms/src/services/review-run-retention.ts) runs one
     -- transaction per site with app.site_id set, so it still deletes here.

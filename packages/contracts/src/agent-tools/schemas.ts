@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CdcOperationSchema, CdcSubscriptionKindSchema } from '../schemas/cdc-feed';
+import { CONDITION_UPGRADE_ACTIONS } from '../schemas/flow-upgrade';
 import { DeploymentStatusSchema } from '../schemas/deployment';
 import { BackendTemplateToolSchemas } from '../backend-templates/tools';
 import { ThemeOverridesSchema } from '../schemas/site-config';
@@ -111,6 +112,15 @@ const extensionInput = z.object({
   capabilities: z.array(z.string()).optional(),
 });
 
+/** Editor coordinates of a flow node; the runner ignores them (B116). */
+export const flowNodePosition = z.object({
+  x: z.number().finite().min(-1_000_000).max(1_000_000),
+  y: z.number().finite().min(-1_000_000).max(1_000_000),
+});
+
+/** `updatedAt` of a flow exactly as it was read: the version a change is based on. */
+const flowVersion = z.iso.datetime({ offset: true }).describe('The updatedAt you read on the flow.');
+
 /** Canonical flow node, the runtime `FlowNode` shape (`schemas/flow-graph.ts`). */
 const flowNode = z.object({
   id: z.string(),
@@ -122,6 +132,8 @@ const flowNode = z.object({
   // Without the key this object stripped them, so a governed `createFlow`
   // saved a branching node without its branches (#716 review).
   branches: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), z.string().nullable()).optional(),
+  // Editor coordinates (B116): stripped before, so every save moved the nodes.
+  position: flowNodePosition.optional(),
 });
 
 /**
@@ -297,8 +309,9 @@ export const AgentToolSchemas = {
   // ── automation ───────────────────────────────────────────────────────────
   /**
    * The six columns the handler inserts, with the shapes of `flowSchema` in
-   * `routes/flows.ts`. `graph` and its nodes stay non-strict like the route's: the
-   * runtime `FlowNode` carries editor keys such as `position`.
+   * `services/flow-management.ts`. `graph` and its nodes stay non-strict like the
+   * route's: an unknown key is dropped, not refused. The editor's `position` is a
+   * declared key and is kept.
    *
    * The shared flow-management service also validates active graphs and schedule
    * cron, and computes nextRunAt for both REST and governed calls.
@@ -318,6 +331,43 @@ export const AgentToolSchemas = {
     .strict(),
   deleteFlow: z.object({ id }).strict(),
   runFlow: z.object({ id, input: record.optional() }).strict(),
+  // Flow checks, history and changes (E06). `baseUpdatedAt` is required here and
+  // optional over REST: an approval can be decided long after it was asked for.
+  checkFlows: z.object({}).strict(),
+  listFlowRevisions: z.object({ id, limit: z.number().int().min(1).max(50).optional() }).strict(),
+  // `change` is a union so that "exactly one of the two" is part of the
+  // advertised JSON Schema, not a rule an agent finds out by being refused.
+  updateFlow: z
+    .object({
+      id,
+      baseUpdatedAt: flowVersion,
+      change: z.union([
+        z
+          .object({
+            patch: z
+              .object({
+                name: z.string().min(1).optional(),
+                description: z.string().optional(),
+                status: z.enum(['active', 'inactive', 'draft']).optional(),
+                triggerType: z.enum(['webhook', 'event', 'schedule', 'manual']).optional(),
+                triggerOptions: record.optional(),
+                graph: z.object({ entry: z.string().optional(), nodes: z.array(flowNode).optional() }).optional(),
+              })
+              .strict(),
+          })
+          .strict(),
+        z
+          .object({
+            conditionUpgrade: z
+              .array(z.object({ nodeId: z.string().min(1), action: z.enum(CONDITION_UPGRADE_ACTIONS) }).strict())
+              .min(1)
+              .max(200),
+          })
+          .strict(),
+      ]),
+    })
+    .strict(),
+  revertFlow: z.object({ id, baseUpdatedAt: flowVersion, revisionId: id }).strict(),
   /**
    * Top-level constraints of `intentInputSchema` (`services/intent-service.ts`).
    * `IntentService.create` re-parses with that schema, so the rule union, `budget`

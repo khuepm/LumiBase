@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-12-13T04:39:39.565Z
+version: 4
+lastUpdated: 2026-12-24T21:52:53.820Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: b54b746477f225e8
+sourceHash: f25f7d5ed762af50
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T04:39:39.565Z
-codeVerifiedHash: b54b746477f225e8
+codeVerified: 2026-12-24T21:52:53.820Z
+codeVerifiedHash: f25f7d5ed762af50
 codeVerifiedClaims: 32
 ---
 
@@ -81,7 +81,7 @@ When there is no transport (Workers without MailChannels, or Docker without `LUM
 | Syntax | Behavior |
 |---|---|
 | `{{ name }}` | Substitute + **HTML-escape** (default, safe for untrusted variables). |
-| `{{{ name }}}` | Substitute **without escaping** (only for already-trusted HTML). |
+| `{{{ name }}}` | Substitute **without escaping** (only for already-trusted HTML). An inserted value is never read as template code. |
 | `{{content}}` | Slot in the layout where the rendered template body is inserted. |
 
 A variable that is referenced but absent from `variables` ⇒ renders to an empty string and is collected into `missing` (a literal `{{x}}` is never left in the mail). If there is no `bodyText`, the engine derives text/plain from the HTML automatically.

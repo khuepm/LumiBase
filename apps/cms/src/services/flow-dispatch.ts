@@ -3,6 +3,9 @@ import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtim
 import type { AuthEvent, AuthEventType } from '@lumibase/contracts/platform';
 import { formatSafeError } from '@lumibase/contracts/utils';
 import { and, eq, sql } from 'drizzle-orm';
+import { nanoid } from 'nanoid';
+import type { EmailService } from './email/email-service';
+import { persistRunOutcome } from './flow-run-service';
 import { runFlow, type FlowGraph } from './flow-service';
 import { queueAccepts } from './queue-routing';
 import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
@@ -43,6 +46,14 @@ export interface FlowEventJob {
   input?: Record<string, unknown>;
   /** Times the run cap re-enqueued this job with a delay (bounded, see `FLOW_RUN_MAX_DEFERRALS`). */
   deferrals?: number;
+  /**
+   * Identity of this dispatch, set where the job is enqueued and unchanged by
+   * redelivery and deferral: the run id is derived from it, so the job runs at
+   * most once (B166). In the data and not the queue's job id, because BullMQ
+   * numbers jobs from 1 again when Redis is emptied. Absent on jobs enqueued
+   * before v2.7.0, which run as before.
+   */
+  dispatchId?: string;
 }
 
 /** Trigger config for `triggerType='event'` flows, stored in `flows.trigger_options`. */
@@ -117,6 +128,7 @@ export async function dispatchItemEvent(deps: FlowDispatchDeps, event: ItemEvent
           siteId: deps.siteId,
           flowId: flow.id,
           event,
+          dispatchId: nanoid(),
         }),
       ),
     );
@@ -154,6 +166,7 @@ export async function dispatchAuthEvent(deps: FlowDispatchDeps, event: AuthEvent
           siteId: deps.siteId,
           flowId: flow.id,
           input: { event },
+          dispatchId: nanoid(),
         }),
       ),
     );
@@ -230,7 +243,16 @@ const HOUR_MS = 3_600_000;
  * inserting a row.
  */
 async function skippedRunId(siteId: string, flowId: string, windowStart: Date, code: Refusal['code']): Promise<string> {
-  const material = new TextEncoder().encode(JSON.stringify(['flow-run-skipped', siteId, flowId, windowStart.toISOString(), code]));
+  return hashedRunId(['flow-run-skipped', siteId, flowId, windowStart.toISOString(), code]);
+}
+
+/** The run id of one dispatch of a flow: every delivery of the job computes the same one. */
+export async function dispatchedRunId(siteId: string, flowId: string, dispatchId: string): Promise<string> {
+  return hashedRunId(['flow-run', siteId, flowId, dispatchId]);
+}
+
+async function hashedRunId(parts: readonly string[]): Promise<string> {
+  const material = new TextEncoder().encode(JSON.stringify(parts));
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', material));
   let binary = '';
   for (const byte of digest) binary += String.fromCharCode(byte);
@@ -301,6 +323,8 @@ export async function processFlowEventJob(
   extras: {
     cache?: CacheProvider;
     processEnv?: Record<string, string | undefined>;
+    /** Transport of the `mail` node; see `FlowRunExtras.email`. */
+    email?: EmailService | null;
     queue?: QueueProvider;
     jobName?: string;
     /**
@@ -315,6 +339,17 @@ export async function processFlowEventJob(
     .from(flows)
     .where(and(eq(flows.id, job.flowId), eq(flows.siteId, job.siteId)));
   if (!flow || flow.status !== 'active') return;
+
+  // A redelivery of a job that already ran takes nothing from the run cap and
+  // is never deferred or recorded as skipped. The insert below decides races.
+  const runId = job.dispatchId ? await dispatchedRunId(job.siteId, job.flowId, job.dispatchId) : undefined;
+  if (runId) {
+    const [seen] = await db
+      .select({ id: flowRuns.id })
+      .from(flowRuns)
+      .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, job.siteId)));
+    if (seen) return;
+  }
 
   // Hard cap before anything is written (flow-run-quota.ts): a flow that
   // triggers itself stalls here. A refused run is never acked away silently:
@@ -344,24 +379,24 @@ export async function processFlowEventJob(
   }
 
   const input = job.input ?? ({ event: job.event } as Record<string, unknown>);
-  const [run] = await db
+  const insert = db
     .insert(flowRuns)
-    .values({ siteId: job.siteId, flowId: job.flowId, status: 'running', input, startedAt: new Date() })
-    .returning();
+    .values({ ...(runId ? { id: runId } : {}), siteId: job.siteId, flowId: job.flowId, status: 'running', input, startedAt: new Date() });
+  const [run] = await (runId ? insert.onConflictDoNothing({ target: flowRuns.id }) : insert).returning();
+  if (!run) return; // another delivery of the same dispatch has the run
 
   const result = await runFlow(flow.graph as FlowGraph, input, {
     db,
     siteId: job.siteId,
     keys,
-    runId: run!.id,
+    flowId: job.flowId,
+    runId: run.id,
     ...(extras.cache ? { cache: extras.cache } : {}),
     ...(extras.processEnv ? { processEnv: extras.processEnv } : {}),
+    ...(extras.email ? { email: extras.email } : {}),
   });
 
-  await db
-    .update(flowRuns)
-    .set({ status: result.status, steps: result.steps, error: result.error ?? null, finishedAt: new Date() })
-    .where(eq(flowRuns.id, run!.id));
+  await persistRunOutcome(db, run.id, job.siteId, result);
 }
 
 export interface FlowEventWorkerDeps {
@@ -373,11 +408,12 @@ export interface FlowEventWorkerDeps {
   /** Same providers as the manual-run worker (`registerFlowRunsWorker`), B121. */
   cache?: CacheProvider;
   env?: Record<string, string | undefined>;
+  email?: EmailService | null;
 }
 
 /** Registers the flow-events consumer on a long-lived runtime (Docker/Node). */
 export function registerFlowEventWorker(deps: FlowEventWorkerDeps): void {
-  const { queue, keys, cache, env } = deps;
+  const { queue, keys, cache, env, email } = deps;
   if (!queue) return;
 
   queue.process<FlowEventJob>(FLOW_EVENTS_QUEUE, async (job) => {
@@ -387,6 +423,7 @@ export function registerFlowEventWorker(deps: FlowEventWorkerDeps): void {
         await processFlowEventJob(await jobDbFor(deps.db, job.data.siteId), job.data, keys, {
           cache,
           processEnv: env,
+          ...(email ? { email } : {}),
           queue,
           jobName: job.name,
           finalAttempt: job.attempt !== undefined && job.maxAttempts !== undefined && job.attempt >= job.maxAttempts,

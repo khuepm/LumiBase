@@ -12,6 +12,25 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Upgrade notes
 - Item writes answer with only the fields the caller may read (see Changed). A client that writes with a restricted role and
   relied on other fields in the response must be granted `read` on them. What is stored does not change.
+- **Flows.** These change as soon as you upgrade; details and the migration steps are in
+  `docs/en/features/flows-automation.md#upgrade`:
+  - Stored Condition steps run exactly as before. Ones drawn with the old NO handle, where a false condition continues like
+    a true one, now show a warning; a person or an approved agent chooses what each should do.
+  - The Send Mail step still sends nothing until `flows.mail` is on. Its output changes from `{ queued: true, to, subject }`
+    to `{ sent: false, queued: false, skipped: true, code }`, so check graphs that read `steps.<mail>.queued`, `.to` or
+    `.subject`. To find the flows with such a step:
+    `SELECT id, site_id, name FROM lumibase_flows WHERE jsonb_path_exists(graph, '$.nodes[*] ? (@.key == "mail")');`
+  - A redelivered job no longer runs its flow again. A run whose process stopped part-way is not retried.
+  - Runs stuck in `running` for more than about 3.5 hours become `error` with `FLOW_RUN_INTERRUPTED`.
+  - `PATCH /api/v1/flows/:id` also returns `meta.warnings`, keeps the earlier version and stores node positions.
+  - Before you turn `flows.mail` on, call `GET /api/v1/flows/doctor`: steps without content start to fail with
+    `FLOW_MAIL_BODY_REQUIRED`, and steps created through the API that already have a body or a template start sending.
+  - The agent skills `createFlow`, `deleteFlow` and `runFlow` need a site admin. A queued agent job that was enqueued without
+    a user or an API key can no longer run `deleteFlow` or `runFlow` by itself, whatever its autonomy level (`FORBIDDEN`).
+    `runFlow` now follows the synchronous time limit of a manual run (`LUMIBASE_FLOW_SYNC_TIMEOUT`).
+  - Flow skills return a webhook token as `***`.
+  - Rolling back to 2.6: converted Conditions keep working, the two new tables are ignored, and the Send Mail step reports
+    `queued: true` again although it sends nothing.
 - The skills listed under Changed below, and external-action tools, can be approved only by a signed-in user. An
   automation that approves them with an API key, an OAuth token or the generic chat webhook gets
   `403 HUMAN_APPROVAL_REQUIRED`; have a person approve them in Mission Control, or with the Slack button. This also
@@ -22,8 +41,21 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - An agent with an L4 grant could run `createIntent` and `createCdcSubscription` by itself. Both now wait for a person.
 - With `contentOs.agentReview` on, the agent reviewer no longer decides those approvals (`403 HUMAN_ONLY`). They wait in
   the inbox like any other approval.
+- **Email templates.** A value inserted into a template is sent as it is; placeholders inside a value are no longer
+  replaced. Templates render the same as before unless a variable's value itself contains `{{ name }}` or `{{{ name }}}` and
+  relied on that: put the placeholder in the template or the layout instead.
 
 ### Added
+- **Flows send real mail (`flows.mail`, off by default).** The Send Mail step takes a template or its own subject and text,
+  writes only to active users of the site and to `flowsMail.allowedRecipients`, stays within a budget per flow and per site,
+  and sends at most once per run. New optional environment variables `FLOW_MAIL_SITE_RECIPIENTS_PER_DAY` and
+  `FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR`. Migration `0097` adds `lumibase_flow_revisions` and `lumibase_flow_mail_sends`.
+- **Earlier versions of a flow.** Each edit keeps the state before it; `GET /api/v1/flows/:id/revisions` lists them and
+  `POST …/revisions/:revisionId/revert` goes back. `baseUpdatedAt` on a write answers `409 FLOW_VERSION_CONFLICT` instead of
+  overwriting someone else's edit. Studio uses both.
+- **`GET /api/v1/flows/doctor`** checks mail configuration, old Conditions and stuck runs;
+  `POST /api/v1/flows/:id/upgrade` applies the choices for old Conditions.
+- Agent skills `checkFlows`, `listFlowRevisions`, and the human-only `updateFlow` and `revertFlow`.
 - **Human-only skills.** A skill or external-action tool can declare `humanOnly: true`: it never runs without an
   approval, at any autonomy level, and only a signed-in user can give that approval. `GET /api/v1/agent/tools` and the
   SDK's `AgentToolDefinition` carry `humanOnly`.
@@ -36,6 +68,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   pin follows the row rule.
 - **Security:** the `rotateApiKey` skill keeps a publishable key publishable, like the REST route. If an agent rotated a
   publishable key before this version, check its prefix: a key you ship to browsers must start with `lbk_pub_`.
+- In the flow editor the YES and NO handles of a Condition are the branches `true` and `false`; a separate ERROR handle is
+  the `onError` edge.
 - **Security:** the skills that cannot be undone or that extend the system's own privileges are human-only:
   `deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `revokeApiKey`, `removeUser`,
   `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`,
@@ -50,6 +84,16 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - `POST /api/v1/agent/approvals/:id/decide` answers `403 HUMAN_APPROVAL_REQUIRED` for such a refusal instead of
   `409 EXECUTION_FAILED`. `POST /api/v1/ai/approvals/:id/decide` still answers `403`, now with the specific code (for
   example `HUMAN_APPROVAL_REQUIRED` or `APPROVAL_PROVENANCE_MISSING`) instead of always `FORBIDDEN`.
+
+### Fixed
+- **Security:** flow agent skills apply the same site-admin check as the REST routes, to the caller and again to the
+  requester when an approval runs, and hide webhook tokens in their results (B340, B342).
+- **Security:** the email renderer fills the layout around the finished body and reads every placeholder once.
+- The `runFlow` skill runs a flow the way a manual run does, with the same record, cache and credentials (B343).
+- The flow editor's NO edge never ran when a Condition was false (B117).
+- A redelivered flow job ran the whole flow again and overwrote the first result (B166).
+- Saving a flow dropped the positions of its nodes (B116).
+- The Send Mail step reported `queued: true` without sending anything (B243).
 
 ## [2.6.0] - 2026-12-24
 

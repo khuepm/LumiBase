@@ -220,7 +220,7 @@ describe('every Workers consumer has a Docker twin and wrangler config in every 
 describe('Workers consumers get the same providers as Docker (c)', () => {
   it.each(['registerFlowRunsWorker', 'registerFlowEventWorker'])('%s: same deps keys on both entrypoints', (name) => {
     const docker = keysOf(SERVE, name);
-    expect(docker).toEqual(['cache', 'db', 'env', 'keys', 'queue', 'tenantGate']);
+    expect(docker).toEqual(['cache', 'db', 'email', 'env', 'keys', 'queue', 'tenantGate']);
     expect(keysOf(FLOW_HANDLERS, name)).toEqual(docker);
   });
 

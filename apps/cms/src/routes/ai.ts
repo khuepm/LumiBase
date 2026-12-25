@@ -498,6 +498,7 @@ aiRouter.post('/chat', async (c) => {
       // Enables the deployment skills, which decrypt target tokens.
       keys: runtime.keys,
       cache: runtime.cache,
+      flowAccess: backendTemplateToolsFor(c),
       // Write ceilings (AGENT_*_WRITES_PER_MINUTE): on Workers they are bindings, not process.env.
       env: c.env as unknown as Record<string, unknown>,
       extensionsService: new ExtensionsService({

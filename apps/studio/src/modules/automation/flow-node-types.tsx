@@ -57,15 +57,16 @@ export function ConditionNode({ data, selected }: { data: any; selected?: boolea
         selected={selected}
       >
         <div className="text-[10px] text-muted-foreground font-mono truncate max-w-[150px]">
-          {data.expression || 'if (data.status === "active")'}
+          {data.options?.path ? `${data.options.path} ${data.options.operator ?? '=='} ${String(data.options.value ?? '')}` : 'Set a context path'}
         </div>
       </NodeWrapper>
 
-      {/* Yes and No handles */}
+      {/* Handle ids are the branch keys the operation returns. */}
       <Handle
         type="source"
         position={Position.Right}
-        id="yes"
+        id="true"
+        aria-label="true branch"
         className="w-2.5 h-2.5 bg-emerald-500 !top-1/3"
         style={{ right: -4 }}
       />
@@ -74,11 +75,22 @@ export function ConditionNode({ data, selected }: { data: any; selected?: boolea
       <Handle
         type="source"
         position={Position.Right}
-        id="no"
+        id="false"
+        aria-label="false branch"
         className="w-2.5 h-2.5 bg-rose-500 !top-2/3"
         style={{ right: -4 }}
       />
       <span className="absolute right-2 top-[32px] text-[8px] font-bold text-rose-600">NO</span>
+
+      {/* The error edge: taken only when the step fails, never when it is false. */}
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        id="onError"
+        aria-label="error edge"
+        className="w-2.5 h-2.5 bg-slate-500"
+      />
+      <span className="absolute bottom-1 left-1/2 ml-2 text-[8px] font-bold text-slate-500">ERROR</span>
     </div>
   );
 }
@@ -135,7 +147,7 @@ export function MailNode({ data, selected }: { data: any; selected?: boolean }) 
         selected={selected}
       >
         <div className="text-[10px] text-muted-foreground truncate max-w-[150px]">
-          {data.to || 'recipient@example.com'}
+          {[data.options?.to].flat().filter(Boolean).join(', ') || 'No recipients'}
         </div>
       </NodeWrapper>
       <Handle type="source" position={Position.Right} className="w-2.5 h-2.5 bg-primary" />

@@ -42,3 +42,5 @@ Thứ tự tích hợp: E02 slice 1 (`humanOnly`) → E06 → E02 → E03 → E0
 | D17 | E07 | Trần mặc định: 5 000 submission/site/ngày, body 64 KiB, 60 email thông báo/form/giờ; endpoint công khai trả 503 khi rate limiter hỏng |
 | D18 | E07 | Cờ tắt thì tạm dừng routing; lưu giữ, xoá và SAR vẫn chạy. Bản sao trong outbox và `flow_runs` chưa được xoá theo, ghi trong docs và backlog |
 | D19 | E02 | JWT external issuer chỉ bị từ chối khi duyệt skill human-only; duyệt deploy và GitOps không đổi. Phiên impersonation bị từ chối ở mọi nơi |
+
+**Số migration khi tích hợp:** E02 không cần migration, nên E06 chuyển từ `0098` sang `0097`. Các epic khác giữ số đã đặt chỗ (E07 `0094`, E01 `0095`, E03 `0096`).

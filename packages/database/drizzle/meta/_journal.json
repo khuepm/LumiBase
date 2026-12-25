@@ -659,6 +659,13 @@
       "when": 1799654400006,
       "tag": "0093_translation_permissions_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1799654400010,
+      "tag": "0097_flow_revisions_mail_sends",
+      "breakpoints": true
     }
   ]
 }

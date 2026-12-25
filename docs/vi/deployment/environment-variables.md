@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 59
-lastUpdated: 2026-12-23T18:59:40.616Z
+version: 60
+lastUpdated: 2026-12-24T21:45:35.135Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9296241fad161b6c
+sourceHash: cb135ad27a46e0d8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T18:59:40.616Z
-codeVerifiedHash: 9296241fad161b6c
+codeVerified: 2026-12-24T21:45:35.135Z
+codeVerifiedHash: cb135ad27a46e0d8
 codeVerifiedClaims: 180
 ---
 
@@ -262,6 +262,8 @@ Flow chạy theo event, lịch và webhook bắt đầu mà không có người,
 | `FLOW_RUN_MAX_DEFERRALS` | ✗ | Số lần một lượt bị từ chối được đưa lại vào hàng đợi trước khi được ghi là skipped (mặc định `10`, khoảng 0–100). |
 | `FLOW_RUN_MAX_DEFER_SECONDS` | ✗ | Độ trễ dài nhất của một lần đưa lại, tính bằng giây (mặc định `3600`, khoảng 60–43200). |
 | `FLOW_RUN_MAX_ACTIVE_MS` | ✗ | Ngân sách thực thi chủ động của một lượt chạy, tính bằng ms; thời gian ở node `sleep` không tính (mặc định `300000`, khoảng 1000–3600000). |
+| `FLOW_MAIL_SITE_RECIPIENTS_PER_DAY` | ✗ | Số người nhận mà bước `mail` của Flows được gửi tới mỗi site mỗi ngày UTC (mặc định `500`, khoảng 0–1000000; `0` là không gửi). Site đặt được giá trị thấp hơn trong `flowsMail`. |
+| `FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR` | ✗ | Tương tự cho mỗi flow mỗi giờ đồng hồ (mặc định `60`, khoảng 0–100000; `0` là không gửi). |
 
 Bộ đếm nằm trong cache của runtime và fail closed. Một graph có tối đa 200 node và một node `sleep` chờ tối đa 60 giây. Bước `http` đọc tối đa 1 MiB của response. Nó đi theo tối đa 5 redirect và kiểm tra mọi bước. Bước sang origin khác bỏ `Authorization`, `Cookie` và `Proxy-Authorization`, đúng như `fetch`; các header khác (chữ ký HMAC, header API key) vẫn đi theo. Mọi thay đổi về scheme, host hoặc cổng đều là origin khác, kể cả `http` sang `https` và `example.com` sang `www.example.com`.
 

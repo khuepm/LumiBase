@@ -96,6 +96,7 @@ describe('runDueScheduledFlows (Req 2.1)', () => {
       siteId: 's1',
       flowId: 'f1',
       input: { trigger: 'schedule', scheduledAt: NOW.toISOString() },
+      dispatchId: expect.stringMatching(/^slot:/),
     });
   });
 

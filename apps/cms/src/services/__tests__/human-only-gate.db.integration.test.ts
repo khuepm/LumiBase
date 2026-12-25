@@ -252,11 +252,11 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only gate — DB integration', () =
     }
   });
 
-  it('exactly those two core skills are human-only by declaration alone', () => {
+  it('exactly these core skills are human-only by declaration alone', () => {
     const declared = Object.entries(CORE_SKILLS)
       .filter(([name, skill]) => name !== PROBE && skill.humanOnly === true)
       .map(([name]) => name);
-    expect(declared.sort()).toEqual(['createCdcSubscription', 'createIntent']);
+    expect(declared.sort()).toEqual(['createCdcSubscription', 'createIntent', 'revertFlow', 'updateFlow']);
   });
 
   // ── Who releases it ──────────────────────────────────────────────────────

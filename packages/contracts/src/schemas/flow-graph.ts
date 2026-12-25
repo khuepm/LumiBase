@@ -15,6 +15,8 @@
  * and never falls through to `next`; a branch with no entry is a run error.
  */
 
+import { isLegacyCondition, isLegacyMailNode } from './flow-upgrade';
+
 // ── Canonical (runtime) ──────────────────────────────────────────────────────
 
 export interface FlowNode {
@@ -136,6 +138,23 @@ export interface GraphError {
   message: string;
 }
 
+/**
+ * Problems worth showing that never block a save, whatever the status: an
+ * existing flow must stay editable after an upgrade that adds a check.
+ */
+export type GraphWarningCode =
+  | 'UNREACHABLE_NODE'
+  | 'BRANCH_MISSING'
+  | 'CONDITION_UNBRANCHED'
+  | 'CONDITION_LEGACY_NO_EDGE'
+  | 'MAIL_BODY_MISSING';
+
+export interface GraphWarning {
+  code: GraphWarningCode;
+  nodeId?: string;
+  message: string;
+}
+
 export interface ValidateGraphOptions {
   /**
    * Operation keys whose result is only meaningful through explicit branches
@@ -164,7 +183,7 @@ export function validateGraph(
   g: FlowGraph,
   knownKeys: string[] = [],
   options: ValidateGraphOptions = {},
-): { ok: boolean; errors: GraphError[] } {
+): { ok: boolean; errors: GraphError[]; warnings: GraphWarning[] } {
   const errors: GraphError[] = [];
   const ids = new Set(g.nodes.map((n) => n.id));
   const known = new Set(knownKeys);
@@ -201,7 +220,58 @@ export function validateGraph(
     errors.push({ code: 'CYCLE', message: 'Graph contains a cycle.' });
   }
 
-  return { ok: errors.length === 0, errors };
+  return { ok: errors.length === 0, errors, warnings: graphWarnings(g) };
+}
+
+/** Branch keys an operation returns that a node with `branches` must map, or the run ends as an error. */
+const EXPECTED_BRANCHES: Record<string, readonly string[]> = {
+  condition: ['true', 'false'],
+};
+
+function graphWarnings(g: FlowGraph): GraphWarning[] {
+  const warnings: GraphWarning[] = [];
+  const reachable = reachableFromEntry(g);
+  for (const n of g.nodes) {
+    if (reachable && !reachable.has(n.id)) {
+      warnings.push({ code: 'UNREACHABLE_NODE', nodeId: n.id, message: `Node "${n.id}" is not connected to the entry and never runs.` });
+    }
+    if (isLegacyCondition(n)) {
+      warnings.push(
+        n.onError
+          ? {
+              code: 'CONDITION_LEGACY_NO_EDGE',
+              nodeId: n.id,
+              message: `Condition "${n.id}" continues to "next" when it is false; its onError edge runs only when the node fails.`,
+            }
+          : { code: 'CONDITION_UNBRANCHED', nodeId: n.id, message: `Condition "${n.id}" has no branches: true and false continue the same way.` },
+      );
+    } else {
+      const missing = (EXPECTED_BRANCHES[n.key] ?? []).filter((key) => !Object.prototype.hasOwnProperty.call(n.branches ?? {}, key));
+      if (missing.length > 0) {
+        warnings.push({ code: 'BRANCH_MISSING', nodeId: n.id, message: `Node "${n.id}" maps no "${missing.join('", "')}" branch; a run that takes it ends as an error.` });
+      }
+    }
+    if (isLegacyMailNode(n)) {
+      warnings.push({ code: 'MAIL_BODY_MISSING', nodeId: n.id, message: `Mail node "${n.id}" has no body (templateKey, text or html) and cannot send.` });
+    }
+  }
+  return warnings;
+}
+
+/** Ids reachable from the entry; null when there is no valid entry (NO_ENTRY says so). */
+function reachableFromEntry(g: FlowGraph): Set<string> | null {
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  if (!g.entry || !byId.has(g.entry)) return null;
+  const seen = new Set<string>();
+  const queue = [g.entry];
+  while (queue.length > 0) {
+    const id = queue.pop()!;
+    const node = byId.get(id);
+    if (!node || seen.has(id)) continue;
+    seen.add(id);
+    queue.push(...successors(node));
+  }
+  return seen;
 }
 
 function hasCycle(g: FlowGraph): boolean {

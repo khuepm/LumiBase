@@ -142,7 +142,7 @@ describe('auth events', () => {
     const { db } = makeDb([flow('f1', { authEvent: 'user.created' }), flow('f2', { authEvent: ['user.login'] }), flow('f3', {})]);
     const { queue, enqueued } = makeQueue();
     await dispatchAuthEvent({ db, siteId: 's1', queue }, created);
-    expect(enqueued.map((j) => j.data)).toEqual([{ siteId: 's1', flowId: 'f1', input: { event: created } }]);
+    expect(enqueued.map((j) => j.data)).toEqual([{ siteId: 's1', flowId: 'f1', input: { event: created }, dispatchId: expect.any(String) }]);
   });
 
   it('a flow that names an auth event never runs on an item mutation', async () => {

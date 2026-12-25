@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-12-24T21:19:05.841Z
+version: 13
+lastUpdated: 2026-12-24T21:52:53.545Z
 sourceLang: en
-contentHash: 8b19e276ff99b46a
-codeVerified: 2026-12-24T21:19:05.841Z
-codeVerifiedHash: 8b19e276ff99b46a
+contentHash: 8c719541186686d0
+codeVerified: 2026-12-24T21:52:53.545Z
+codeVerifiedHash: 8c719541186686d0
 codeVerifiedClaims: 12
 ---
 
@@ -79,7 +79,7 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 
 **Never autonomous (#991).** Skills that extend the system's own privileges or code share the same L2 ceiling and are always treated as dangerous, so they park for a human at every level (or are refused at L0): `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`, `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`, `updateUser` (`NEVER_AUTONOMOUS_SKILLS` in `approval-human-only.ts`). Earned autonomy covers content operations, not these.
 
-**Human-only skills.** The irreversible and never-autonomous skills above, `createIntent` and `createCdcSubscription`, and any skill a module declares with `humanOnly: true` on its `SkillDefinition`, can be approved only by a user signed in to LumiBase. `isHumanOnlySkill` in `approval-human-only.ts` is the one place that decides it, and no setting, flag or site override of `agent_tools` changes the answer. A declaration can add a skill; `humanOnly: false` cannot remove one of the names above. Such a skill:
+**Human-only skills.** The irreversible and never-autonomous skills above, `createIntent`, `createCdcSubscription`, `updateFlow` and `revertFlow`, and any skill a module declares with `humanOnly: true` on its `SkillDefinition`, can be approved only by a user signed in to LumiBase. `isHumanOnlySkill` in `approval-human-only.ts` is the one place that decides it, and no setting, flag or site override of `agent_tools` changes the answer. A declaration can add a skill; `humanOnly: false` cannot remove one of the names above. Such a skill:
 
 - never runs without an approval, at any autonomy level (L0 refuses it, L1–L4 park it, and it never enters the veto window);
 - parks with `approvalPolicy: "human_required"`;
@@ -107,7 +107,9 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 | `createRole` / `createPolicy` | `access:create` | dangerous |
 | `deleteRole` / `deletePolicy` | `access:delete` | dangerous · irreversible |
 | `listIntents` / `createIntent` / `deleteIntent` | `intents:read` / `intents:write` | safe / dangerous |
-| `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous |
+| `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous (create, delete and run: site admin) |
+| `checkFlows` / `listFlowRevisions` | `flows:read` | safe (site admin) — see [Flows](./features/flows-automation.md#agent-runbook) |
+| `updateFlow` / `revertFlow` | `flows:write` | dangerous · human-only (site admin) |
 | `listApiKeys` / `createApiKey` / `rotateApiKey` / `revokeApiKey` | `api-keys:read`/`create`/`write`/`delete` | safe / dangerous (`revoke` irreversible) |
 | `listUsers` / `inviteUser` / `updateUser` / `removeUser` | `users:read`/`write`/`delete` | safe / dangerous (`remove` irreversible) |
 | `listTeams` / `createTeam` / `deleteTeam` / `addTeamMember` / `removeTeamMember` | `teams:read`/`write`/`delete` | safe / dangerous |

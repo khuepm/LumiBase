@@ -19,6 +19,7 @@ import { backgroundAiScope, resolveBudgetedConfiguredLLM } from './ai-provider-r
 import { generationBudgetForJob } from './generation-quota';
 import type { LLMProviderEnv } from './llm-provider';
 import { SchemaService } from './schema-service';
+import { queuedFlowAccess } from './flow-agent-tools';
 import { recordGoalDeferral } from './goal-deferral';
 import {
   emitAgentNotification,
@@ -394,6 +395,7 @@ async function executeAgentRunJob(
     // queued run must be able to do exactly what the sync path does.
     keys: deps.keys,
     cache: deps.cache,
+    flowAccess: queuedFlowAccess(deps.db, capabilities.permissionContext, payload.principal?.type === 'dev'),
     // Platform write ceilings (AGENT_MAX_WRITES_PER_MINUTE …): on Workers the
     // bindings are not in `process.env`, so the worker's env is passed through.
     env: deps.env,

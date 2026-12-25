@@ -230,6 +230,7 @@ async function main() {
   let revisionRetentionTask: ScheduledTask | undefined;
   let uploadExpiryTask: ScheduledTask | undefined;
   let coeditRetentionTask: ScheduledTask | undefined;
+  let flowRunSweepTask: ScheduledTask | undefined;
   let accountFilterTask: ScheduledTask | undefined;
   let videoSweepTask: ScheduledTask | undefined;
   let malwareScanSweepTask: ScheduledTask | undefined;
@@ -511,6 +512,8 @@ async function main() {
   // Consumes the `flow-events` queue: ItemService enqueues one job per
   // matching active event-flow on create/update/delete; this worker executes
   // the flow and records the run. Without it, event flows never fire.
+  const { EmailService: FlowEmailService } = await import('./services/email/email-service');
+  const flowEmail = FlowEmailService.fromEnv(process.env as never);
   const { registerFlowEventWorker } = await import('./services/flow-dispatch');
   registerFlowEventWorker({
     cache: runtime.cache,
@@ -518,6 +521,7 @@ async function main() {
     queue: runtime.queue,
     keys: runtime.keys,
     env: process.env as Record<string, string | undefined>,
+    email: flowEmail,
     tenantGate,
   });
 
@@ -529,6 +533,7 @@ async function main() {
     queue: runtime.queue,
     keys: runtime.keys,
     env: process.env as Record<string, string | undefined>,
+    email: flowEmail,
     tenantGate,
   });
 
@@ -846,6 +851,25 @@ async function main() {
           .catch((err) => {
             console.error('[coedit-retention] failed', formatSafeError(err));
           });
+      },
+      lockOpts,
+    ),
+  );
+
+  // Flow and AI chat runs whose worker died (B166): closed as errors, never run
+  // again. Hourly at :51.
+  const { sweepInterruptedFlowRuns } = await import('./services/flow-run-service');
+  flowRunSweepTask = cron.schedule(
+    '51 * * * *',
+    leaderLockedCallback(
+      'flow-run-sweep',
+      3_300_000,
+      async () => {
+        await perDatabase('flow-run-sweep', (pass) =>
+          sweepInterruptedFlowRuns({ db: pass.db, env: process.env, scope: pass.scope }),
+        ).catch((err) => {
+          console.error('[flow-run-sweep] failed', formatSafeError(err));
+        });
       },
       lockOpts,
     ),
@@ -1192,6 +1216,7 @@ async function main() {
     revisionRetentionTask?.stop();
     uploadExpiryTask?.stop();
     coeditRetentionTask?.stop();
+    flowRunSweepTask?.stop();
     accountFilterTask?.stop();
     videoSweepTask?.stop();
     malwareScanSweepTask?.stop();
