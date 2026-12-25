@@ -7,7 +7,7 @@ import { EmailService } from '../../services/email/email-service';
 import { hasEncryption } from './capabilities';
 import { challengeConfig } from './challenge';
 import { dueWhere } from './due';
-import { challengeFinding, emailFinding, encryptionFinding, routingFinding, type Finding } from './status-checks';
+import { challengeFinding, emailFinding, encryptionFinding, LIMITS_NOT_SHARED, routingFinding, type Finding } from './status-checks';
 
 /** Can forms be switched on here, and do they work? One answer for REST and for agents (E07 R6). */
 
@@ -61,7 +61,7 @@ async function rateLimiterFinding(limiter: RateLimiterProvider | undefined, site
   const { status } = await consumeRateLimit(limiter, `rl:forms:status:${siteId}`, 1_000_000, 60);
   if (status === 'unavailable') return { code: 'RATE_LIMIT_UNAVAILABLE', message: 'The rate limiter does not answer. Public forms refuse every submission until it does.' };
   if (rateLimiterFallbackStatus().memoryFallbackCount > before) {
-    return { code: 'RATE_LIMIT_NOT_SHARED', message: 'The rate limiter counts in the memory of each instance, so the limits of public forms do not hold. Configure the shared counter.' };
+    return LIMITS_NOT_SHARED;
   }
   return null;
 }

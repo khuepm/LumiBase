@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-12-24T22:03:48.276Z
+version: 4
+lastUpdated: 2026-12-25T01:18:41.127Z
 translatedFrom: en
-sourceHash: f3b035cbd95caff5
+sourceHash: 17689e137f5e3ec7
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:03:48.276Z
-codeVerifiedHash: f3b035cbd95caff5
+codeVerified: 2026-12-25T01:18:41.127Z
+codeVerifiedHash: 17689e137f5e3ec7
 codeVerifiedClaims: 12
 ---
 
@@ -94,6 +94,27 @@ yêu cầu của chủ thể và lượt quét retention.
 12. **Bản sao nằm ngoài tầm của yêu cầu xoá.** Change Feed, lần chạy flow, email đã
     gửi và tool call được ghi lại vẫn giữ câu trả lời không phân loại. Phiên bản này
     ghi rõ điều đó và không thay đổi nó.
+
+### Điều kiện trước khi phát hành forms cho site thật
+
+Đợt review bảo mật chấp nhận forms ở trạng thái mặc định tắt. Người phát hành cờ
+chấp nhận các rủi ro sau, hoặc xử lý chúng trước:
+
+1. **Các giới hạn cần bộ đếm dùng chung.** Trên Cloudflare Workers không có binding
+   `PAGEVIEW_COUNTER`, mỗi instance đếm trong bộ nhớ riêng và không có gì báo lỗi.
+   Phép kiểm tra trạng thái và phép kiểm của tính năng báo `RATE_LIMIT_NOT_SHARED`.
+2. **Dung lượng có trần, nhưng không nhỏ.** Với giới hạn mặc định, người lạ lưu được
+   khoảng 312 MiB câu trả lời thô mỗi site mỗi ngày, và một cuộc tấn công phân tán có
+   thể dùng hết giới hạn ngày của form không có challenge.
+3. **Bản sao còn lại sau khi xoá.** Xem quyết định 12.
+4. **Change Feed có quyền riêng.** Người giữ `cdc:subscribe` đọc được event
+   `form:<key>` mà không cần quyền trên submission.
+5. **Tắt không có hiệu lực tức thì.** Instance khác có thể dùng lựa chọn cũ tới 60
+   giây, và cache dùng chung có thể trả form tới 5 phút. Submission bị từ chối ngay
+   khi instance thấy thay đổi.
+
+Forms chưa được thử trên Workers thật, với nhà cung cấp challenge thật hay với máy
+chủ email thật.
 
 ## Out of scope
 

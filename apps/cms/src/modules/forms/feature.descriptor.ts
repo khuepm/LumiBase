@@ -1,9 +1,9 @@
 import { defineFeature } from '../feature-catalog/define';
-import { challengeFinding, emailFinding, encryptionFinding, routingFinding, type Finding } from './status-checks';
+import { challengeFinding, emailFinding, encryptionFinding, routingFinding, sharedLimitsFinding, type Finding } from './status-checks';
 
 /**
- * Forms in the feature catalog (E07 R10). The catalog cannot see the rate
- * limiter or a request, so `GET /api/v1/forms/status` stays the full check.
+ * Forms in the feature catalog (E07 R10). The catalog hands over no rate
+ * limiter and no request, so `GET /api/v1/forms/status` stays the full check.
  */
 
 const outcome = (finding: Finding) => (finding ? ({ status: 'warn', ...finding } as const) : ({ status: 'pass' } as const));
@@ -21,6 +21,17 @@ export const featureDescriptor = defineFeature({
   dependsOn: [],
   requires: { migrations: ['0094_forms'] },
   checks: [
+    {
+      id: 'sharedLimits',
+      title: 'The limits of public forms are counted across instances',
+      phases: ['preflight', 'verify'],
+      // Blocks switching on: the limits are what protects the anonymous write.
+      // Switching off always works.
+      run: async (ctx) => {
+        const finding = ctx.proposed.forms === false ? null : sharedLimitsFinding(ctx.now);
+        return finding ? { status: 'fail', ...finding } : { status: 'pass' };
+      },
+    },
     {
       id: 'encryption',
       title: 'Personal data can be encrypted',
