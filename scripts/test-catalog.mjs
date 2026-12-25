@@ -121,10 +121,23 @@ export function parseTasks(markdown) {
 export function parseTestFile(source) {
   const titles = [];
   const covers = [];
-  const call = /(^|[\s;{(])(describe|it|test)((?:\.[a-zA-Z]+(?:\((?:[^()]|\([^()]*\))*\))?)*)\(\s*(['"`])((?:\\.|(?!\4)[^\\])*)\4/g;
+  const head = /(^|[^\w.$])(describe|it|test)((?:\.[a-zA-Z]+)*)(?=[(<`])/g;
   let m;
-  while ((m = call.exec(source))) {
-    titles.push({ kind: m[2] === 'describe' ? 'describe' : 'test', title: unescape(m[5]), index: m.index, todo: /\.(todo|skip)\b/.test(m[3]) });
+  while ((m = head.exec(source))) {
+    let at = m.index + m[0].length;
+    // `it.each<[A, B]>([...])('title'`, `it.each(rows)('title'`, `it.skipIf(x)('title'`:
+    // step over generics and every argument list that is not the title.
+    for (let hop = 0; hop < 4; hop += 1) {
+      if (source[at] === '<') at = skipAngles(source, at);
+      if (source[at] === '`') at = skipString(source, at);
+      if (source[at] !== '(') break;
+      const title = /^\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1\s*[,)]/.exec(source.slice(at, at + 2000));
+      if (title && !(hop === 0 && /\.(each|skipIf|runIf|for)$/.test(m[3]))) {
+        titles.push({ kind: m[2] === 'describe' ? 'describe' : 'test', title: unescape(title[2]), index: m.index, todo: /\.(todo|skip)\b/.test(m[3]) });
+        break;
+      }
+      at = skipParens(source, at);
+    }
   }
   const tag = /@covers\s+([a-z0-9-]+)\s+([0-9][0-9a-z.,\s–-]*)/g;
   while ((m = tag.exec(source))) {
@@ -132,6 +145,40 @@ export function parseTestFile(source) {
     if (next) covers.push({ epic: m[1], refs: expandRefs(m[2]), title: next.title });
   }
   return { titles, covers };
+}
+
+function skipString(source, at) {
+  const quote = source[at];
+  let i = at + 1;
+  while (i < source.length && source[i] !== quote) i += source[i] === '\\' ? 2 : 1;
+  return i + 1;
+}
+
+function skipParens(source, at) {
+  let depth = 0;
+  let i = at;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "'" || ch === '"' || ch === '`') { i = skipString(source, i); continue; }
+    if (ch === '/' && source[i + 1] === '/') { i = source.indexOf('\n', i); if (i < 0) return source.length; continue; }
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+    if (ch === ')' || ch === ']' || ch === '}') { depth -= 1; if (depth === 0) return i + 1; }
+    i += 1;
+  }
+  return i;
+}
+
+function skipAngles(source, at) {
+  let depth = 0;
+  let i = at;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "'" || ch === '"') { i = skipString(source, i); continue; }
+    if (ch === '<') depth += 1;
+    if (ch === '>' && source[i - 1] !== '=') { depth -= 1; if (depth === 0) return i + 1; }
+    i += 1;
+  }
+  return i;
 }
 
 function unescape(text) {

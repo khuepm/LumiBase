@@ -8,6 +8,9 @@ Checklist bắt buộc trước khi đánh dấu một feature spec là hoàn th
 
 - [ ] `pnpm typecheck` pass toàn bộ workspace
 - [ ] `pnpm test` pass; feature có unit test cho logic chính
+- [ ] **Test case catalog:** mỗi acceptance criterion của spec có test, `planned`, `gaps` hoặc lý do `noTest` trong
+  `.kiro/specs/<epic>/test-catalog.json`; `pnpm test:catalog:check` xanh. Thêm, đổi tên hay xoá test của một spec thì
+  cập nhật catalog trong cùng commit (hoặc gắn `// @covers <epic> <criterion>` trên test). Cách dùng: `AGENTS.md` → Test case catalog.
 - [ ] Tuân thủ non-negotiable rules trong `CLAUDE.md` (nanoid/uuidv7, `site_id`, runtime abstraction, HITL, response format)
 
 > Jev #508: missing numeric answers previously became zero-valued decisions. AI output validation must fail explicitly before any caller can treat a malformed response as evidence.
