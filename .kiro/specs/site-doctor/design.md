@@ -1025,3 +1025,100 @@ hữu nó và có thể chuyển sang hàm chung sau).
 |---|---|---|
 | OD-7 | Cảnh báo của E13 có phụ thuộc cờ `site-doctor.alerts` không? | Có khi đi qua nguồn (khuyến nghị); không khi E13 tự gọi `notifySiteAdmins`. E13 chọn, ghi trong spec của nó |
 | OD-8 | Thứ tự merge E10 ↔ E13 ↔ E12 | E10 slice 0–2 (kiểu + registry nguồn) vào nhánh tích hợp trước, như slice 0 của E01 ở v2.7.0 |
+
+## 17. Sửa sau review vòng 1 (2026-12-25) — thắng mọi đoạn trái ở trên
+
+`review-log.md` P1–P25: mọi mục được chấp nhận. Điều phối cũng đã chốt OD-1, OD-2, OD-3, OD-5,
+OD-7, OD-8 theo đề xuất; OD-4 đóng theo P21.
+
+### 17.1 `id` của Finding (P1, P2)
+
+```
+id       = <area>:<CODE>[:<disc>]
+area     = feature key | 'platform' | 'intents' | 'module:<name>'
+disc     = target ?? data.name ?? data.provider ?? data.feature
+```
+
+Nguồn `flows` có area `flows`, nguồn `forms` có area `forms`, nguồn catalog có area là key của
+feature: cùng một sự cố có cùng `id` dù nguồn nào báo. `check` không còn trong `id`. Khử trùng lặp
+là theo `id`; khi trùng, giữ bản của catalog (có `remediation` của descriptor). `disc` được tính
+**trước** khi lọc `dataKeys`.
+
+### 17.2 `complete` theo area (P3)
+
+`report()` trả thêm, chỉ cho nội bộ (không có trong `DoctorReport` ra REST hay skill):
+`incompleteAreas: ReadonlySet<string>`. Một area vào tập này khi: nguồn của nó ném hoặc quá hạn;
+một check của nó thành `CHECK_ERROR`; nguồn báo `truncated`; hoặc §17.5. `complete =
+incompleteAreas.size === 0`. Trong `reconcileAlerts`, bước "không thấy" bỏ qua Alert có
+`area ∈ incompleteAreas`. Hệ quả: một nguồn hỏng lâu dài chỉ đóng băng Alert của chính nó.
+
+### 17.3 Registry mã và nguồn (P4, P5, P23, P24)
+
+- `codes` của hai nguồn được trùng khoá khi và chỉ khi giá trị là **cùng một object**; các mã
+  dùng chung (`CHECK_ERROR`, `PROVIDER_MISSING`, `PROVIDER_STATE_UNKNOWN`, mã flows, mã forms)
+  nằm trong `codes.ts` và được import.
+- Lọc `dataKeys` chạy ở một chỗ, sau khi gộp, cho mọi Finding. `CONFIG_INVALID` có
+  `dataKeys: []`.
+- Mã không có trong registry lúc chạy: Finding được giữ với `data` rỗng và
+  `nextStep: { actor: 'operator', hint: 'Report this finding code to the maintainers.' }`;
+  `console.warn('[site-doctor] unknown finding code', code)`.
+- Nguồn `flows` khi `flows.mail` tắt bỏ bốn check về deployment (Req 14.12).
+- `FeatureCatalogService.verifyEnabled(): Promise<ReadonlyMap<string, FeatureFinding[]>>`: một
+  lần đọc settings, release inputs, migration status và probe cho mọi feature đang bật.
+  `verify(key)` không đổi. Test: với catalog thật và catalog ví dụ, `verifyEnabled().get(key)`
+  bằng `verify(key).findings` cho từng feature.
+
+### 17.4 Capability (P6–P9, P19)
+
+Bảng §4.1 đọc lại như sau ở bốn ô:
+
+| Capability | Thay đổi |
+|---|---|
+| `cache` | Read_Probe là `cache.getEntry(key)`; `state: 'unavailable'` → `failed` |
+| `queue` (Docker) | `getStatus('agent-runs', <id ngẫu nhiên>)`; không tạo queue mới |
+| `email` (Workers) | binding `EMAIL` → `configured`; MailChannels mặc định → `unknown` + `PROVIDER_STATE_UNKNOWN` |
+| `llm` | `resolveModelRoute` ném → `unknown` + `PROVIDER_STATE_UNKNOWN` |
+
+Active_Probe `llm` gặp `GenerationQuotaError`: trả `{ ok: false, reason: 'quota' }`, không ghi
+`state.probes`, không audit là thất bại của provider.
+
+### 17.5 Intents (P10, P11, P12)
+
+- `INTENT_SLO_BREACHED`: intent có `status ∈ {active, error}` và `health < threshold`.
+- `INTENT_IN_ERROR`: alertable bất kể `alertMinSeverity`, như `INTENT_SLO_BREACHED`.
+- Nguồn `intents` nhận danh sách khoá Alert vi phạm đang mở của site; với mỗi khoá mà intent
+  còn tồn tại và `health === null`, nó thêm khoá đó vào `incompleteKeys` (cùng tác dụng với
+  `incompleteAreas` nhưng cho một khoá). Intent đã bị xoá thì Alert hồi phục bình thường.
+- `INTENT_SLO_UNKNOWN`, `INTENT_SLO_PARTIAL`: một Finding mỗi mã, `data: { count }`.
+- Truy vấn intent của SLO: `select id, name, collection, status, rules … limit 1001`; 1001 dòng
+  → `truncated: true`, trả 1000, area `intents` không đầy đủ. `IntentService.list()` không đổi.
+
+### 17.6 Cảnh báo (P13–P16, P18, P21, P22)
+
+- Thứ tự trong `reconcileAlerts`: (1) mở / mở lại / còn thấy cho mọi Finding alertable của lượt
+  này; (2) trong các Alert `open` **không** thấy: `last_seen_at` cũ hơn 60 phút → `stale`
+  không gửi; còn lại theo luật `clean_passes`.
+- `claimNotificationBudget`: `if (limit <= 0) return false` trước câu `UPDATE`.
+- Bỏ cột `digest_sent_at` và hàm `claimDigest`. Vượt hạn mức: không gửi.
+- Sweep bước 3: `evaluateReleaseFlags({ systemDb, db, … })` như `modules/forms/flag.ts`;
+  `sweepSiteDoctor` nhận `systemDb` bắt buộc.
+- `deliverTransitions`: site environment → không outbox (kiểm `isEnvironmentSite`), và thông
+  báo theo `environmentNotificationsAllowed` như cũ.
+- `sweepRecent`: so với `max(state.completed_at, updated_at của dòng release.flags)`.
+- Phiên bản lẫn lộn (P21): dispatcher v2.7.0 gửi dòng resource `site` cho subscription không
+  nêu tên và phát `type` sai. Giảm thiểu là vận hành (Req 14.13) cộng điều kiện đã có: chỉ ghi
+  outbox khi có subscription nêu `site:health`. Slice 7 chạy thử trên v2.7.0 và ghi kết quả.
+
+### 17.7 Chỗ phải sửa thêm (P17)
+
+- `EventEnvelopeSchema.type` trong `cdc-feed.ts`: regex nhận `site.health.opened|recovered`.
+- `CONTROL_PLANE_PATHS`, `ADMIN_CHANGE_AUDIT_*`, `ROUTER_DB_CLASS` cho prefix
+  `/api/v1/site-doctor` (DoD §2c).
+- Workers: một mục trong `FIVE_MINUTE_SWEEPS` (`cms/cloudflare-cron-parity.ts:205`). §8.6 phần
+  Workers bị thay bằng dòng này; `cloudflare.ts` không bị sửa.
+
+### 17.8 Tasks
+
+- Slice 3: khẳng định "không phương thức ghi" bọc quanh `probes/read.ts`, không quanh `report()`.
+- Slice 6: test hạn mức là 7 lần giành với hạn mức 6; không còn digest.
+- Slice 11 (Studio) lên **trên** đường cắt (điều phối). Thứ tự cắt: 12 → 9 → 7+8 cùng nhau.

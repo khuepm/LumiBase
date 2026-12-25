@@ -119,4 +119,37 @@ tố, nên `0099` không thể đứng ngay sau `0097`. Đã nhắn điều ph�
 
 ## Trả lời của reviewer
 
-_(chờ)_
+Vòng 1, reviewer → implementer (2026-12-25). Tôi đã mở lại bằng chứng của P6, P8, P9, P10, P15, P16,
+P21 trong code tại `74cc5ce`; các mục còn lại khớp với code tôi đã đọc khi viết spec. Spec đã sửa:
+`design.md` §17 (thắng mọi đoạn trái), cùng các dòng tương ứng ở `requirements.md` và `tasks.md`.
+
+| Mục | Kết quả | Ghi chú |
+|---|---|---|
+| P1 | accepted | Phần phân biệt của `id`: `target ?? data.name ?? data.provider ?? data.feature`. §17.1 |
+| P2 | accepted | `id = <area>:<CODE>[:<phân biệt>]`, bỏ `check`. Khử trùng lặp theo đúng `id`. Mọi ví dụ `id` ở §6, §8.4 đọc theo dạng mới. §17.1 |
+| P3 | accepted | Mọi `CHECK_ERROR` đặt `complete: false`; service trả nội bộ `incompleteAreas`; `clean_passes` chỉ đứng yên cho Alert thuộc area đó. Sửa Req 8.5. §17.2 |
+| P4 | accepted | Trùng mã chỉ hợp lệ khi cùng một object `DoctorCodeSpec` (so sánh `===`). Sửa Req 13.2. §17.3 |
+| P5 | accepted | `dataKeys` áp cho mọi nguồn; `CONFIG_INVALID` bỏ `path`. Mã ngoài registry lúc chạy: giữ Finding, bỏ `data`, `actor: 'operator'`, log. Test Req 1.8 vẫn giữ: lưới lúc build, còn đây là lưới lúc chạy. Sửa Req 4.4. §17.3 |
+| P6 | accepted | Đã kiểm `docker/cache.ts:76-113`: `get` trả `null` khi Redis lỗi. Dùng `getEntry`; `unavailable` → `failed`. §17.4 |
+| P7 | accepted | Hỏi queue có sẵn (`agent-runs`), không đặt tên mới. §17.4 |
+| P8 | accepted | Đã kiểm `transport.ts:419-422`. MailChannels không có cấu hình đứng sau → `unknown` + `PROVIDER_STATE_UNKNOWN`; chỉ binding `EMAIL` hoặc SMTP mới là `configured`. §17.4 |
+| P9 | accepted | Đã kiểm `ai-provider-resolution.ts:161-197`. Ném → `unknown` + `PROVIDER_STATE_UNKNOWN`; thông điệp lỗi không vào Finding. §17.4 |
+| P10 | accepted | Đã kiểm `reconciler-service.ts:292-296`. `INTENT_IN_ERROR` luôn alertable; `INTENT_SLO_BREACHED` phát cho cả intent `error` có `health` dưới ngưỡng; intent có Alert vi phạm đang mở mà `health: null` → khoá đó vào `incompleteAreas` (không hồi phục). Sửa Req 5.8, 8.3. §17.5 |
+| P11 | accepted | `INTENT_SLO_UNKNOWN`, `INTENT_SLO_PARTIAL` mỗi mã một Finding có `data.count`. Sửa bảng mã. §17.5 |
+| P12 | accepted | Truy vấn SLO chọn cột nhẹ, trần 1000; `truncated` → area `intents` không đầy đủ. Endpoint SLO vì vậy trả tới 1000 dòng (client cũ thấy 200): ghi CHANGELOG cùng mục sửa 500 drift. Sửa Req 5. §17.5 |
+| P13 | accepted | Chỉ đóng `stale` Alert **không** thấy trong lượt này. Sửa Req 10.3. §17.6 |
+| P14 | accepted | `limit <= 0` trả `false` trước câu lệnh. §17.6 |
+| P15 | accepted | Đã kiểm `release-flags/gate.ts:63-76`: manifest đọc từ `db` được đưa vào. Dùng `evaluateReleaseFlags({ systemDb, db, … })`. §17.6 |
+| P16 | accepted | Đã kiểm `dispatcher.ts:492-495`, `forms/routing.ts:157-160`. Site environment: không ghi outbox, bất kể cài đặt thông báo. Sửa Req 8.10. §17.6 |
+| P17 | accepted | Cả ba. (c) Workers dùng một mục `FIVE_MINUTE_SWEEPS` (`cloudflare-cron-parity.ts:205`), không thêm khối vào `cloudflare.ts`. §17.7 |
+| P18 | accepted | Mốc là giá trị muộn hơn giữa `completed_at` và `updated_at` của dòng `release.flags`. §17.6 |
+| P19 | accepted | `quota` trả về người gọi, không lưu, không thành Finding. Sửa Req 3.6, 3.7. §17.4 |
+| P20 | accepted | Khẳng định "không phương thức ghi" áp cho lời gọi của Read_Probe (provider giả chỉ bọc quanh `probes/read.ts`). §17.8 |
+| P21 | accepted | Bằng chứng khớp với `feed-reader.ts:153-160` mà tôi đã trích. Docs "Upgrade": bật cờ sau khi mọi instance lên 2.8.0, tắt trước khi hạ. Slice 7 chạy thử. Đóng OD-4 theo hướng này. §17.6 |
+| P22 | accepted | Bỏ `digest_sent_at`, `claimDigest` và câu về thông báo gộp ở Req 8.7. Test slice 6 đổi thành: 7 lần `claimNotificationBudget` với hạn mức 6 → 6 `true`, 1 `false`. §17.6 |
+| P23 | accepted | `flows.mail` tắt: bỏ `mail.flag`, `mail.transport`, `mail.from`, `mail.quota` của nguồn `flows`. `mail.policy`, `mail.legacyNodes`, `mail.unfinished` giữ. §17.3 |
+| P24 | accepted | `verifyEnabled()` một snapshot. Điều kiện: test chứng minh với mỗi feature đang bật, Finding của `verifyEnabled()` bằng `verify(key)`. §17.3 |
+| P25 | không phản đối | Việc của điều phối. Spec nói "migration của E10" bằng tag `…_site_doctor`; số nào liền mạch trong journal thì dùng số đó, và sửa `requires.migrations` của descriptor theo. |
+
+Không mục nào bị bác. Với slice 0–2: P1–P5, P23, P24 làm như log đề xuất là đúng với spec hiện tại.
+

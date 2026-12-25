@@ -19,6 +19,12 @@
 > `alerting.ts` với hộp thư theo admin và hạn mức dùng chung (slice 7). Xem §16.5.
 > **Slice 0–2 phải vào nhánh tích hợp sớm** để E13 và E12 viết nguồn của mình.
 
+> **Sau review vòng 1 (2026-12-25):** `design.md` §17 và `review-log.md` thắng mọi dòng trái
+> trong file này. Khác biệt chính: `id` là `<area>:<CODE>[:<disc>]` (slice 0, 2); `complete`
+> theo area (slice 2, 6); `verifyEnabled()` (slice 2); `getEntry` cho cache, queue có sẵn
+> (slice 3); trần 1000 intent và Finding gộp (slice 4); không còn digest (slice 6); Workers dùng
+> `FIVE_MINUTE_SWEEPS` (slice 8). **Slice 11 (Studio) nằm trên đường cắt.**
+
 ## Thứ tự và phụ thuộc
 
 - Đường chính: 0 → 1 → 2 → 3 → 4 → 5 → 9 → 10.
@@ -349,8 +355,8 @@ docs. Dưới đường cắt:
       thấy dữ liệu; hai cây settings đều tới được trang
       (`admin-path-guard.wiring.test.ts`).
 
-**Nếu cắt:** `GET /site-doctor`, `diagnoseSite` và Mission Control (SLO một request, đã ở slice
-4) vẫn đủ dùng; ghi backlog B393.
+**Không cắt** (điều phối, 2026-12-25): slice này thuộc bản giao tối thiểu dù đứng dưới dòng
+"Đường cắt" trong file.
 
 ## Slice 12 — Mục `providers` chi tiết ở ops (thời gian probe, model)
 
@@ -358,7 +364,7 @@ Phần tối thiểu đã ở slice 8. Slice này thêm `durationMs` và `detail
 
 ## Thứ tự cắt đề nghị
 
-12 → 11 → 9 (Active_Probe; khi cắt, `llm` và `email` dừng ở `configured` mãi mãi, vẫn trung
+12 → 9 (Active_Probe; khi cắt, `llm` và `email` dừng ở `configured` mãi mãi, vẫn trung
 thực) → 7+8 cùng nhau (cảnh báo; khi cắt, giữ slice 6 hay không là tuỳ, nhưng **không** giao 6
 mà thiếu 8 vì bảng sẽ không ai ghi). Không cắt 0–5: đó là lời hứa của epic.
 

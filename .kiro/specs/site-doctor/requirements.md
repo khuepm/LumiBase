@@ -50,8 +50,10 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
 3. `GET /api/v1/flows/doctor`, `GET /api/v1/forms/status`, skill `checkFlows` và
    `GET /api/v1/system/feature-catalog/features/:key/verify` SHALL giữ nguyên dạng trả về và mã
    lỗi hiện có. Doctor chỉ **đọc** kết quả của chúng qua adapter.
-4. Mỗi Finding trong Doctor_Report SHALL có `id` ổn định
-   (`<source>:<check>:<code>[:<target>]`), dùng làm khoá khử trùng lặp của Alert.
+4. Mỗi Finding trong Doctor_Report SHALL có `id` ổn định `<area>:<CODE>[:<phân biệt>]`, dùng
+   làm khoá khử trùng lặp của Finding và của Alert. `area` là feature key (`flows`, `forms`, …),
+   `platform`, `intents` hoặc `module:<tên>`; phần phân biệt là `target ?? data.name ??
+   data.provider ?? data.feature`. `id` SHALL không đổi khi một nguồn khác lỗi (review P1, P2).
 5. WHEN hai Source báo cùng `code` cho cùng một Feature THEN Doctor_Report SHALL chỉ giữ một
    Finding (ưu tiên `feature:<key>`).
 6. WHEN một Source ném lỗi hoặc quá hạn THEN doctor SHALL thêm Finding `CHECK_ERROR` (check
@@ -203,7 +205,7 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
 6. **Chống nhấp nháy:** Alert mở lại trong 60 phút sau thông báo gần nhất của nó không phát
    thông báo mới.
 7. **Giới hạn:** mỗi site nhiều nhất `alertsPerHour` thông báo mỗi giờ (mặc định 6, `0` = không
-   gửi). Vượt: Alert vẫn được ghi, và nhiều nhất một thông báo gộp mỗi giờ.
+   gửi). Vượt: Alert vẫn được ghi, không gửi gì. `0` không bao giờ gửi (review P14, P22).
 8. **Người nhận thông báo:** các push subscription của site và phiên Studio đang mở
    (`emitAgentNotification`, `modules/notifications/agent-notifications.ts:84-98`). Vì người
    nhận không chỉ là admin, nội dung thông báo SHALL chỉ gồm số lượng và mức, không có `code`,
@@ -313,6 +315,40 @@ không. Các mục dưới đây thắng mọi đoạn trái ở trên.
    và `message` của Finding; vẫn không mang `data`. Site không có admin nào và không có
    subscription `site:health` → `SITE_DOCTOR_NO_RECIPIENT`.
 
+## Requirement 14 — Sửa sau review vòng 1 (2026-12-25)
+
+`review-log.md` P1–P25 đều được chấp nhận; `design.md` §17 là bản chi tiết. Các mục dưới đây
+thắng mọi đoạn trái ở trên.
+
+1. Mọi Finding `CHECK_ERROR`, kể cả của một check lẻ trong một feature, SHALL đặt
+   `complete: false`. Alert thuộc một area không đầy đủ SHALL không tăng `clean_passes`; Alert
+   của area khác vẫn hồi phục bình thường (P3; sửa Req 8.5).
+2. `dataKeys` SHALL lọc `data` của Finding từ **mọi** nguồn. Mã ngoài registry lúc chạy: giữ
+   Finding, bỏ `data`, `actor: 'operator'`, ghi log (P5; sửa Req 4.4).
+3. Hai nguồn chỉ được khai cùng một mã khi cùng trỏ tới một `DoctorCodeSpec` (P4; sửa Req 13.2).
+4. `cache` SHALL được dò bằng `getEntry`; `unavailable` → `failed`. `queue` SHALL hỏi một queue
+   đã tồn tại. `email` qua MailChannels không có cấu hình đứng sau → `unknown`. `llm` mà resolver
+   ném → `unknown` (P6–P9).
+5. Active_Probe bị chặn bởi quota SHALL trả `reason: 'quota'` mà không lưu và không thành
+   Finding (P19; sửa Req 3.6, 3.7).
+6. `INTENT_IN_ERROR` SHALL luôn mở Alert. `INTENT_SLO_BREACHED` SHALL phát cho intent `active`
+   **hoặc** `error` có `health` dưới ngưỡng. Alert vi phạm của một intent có `health: null` SHALL
+   được giữ mở. `INTENT_SLO_UNKNOWN` và `INTENT_SLO_PARTIAL` SHALL mỗi mã là một Finding có
+   `data.count` (P10, P11; sửa Req 5.8, 8.3).
+7. Truy vấn SLO SHALL đọc tới 1000 intent; vượt → `truncated` và area `intents` không đầy đủ
+   (P12).
+8. Alert SHALL chỉ bị đóng `stale` khi không thấy trong lượt hiện tại (P13; sửa Req 10.3).
+9. Cờ hiệu lực trong Sweep SHALL được tính bằng kết nối control plane (`evaluateReleaseFlags`)
+   (P15).
+10. Site là Content Environment SHALL không ghi sự kiện Change Feed của doctor, bất kể cài đặt
+    thông báo (P16; sửa Req 8.10).
+11. `SITE_DOCTOR_SWEEP_STALE` SHALL tính từ mốc muộn hơn giữa lượt Sweep cuối và lần đổi cờ cuối
+    (P18).
+12. Khi `flows.mail` tắt, doctor SHALL không thu `mail.flag`, `mail.transport`, `mail.from`,
+    `mail.quota` của nguồn `flows` (P23).
+13. Docs "Upgrade" SHALL ghi: bật `site-doctor.alerts` chỉ sau khi mọi instance chạy v2.8.0, và
+    tắt trước khi hạ phiên bản (P21).
+
 ## Mã lỗi (REST và skill)
 
 | Mã | HTTP | Khi nào |
@@ -341,8 +377,8 @@ Mã mới của doctor (đổi tên một mã là breaking change):
 | `PROVIDER_UNREACHABLE` | platform | blocker | operator | `capability`, `reason` |
 | `PROVIDER_PROBE_FAILED` | platform | blocker | operator | `capability`, `reason`, `at` |
 | `INTENT_SLO_BREACHED` | intents | warning | site_admin | `intentId`, `health`, `threshold`, `open` |
-| `INTENT_SLO_UNKNOWN` | intents | info | site_admin | `intentId`, `unevaluated` |
-| `INTENT_SLO_PARTIAL` | intents | info | site_admin | `intentId`, `unevaluated` |
+| `INTENT_SLO_UNKNOWN` | intents | info | site_admin | `count` |
+| `INTENT_SLO_PARTIAL` | intents | info | site_admin | `count` |
 | `INTENT_IN_ERROR` | intents | warning | site_admin | `intentId` |
 | `SITE_DOCTOR_SWEEP_STALE` | feature:site-doctor | warning | operator | `minutes` |
 | `SITE_DOCTOR_NO_RECIPIENT` | feature:site-doctor | warning | site_admin | — |
