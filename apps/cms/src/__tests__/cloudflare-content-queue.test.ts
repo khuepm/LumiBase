@@ -199,6 +199,15 @@ describe('content-indexing never applies a stale snapshot on retry (#857)', () =
     warn.mockRestore();
   });
 
+  it('removes the document of a record whose own key is gone', async () => {
+    const data = { title: 'v1' };
+    fake.itemRows = [{ data, deletedAt: null, dekWrapped: null }];
+    const job = message({ id: 'j1', jobName: 'search:index', data: { siteId: 'site_a', collection: 'posts', id: 'p1', data, dataHash: await searchSnapshotHash(data), envelope: true } });
+    await processCloudflareContentIndexingQueue(batch(INDEXING, [job]), env);
+    expect(search.index).not.toHaveBeenCalled();
+    expect(search.delete).toHaveBeenCalledWith('site_a__posts', ['p1']);
+  });
+
   it('still applies a snapshot that matches the current row', async () => {
     fake.itemRows = [{ data: v2, deletedAt: null }];
     const current = message({ id: 'j2', jobName: 'search:index', data: { siteId: 'site_a', collection: 'posts', id: 'p1', data: v2, dataHash: await searchSnapshotHash(v2) } });
