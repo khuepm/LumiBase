@@ -264,9 +264,21 @@ describe.skipIf(!hasDbIntegrationUrl)('#1116 goal submission — DB integration'
       expect(f.jobs).toEqual([]);
     });
 
-    it.each(['short', 'has space 1', 'a'.repeat(129), 'slash/slash'])('refuses the malformed key %j', async (bad) => {
+    it.each(['short', 'has space 1', 'a'.repeat(129), 'slash/slash', 'a'.repeat(7), 'nonascii-é1', 'line-end-1\n', ''])('refuses the malformed key %j', async (bad) => {
       expect((await submit(scoped, { dispatchKey: bad })).status).toBe(400);
       expect(await goals()).toEqual([]);
+    });
+
+    // @covers agent-run-contract 5.1
+    it.each([
+      ['8 characters', 'a'.repeat(8)],
+      ['128 characters', 'a'.repeat(128)],
+      ['every kind of character it may have', 'Az09._:-'],
+    ])('accepts a key of %s and replays it', async (_what, key) => {
+      const first = await submit(scoped, { dispatchKey: key });
+      expect(first).toMatchObject({ status: 202, body: { data: { goal: { dispatchKey: key } } } });
+      expect(await submit(scoped, { dispatchKey: key })).toMatchObject({ status: 200, body: { data: { runId: first.body.data.runId, replayed: true } } });
+      expect(await goals()).toHaveLength(1);
     });
   });
 

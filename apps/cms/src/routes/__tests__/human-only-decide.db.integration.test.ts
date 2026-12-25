@@ -52,6 +52,8 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only approval decisions — DB inte
   /** A session from a trusted external issuer's JWT: a person as far as anyone can tell. */
   const external: AuthPrincipal = { ...admin, externalIssuer: 'https://idp.invalid' };
   const impersonated: AuthPrincipal = { ...admin, raw: { act: { sub: 'support' } } };
+  /** An end user of the site's own frontend, not a member of its staff. */
+  const frontend: AuthPrincipal = { ...admin, isFrontendUser: true };
   const siteKey: AuthPrincipal = {
     type: 'api_key', apiKeyId: SITE_KEY, apiKey: { id: SITE_KEY, scope: 'site', prefix: 'lbk_hum' }, roles: [], raw: {},
   };
@@ -138,9 +140,11 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only approval decisions — DB inte
     { label: 'an identity asserted by another system', auth: delegated },
     { label: 'a session acting as another user', auth: impersonated },
     { label: 'a session from an external issuer', auth: external },
+    { label: 'an end-user session of the site frontend', auth: frontend },
   ];
 
   describe.each(ROUTES)('$route route', ({ path }) => {
+    // @covers approval-integrity 1.7
     it.each(REFUSED)('refuses $label, changes nothing, and a person can still approve', async ({ auth }) => {
       const parked = await parkKey();
       const [before] = await db.select().from(agentApprovals).where(eq(agentApprovals.id, parked.agentId));

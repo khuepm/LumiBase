@@ -153,4 +153,28 @@ describe.skipIf(!hasDbIntegrationUrl)('#1116 agent run result — DB integration
       expect((await reads.runResult({ kind: 'admin' }, run))!.toolCalls[0]!.output).toEqual({ b: 2 });
     }
   });
+
+  // @covers agent-run-contract 9.4
+  it('withholds the content of an artifact when the run has nothing else to withhold', async () => {
+    const reads = new AgentRunReadService(db, f.siteA);
+    const goal = await f.goal({ ownerAgent: 'orchestra' });
+    const access = { kind: 'agent', scope: 'orchestra', apiKeyId: 'k' } as const;
+    const artifactOf = async (scope: string | null) => {
+      const run = await f.run(goal, { principalAgentScope: scope });
+      await db.insert(agentArtifacts).values({ siteId: f.siteA, runId: run, type: 'prompt', title: 'P', content: { c: 'only here' }, hash: 'h' });
+      return run;
+    };
+    for (const scope of [null, 'other']) {
+      const run = await artifactOf(scope);
+      const data = (await reads.runResult(access, run))!;
+      expect(data.toolCalls).toEqual([]);
+      expect(data.artifacts, String(scope)).toEqual([
+        expect.objectContaining({ type: 'prompt', title: 'P', hash: 'h', content: null, contentWithheld: 'executed_by_other_principal' }),
+      ]);
+      expect(JSON.stringify(data)).not.toContain('only here');
+      expect((await reads.runResult({ kind: 'admin' }, run))!.artifacts[0]).toMatchObject({ content: { c: 'only here' }, contentWithheld: null });
+    }
+    const own = (await reads.runResult(access, await artifactOf('orchestra')))!;
+    expect(own.artifacts[0]).toMatchObject({ content: { c: 'only here' }, contentWithheld: null });
+  });
 });
