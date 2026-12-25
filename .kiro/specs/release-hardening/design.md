@@ -22,7 +22,7 @@
 
 | Route | Kiểm |
 |---|---|
-| `POST /:collection/:id/submit-review` | `assertItemAccess(collection, id, 'update')` |
+| `POST /:collection/:id/submit-review` | `assertItemAccess(collection, id, 'update')`; thêm quyền ghi field `status` nếu chuyển trạng thái đổi `items.status` (H2) |
 | `POST /:collection/:id/approve`, `/reject` | `assertItemAccess(collection, id, 'update')` **và** `isLocalHumanDecider(approvalDeciderFromAuth(auth))` (hàm đang dùng ở `routes/settings.ts`); thiếu thì `403 HUMAN_APPROVAL_REQUIRED` |
 | `GET /reviews` | lọc sau truy vấn: giữ review mà `assertItemAccess(collection, itemId, 'read')` qua. `limit` đã ≤ 200 |
 
@@ -41,17 +41,22 @@ Luật reviewer tách biệt (`requireSeparateReviewer`) nhờ đó luôn có `u
 - `get`, `list`, `validate`: bỏ khỏi danh sách item những item không qua `assertItemAccess(…, 'read')`; release không còn
   item nào đọc được và `createdBy` khác người gọi → `404`.
 - `publish` thủ công: giữ nguyên, nó đã chạy bằng `ItemService` của request.
-- **Theo lịch.** `sweepDueReleases` chạy bằng `itemServiceForSystem`. Giữ như vậy; tính đúng đắn đến từ việc mọi đường
-  đưa item vào một release đã đặt lịch, và chính việc đặt lịch, đều đã kiểm `update` của người gọi. Thêm item vào release
-  đang `scheduled` kiểm như thêm vào release nháp.
+- **Theo lịch (quyết định H3).** `sweepDueReleases` dựng
+  `ItemService` cho principal đã đặt lịch (`itemServiceForPrincipal` với permission context của người đó, như
+  `agent-run-worker.ts` làm cho job có principal) và publish qua đó, nên quyền được kiểm tại lúc publish. Không dựng được
+  principal (user đã xoá, release không ghi người đặt lịch) hoặc một item bị từ chối: release thành `failed` với
+  `statusReason` nêu lý do, không thử lại. Áp cho cả release đặt lịch từ trước khi nâng cấp. Principal là API key: bảng
+  release hôm nay chỉ có `createdBy` (user); implementer đề xuất cách ghi mà **không cần migration** (ví dụ trong
+  `maintenanceWindow`/metadata sẵn có) hoặc xin migration qua điều phối.
+- **Field `status` (H2).** Mọi phép kiểm `update` ở mục này đi kèm quyền ghi field `status`
+  (`assertWritableData(collection, { status })` hoặc phép kiểm field mà `ItemService.patch` đang dùng cho `status`).
 - Realm: route từ chối `auth.isFrontendUser` (`403 APP_ACCESS_DENIED`). Không đưa `/api/v1/releases` vào
   `STUDIO_ACCESS_PATH_PREFIXES`, vì bức tường đó đòi user principal và API key của CI đang publish release sẽ mất đường.
   Implementer xác nhận lại điều này bằng test trước khi chọn; nếu API key có quyền vẫn qua được bức tường thì dùng prefix
   cho đồng nhất.
 
-Release đã đặt lịch từ trước khi nâng cấp: vẫn publish. Ghi trong upgrade note; người vận hành rà
-`SELECT id, site_id, name, created_by, publish_at FROM lumibase_releases WHERE status = 'scheduled'`. Kiểm lại quyền của
-người tạo tại lúc sweep là việc lớn hơn (cần dựng lại principal) → 2.8.0, B407.
+Release đã đặt lịch từ trước khi nâng cấp theo cùng luật: publish nếu người đặt lịch còn quyền. Upgrade note kèm câu rà
+soát `SELECT id, site_id, name, created_by, publish_at FROM lumibase_releases WHERE status = 'scheduled'`.
 
 ## 4. R3 — Health
 

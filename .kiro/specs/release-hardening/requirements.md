@@ -48,13 +48,16 @@ quyền tương ứng theo collection, row rule và field rule mà `ItemService`
    nhận `403`.
 3. Hàng đợi review chỉ trả review của item mà người gọi đọc được.
 4. Token của realm `frontend` và tài khoản không có Studio access nhận `403 APP_ACCESS_DENIED`.
+5. Chuyển trạng thái nào đổi `items.status` còn cần quyền ghi field `status`, như một lần cập nhật item thường.
 
 **R2 — Releases theo quyền trên từng item.** Một release là một lần ghi vào mọi item trong nó.
 1. Thêm item vào release cần quyền `update` trên item đó.
 2. Tạo, sửa, đặt lịch, xoá release cần quyền `update` trên mọi item đang có trong release.
 3. Đọc release chỉ liệt kê item người gọi đọc được; release không có item nào đọc được và không do người gọi tạo trả `404`.
-4. Publish theo lịch chỉ publish những gì người đặt lịch được phép ghi tại lúc đặt lịch và lúc thêm item.
-5. Token của realm `frontend` nhận `403`.
+4. Publish theo lịch chạy với quyền của principal đã đặt lịch, kiểm tại lúc publish, kể cả với release đặt lịch từ trước
+   khi nâng cấp. Không còn principal hoặc không còn quyền: không publish, release ghi rõ lý do.
+5. Token của realm `frontend` nhận `403`; API key vẫn dùng được theo đúng quyền của nó.
+6. Vì release đặt `targetStatus`, quyền trên item ở các mục trên gồm cả quyền ghi field `status`.
 
 **R3 — Health probe chỉ đọc.** `GET /health` và `/health/ready` vẫn phát hiện queue chết nhưng không ghi job nào.
 Dữ liệu probe cũ được dọn một lần.
@@ -125,3 +128,17 @@ Xem `tasks.md` §C. Không mục nào làm lộ dữ liệu hay cho ghi trái qu
   cho tới khi job mang principal; (c) chỉ làm hỏng extension tool cần đọc item trong đúng ca đó.
 - Đề xuất: (c) cho 2.7.0 vì nhỏ và đóng kín mặc định; (b) cùng việc nạp lại bundle ở mỗi lời gọi để 2.8.0. Rủi ro
   hiện tại thấp: bên yêu cầu trong ca này vốn chạy với quyền hệ thống, và người duyệt phải là admin đăng nhập.
+
+## 5. Quyết định của điều phối sau khi có kết quả (2026-12-25)
+
+| # | Quyết định |
+|---|---|
+| H1 | R1–R7 và R3 đều vào 2.7.0. Các route đọc cấu hình trả `200` cho end user là dòng backlog B407 cho 2.8.0 |
+| H2 | Chuyển trạng thái đổi `items.status` cần thêm quyền ghi field `status` (R1.5, R2.6) |
+| H3 | Publish theo lịch dùng quyền của principal đã đặt lịch, kiểm lúc publish, kể cả release cũ (R2.4). Thay cho phương án "kiểm lúc đặt lịch" trong bản đầu của `design.md` §3 |
+| H4 | Editorial và `pageviews/stats` vào `STUDIO_ACCESS_PATH_PREFIXES`; releases từ chối frontend user tường minh, API key giữ đường theo quyền |
+| H5 | Push: subscription đã lưu của user không có Studio access bị lọc lúc gửi |
+| H6 | Phép quét route thành test CI thường trực có allow-list kèm lý do |
+
+`/test-auth`: đã kiểm, route trả `404` khi `LUMIBASE_ENV` hoặc `NODE_ENV` là `production` (`routes/test-auth.ts`). Bản
+triển khai không đặt biến nào trong hai biến đó vẫn phục vụ trang này; ghi vào B407.

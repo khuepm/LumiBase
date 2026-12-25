@@ -16,7 +16,7 @@
   đều bị từ chối và `items.editorial_state` không đổi; (b) member chỉ có `read`: bị từ chối; (c) member có `update` nhưng
   row rule không khớp item: `404`; (d) API key có `update`: gửi review được, duyệt thì `403`; (e) `GET /reviews` chỉ
   trả review của item đọc được; (f) admin: cả ba thao tác chạy như trước; (g) `requireSeparateReviewer` vẫn chặn người
-  tự duyệt.
+  tự duyệt; (h) role có `update` nhưng không ghi được field `status` bị từ chối ở chuyển trạng thái đổi `items.status` (H2).
 - **Xong khi:** bảy ca xanh; ba đột biến (bỏ `assertItemAccess`, bỏ phép kiểm người, bỏ prefix) đều làm đỏ; upgrade note có.
 
 ### T2 — Releases theo quyền trên từng item (R2)
@@ -24,8 +24,9 @@
   test mới `apps/cms/src/routes/__tests__/releases-authz.db.integration.test.ts`.
 - **Test:** (a) bốn principal không quyền: tạo release rỗng theo `design.md` §3, nhưng `addItems` với item không có
   `update` bị từ chối và release không đổi; (b) đặt `publishAt` trên release có item không `update` được: từ chối;
-  (c) **theo lịch:** principal không quyền không tạo được trạng thái nào mà sau `sweepDueReleases` làm
-  `items.status` đổi; (d) `get`/`list`/`validate` không nêu item không đọc được; release của người khác không có item đọc
+  (c) **theo lịch (H3):** sweep publish bằng quyền của người đặt lịch tại lúc publish; người đặt lịch mất quyền, bị
+  xoá, hoặc release không ghi principal: không publish, `statusReason` nêu lý do; release đặt lịch từ trước khi nâng cấp
+  theo cùng luật; (c2) role có `update` nhưng không ghi được field `status` bị từ chối (H2); (d) `get`/`list`/`validate` không nêu item không đọc được; release của người khác không có item đọc
   được: `404`; (e) xoá release của người khác có item không `update` được: từ chối; (f) end user: `403` trên mọi route;
   (g) admin và API key có `update`: tạo, thêm, đặt lịch, publish thủ công và theo lịch chạy như trước.
 - **Xong khi:** bảy ca xanh; đột biến bỏ phép kiểm ở `addOneItem` và ở `patch` đều làm đỏ; upgrade note có câu về
@@ -114,7 +115,7 @@
 | B404 | API key hạ được `contentOs.agentReviewMinConfidence` qua `POST /settings` và import (đã chứng minh) | Cùng gốc với B311 đang mở; skill human-only nằm ngoài tầm reviewer (D3). Gộp vào B311 |
 | B405 | `RedisRateLimiter` từ chối các lời gọi đồng thời đầu tiên trên client chưa kết nối (#1252.2, đã chứng minh) | Chỉ ở lúc process khởi động; cache provider đã sửa |
 | B406 | Test e2e cần `LUMIBASE_ENV` khác nhau (#1252.3, đã chứng minh) | Chỉ là test; CI đặt env theo job |
-| B407 | Kiểm lại quyền của người đặt lịch tại lúc publish theo lịch; các route đọc cấu hình trả `200` cho end user (`/release-flags`, `/system/features`, `/site`, `/languages`, `/uploads/config`); `/test-auth` | Sau T2 lịch chỉ chứa item đã được kiểm; các route đọc không trả bí mật trong phép thử |
+| B407 | Các route đọc cấu hình trả `200` cho end user (`/release-flags`, `/system/features`, `/site`, `/languages`, `/uploads/config`); `/test-auth` | Các route đọc không trả bí mật trong phép thử; `/test-auth` đã `404` khi env là production |
 | B408 | Import và restore đổi hạn duyệt không ghi `approval.policy_updated` | Thiếu dấu vết, không thiếu kiểm soát; làm cùng T9 nếu vừa |
 | B409 | Phần còn lại của #1346 nếu T10 bị cắt (câu chữ Studio khi không có kênh email) | Có workaround backup code |
 
@@ -123,3 +124,12 @@
 T1, T2, T3 trước (blocker), mỗi cái một commit có test. Rồi T5, T4, T6, T7 (một dòng cổng mỗi cái), T8, T9, T10, cuối
 cùng T11. Ước lượng code sản phẩm: T2 khoảng 80 dòng, T1 và T3 khoảng 30–40 dòng mỗi cái, còn lại dưới 15 dòng mỗi cái
 trừ T10. Việc nào phình quá cỡ đó thì dừng và báo điều phối.
+
+### T12 — Phép quét route thành test thường trực (H6)
+- **File:** test mới `apps/cms/src/__tests__/route-authz-sweep.db.integration.test.ts` và một file allow-list cạnh nó.
+- **Test:** liệt kê `app.routes` của app thật, gọi mỗi route bằng admin, member không policy, end user và API key không
+  policy; route nào trả khác `401/403/405` cho một principal không quyền phải có trong allow-list kèm lý do (công khai
+  có chủ ý / dữ liệu của chính người gọi / kiểm quyền sau validate, nêu hàm). Đỏ khi có route mở **mới**, và khi một dòng
+  allow-list không còn khớp route nào.
+- **Xong khi:** xanh trên cây sau T1–T7 với allow-list không chứa editorial, releases, `pageviews/stats`, push,
+  translations ghi, utils; thời gian chạy ghi trong PR (phép quét thử của tôi: 834 route, khoảng 4 phút).
