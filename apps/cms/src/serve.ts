@@ -753,7 +753,13 @@ async function main() {
   const { registerSchedulerWorker, runSchedulerTick, sweepRetention } = await import(
     './services/scheduler-worker'
   );
-  const schedulerDeps = { db: rotatorDb, queue: runtime.queue, tenantGate };
+  const schedulerDeps = {
+    db: rotatorDb,
+    queue: runtime.queue,
+    // Retention removes documents from the engine, when a host is configured.
+    search: process.env.MEILISEARCH_HOST ? runtime.search : undefined,
+    tenantGate,
+  };
   registerSchedulerWorker(schedulerDeps);
   schedulerTask = cron.schedule(
     '* * * * *',

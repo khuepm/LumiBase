@@ -110,6 +110,7 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language search (real PostgreSQL)', (
   const app = () => {
     const a = new Hono<AppEnv>();
     a.use('*', async (c, next) => {
+      c.env = {} as never;
       c.set('db', db as never);
       c.set('siteId', SITE);
       c.set('auth', { userId: 'admin_1', roles: ['admin'], raw: {} } as AppEnv['Variables']['auth']);
@@ -160,7 +161,6 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language search (real PostgreSQL)', (
       { siteId: SITE, collectionId: col!.id, name: 'tags', type: 'json', interface: 'input-code' },
     ]);
     vi.spyOn(PermissionService.prototype, 'canAccess').mockResolvedValue(allowAll);
-    vi.spyOn(PermissionService.prototype, 'matches').mockReturnValue(true);
     const svc = itemServiceForSystem({ db, siteId: SITE, search }, 'test-fixture' as never);
     A = ((await svc.create('posts', { data: { title: { en: 'Zebra crossing', vi: 'Ngựa vằn' }, sku: 'SKU-77' } })) as { id: string }).id;
     B = ((await svc.create('posts', { data: { title: { en: 'Apple pie' }, sku: 'SKU-78', tags: { color: 'crimson' } } })) as { id: string }).id;
@@ -290,7 +290,11 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language search (real PostgreSQL)', (
     expect(second.body.data.indexed).toBe(1);
     expect(new Set([first.body.data.nextCursor, second.body.data.nextCursor])).toEqual(new Set([firstId, secondId]));
     const last = await post({ collection: 'posts', limit: 1, cursor: second.body.data.nextCursor });
-    expect(last.body.data).toMatchObject({ indexed: 0, nextCursor: null, removed: 1 });
+    expect(last.body.data).toMatchObject({ indexed: 0, removed: 1 });
+    // An engine that lists its documents is checked page by page; the double ends here.
+    let cursor = last.body.data.nextCursor;
+    if (!real) expect(cursor).toBeNull();
+    while (cursor) cursor = (await post({ collection: 'posts', limit: 1, cursor })).body.data.nextCursor;
     await settle();
     expect(await ids('q=apple&locale=vi')).toEqual([B]);
     expect((await find('q=apple&locale=vi')).body.meta.reindexRequired).toBeUndefined();

@@ -46,6 +46,11 @@ export class MeiliSearchProvider implements SearchProvider {
     await index.deleteDocuments(documentIds);
   }
 
+  async documentIds(collection: string, options: { offset: number; limit: number }): Promise<{ ids: string[]; total: number }> {
+    const page = await this.client.index(collection).getDocuments({ ...options, fields: ['id'] });
+    return { ids: page.results.map((doc) => String(doc.id)), total: page.total };
+  }
+
   async getIndex(collection: string): Promise<{ numberOfDocuments: number }> {
     const stats = await this.client.index(collection).getStats();
     return { numberOfDocuments: stats.numberOfDocuments };

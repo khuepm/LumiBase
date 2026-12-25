@@ -40,8 +40,9 @@ export async function searchLocalizationFor(
   fields: readonly CompiledField[],
   getCompiled: GetCompiled,
 ): Promise<SearchLocalization | null> {
-  // A field with `searchable: false` is left out of per-language search too.
-  const searchable = fields.filter((f) => f.searchable !== false);
+  // A field with `searchable: false` is left out of per-language search too, and
+  // an encrypted field is not part of the search document at all.
+  const searchable = fields.filter((f) => f.searchable !== false && !f.encrypted);
   const translatable = searchable.filter((f) => isTranslatableField(f)).map((f) => f.name);
   const blocks = searchable.filter(isBlocksField).map((f) => f.name);
   const templates = blocks.length > 0 ? await translatableTemplates(fields, getCompiled) : {};

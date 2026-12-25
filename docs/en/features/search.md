@@ -1,11 +1,11 @@
 ---
-version: 7
-lastUpdated: 2026-12-20T08:58:13.826Z
+version: 11
+lastUpdated: 2026-12-25T07:22:25.661Z
 sourceLang: en
-contentHash: b0be9b78425e7501
-codeVerified: 2026-12-20T08:58:13.826Z
-codeVerifiedHash: b0be9b78425e7501
-codeVerifiedClaims: 16
+contentHash: 32faccaa21c41788
+codeVerified: 2026-12-25T07:22:25.661Z
+codeVerifiedHash: 32faccaa21c41788
+codeVerifiedClaims: 18
 ---
 
 # Full-text Search
@@ -46,7 +46,7 @@ running it alongside the CMS, see
 ```jsonc
 {
   "data": [ { "id": "...", "_collection": "articles", "_title": "...", "_updatedAt": "...", /* ...fields */ } ],
-  "meta": { "totalHits": 12, "processingTimeMs": 3, "collection": "articles", "query": "ha noi", "limit": 20, "offset": 0 }
+  "meta": { "totalHits": 12, "processingTimeMs": 3, "collection": "articles", "query": "ha noi", "limit": 20, "offset": 0, "liveChecked": true }
 }
 ```
 
@@ -62,11 +62,31 @@ its `_collection`. The fan-out is capped at 20 collections per request.
 ```jsonc
 {
   "data": [ { "_collection": "articles", "id": "...", "_title": "..." }, { "_collection": "pages", "id": "...", "_title": "..." } ],
-  "meta": { "totalHits": 7, "query": "ha noi", "collections": ["articles", "pages"], "truncated": false, "limit": 20, "offset": 0 }
+  "meta": { "totalHits": 7, "query": "ha noi", "collections": ["articles", "pages"], "truncated": false, "limit": 20, "offset": 0, "liveChecked": true }
 }
 ```
 
 This powers the Studio global command palette (⌘K).
+
+When a collection could not be searched (the engine or the check of its hits
+failed), the others are still returned and `meta.failedCollections` names it: the
+result is incomplete, so try again. Only collections the caller may read are named.
+A collection that was never indexed has no hits and is not listed.
+When every collection that was tried failed, the answer is `503 SERVICE_UNAVAILABLE`.
+
+### Which hits are returned
+
+The index is a copy, updated after each write. Before anything is returned, the
+ids of the hits are checked against the current items with the read conditions of
+the items API: same site, same collection, not deleted, and the caller's row rule.
+This holds for every caller, site admins included. Then the caller's field
+permissions are applied. `meta.liveChecked: true` says the server does this.
+
+- **A page can be shorter than `limit`**, or empty, because hits that fail the check are dropped and not replaced. Keep paging by adding `limit` to `offset`.
+- **`meta.totalHits`** is the number of hits returned when the caller has a row rule or a field whitelist, so it does not tell how many items are hidden. For other callers it is the engine's estimate less the hits dropped from this page. Across collections it counts the merged hits.
+- **The values in a hit** come from the index and can be older than the item. Read the item when you need its current content.
+- **Encrypted fields** are not part of the search document. They are never matched or returned, whoever searches, and a `filter` or `sort` that names one answers `403 FIELD_FORBIDDEN`. Read them through the items API, which checks `read_decrypted`.
+- When the check cannot run, a single-collection search answers `503 SERVICE_UNAVAILABLE`. Unchecked hits are never returned.
 
 ### Searching one language
 
@@ -81,9 +101,7 @@ This powers the Studio global command palette (⌘K).
 
 Without `locale` nothing changes: every language of a translatable field is matched, and hits return the stored `{ "<code>": value }` map.
 
-The indexer adds the per-language text to each document of a collection that has translatable content, when the item is written. After you add or enable a language, change a fallback chain, or mark a field translatable, existing documents do not have that text. Until they are reindexed, a search in that language does not find them, and `meta.reindexRequired` lists the collection. This holds even after some items were written again: each document records the language setup it was indexed with (`_l10nv`), and the search counts the documents indexed under another setup. Reindex with the CLI below, or page by page through the API:
-
-`POST /api/v1/search/reindex` (site admin) with `{ "collection": "posts", "cursor": null, "limit": 200 }` returns `{ data: { collection, indexed, nextCursor } }`. Call it again with `nextCursor` until it is `null`. `limit` is at most 500. The last page also removes documents still indexed under an older language setup whose item no longer exists, and reports how many as `removed`; a document of an existing item is never removed.
+The indexer adds the per-language text to each document of a collection that has translatable content, when the item is written. After you add or enable a language, change a fallback chain, or mark a field translatable, existing documents do not have that text. Until they are reindexed, a search in that language does not find them, and `meta.reindexRequired` lists the collection. This holds even after some items were written again: each document records the language setup it was indexed with (`_l10nv`), and the search counts the documents indexed under another setup. To reindex, see [Reindex](#reindex).
 
 ### SDK
 
@@ -144,10 +162,30 @@ with a warning, so an old snapshot cannot overwrite a newer entry. After an
 upgrade with jobs still queued, run `lumibase reindex` to restore any entry a
 dropped job left out of date.
 
-### Reindex CLI
+### Erasure, retention and crypto-shredding
 
-Rebuild indexes from the database (bootstrap a new instance, or rebuild after
-changes):
+These paths must not leave a copy in the search engine, so they do more than an
+ordinary delete: they ask the engine directly, enqueue a `search:remove` job as
+well, and report the outcome.
+
+| Count | Meaning |
+|-------|---------|
+| `removed` | The engine accepted the removal |
+| `queued` | `MEILISEARCH_HOST` is not set where this ran, so only the queue job was sent. The removal is not confirmed; a [reindex](#reindex) that ends `complete` settles it |
+| `skipped` | Neither an engine nor a queue is configured |
+| `failed` | The engine or the queue refused. The item itself is erased; its document may still be in the engine |
+
+- **Erasure:** `POST /api/v1/admin/erasure/:id/execute` returns the counts as `search`, and the `data_erased` audit entry holds them with the ids (`failedIds`, at most 100). With a failure the request is `failed` with `completedAt: null`: **the items are erased, and only the search removal is pending**. Call `execute` on the same request again. It repeats the search removal only, writes `erasure_search_retried`, and the request becomes `completed`.
+- **Retention** (`hard_delete`, `crypto_shred`): the `retention_applied` audit entry holds the same counts and ids. Items are deleted on time even when the engine is down. The queue job is retried; if the engine still has a document after that, [reindex](#reindex) the collection.
+- **Crypto-shredding** keeps the item, but its document is removed, and an index job that was still waiting is not applied. The next write or reindex adds it to search again with what the items API still shows: its unencrypted fields.
+
+Meilisearch applies an accepted removal asynchronously. `removed` means accepted.
+
+### Reindex
+
+A reindex writes every live item to the index again and then removes every document whose item is not live: deleted, erased, in the trash, or never there. It applies to every collection. Existing documents are replaced in place, so items can be found while it runs.
+
+From the command line, with the same env as the server (`DATABASE_URL`, `MEILISEARCH_HOST`, `MEILISEARCH_API_KEY`, `LUMIBASE_RUNTIME`):
 
 ```bash
 lumibase reindex                      # every collection of every site
@@ -155,8 +193,19 @@ lumibase reindex --site <siteId>      # one site
 lumibase reindex --site <siteId> --collection posts
 ```
 
-Requires the same env as the server (`DATABASE_URL`, `MEILISEARCH_HOST`,
-`MEILISEARCH_API_KEY`, `LUMIBASE_RUNTIME`).
+It exits with an error and names the indexes when one could not be finished.
+
+Through the API, page by page: `POST /api/v1/search/reindex` (site admin) with `{ "collection": "posts", "cursor": null, "limit": 200 }`. Call it again with the `nextCursor` it returns until that is `null`. `limit` is at most 500. The answer is `{ data: { … } }` with:
+
+| Field | Meaning |
+|-------|---------|
+| `indexed` | Items this call sent to the index. `0` while documents are being checked: keep going |
+| `failed` | Items of this page that the engine or the queue did not accept. Present only when there are any; run the reindex again |
+| `nextCursor` | Where to continue, or `null` at the end |
+| `removed` | Documents without a live item that this call removed. The engine applies removals later, so a document can be counted twice |
+| `orphanScan` | On the last page. `complete`: no document without a live item is left. `partial`: that could not be established, because the index kept changing or the search provider cannot list its documents; run it again at a quieter time |
+
+When no item of a page could be sent, or the engine cannot be reached for the check, the call answers `503`. Repeat it with the same cursor.
 
 ## SearchProvider interface
 
@@ -166,6 +215,8 @@ interface SearchProvider {
   search(collection: string, query: string, options?: SearchOptions): Promise<SearchResult>;
   delete(collection: string, ids: string[]): Promise<void>;
   getIndex(collection: string): Promise<IndexInfo>;
+  // Optional: the ids of all documents, page by page. A reindex needs it to finish as `complete`.
+  documentIds?(collection: string, options: { offset: number; limit: number }): Promise<{ ids: string[]; total: number }>;
   configureIndex(collection: string, settings: SearchIndexSettings): Promise<void>;
 }
 
@@ -181,6 +232,35 @@ interface SearchOptions {
 Filter, sort and pagination are forwarded directly to MeiliSearch — see the
 [MeiliSearch search reference](https://www.meilisearch.com/docs/reference/api/search)
 for syntax.
+
+## Upgrade
+
+We advise upgrading: these changes are in 2.7.0 and are not backported. There is no migration and no setting, and the checks cannot be turned off.
+
+**After the upgrade, [reindex](#reindex)** every collection that has encrypted fields, and every collection from which items were erased, crypto-shredded or removed by a retention policy. When unsure, run `lumibase reindex` for the whole instance. Until then, documents written by the earlier version stay in the engine: their encrypted fields are left out of the hits, but a query can still match on them.
+
+Visible changes:
+
+- A caller whose row rule refers to a system column such as `status` gets the same items from search as from the items API.
+- Deleted items no longer appear, and `totalHits` can be lower than the engine's own count.
+- Encrypted fields can no longer be searched, filtered or sorted on, and are not in the hits.
+- `meta.liveChecked` is new, and `meta.failedCollections` appears when a collection could not be searched. A search across collections answers `503` when none of them could be searched.
+- Erasure, retention and crypto-shredding remove the search document, and an erasure request can end as `failed` when that was not confirmed.
+- A reindex removes the documents of items that are no longer live, in every collection, and reports `orphanScan`. It takes more calls than before; keep following `nextCursor`.
+
+To roll back, deploy the previous version. There is no data to restore. The previous version writes encrypted fields as it did before, so reindex again after you upgrade once more.
+
+## Agent runbook
+
+| Step | What to do |
+|------|------------|
+| Discover | Always on, no flag. `meta.liveChecked: true` in a search response says this version checks hits |
+| Preflight | No migration, no environment variable. List the collections with encrypted fields, erasures or a retention policy |
+| Enable / disable | Not possible, on purpose: a permission check has no switch |
+| Modify | No settings |
+| Upgrade | Deploy, then reindex those collections: see [Upgrade](#upgrade) |
+| Verify | `GET /api/v1/search?q=a&limit=1` returns `meta.liveChecked: true` and no `meta.failedCollections`. The last page of each reindex has `orphanScan: "complete"` and no page has `failed`. After an erasure, `search.failed` is `0` |
+| Roll back | Deploy the previous version |
 
 ## Multi-tenancy
 

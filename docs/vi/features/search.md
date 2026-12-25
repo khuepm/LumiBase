@@ -1,14 +1,14 @@
 ---
-version: 7
-lastUpdated: 2026-12-20T08:58:13.826Z
+version: 11
+lastUpdated: 2026-12-25T07:22:25.661Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b0be9b78425e7501
+sourceHash: 32faccaa21c41788
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T08:58:13.826Z
-codeVerifiedHash: b0be9b78425e7501
-codeVerifiedClaims: 16
+codeVerified: 2026-12-25T07:22:25.661Z
+codeVerifiedHash: 32faccaa21c41788
+codeVerifiedClaims: 18
 ---
 
 # Full-text Search
@@ -48,7 +48,7 @@ cùng CMS, xem [Deploying MeiliSearch on AWS](../deployment/meilisearch-aws.md).
 ```jsonc
 {
   "data": [ { "id": "...", "_collection": "articles", "_title": "...", "_updatedAt": "...", /* ...fields */ } ],
-  "meta": { "totalHits": 12, "processingTimeMs": 3, "collection": "articles", "query": "ha noi", "limit": 20, "offset": 0 }
+  "meta": { "totalHits": 12, "processingTimeMs": 3, "collection": "articles", "query": "ha noi", "limit": 20, "offset": 0, "liveChecked": true }
 }
 ```
 
@@ -64,11 +64,31 @@ collection một lần search scope theo site) rồi gộp kết quả, mỗi hi
 ```jsonc
 {
   "data": [ { "_collection": "articles", "id": "...", "_title": "..." }, { "_collection": "pages", "id": "...", "_title": "..." } ],
-  "meta": { "totalHits": 7, "query": "ha noi", "collections": ["articles", "pages"], "truncated": false, "limit": 20, "offset": 0 }
+  "meta": { "totalHits": 7, "query": "ha noi", "collections": ["articles", "pages"], "truncated": false, "limit": 20, "offset": 0, "liveChecked": true }
 }
 ```
 
 Đây là nền cho command palette toàn cục của Studio (⌘K).
+
+Khi một collection không tìm được (engine hoặc phép kiểm hit của nó bị lỗi), các
+collection khác vẫn được trả về và `meta.failedCollections` nêu tên nó: kết quả
+chưa đầy đủ, hãy thử lại. Chỉ các collection mà người gọi đọc được mới được nêu
+tên. Collection chưa từng được index thì không có hit và không nằm trong danh sách.
+Khi mọi collection đã thử đều lỗi, câu trả lời là `503 SERVICE_UNAVAILABLE`.
+
+### Những hit nào được trả về
+
+Index là một bản sao, được cập nhật sau mỗi lần ghi. Trước khi trả về bất cứ gì,
+id của các hit được kiểm với item hiện tại theo điều kiện đọc của items API: cùng
+site, cùng collection, chưa bị xoá, và thoả row rule của người gọi. Điều này áp
+dụng cho mọi người gọi, kể cả site admin. Sau đó quyền theo field của người gọi
+được áp dụng. `meta.liveChecked: true` cho biết server có làm việc này.
+
+- **Một trang có thể ngắn hơn `limit`**, hoặc rỗng, vì hit không qua phép kiểm bị bỏ và không được thay thế. Tiếp tục phân trang bằng cách cộng `limit` vào `offset`.
+- **`meta.totalHits`** là số hit được trả về khi người gọi có row rule hoặc whitelist field, nên nó không cho biết có bao nhiêu item bị ẩn. Với người gọi khác, đó là ước lượng của engine trừ số hit bị bỏ ở trang này. Khi tìm qua nhiều collection, nó đếm các hit đã gộp.
+- **Giá trị trong hit** lấy từ index và có thể cũ hơn item. Hãy đọc item khi cần nội dung hiện tại.
+- **Field mã hoá** không nằm trong document của search. Chúng không bao giờ được khớp hay trả về, bất kể ai tìm, và một `filter` hoặc `sort` nhắc tới field như vậy trả về `403 FIELD_FORBIDDEN`. Hãy đọc chúng qua items API, nơi kiểm quyền `read_decrypted`.
+- Khi không chạy được phép kiểm, tìm trong một collection trả về `503 SERVICE_UNAVAILABLE`. Hit chưa kiểm không bao giờ được trả về.
 
 ### Tìm kiếm theo một ngôn ngữ
 
@@ -83,9 +103,7 @@ collection một lần search scope theo site) rồi gộp kết quả, mỗi hi
 
 Không có `locale` thì không có gì thay đổi: mọi ngôn ngữ của field translatable đều được so khớp, và hit trả về map `{ "<code>": value }` đã lưu.
 
-Indexer thêm văn bản theo từng ngôn ngữ vào mỗi document của collection có nội dung translatable, tại thời điểm item được ghi. Sau khi bạn thêm hoặc bật một ngôn ngữ, đổi chuỗi fallback, hoặc đánh dấu một field là translatable, các document sẵn có chưa có văn bản đó. Cho tới khi được reindex, tìm kiếm ở ngôn ngữ đó không tìm thấy các document này, và `meta.reindexRequired` liệt kê collection. Điều này vẫn đúng khi một số item đã được ghi lại: mỗi document ghi lại cấu hình ngôn ngữ lúc được index (`_l10nv`), và lượt tìm kiếm đếm các document được index theo cấu hình khác. Reindex bằng CLI bên dưới, hoặc từng trang qua API:
-
-`POST /api/v1/search/reindex` (site admin) với `{ "collection": "posts", "cursor": null, "limit": 200 }` trả về `{ data: { collection, indexed, nextCursor } }`. Gọi lại với `nextCursor` cho tới khi nó là `null`. `limit` tối đa 500. Trang cuối còn xoá các document vẫn được index theo cấu hình ngôn ngữ cũ mà item không còn tồn tại, và báo số lượng trong `removed`; document của item còn tồn tại không bao giờ bị xoá.
+Indexer thêm văn bản theo từng ngôn ngữ vào mỗi document của collection có nội dung translatable, tại thời điểm item được ghi. Sau khi bạn thêm hoặc bật một ngôn ngữ, đổi chuỗi fallback, hoặc đánh dấu một field là translatable, các document sẵn có chưa có văn bản đó. Cho tới khi được reindex, tìm kiếm ở ngôn ngữ đó không tìm thấy các document này, và `meta.reindexRequired` liệt kê collection. Điều này vẫn đúng khi một số item đã được ghi lại: mỗi document ghi lại cấu hình ngôn ngữ lúc được index (`_l10nv`), và lượt tìm kiếm đếm các document được index theo cấu hình khác. Để reindex, xem [Reindex](#reindex).
 
 ### SDK
 
@@ -146,9 +164,30 @@ ghi cảnh báo, nên snapshot cũ không thể ghi đè entry mới hơn. Sau k
 queue vẫn còn job, chạy `lumibase reindex` để khôi phục entry mà job bị bỏ để lại
 ở trạng thái cũ.
 
-### Reindex CLI
+### Erasure, retention và crypto-shredding
 
-Build lại index từ database (khởi tạo instance mới, hoặc rebuild sau thay đổi):
+Các đường này không được để lại bản sao trong search engine, nên chúng làm nhiều
+hơn một lần xoá thông thường: gọi thẳng engine, đưa thêm một job `search:remove`
+vào queue, và báo kết quả.
+
+| Số đếm | Ý nghĩa |
+|-------|---------|
+| `removed` | Engine đã nhận yêu cầu xoá |
+| `queued` | `MEILISEARCH_HOST` không được đặt ở nơi chạy, nên chỉ có job queue được gửi. Việc xoá chưa được xác nhận; một lượt [reindex](#reindex) kết thúc ở `complete` sẽ giải quyết |
+| `skipped` | Không cấu hình cả engine lẫn queue |
+| `failed` | Engine hoặc queue từ chối. Bản thân item đã bị xoá; document của nó có thể còn trong engine |
+
+- **Erasure:** `POST /api/v1/admin/erasure/:id/execute` trả về các số đếm trong `search`, và mục audit `data_erased` giữ chúng kèm id (`failedIds`, tối đa 100). Khi có lỗi, yêu cầu ở trạng thái `failed` với `completedAt: null`: **item đã bị xoá, chỉ còn việc xoá khỏi search là chưa xong**. Gọi lại `execute` trên chính yêu cầu đó. Nó chỉ lặp lại việc xoá khỏi search, ghi `erasure_search_retried`, và yêu cầu chuyển sang `completed`.
+- **Retention** (`hard_delete`, `crypto_shred`): mục audit `retention_applied` giữ cùng các số đếm và id. Item vẫn bị xoá đúng hạn kể cả khi engine ngừng hoạt động. Job queue được thử lại; nếu sau đó engine vẫn còn document, hãy [reindex](#reindex) collection đó.
+- **Crypto-shredding** giữ lại item, nhưng document của nó bị xoá, và job index còn đang chờ không được áp dụng. Lần ghi hoặc reindex kế tiếp đưa item trở lại search với những gì items API vẫn hiển thị: các field không mã hoá.
+
+Meilisearch áp dụng một yêu cầu xoá đã nhận theo kiểu bất đồng bộ. `removed` nghĩa là đã nhận.
+
+### Reindex
+
+Một lượt reindex ghi lại mọi item còn sống vào index, rồi xoá mọi document mà item của nó không còn sống: đã bị xoá, đã bị erasure, đang trong thùng rác, hoặc chưa từng tồn tại. Điều này áp dụng cho mọi collection. Document sẵn có được thay tại chỗ, nên item vẫn tìm được trong lúc chạy.
+
+Từ dòng lệnh, với cùng env như server (`DATABASE_URL`, `MEILISEARCH_HOST`, `MEILISEARCH_API_KEY`, `LUMIBASE_RUNTIME`):
 
 ```bash
 lumibase reindex                      # every collection of every site
@@ -156,8 +195,19 @@ lumibase reindex --site <siteId>      # one site
 lumibase reindex --site <siteId> --collection posts
 ```
 
-Yêu cầu cùng env như server (`DATABASE_URL`, `MEILISEARCH_HOST`,
-`MEILISEARCH_API_KEY`, `LUMIBASE_RUNTIME`).
+Lệnh thoát với mã lỗi và nêu tên các index khi có index chưa làm xong.
+
+Qua API, từng trang một: `POST /api/v1/search/reindex` (site admin) với `{ "collection": "posts", "cursor": null, "limit": 200 }`. Gọi lại với `nextCursor` được trả về cho tới khi nó là `null`. `limit` tối đa 500. Câu trả lời là `{ data: { … } }` với:
+
+| Trường | Ý nghĩa |
+|--------|---------|
+| `indexed` | Số item lần gọi này gửi vào index. Bằng `0` khi đang kiểm document: cứ gọi tiếp |
+| `failed` | Số item của trang này mà engine hoặc queue không nhận. Chỉ có khi có item như vậy; hãy chạy lại reindex |
+| `nextCursor` | Vị trí để tiếp tục, hoặc `null` khi đã hết |
+| `removed` | Số document không có item còn sống mà lần gọi này xoá. Engine áp dụng việc xoá sau đó, nên một document có thể được đếm hai lần |
+| `orphanScan` | Ở trang cuối. `complete`: không còn document nào thiếu item còn sống. `partial`: chưa xác nhận được điều đó, vì index liên tục thay đổi hoặc search provider không liệt kê được document; hãy chạy lại vào lúc ít hoạt động hơn |
+
+Khi không gửi được item nào của một trang, hoặc không gọi được engine để kiểm, lời gọi trả về `503`. Gọi lại với cùng cursor.
 
 ## SearchProvider interface
 
@@ -167,6 +217,8 @@ interface SearchProvider {
   search(collection: string, query: string, options?: SearchOptions): Promise<SearchResult>;
   delete(collection: string, ids: string[]): Promise<void>;
   getIndex(collection: string): Promise<IndexInfo>;
+  // Optional: the ids of all documents, page by page. A reindex needs it to finish as `complete`.
+  documentIds?(collection: string, options: { offset: number; limit: number }): Promise<{ ids: string[]; total: number }>;
   configureIndex(collection: string, settings: SearchIndexSettings): Promise<void>;
 }
 
@@ -182,6 +234,35 @@ interface SearchOptions {
 Filter, sort, phân trang được forward thẳng xuống MeiliSearch — xem
 [MeiliSearch search reference](https://www.meilisearch.com/docs/reference/api/search)
 để biết syntax.
+
+## Nâng cấp
+
+Chúng tôi khuyên nâng cấp: các thay đổi này nằm trong 2.7.0 và không được backport. Không có migration, không có setting, và không tắt được các phép kiểm.
+
+**Sau khi nâng cấp, hãy [reindex](#reindex)** mọi collection có field mã hoá, và mọi collection từng có item bị erasure, crypto-shred hoặc bị chính sách retention xoá. Khi không chắc, chạy `lumibase reindex` cho toàn bộ instance. Trước lúc đó, document do phiên bản trước ghi vẫn nằm trong engine: field mã hoá của chúng được bỏ khỏi hit, nhưng một truy vấn vẫn có thể khớp trên các field đó.
+
+Thay đổi nhìn thấy được:
+
+- Người gọi có row rule tham chiếu cột hệ thống như `status` nhận được từ search cùng các item như từ items API.
+- Item đã xoá không còn xuất hiện, và `totalHits` có thể thấp hơn số đếm của chính engine.
+- Không còn tìm, lọc hay sắp xếp theo field mã hoá được nữa, và chúng không có trong hit.
+- `meta.liveChecked` là trường mới, và `meta.failedCollections` xuất hiện khi một collection không tìm được. Lượt search qua nhiều collection trả về `503` khi không collection nào tìm được.
+- Erasure, retention và crypto-shredding xoá document của search, và một yêu cầu erasure có thể kết thúc ở `failed` khi việc đó chưa được xác nhận.
+- Một lượt reindex xoá document của các item không còn sống, ở mọi collection, và báo `orphanScan`. Nó cần nhiều lời gọi hơn trước; cứ đi theo `nextCursor`.
+
+Để rollback, triển khai lại phiên bản trước. Không có dữ liệu nào cần khôi phục. Phiên bản trước ghi field mã hoá như cách cũ, nên hãy reindex lại sau khi bạn nâng cấp lần nữa.
+
+## Agent runbook
+
+| Bước | Việc cần làm |
+|------|------------|
+| Khám phá | Luôn bật, không có flag. `meta.liveChecked: true` trong response search cho biết phiên bản này có kiểm hit |
+| Kiểm trước | Không migration, không biến môi trường. Liệt kê các collection có field mã hoá, từng có erasure hoặc có chính sách retention |
+| Bật / tắt | Không thể, có chủ ý: phép kiểm quyền không có công tắc |
+| Chỉnh sửa | Không có setting |
+| Nâng cấp | Triển khai, rồi reindex các collection đó: xem [Nâng cấp](#nâng-cấp) |
+| Xác minh | `GET /api/v1/search?q=a&limit=1` trả về `meta.liveChecked: true` và không có `meta.failedCollections`. Trang cuối của mỗi lượt reindex có `orphanScan: "complete"` và không trang nào có `failed`. Sau một lần erasure, `search.failed` là `0` |
+| Rollback | Triển khai lại phiên bản trước |
 
 ## Multi-tenancy
 

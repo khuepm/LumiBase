@@ -700,6 +700,23 @@ export interface SearchParams {
   offset?: number;
 }
 
+/** One page of `POST /search/reindex`. Call again with `nextCursor` until it is `null`. */
+export interface SearchReindexPage {
+  collection: string;
+  /** Items sent to the index by this call. */
+  indexed: number;
+  /** Items of this page the engine or the queue did not accept. */
+  failed?: number;
+  nextCursor: string | null;
+  /** Documents without a live item removed by this call. One the engine has not removed yet can be counted again. */
+  removed?: number;
+  /**
+   * On the last page: `complete` when no document without a live item is left,
+   * `partial` when that could not be established.
+   */
+  orphanScan?: "complete" | "partial";
+}
+
 export interface SearchResponse {
   data: SearchHit[];
   meta: {
@@ -718,6 +735,13 @@ export interface SearchResponse {
     locale?: string;
     /** Collections whose index has no text for that language yet: reindex them. */
     reindexRequired?: string[];
+    /**
+     * Cross-collection search: collections you may read that could not be
+     * searched this time. The result is incomplete; try again.
+     */
+    failedCollections?: string[];
+    /** Every hit was checked against the current item before it was returned. */
+    liveChecked?: boolean;
   };
 }
 
