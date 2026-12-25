@@ -405,11 +405,9 @@ const sharedRecoveryTokenStore = new InMemoryRecoveryTokenStore();
  * `backupCodesPersister` / `auditWriter`, the dispatcher's audit
  * writer) and keeping the service unit-testable without SMTP.
  *
- * Production wiring (task 10.7 routes) supplies a real sender backed by
- * `EmailChannelFactory.fromEnv(env)` plus a recovery-email template
- * that turns `{ to, recoveryToken, recoveryUrl }` into a message. The
- * service hands over the PLAINTEXT token exactly once (only its hash is
- * stored); building the `recoveryUrl` is left to the route/sender.
+ * The routes supply `recoveryEmailSender` (`./email.ts`) when the instance
+ * has an email transport. The service hands over the PLAINTEXT token exactly
+ * once (only its hash is stored).
  */
 export interface RecoveryEmailSender {
   /**
@@ -421,6 +419,8 @@ export interface RecoveryEmailSender {
     readonly to: string;
     readonly recoveryToken: string;
     readonly recoveryUrl?: string;
+    /** What the operator lost: the path they sign in at. */
+    readonly adminPath: string;
   }): Promise<void>;
 }
 
@@ -438,6 +438,7 @@ export class NoopRecoveryEmailSender implements RecoveryEmailSender {
     readonly to: string;
     readonly recoveryToken: string;
     readonly recoveryUrl?: string;
+    readonly adminPath: string;
   }): Promise<void> {
     // Intentionally do not log the token (Req 15.3 — recovery tokens
     // are never written to logs). Record only that delivery was skipped
@@ -1060,6 +1061,7 @@ export class RecoveryService {
       await this.recoveryEmailSender.sendRecoveryEmail({
         to: user.email,
         recoveryToken: token.plaintext,
+        adminPath: stateRow.adminPath,
       });
     } catch (err) {
       // eslint-disable-next-line no-console

@@ -96,14 +96,10 @@
  * `recoveryServiceOverride` on the context (mirrors the
  * `setupServiceOverride` convention in `setup/routes.ts`) so the handlers
  * are unit-testable without Postgres. The service defaults its unlock /
- * recovery token stores to the process-shared in-memory instances and
- * its email sender to the no-op {@link NoopRecoveryEmailSender}; per
- * design §12.3 / §4.8, `forgot-path` returns a generic 200 regardless of
- * whether a real email channel is configured, so the default no-op sender
- * is correct for now. Wiring a real sender backed by
- * `EmailChannelFactory.fromEnv(c.env)` plus a recovery-email template is
- * a follow-up (tracked with the StepRecovery / Studio recovery pages,
- * task 10.8) and does NOT change this route's observable contract.
+ * recovery token stores to the process-shared in-memory instances. The
+ * email sender is {@link recoveryEmailSender} when the instance has an
+ * email transport, and the no-op one otherwise; per design §12.3 / §4.8,
+ * `forgot-path` answers the same generic 200 either way.
  *
  * The client IP is resolved with {@link extractClientIp} from
  * `login-guard/ip-extract` (the Hono-context form) — deliberately the
@@ -131,6 +127,7 @@ import { withSystemDb } from '../../middleware/db';
 import { hashPassword, targetPasswordPolicy } from '../../services/auth/password';
 import { extractClientIp } from '../login-guard/ip-extract';
 import { AuditLogger } from '../audit/logger';
+import { recoveryEmailSender } from './email';
 import { RecoveryService } from './service';
 import {
   checkRecoveryRateLimit,
@@ -174,10 +171,7 @@ const resetPasswordBodySchema = z.object({
  * convention documented in `setup/routes.ts`.
  *
  * The default service relies on its own constructor defaults for the
- * unlock / recovery token stores (process-shared in-memory) and the
- * email sender (no-op). Wiring a real `EmailChannelFactory.fromEnv`
- * sender is a follow-up (task 10.8) and does not change the route
- * contract — `forgot-path` returns a generic 200 either way.
+ * unlock / recovery token stores (process-shared in-memory).
  */
 function buildService(
   c: Context<AppEnv>,
@@ -192,6 +186,7 @@ function buildService(
   return new RecoveryService({
     db: c.get('db'),
     audit: new AuditLogger({ db: c.get('db') }),
+    recoveryEmailSender: recoveryEmailSender(c),
   });
 }
 

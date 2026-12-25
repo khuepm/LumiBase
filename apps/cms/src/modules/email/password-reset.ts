@@ -119,12 +119,19 @@ export function instanceResetUrl(
   env: { readonly LUMIBASE_STUDIO_URL?: string; readonly LUMIBASE_PUBLIC_URL?: string } | undefined,
   link: { readonly token: string; readonly siteId: string },
 ): string | null {
+  const origin = configuredStudioOrigin(env);
+  if (!origin) return null;
+  return `${origin}/reset-password?${new URLSearchParams({ site: link.siteId, token: link.token }).toString()}`;
+}
+
+/** The Studio origin the operator configured, or `null`. Never read from the request. */
+export function configuredStudioOrigin(
+  env: { readonly LUMIBASE_STUDIO_URL?: string; readonly LUMIBASE_PUBLIC_URL?: string } | undefined,
+): string | null {
   const proc = typeof process !== 'undefined' ? process.env : undefined;
   const configured =
     env?.LUMIBASE_STUDIO_URL || proc?.LUMIBASE_STUDIO_URL || env?.LUMIBASE_PUBLIC_URL || proc?.LUMIBASE_PUBLIC_URL;
-  const origin = configured ? normalizeOrigin(configured) : null;
-  if (!origin) return null;
-  return `${origin}/reset-password?${new URLSearchParams({ site: link.siteId, token: link.token }).toString()}`;
+  return configured ? normalizeOrigin(configured) : null;
 }
 
 /**
