@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-12-12T20:31:23.043Z
+version: 3
+lastUpdated: 2026-12-15T21:15:45.108Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 23d2f36acb900b4c
+sourceHash: f48f8d1a9de38138
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T20:31:23.043Z
-codeVerifiedHash: 23d2f36acb900b4c
+codeVerified: 2026-12-15T21:15:45.108Z
+codeVerifiedHash: f48f8d1a9de38138
 codeVerifiedClaims: 12
 ---
 
@@ -51,6 +51,7 @@ codeVerifiedClaims: 12
 | `items` | nội dung do tác giả nhập; `user_created`/`user_updated` | Kho nội dung | Soft-delete (`deleted_at`) rồi dọn |
 | `revisions` | `user_id` (tác giả), delta, provenance agent | Lịch sử thay đổi | Theo item |
 | `activity` | `user_id`, IP, user-agent, payload | Log thao tác | `LUMIBASE_ACTIVITY_RETENTION_DAYS` (opt-in) |
+| `lumibase_form_submissions` | câu trả lời của khách truy cập website (câu trả lời cá nhân và sức khoẻ được mã hoá), hash email có khoá, hash IP và user-agent, phiên bản nội dung đồng ý | Câu trả lời biểu mẫu | Theo từng biểu mẫu, mặc định 365 ngày; spam tối đa 30 ngày. Xoá bằng yêu cầu erasure với scope `forms:submissions`, xuất bằng yêu cầu truy cập với cùng scope |
 | `audit_log` | email actor/target, IP, quốc gia, metadata (đã mask) | Vết audit bảo mật | `LUMIBASE_AUDIT_RETENTION_DAYS` (mặc định 90n) |
 
 ## 4. Data export gồm gì

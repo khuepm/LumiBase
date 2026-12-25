@@ -51,6 +51,7 @@ export const STUDIO_ACCESS_PATH_PREFIXES = [
   '/api/v1/dashboard',
   '/api/v1/domains',
   '/api/v1/extensions',
+  '/api/v1/forms',
   // Members admin (epic #672); the member-facing Portal is `/api/v1/portal`.
   '/api/v1/members',
   // Admin switch for the live OpenAPI document (#745). Prefix-matched on

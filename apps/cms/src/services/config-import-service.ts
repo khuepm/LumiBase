@@ -38,6 +38,8 @@ import { SchemaService, type FieldInput, type RelationInput, type CollectionInpu
 import { ConfigExportService } from './config-export-service';
 import { assertSettingWritable, isReservedSettingKey, SettingWriteError, type SettingWriteErrorCode } from './settings-write-guard';
 import type { EnvironmentLimits } from './environments/limits';
+import { FormError } from '../modules/forms/errors';
+import { assertPublishable, FormService, type FormCapabilities } from '../modules/forms/service';
 import { serializeConfig } from './config-serialize';
 import {
   buildConfigDiff,
@@ -55,6 +57,8 @@ export interface ConfigImportServiceDeps {
   environmentLimits?: EnvironmentLimits;
   /** Instance env (Worker bindings / process env): checks a captcha secret's site binding on write. */
   env?: Record<string, unknown>;
+  /** What an active form may rely on here; omitted = neither encryption nor a challenge. */
+  formCapabilities?: FormCapabilities;
 }
 
 export interface ConfigImportError {
@@ -121,6 +125,11 @@ export class ConfigImportService {
     const integrity = validateManifestIntegrity(manifest, existingCollections);
     if (integrity.length > 0) {
       return { dryRun: true, valid: false, errors: integrity, diff: null };
+    }
+
+    const formErrors = this.unpublishableForms(manifest);
+    if (formErrors.length > 0) {
+      return { dryRun: true, valid: false, errors: formErrors, diff: null };
     }
 
     const current = serializeConfig(currentState, opts.scope === 'schema' ? { scope: 'schema' } : {});
@@ -274,6 +283,9 @@ export class ConfigImportService {
 
       // 4. Settings (upsert by key; delete per mode).
       await this.applySettings(tx, manifest, currentState.settings, mode, managedScopes);
+
+      // 4b. Forms (upsert by key; delete on replace-all).
+      await this.applyForms(tx, manifest, mode);
     }
 
     // 5. replace-all / replace-managed (in scope): delete collections absent
@@ -298,6 +310,37 @@ export class ConfigImportService {
         }
       }
     }
+  }
+
+  private get formCapabilities(): FormCapabilities {
+    return this.deps.formCapabilities ?? { encryption: false, challenge: false };
+  }
+
+  /** Active forms this deployment could not run, reported before anything is written. */
+  private unpublishableForms(manifest: ConfigManifest): ConfigImportError[] {
+    return (manifest.forms ?? []).flatMap((form, i) => {
+      try {
+        assertPublishable({ ...form, settings: { ...form.settings, notifyEmails: [] } }, this.formCapabilities);
+        return [];
+      } catch (err) {
+        if (err instanceof FormError) return [{ code: err.code, path: `forms[${i}]`, message: err.message }];
+        throw err;
+      }
+    });
+  }
+
+  /** Upsert by key. The recipients set on this instance are kept. */
+  private async applyForms(tx: Database, manifest: ConfigManifest, mode: ApplyMode): Promise<void> {
+    if (!manifest.forms) return;
+    const svc = new FormService({ db: tx, siteId: this.deps.siteId, capabilities: this.formCapabilities });
+    const current = new Map((await svc.list()).map((f) => [f.key, f.id]));
+    for (const form of manifest.forms) {
+      const id = current.get(form.key);
+      if (id) await svc.update(id, form);
+      else await svc.create({ ...form, settings: { ...form.settings, notifyEmails: [] } });
+      current.delete(form.key);
+    }
+    if (mode === 'replace-all') for (const id of current.values()) await svc.remove(id);
   }
 
   private async applyWebhooks(
@@ -415,7 +458,10 @@ export interface ImportScopeOptions {
 
 function restrictToScope(manifest: ConfigManifest, scope: ImportScope | undefined): ConfigManifest {
   if (scope !== 'schema') return manifest;
-  return { ...manifest, webhooks: [], settings: [] };
+  // Forms are not schema: a schema-scoped import neither validates nor changes them.
+  const restricted: ConfigManifest = { ...manifest, webhooks: [], settings: [] };
+  delete restricted.forms;
+  return restricted;
 }
 
 function withoutReservedSettings<T extends { settings: Array<{ key: string }> }>(state: T): T {
@@ -423,7 +469,7 @@ function withoutReservedSettings<T extends { settings: Array<{ key: string }> }>
 }
 
 function sumStatus(diff: ConfigDiff, status: 'create' | 'update' | 'delete'): number {
-  return [diff.collections, diff.fields, diff.relations, diff.webhooks, diff.settings].reduce(
+  return [diff.collections, diff.fields, diff.relations, diff.webhooks, diff.settings, diff.forms].reduce(
     (acc, r) => acc + r[status],
     0,
   );

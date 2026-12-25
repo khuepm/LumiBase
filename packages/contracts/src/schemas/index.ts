@@ -13,6 +13,7 @@ export {
 
 export {
   CDC_FEED_SCHEMA_VERSION,
+  CDC_NAMED_ONLY_RESOURCES,
   CDC_RESOURCE_TYPE_PREFIX,
   cdcEventType,
   CdcOperationSchema,
@@ -521,3 +522,4 @@ export {
 } from './dashboard-layout';
 
 export * from './page-layout';
+export * from './forms';

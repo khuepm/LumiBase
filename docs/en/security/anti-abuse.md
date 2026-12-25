@@ -1,11 +1,11 @@
 ---
-version: 12
-lastUpdated: 2026-12-23T15:13:22.394Z
+version: 13
+lastUpdated: 2026-12-25T07:09:32.436Z
 sourceLang: en
-contentHash: ce56677ee253e638
-codeVerified: 2026-12-23T15:13:22.394Z
-codeVerifiedHash: ce56677ee253e638
-codeVerifiedClaims: 84
+contentHash: 0c0e009ec671f5dc
+codeVerified: 2026-12-25T07:09:32.436Z
+codeVerifiedHash: 0c0e009ec671f5dc
+codeVerifiedClaims: 92
 ---
 
 # Anti-Abuse Mechanisms & Best Practices
@@ -116,6 +116,16 @@ with `Retry-After`, and never let a denied request extend the window.
   `triggerSource`; returns `429 RATE_LIMITED` + `Retry-After` and creates no
   `deployments` row. Uses the runtime `RateLimiterProvider` (Redis `INCR` on
   Docker) and **fails open** when the limiter is unreachable.
+- **Public forms** (#870) — `apps/cms/src/modules/forms/public-routes.ts` is the
+  only anonymous write that stores a row staff read. Its order: content type
+  (JSON only, so a foreign page needs a CORS preflight), a limit per IP (per /64
+  for IPv6, `LUMIBASE_FORMS_RATE_LIMIT`), a 256 KB streamed body cap, form
+  status, origin, a limit per form (`LUMIBASE_FORMS_FORM_RATE_LIMIT`), an
+  optional human check (`apps/cms/src/modules/forms/challenge.ts`, Turnstile or
+  hCaptcha, fails closed), then the answers. A honeypot and a minimum fill time
+  mark spam while the caller still gets `201`. Staff-defined patterns have a cost
+  budget (`formPatternCost`), so a slow regular expression cannot block the
+  server. See [Forms](../features/forms.md).
 - **Policy** — login thresholds live in the `settings` table
   (`login_security_policy`) with a `STANDARD_LOCKOUT_POLICY` fallback, so
   operators tune limits without redeploying.
@@ -334,7 +344,7 @@ explicit — not all are bugs; several are deliberately delegated upstream.
 |---|---|---|
 | Medium | The **recovery limiter** (`recovery/rate-limit.ts`) is in-memory per process — not shared across Workers isolates / multiple Node processes | Back it with a shared store (Redis via `LUMIBASE_REDIS_URL`, or a DB-backed counter like the Postgres-backed login limiter). The `CounterStore` interface exists; a `RedisCounterStore` is planned (Phase C+) |
 | Medium | The generic API throttle is **coarse and non-atomic** (read-modify-write can undercount under high concurrency) | Acceptable as a safety net; for precise per-endpoint quotas use an atomic counter (Durable Object / Redis `INCR`). Fail mode is now configurable: it fails **open** by default (cache outage never downs the API), or **closed** (503 `RATE_LIMIT_UNAVAILABLE`) when `LUMIBASE_RATE_LIMIT_FAIL_CLOSED='true'` for hardened deployments where the throttle is load-bearing |
-| Medium | No IP allowlist/blocklist, no CAPTCHA / bot detection | Delegate to the upstream WAF (Cloudflare) in production; consider CAPTCHA on the most sensitive endpoints |
+| Medium | No IP allowlist/blocklist, no CAPTCHA / bot detection outside public forms | Delegate to the upstream WAF (Cloudflare) in production; consider CAPTCHA on the most sensitive endpoints |
 | Low | API keys support expiry + revocation (`api_keys.expiresAt` / `revokedAt`) but there is **no enforced mandatory rotation** policy | Add a rotation policy / expiry-nudge if required by compliance |
 | Low | Realtime channels have subscribe read-gating and field masking but **no per-connection rate limit** | Add a per-connection limiter to the realtime layer |
 

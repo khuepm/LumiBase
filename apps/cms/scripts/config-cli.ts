@@ -114,6 +114,7 @@ function printDiff(diff: ConfigDiff): void {
   const rows: Array<[string, ResourceDiff]> = [
     ['collections', diff.collections], ['fields', diff.fields], ['relations', diff.relations],
     ['webhooks', diff.webhooks], ['settings', diff.settings],
+    ['forms', diff.forms],
   ];
   console.log('  resource     + create  ~ update   = same   - delete');
   for (const [name, r] of rows) {

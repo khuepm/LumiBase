@@ -31,6 +31,7 @@ function diffWith(partial: Partial<ConfigDiff>): ConfigDiff {
     relations: empty(),
     webhooks: empty(),
     settings: empty(),
+    forms: empty(),
     risk: 'low',
     clean: true,
     ...partial,

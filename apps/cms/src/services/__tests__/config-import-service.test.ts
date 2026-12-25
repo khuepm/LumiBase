@@ -21,6 +21,8 @@ function emptyDb(): Database {
   const empty = {
     from: () => empty,
     where: () => empty,
+    leftJoin: () => empty,
+    $dynamic: () => empty,
     orderBy: () => Promise.resolve([]),
     then: (resolve: (v: unknown) => void, reject: (r?: unknown) => void) =>
       Promise.resolve([]).then(resolve, reject),

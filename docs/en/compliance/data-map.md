@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-12-12T20:31:23.043Z
+version: 3
+lastUpdated: 2026-12-15T21:15:45.108Z
 sourceLang: en
-contentHash: 23d2f36acb900b4c
-codeVerified: 2026-12-12T20:31:23.043Z
-codeVerifiedHash: 23d2f36acb900b4c
+contentHash: f48f8d1a9de38138
+codeVerified: 2026-12-15T21:15:45.108Z
+codeVerifiedHash: f48f8d1a9de38138
 codeVerifiedClaims: 12
 ---
 
@@ -48,6 +48,7 @@ codeVerifiedClaims: 12
 | `items` | author-supplied content; `user_created`/`user_updated` | Content store | Soft-delete (`deleted_at`) then purge |
 | `revisions` | `user_id` (author), delta, agent provenance | Change history | With the item |
 | `activity` | `user_id`, IP, user-agent, payload | Operation log | `LUMIBASE_ACTIVITY_RETENTION_DAYS` (opt-in) |
+| `lumibase_form_submissions` | answers of website visitors (personal and health answers encrypted), keyed email hash, IP and user-agent hashes, consent version | Form answers | Per form, default 365d; spam at most 30d. Removed by an erasure with the scope `forms:submissions`, exported by a subject access request with the same scope |
 | `audit_log` | actor/target email, IP, country, metadata (masked) | Security audit trail | `LUMIBASE_AUDIT_RETENTION_DAYS` (default 90d) |
 
 ## 4. What a data export includes

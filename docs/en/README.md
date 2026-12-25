@@ -1,15 +1,15 @@
 ---
-version: 19
-lastUpdated: 2026-12-17T05:25:37.984Z
-sourceLang: en
+version: 21
+lastUpdated: 2026-12-18T16:01:15.364Z
+sourceLang: vi
 translatedFrom: vi
-sourceHash: 9f108645d24a3b5d
+sourceHash: 36fd4bafe62adf69
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:31:52.100Z
-codeVerifiedHash: a5a78366b20c8cf2
+codeVerified: 2026-12-18T16:01:15.364Z
+codeVerifiedHash: 36fd4bafe62adf69
 codeVerifiedClaims: 4
-contentHash: a5a78366b20c8cf2
+contentHash: 06b4e56f41d2b29e
 ---
 
 # LumiBase Documentation
@@ -86,6 +86,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
   - [backend-templates.md](./features/backend-templates.md) — Backend templates: the `lumibase.template@v1` JSON format for a complete content model with optional seed packs; validation, limits and canonical digest.
   - [locale-generator.md](./features/locale-generator.md) — Locale generator: add a locale in one step; machine translations wait in a review queue.
   - [memberships.md](./features/memberships.md) — Memberships & newsletters: tiered members, magic-link Portal, self-updating segments, newsletters, email sequences, DKIM sending domains.
+  - [forms.md](./features/forms.md) — Forms: builder, public endpoint, spam protection, encrypted answers, inbox, website components.
   - [external-action-tools.md](./features/external-action-tools.md) — Governed agent tools whose effect lands outside the CMS: declared risk, human-only approval, per-site secrets.
   - [runtime-abstraction.md](./features/runtime-abstraction.md) — The `@lumibase/runtime` layer that allows running on Cloudflare and Docker.
   - [flows-automation.md](./features/flows-automation.md) — The Flows / Operations engine (workflow automation).

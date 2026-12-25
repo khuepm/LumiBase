@@ -66,6 +66,7 @@ export const ADMIN_CHANGE_AUDIT_PREFIXES = [
   '/api/v1/files/settings',
   '/api/v1/firebase-sync',
   '/api/v1/flows',
+  '/api/v1/forms',
   '/api/v1/integrations/git',
   '/api/v1/languages',
   '/api/v1/locale-generation',

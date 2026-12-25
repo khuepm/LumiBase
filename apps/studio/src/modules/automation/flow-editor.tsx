@@ -1,3 +1,4 @@
+import { FormTriggerSelect } from './form-trigger-select';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from '@tanstack/react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -571,6 +572,9 @@ export function FlowEditor() {
                 </div>
               )}
               {triggerType === 'event' && !triggerOptions.authEvent && (
+                <FormTriggerSelect value={triggerOptions.formSubmission} onChange={(v) => setTriggerOption('formSubmission', v)} />
+              )}
+              {triggerType === 'event' && !triggerOptions.authEvent && !triggerOptions.formSubmission && (
                 <div className="space-y-2">
                   <div>
                     <label className="text-[10px] font-medium text-muted-foreground">Collection (empty = all)</label>

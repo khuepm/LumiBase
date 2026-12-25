@@ -12,6 +12,7 @@ import {
   type CollectionConfig,
   type ConfigManifest,
   type FieldConfig,
+  type FormConfig,
   type RelationConfig,
   type SettingConfig,
   type WebhookConfig,
@@ -25,6 +26,8 @@ export interface ConfigState {
   relations: RelationRowLike[];
   webhooks: WebhookRowLike[];
   settings: SettingRowLike[];
+  /** Already in manifest shape; absent when the caller did not load forms. */
+  forms?: FormConfig[];
 }
 
 export interface CollectionRowLike {
@@ -249,7 +252,7 @@ function serializeSetting(row: SettingRowLike): SettingConfig {
 
 export interface SerializeOptions {
   /** Restrict to a scope; defaults to `all`. */
-  scope?: 'all' | 'schema' | 'settings' | 'webhooks';
+  scope?: 'all' | 'schema' | 'settings' | 'webhooks' | 'forms';
   /** Stamp `exportedAt` (caller supplies — keeps this fn pure/deterministic). */
   exportedAt?: string;
 }
@@ -299,6 +302,9 @@ export function serializeConfig(state: ConfigState, opts: SerializeOptions = {})
     webhooks,
     settings,
   };
+  if (state.forms && (scope === 'all' || scope === 'forms')) {
+    manifest.forms = [...state.forms].sort((a, b) => stableKey.form(a).localeCompare(stableKey.form(b)));
+  }
   if (opts.exportedAt) manifest.exportedAt = opts.exportedAt;
   return canonicalize(manifest);
 }

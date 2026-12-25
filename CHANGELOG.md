@@ -9,7 +9,16 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+- **Forms** (epic #870): form definitions with versioned consent text (`/api/v1/forms`, optional `forms` section in
+  Config-as-Code), public endpoints `GET /api/v1/forms/:formId/public` and `POST /api/v1/forms/:formId/submissions`
+  (honeypot, minimum fill time, per-IP and per-form limits, optional Turnstile/hCaptcha, encrypted answers), and a
+  submissions inbox with masked personal data, CSV/JSON export, per-form retention and erasure/export by email.
+  After the visitor is answered a submission goes to the Change Feed (`form.submission.created`), to Flows (the
+  `formSubmission` trigger) and to the form's notification recipients. Studio: **Settings → Forms** (builder, preview,
+  inbox) and the `lumibase_forms` / `lumibase_form_submissions` permission entries. SDK: `readForm`, `submitForm`,
+  `mountForm`, wrappers for Vue, Svelte and Astro, and the `form_embed` block. Migration `0094_forms` (new tables only).
+  See ADR-870.
 
 ## [2.6.1] - 2026-12-25
 
@@ -349,6 +358,25 @@ _No unreleased changes yet._
   create API keys or export data; expired guests are removed by an hourly job. SDK: `signInAnonymously`,
   `anonymousStatus`, `startAnonymousUpgrade`, `verifyAnonymousUpgrade`. See
   `docs/en/security/anonymous-accounts.md`. Migration `0084_generic_oidc_anonymous` (additive).
+- **Forms (#870).** A site can define public forms with the collection field types, validation rules and data
+  classification it already knows. `/api/v1/forms` manages them, every consent text is kept as a version, and a
+  form travels with Config-as-Code (`forms`, matched by key; notification recipients stay on the instance). A
+  manifest without `forms` changes no form (#920).
+  Visitors send answers to `POST /api/v1/forms/:formId/submissions`, the only new anonymous write: answers are
+  validated per field, personal data is encrypted before it is stored, and bots meet a honeypot, a minimum fill
+  time, limits per address and per form, and an optional Turnstile or hCaptcha check (#921).
+  Staff read answers with personal data masked; showing it needs its own right and is recorded. Submissions are
+  deleted after the form's retention period (365 days by default, spam after 30), and the erasure and subject
+  access endpoints find a person by email with the scope `forms:submissions`. Key rewrap covers them too (#923).
+  An answer that is not spam reaches staff without custom code: an email to the people on the form (retried, with
+  the error shown), Flows with a form trigger, and a `form.submission.created` Change Feed event that a consumer gets
+  only by naming the form. Personal data is masked in all three (#922).
+  Studio gets **Settings → Forms**: a builder with live preview, and an inbox with filters and CSV or JSON export.
+  Building forms, reading answers and seeing personal data are separate rights (#924).
+  Put a form on a website with `@lumibase/sdk` (`mountForm`, or `readForm` and `submitForm`), `<LumiForm>` for Vue,
+  `use:lumiForm` for Svelte, `<lumi-form>` for Astro, or the block `form_embed` (#925).
+  The server refuses patterns that could block it, a form change that reaches into the answers needs the right on answers,
+  and a large export or access request continues at a cursor (#921, #923).
 - **SDK sign-in for apps (`auth()`)**: `createLumiClient({ url, siteId, token: '' }).with(auth())` adds `lumi.auth.register`, `verifyEmail`, `login` (with the second-factor step: `verifyTotp`, `sendEmailOtp`/`verifyEmailOtp`), `refresh`, `logout`, `forgotPassword`/`resetPassword`, `currentUser` and `passwordPolicy`. Sign-in adopts the session on the client, so later calls run as the user and refresh on a 401; each method is also a plain command. The client gains `setSession()`, sends no `Authorization` header while it has no token, and `with()` now keeps every earlier plugin's members in the type. A `401` from a sign-in route (wrong password, wrong code) no longer makes the client refresh and send the request again or call `onUnauthorized`, and a silent refresh that finishes after `setSession()` no longer overwrites the newer session. `auth.logout()` without an argument revokes the refresh token the client holds, now readable as `client.refreshToken`.
 - **`VOYAGE_API_BASE_URL`**: Voyage embeddings and rerank can use a key issued by MongoDB Atlas (`https://ai.mongodb.com/v1`). Only that host and `api.voyageai.com` are accepted, and the Atlas endpoint is its own egress destination (`mongodb-atlas`), so an existing `voyage` transfer grant does not cover it.
 
