@@ -1,0 +1,143 @@
+# Tasks — `search-index-integrity` (v2.7.0 · E16)
+
+> Đi kèm `requirements.md`, `design.md`. Mỗi task là **một commit**. Đường dẫn tính từ gốc repo.
+> Lệnh test: `pnpm -F @lumibase/cms test -- <file>`; test `*.db.integration.test.ts` cần
+> `DATABASE_URL` trỏ tới một Postgres đã `pnpm db:migrate`. Cuối mỗi slice: `pnpm typecheck`.
+>
+> **Kiểm đột biến** (bắt buộc cho mọi task có nhãn 🔒): sau khi test xanh, tạm bỏ đúng phép kiểm
+> nêu ở dòng "Đột biến", chạy lại, test nêu tên phải **đỏ**, rồi hoàn nguyên. Ghi vào báo cáo
+> từng dòng: đột biến nào, test nào đỏ. Đột biến không làm test nào đỏ nghĩa là task chưa xong.
+>
+> Không sửa, bỏ qua hay nới test có sẵn để xanh. Test có sẵn mã hoá đúng hành vi mà epic này cố
+> ý đổi thì được sửa, và phải liệt kê trong báo cáo (đã biết trước: ghi ở từng task).
+>
+> Repo công khai và các bản trước đã phát hành: tên test, comment và commit message mô tả hành vi
+> đúng ("search khớp items API"), không mô tả cách khai thác bản cũ.
+
+## Thứ tự và phụ thuộc
+
+```
+Nhóm 1 (v2.7.0):  G1-T1 ─► G1-T2 ─► G1-T3 ─► G1-T4 ─► G1-T5
+Nhóm 2 (v2.8.0):  G2-T1 … G2-T6, độc lập với nhau, làm sau khi Nhóm 1 merge
+```
+
+Nhóm 1 không có migration, không flag, không đổi `packages/runtime`.
+
+---
+
+## Nhóm 1 — Live check (Req 1–5)
+
+### G1-T1 · 🔒 `ItemService.readableIds`
+
+- **File:** `apps/cms/src/services/item-service.ts` (cạnh `list`, `:1340`).
+- **Làm:** design §4.1.
+- **Test:** mới `apps/cms/src/services/__tests__/item-readable-ids.db.integration.test.ts`
+  (Postgres thật, hai site, hai collection; quyền qua `itemServiceForPrincipal` + spy
+  `PermissionService.prototype.canAccess` trả một `CompiledPermission` cho trước):
+  1. không rule: trả đúng các id đang sống; id đã soft delete, id không tồn tại ⇒ không có;
+  2. rule trên field trong `data` (`_eq`): chỉ id thoả;
+  3. rule trên cột `status` với `_eq`, `_neq`, `_in`, `_nin`: kết quả **bằng** tập id của
+     `list()` cho cùng quyền (so sánh trực tiếp hai tập);
+  4. rule trên `user_created` với `$CURRENT_USER`: bằng `list()`;
+  5. item có khoá `status` trong `data` khác giá trị của cột: kết quả theo **cột**;
+  6. id tồn tại ở site B, gọi từ site A ⇒ không có; id thuộc collection khác cùng site ⇒ không có;
+  7. `publicationState: 'live'` trên service ⇒ item `draft` không có;
+  8. `ids = []` ⇒ `Set` rỗng và không có truy vấn nào (spy `db.select`);
+  9. không có quyền `read` ⇒ ném `FORBIDDEN`; collection lạ ⇒ `NOT_FOUND`;
+  10. 501 id ⇒ `VALIDATION`; id lặp được khử.
+- **Đột biến:** (a) bỏ `permClause` ⇒ test 2, 3, 4 đỏ; (b) bỏ `isNull(items.deletedAt)` ⇒ test 1
+  đỏ; (c) bỏ `scopeSite` ⇒ test 6 đỏ; (d) bỏ `eq(items.collectionId, …)` ⇒ test 6 đỏ; (e) bỏ
+  `publicationStateClause` ⇒ test 7 đỏ.
+- **Xong khi:** test xanh với `DATABASE_URL`; `pnpm typecheck` xanh; năm đột biến ghi trong báo cáo.
+
+### G1-T2 · 🔒 Route dùng Live check, bỏ đánh giá rule trên Hit
+
+- **File:** `apps/cms/src/routes/search.ts` (`visibleHits` `:164-180`, nhánh cross-collection
+  `:399-410`, nhánh một collection `:480-499`).
+- **Làm:** design §4.2. Xoá mọi lời gọi `permissionService.matches` trong file này.
+- **Test có sẵn phải sửa (liệt kê trong báo cáo):**
+  `apps/cms/src/routes/__tests__/search.test.ts`, `search-hidden-fields.test.ts`,
+  `apps/cms/src/__tests__/search-locale.db.integration.test.ts`: các spy
+  `PermissionService.prototype.matches` không còn tác dụng. Test unit dùng db giả
+  (`makeDb`, `search.test.ts:21`) ⇒ spy `ItemService.prototype.readableIds` trả tập id mong
+  muốn. Test "drops rows failing the rule" (`search.test.ts:103`) giữ nguyên ý: Hit thứ hai bị
+  bỏ vì không nằm trong tập Readable.
+- **Test mới:** `apps/cms/src/__tests__/search-live-check.db.integration.test.ts` (mẫu harness:
+  `search-locale.db.integration.test.ts`; provider trong bộ nhớ có cờ làm lỗi `index`/`delete`;
+  `matches` **không** bị spy; đối chứng mỗi ca là `ItemService.list` của cùng người gọi):
+  1. rule trên `data`, item rời rule trong khi `index` lỗi ⇒ search không trả item; khớp `list`;
+  2. soft delete trong khi `delete` lỗi ⇒ không trả, cho cả người gọi có rule lẫn không rule;
+  3. hard delete trong khi `delete` lỗi ⇒ không trả;
+  4. rule `status _eq 'published'`: item `published` **được** trả, item `draft` không; khớp `list`;
+  5. rule `status _neq 'draft'`, `_nin ['draft']`: khớp `list`;
+  6. khoá `status` trong `data` khác cột ⇒ khớp `list`;
+  7. tài liệu trong index có id của một item thuộc **site khác** (ghi thẳng vào index của site
+     A một id chỉ tồn tại ở site B) ⇒ không trả;
+  8. tài liệu có id của item thuộc **collection khác** cùng site ⇒ không trả;
+  9. cross-collection (`collection` vắng): ca 1, 2, 5 lặp lại ⇒ không trả;
+  10. field whitelist `['title']` + ca 1 ⇒ không trả; với item còn Readable ⇒ trả, chỉ có
+      `title` và meta (mask không đổi);
+  11. người gọi có `locale` (collection có field translatable): ca 2 ⇒ không trả.
+- **Đột biến:** (a) cho `visibleHits` bỏ qua tập Readable (giữ mọi Hit) ⇒ ca 1, 2, 3, 5, 7, 8,
+  9, 11 đỏ; (b) khôi phục `matches` trên Hit thay cho Live check ⇒ ca 2, 4, 5, 6 đỏ; (c) chỉ
+  chạy Live check khi `rowRestricted(permission)` ⇒ ca 2 (không rule), 3 đỏ.
+- **Xong khi:** các test trên xanh; toàn bộ `pnpm -F @lumibase/cms test` xanh; ba đột biến ghi
+  trong báo cáo.
+
+### G1-T3 · 🔒 Fail closed, tổng số, `meta.liveChecked`
+
+- **File:** `apps/cms/src/routes/search.ts`; `packages/sdk/src/types.ts` (`:709`, thêm
+  `liveChecked?: boolean`); `apps/cms/openapi.yaml` (schema meta của `/search`).
+- **Làm:** design §4.2 (lỗi), §4.3.
+- **Test** (thêm vào `search.test.ts`, db giả + spy `readableIds`):
+  1. một collection, `readableIds` ném lỗi ⇒ `503`, body không có `data`;
+  2. cross-collection, `readableIds` ném cho collection X ⇒ `200`, không Hit nào của X, Hit
+     của Y còn; có một `console.warn` không chứa dữ liệu Hit;
+  3. engine trả 0 Hit ⇒ `readableIds` không được gọi;
+  4. không rule, engine `totalHits = 10`, Window 5 Hit, 2 bị bỏ ⇒ `data.length = 3`,
+     `meta.totalHits = 8`;
+  5. có rule, cùng dữ liệu ⇒ `meta.totalHits = 3`;
+  6. `meta.liveChecked === true` ở cả hai nhánh; response không có khoá `dropped`;
+  7. provider vắng ⇒ `503`, engine ném ⇒ `503` (không đổi).
+- **Đột biến:** (a) bắt lỗi `readableIds` rồi trả Hit chưa kiểm ⇒ test 1, 2 đỏ; (b) trả tổng
+  của engine cho người gọi có rule ⇒ test 5 đỏ.
+- **Xong khi:** test xanh; `pnpm typecheck` xanh; SDK build xanh.
+
+### G1-T4 · Đo độ trễ
+
+- **Làm:** Req 4.4. Bảng ≥ 1 000 000 dòng trong một collection; `EXPLAIN (ANALYZE)` câu truy
+  vấn do `readableIds` sinh ra (bật log truy vấn của drizzle để lấy đúng SQL) với 20 và 200 id,
+  không rule / rule trên `status` / rule trên hai khoá `data`. Thêm một lần đo đầu-cuối của route
+  với provider trong bộ nhớ: trung vị có và không có Live check.
+- **Kết quả:** ghi vào `review-log.md`, cạnh số của design §7. Không commit script hay dữ liệu.
+- **Xong khi:** có bảng số; kế hoạch là Index Scan trên `lumibase_items_pkey`; lệch quá 5 lần so
+  với §7 thì có giải thích.
+
+### G1-T5 · Tài liệu, CHANGELOG, DoD
+
+- **File:** `docs/en/features/search.md` + `docs/vi/features/search.md` (cùng commit; kiểm
+  `sourceLang` ở front matter trước khi sửa; chạy quy trình `docs:i18n` của `CLAUDE.md`);
+  `docs/en/api/hono-api-spec.md` + bản vi nếu có mô tả meta của `/search`; `CHANGELOG.md`;
+  `.kiro/specs/admin-setup-wizard/setup-impact.md` (hàng `660`, `n/a`);
+  `.kiro/steering/out-of-scope-backlog.md` (B181: đóng phía đọc; thêm B410–B418 theo design §11,
+  lời văn trung tính).
+- **Làm:** Req 5.4, 5.5; design §9, §12. Mục "Agent runbook" đủ 7 dòng.
+- **Xong khi:** `pnpm docs:i18n:parity`, `docs:i18n:verify`, `stamp-pair --verified`,
+  `docs:i18n:detect` cho cặp `features/search.md` sạch; DoD §2 (Setup impact), §2b (hai site:
+  G1-T1 ca 6, G1-T2 ca 7), §2c (không route mới), §2d (không đổi contract native host: chỉ thêm
+  một trường meta tuỳ chọn) được ghi trong báo cáo.
+
+---
+
+## Nhóm 2 — v2.8.0 (không làm trong v2.7.0)
+
+Phác thảo để lập kế hoạch; mỗi task sẽ được viết đủ file/test/đột biến khi nhóm bắt đầu.
+
+| Task | Việc | Req | Ghi chú |
+|---|---|---|---|
+| G2-T1 | Truyền `queue`/`search` cho các `ItemService` đang thiếu; test wiring quét mọi nơi dựng `ItemService` có ghi | 7.2 | design §10.1. Ứng viên kéo về v2.7.0 cho riêng erasure/retention (OD-2) |
+| G2-T2 | Job `search:index` chỉ mang id; worker đọc row; `search:remove` kiểm row | 6 | Giữ đường xử lý payload cũ một bản phát hành |
+| G2-T3 | `enqueue` lỗi ⇒ ghi trực tiếp; consumer DLQ trên Workers | 7.1 | |
+| G2-T4 | Sweep theo `updated_at` + quét mồ côi, trên cron của cả hai runtime; endpoint báo độ lệch; phát job từ các đường ghi thô | 7.3, 8.1, 8.2 | An toàn khi chạy chồng (Workers không có leader lock) |
+| G2-T5 | `SearchProvider.deleteIndex`; gọi khi xoá/đổi tên collection, xoá site | 8.3 | Đổi interface của `packages/runtime` |
+| G2-T6 | Tài liệu mang phiên bản; nội dung Hit từ Live row; field mã hoá; trang đầy + con trỏ | 9, 10 | Đổi hợp đồng response ⇒ SDK, Studio, MCP tool |
