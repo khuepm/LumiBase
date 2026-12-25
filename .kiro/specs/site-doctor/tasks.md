@@ -132,12 +132,12 @@ Chưa có probe thật: Capability dừng ở `configured` / `not_configured` / 
 
 ## Slice 4 — SLO phía server + Studio dùng một request (Req 5; §5, §13)
 
-- [ ] `cms/services/intent-slo.ts` — truy vấn `GROUP BY` (§5.2) + `sloRow`/`sloSummary`.
-- [ ] `cms/routes/intents.ts` — `GET /slo` trước `/:id`.
-- [ ] `cms/modules/site-doctor/sources/intents.ts` — bốn mã `INTENT_*`.
-- [ ] `apps/studio/src/modules/mission-control/api.ts` — `slo()`;
+- [x] `cms/services/intent-slo.ts` — truy vấn `GROUP BY` (§5.2) + `sloRow`/`sloSummary`.
+- [x] `cms/routes/intents.ts` — `GET /slo` trước `/:id`.
+- [x] `cms/modules/site-doctor/sources/intents.ts` — bốn mã `INTENT_*`.
+- [x] `apps/studio/src/modules/mission-control/api.ts` — `slo()`;
       `slo-table.tsx` — `useSloRows` gọi một request, import hàm từ contracts, xoá bản sao.
-- [ ] Test `cms/services/__tests__/intent-slo.db.integration.test.ts`:
+- [x] Test `cms/services/__tests__/intent-slo.db.integration.test.ts`:
       - mọi vector vàng dựng thành dòng thật → kết quả bằng vector;
       - **tương đương client**: với mỗi vector ≤ 500 drift, tính theo cách cũ (đọc
         `listDrifts` rồi áp công thức) và theo cách mới → bằng nhau;
@@ -145,9 +145,10 @@ Chưa có probe thật: Capability dừng ở `configured` / `not_configured` / 
         khẳng định cả hai số để ghi nhận đây là sửa lỗi;
       - hai site: drift của B không vào số của A;
       - đúng **một** truy vấn drift (đếm bằng spy trên `db.execute`/logger).
-- [ ] Test `cms/routes/__tests__/intents-slo.db.integration.test.ts`: quyền như `GET /`;
-      `/slo` không bị `/:id` nuốt; `router-mount-order.wiring.test.ts` thêm khẳng định.
-- [ ] Studio: viết lại phần mock của `__tests__/semantic-drift.test.tsx` và
+- [x] Test `cms/routes/__tests__/intents-slo.db.integration.test.ts`: quyền như `GET /`;
+      `/slo` không bị `/:id` nuốt; khẳng định thứ tự nằm trong chính test này
+      (`router-mount-order.wiring.test.ts` chỉ kiểm thứ tự gắn router, không kiểm route).
+- [x] Studio: viết lại phần mock của `__tests__/semantic-drift.test.tsx` và
       `mission-control.test.tsx` cho endpoint mới, **giữ nguyên mọi giá trị kỳ vọng** về
       `health` / `unknown` / `partial`; thêm test: endpoint lỗi → mọi dòng `health: null`; chỉ
       một request được gửi cho N intent.
@@ -400,3 +401,4 @@ Implementer điền: `slice · đột biến · test · đỏ/xanh · ghi chú`.
 | 2 | bỏ `eq(siteId)` ở truy vấn settings | `site-doctor/isolation.db.integration` | đỏ (1/1) |
 | 4 | bỏ `eq(contentDrifts.siteId)` | `intent-slo.db.integration` | đỏ (1/3) |
 | 4 | bỏ `eq(contentIntents.siteId)` | `intent-slo.db.integration` | đỏ (1/3) |
+| 4 | Studio: lỗi SLO trả `health: 100` | `semantic-drift.test.tsx` | đỏ (2/17) |
