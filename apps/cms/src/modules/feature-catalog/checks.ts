@@ -188,35 +188,43 @@ class CheckTimeout extends Error {}
 
 const SEVERITY = { fail: 'blocker', warn: 'warning', info: 'info' } as const;
 
+/** A read-only check the engine can run. A feature's `FeatureCheck` is one. */
+export interface RunnableCheck<TContext> {
+  readonly id: string;
+  readonly run: (ctx: TContext & { db: Database }) => Promise<FeatureCheckOutcome>;
+}
+
 /**
- * Run the feature's own checks for a phase, one after the other. Each gets its
- * own READ ONLY transaction, so one that writes, fails or hangs cannot affect
- * the site or the checks after it.
+ * Run checks one after the other. Each gets its own READ ONLY transaction, so
+ * one that writes, fails or hangs cannot affect the site or the checks after
+ * it: it becomes a `CHECK_ERROR` finding without detail.
  */
-export async function customFindings(args: {
-  feature: CmsFeatureDescriptor;
+export async function runChecks<TContext>(args: {
+  checks: readonly RunnableCheck<TContext>[];
   db: Database;
-  context: Omit<FeatureCheckContext, 'db'>;
+  context: TContext;
+  /** Severity of a `CHECK_ERROR` finding. */
+  errorSeverity: FeatureFindingSeverity;
+  /** Names the owner of the checks in the log. */
+  label: string;
   limitMs?: number;
   totalLimitMs?: number;
 }): Promise<FeatureFinding[]> {
-  const { feature, context } = args;
   const deadline = Date.now() + (args.totalLimitMs ?? CHECKS_TOTAL_LIMIT_MS);
   const findings: FeatureFinding[] = [];
-  for (const check of feature.checks) {
-    if (!check.phases.includes(context.phase)) continue;
+  for (const check of args.checks) {
     try {
       const limit = Math.min(args.limitMs ?? CHECK_LIMIT_MS, deadline - Date.now());
-      const outcome = await runReadOnly(args.db, limit, (db) => check.run({ ...context, db }));
+      const outcome = await runReadOnly(args.db, limit, (db) => check.run({ ...args.context, db }));
       if (outcome.status === 'pass') continue;
       const { status, ...finding } = outcome;
       findings.push({ ...finding, severity: SEVERITY[status], check: check.id });
     } catch (err) {
       const reason = err instanceof CheckTimeout ? 'timeout' : 'error';
-      console.warn('[feature-catalog] check failed', { feature: feature.key, check: check.id, reason, error: formatSafeError(err) });
+      console.warn('[feature-catalog] check failed', { feature: args.label, check: check.id, reason, error: formatSafeError(err) });
       findings.push({
         code: 'CHECK_ERROR',
-        severity: context.phase === 'verify' ? 'blocker' : 'warning',
+        severity: args.errorSeverity,
         message: 'The check could not be completed.',
         check: check.id,
         data: { reason },
@@ -224,6 +232,24 @@ export async function customFindings(args: {
     }
   }
   return findings;
+}
+
+/** Run the feature's own checks for a phase. */
+export function customFindings(args: {
+  feature: CmsFeatureDescriptor;
+  db: Database;
+  context: Omit<FeatureCheckContext, 'db'>;
+  limitMs?: number;
+  totalLimitMs?: number;
+}): Promise<FeatureFinding[]> {
+  const { feature, context, ...rest } = args;
+  return runChecks({
+    ...rest,
+    context,
+    checks: feature.checks.filter((check) => check.phases.includes(context.phase)),
+    errorSeverity: context.phase === 'verify' ? 'blocker' : 'warning',
+    label: feature.key,
+  });
 }
 
 /**
