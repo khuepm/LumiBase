@@ -352,18 +352,11 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
   {
     reason:
       'Reviews and releases show only what the caller may read, and ask for item permissions (`content-workflow-caller.ts`).',
-    who: SITE_CALLERS,
-    routes: [
-      'POST /api/v1/releases',
-    ],
-  },
-  {
-    reason:
-      'Reviews and releases show only what the caller may read, and ask for item permissions (`content-workflow-caller.ts`).',
     who: ['member', 'API key'],
     routes: [
       'GET /api/v1/editorial/reviews',
       'GET /api/v1/releases',
+      'POST /api/v1/releases',
       'DELETE /api/v1/releases/:id',
       'GET /api/v1/releases/:id',
       'PATCH /api/v1/releases/:id',

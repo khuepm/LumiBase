@@ -35,6 +35,7 @@ const UPLOADS = new Set(['POST /api/v1/media/:key{.+}', 'PUT /api/v1/files/:id/c
 const BODIES: Record<string, unknown> = {
   'POST /api/v1/files': { filenameDisk: 'missing.png', filenameDownload: 'missing.png', mime: 'image/png' },
   'POST /api/v1/imports': [{ data: { title: 'x' } }],
+  'POST /api/v1/releases': { name: 'x' },
   'POST /api/v1/shares': { collection: COLLECTION, itemId: 'missing', roleId: 'role_ras_member' },
   'POST /api/v1/preview/token': { collection: COLLECTION, itemId: 'missing' },
 };

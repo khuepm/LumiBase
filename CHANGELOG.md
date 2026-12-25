@@ -56,8 +56,8 @@ _No unreleased changes yet._
 - **Editorial review, releases and publish times follow item permissions** (see Security). Check these before you upgrade:
   - *Who loses access.* Members whose policies lack `update` on an item, or `update` on its `status` field, can no longer
     submit, decide, bundle, schedule or publish it. Users without Studio access, end-user sessions and publishable
-    API keys can no longer use `/api/v1/editorial` and `/api/v1/releases`; API keys without a policy get nothing there. Only site admins read
-    pageview statistics. Grant `update` including `status` on the collections a role publishes, and `read` to publish
+    API keys can no longer use `/api/v1/editorial` and `/api/v1/releases`; API keys without a policy get nothing there.
+    Only site admins read pageview statistics. Grant `update` including `status` on the collections a role publishes, and `read` to publish
     a release.
   - *Reviews.* An API key may submit an item for review but not approve or reject it. With `requireSeparateReviewer`, a
     review submitted by a key can only be rejected; a person then submits the item again.
