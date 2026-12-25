@@ -1,0 +1,33 @@
+{
+  "epic": "E04",
+  "release": "2.8.0",
+  "status": "planned",
+  "features": [], "flags": ["content-os.mcp"],
+  "requirements": {
+    "2.3": { "planned": ["The requester is removed from the site between parking and approval → the approval ends `denied` / `FORBIDDEN`, nothing is written.", "The approval expires before a decision → decide answers `EXPIRED`, the operation does not run."] },
+    "2.8": { "planned": ["The parity matrix includes an agent-scoped key, an organization-scope key, an end user and an OAuth connector token: whoever REST refuses, the skill refuses."] },
+    "3.1": { "planned": ["For each human-only operation: an API key, an OAuth token, an impersonation session, the agent reviewer and an external-issuer session cannot approve it; a signed-in admin can."] },
+    "3.2": { "planned": ["A site override in `agent_tools`, a setting and an environment variable that call a human-only operation safe → it still parks as `human_required`."] },
+    "3.3": { "planned": ["Table test: every operation of cluster A has class `human-only`; adding one with another class fails."] },
+    "3.4": { "planned": ["Input schemas are strict: an argument naming another site, another principal or `skipApproval` is refused with `VALIDATION` before anything runs."] },
+    "3.5": { "planned": ["The operation skills are absent from the Copilot tool list and from a queued agent run; they are listed on the MCP endpoint only for a principal that passes the gate."] },
+    "4.1": { "planned": ["Each of the 18 tools of cluster A: called by a site admin over stdio → an approval is parked, no REST write is sent; a member is refused `FORBIDDEN` without an approval."] },
+    "4.3": { "planned": ["`apply_access_import` parks with the whole manifest and the dry-run counts.", "The roles of the site change after parking → at approval the dry run is computed again and the execution is refused as stale; nothing is applied.", "A manifest over the size limit is refused with `VALIDATION`."] },
+    "4.4": { "planned": ["Removing the last administrator through `remove_role_user` or `detach_role_policy` → the refusal REST gives, with the same code."] },
+    "5.1": { "planned": ["Each of the 19 tools of cluster B goes through the harness with the gate and class of its table row (parity fixture per tool)."] },
+    "5.2": { "planned": ["`create_collection` with every advertised property → the collection REST would create for the same input."] },
+    "5.3": { "planned": ["`update_flow` without `baseUpdatedAt` → `VALIDATION`; with a stale one → `FLOW_VERSION_CONFLICT`, flow unchanged."] },
+    "5.4": { "planned": ["`cdc_subscription_replay` with a cursor replays from that cursor, as REST does."] },
+    "5.5": { "planned": ["`restore_backup`, `apply_schema`, `delete_media` and `publish_extension` park as `human_required` at autonomy L4 and are not staged into a veto window."] },
+    "6.1": { "planned": ["Each of the 16 tools of cluster C goes through the harness with the gate and class of its table row (parity fixture per tool)."] },
+    "6.2": { "planned": ["`publish_release` and `approve_content` follow the rules of the REST routes after release-hardening: rights on every item, the right to write `status`, and only a signed-in person approves or rejects.", "A release holding an item the requester may not update → refused like REST."] },
+    "6.3": { "planned": ["`translate_text` takes from the generation budget of the site; with the budget spent it returns the quota error REST returns."] },
+    "6.4": { "planned": ["`create_share` and `revoke_share` requested by an API key → `FORBIDDEN`; by a user → as REST."] },
+    "7.1": { "planned": ["Version skew: the stdio package knows an operation the server does not offer → a refusal with a code, and no REST write is sent."] },
+    "10.1": { "planned": ["`GET /agent/tools` and `tools/list` state `humanOnly` and the class of every operation skill; the feature catalog lists `governed-operations`."] },
+    "10.3": { "planned": ["An operation switched off for the site in the tool registry → the call is refused and no REST write is sent."] },
+    "10.4": { "noTest": "A class changes in code only; that no runtime path exists is covered by 3.2." },
+    "10.5": { "planned": ["A pending approval of an operation skill that is no longer registered ends `denied` with a code when it is decided; it does not stay pending."] },
+    "10.6": { "noTest": "Documentation: the Agent runbook section, reviewed by hand; the docs i18n gates cover the en/vi pair." }
+  }
+}

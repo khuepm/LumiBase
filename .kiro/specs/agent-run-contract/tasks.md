@@ -226,7 +226,7 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 > **Trạng thái khi phát hành v2.7.0 (rà 2026-12-25, phiên quality):** S1–S9 đã ship và đã được tick ở trên; mỗi
 > acceptance criterion có test trong [`test-catalog.json`](test-catalog.json) (`pnpm test:catalog E03`).
 > **S10 đã ship** (`7eaf3164`: `getAgentRun`, `listAgentRuns`; Req 12.3). **S11, S12, S13 không được xây**:
-> Req 11.2–11.4 (`POST /runs/:id/settle`, bộ lọc và nút "Settle & retry" trong Studio) còn mở ở **B82**, đo usage
+> Req 11.2–11.4 (`POST /runs/:id/settle`, bộ lọc và nút "Settle & retry" trong Studio) còn mở ở **B329** (gốc: B82), đo usage
 > ở đoạn resume sau duyệt còn mở ở **B322**. Không docs, CHANGELOG hay descriptor nào nói các phần này đã có.
 
 
@@ -238,13 +238,13 @@ Không bao giờ cắt: test 🔒 của slice đã làm, S8 (ma trận route) n�
 
 **Done:** docs ghi cảnh báo "mỗi tools/call tạo một run" (design §4.7).
 
-## S11 — Settle run `stale_unverified` (API) — **không xây trong v2.7.0 (B82)**
+## S11 — Settle run `stale_unverified` (API) — **không xây trong v2.7.0 (B329)**
 
 **Files:** `services/agent-run-service.ts` (`settleUnknownExecution`), `routes/agent.ts` (`POST /runs/:id/settle`), denied-list của S8.
 
 **Tests:** run `failed` + tool call `running` ⇒ retry `RUN_OUTCOME_UNKNOWN`; settle bằng phiên admin ⇒ tool call `failed`, `metrics.outcomeUnknown=false`, `activity` có `agent_run.settled`; retry sau đó 201. API key org (admin) ⇒ `403 HUMAN_REQUIRED` 🔒 *(đổi sang kiểm `controlPlaneAdmin`)*; scoped key ⇒ 403 ở guard; run đang chạy ⇒ `409 RUN_ACTIVE` 🔒; hai settle đồng thời ⇒ một dòng activity.
 
-## S12 — Studio: lọc `stale_unverified`, "Settle & retry" — **không xây trong v2.7.0 (B82)**
+## S12 — Studio: lọc `stale_unverified`, "Settle & retry" — **không xây trong v2.7.0 (B329)**
 
 **Files:** `apps/studio/src/modules/mission-control/api.ts`, trang hiển thị run (implementer xác định: `activity-feed.tsx` hoặc `goals-page.tsx`), `apps/studio/src/locales/*` (chỉ khoá trong namespace mission-control).
 

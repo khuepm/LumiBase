@@ -1,0 +1,19 @@
+{
+  "epic": "E21",
+  "release": "2.7.0",
+  "status": "building",
+  "features": [], "flags": [],
+  "requirements": {
+    "1.1": { "planned": ["The same rule through GraphQL: a mutation that submits a review for an item the caller may not update → refused, editorial state unchanged."] },
+    "1.2": { "planned": ["Version promote and revision restore on an item under editorial workflow by a caller without the right to write `status` → refused, item unchanged."] },
+    "1.5": { "planned": ["A GraphQL mutation that changes `items.status` by a role with `update` but without the right to write `status` → refused."] },
+    "2.1": { "planned": ["Item id of another site added to a release by a caller with full rights on its own site → 404, release unchanged."] },
+    "2.4": { "planned": ["Scheduled by an API key that is revoked before the publish time → nothing published, release `failed` with the reason.", "Scheduled by a user who then lost `update` on one of three items → all-or-nothing publishes none; best-effort publishes two and names the third.", "A release scheduled under 2.6 (no principal recorded), after migration 0098 → `failed` with the documented reason; scheduling it again by a permitted user publishes.", "A collection with editorial workflow: a release holding an item that is not approved → that item is not published, by hand or by schedule."] },
+    "3": { "planned": ["The Workers queue adapter answers the probe without enqueueing.", "`/health/ready` answers 503 when the probe throws.", "The one-time clean-up of old probe data runs twice without error and a failure in it does not stop start-up."] },
+    "4": { "planned": ["Range of 366 days → 200; 367 days → 400 `INVALID_QUERY`; `to` before `from` → 400.", "Statistics never include rows of another site."] },
+    "5": { "planned": ["A stored subscription of a user without Studio access receives nothing when an admin sends a test push."] },
+    "6": { "planned": ["Each of the five write routes (create, patch, delete, bulk, import) for a member without a policy → 403 and row counts unchanged."] },
+    "8": { "planned": ["Two consumers handle the same form-triggered job at the same moment → one run, one ledger row, one mail."] },
+    "9": { "planned": ["The same import by an API key and by an impersonation session → value kept, warning returned; a dry run reports the warning and writes nothing."] }
+  }
+}

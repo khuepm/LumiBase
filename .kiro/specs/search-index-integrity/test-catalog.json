@@ -1,0 +1,16 @@
+{
+  "epic": "E16",
+  "release": "2.7.0",
+  "status": "building",
+  "features": [], "flags": [],
+  "requirements": {
+    "1.2": { "planned": ["Right revoked while the row stays: the caller loses `read` on the collection after two items were indexed → single-collection search answers 403; cross-collection search returns no hit of that collection and does not list it as failed.", "Tree collection: a parent is soft-deleted (children cascade) while the engine refuses deletes → neither parent nor children are returned."] },
+    "1.3": { "planned": ["Rule `{ author: { _eq: '$CURRENT_USER' } }` with items of two users indexed → each user finds only their own, equal to the items API.", "Rule with `$NOW` on a date field → equal to the items API.", "Rules on a number and on a boolean data field (`_eq: 3`, `_eq: true`) → equal to the items API.", "An item whose `unpublish_at` is past and one whose `publish_at` is in the future, both still indexed → search equals the items API for a public caller."] },
+    "1.4": { "planned": ["Anonymous (public role), an API key without a policy and an end user through the real auth chain → each gets what the items API gives the same caller."] },
+    "4.1": { "planned": ["`limit=200` with 200 hits is checked in one query; `limit=201` → 400.", "A hit whose id is a number in the engine matches the row whose id is the same text."] },
+    "5.5": { "planned": ["An index written before the upgrade (a document of an item erased earlier, a document holding an encrypted value, a normal one): reindex until `nextCursor` is null → only the normal one and the second without the field remain; `apps/cms/scripts/reindex.ts` follows the clean-up phase to its end."] },
+    "5b.4": { "planned": ["Erasure retry when an item with the same id was created again in the same collection between the failed removal and the second execute → its document stays."] },
+    "5d.4": { "planned": ["An item is created and indexed between the listing of documents and the lookup of live rows → its document is kept.", "An item is hard-deleted during the scan → its document is gone when `nextCursor` is null.", "Two clean-ups of one collection in parallel → no document of a live row is removed and both end complete."] },
+    "6.1, 6.2, 7.1, 7.2, 7.3, 8.1, 8.2, 8.3, 9.1, 9.2, 10.1": { "noTest": "Group 2, planned for v2.8.0 and not built in v2.7.0. Its tasks are a table (G2-T1 to G2-T6) without tests; the test plan is written when the group starts." }
+  }
+}

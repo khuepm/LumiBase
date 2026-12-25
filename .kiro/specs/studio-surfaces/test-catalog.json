@@ -1,0 +1,16 @@
+{
+  "epic": "E05",
+  "release": "2.8.0",
+  "status": "planned",
+  "features": [], "flags": [],
+  "requirements": {
+    "1.1, 1.2": { "noTest": "Order of delivery and the cut line: a rule for the epic's process, checked in review." },
+    "1.3": { "planned": ["The migration journal has no entry added by the epic; the new switches are read from `lumibase_settings`."] },
+    "1.4": { "planned": ["A site that changed nothing gets the same delivery response before and after the upgrade, for a personalised page and for an experiment subject."] },
+    "2.9": { "planned": ["Each surface renders at 360 px without horizontal overflow (component test), and the logical-CSS check covers its files."] },
+    "2.10": { "planned": ["Keyboard walk per dialog: focus is trapped, returns to the opener on close, and Escape closes unless there are unsaved changes."] },
+    "3.8": { "planned": ["Two admins start experiments on the same subject at the same moment → one starts, the other gets `SUBJECT_BUSY`.", "Six parallel starts with four already running → exactly one more starts, the rest get `TOO_MANY_RUNNING`."] },
+    "11.2": { "planned": ["`personalisation.enabled = false` at the delivery route, with a warm cache and with a cold one → default content, no exposure row; on again → the audiences apply as before.", "`experiments.enabled = false` → no arm is assigned and the beacon stores nothing."] },
+    "11.6": { "planned": ["Query count on the delivery path with a valid cache is the same as before the epic for a site that switched nothing off."] }
+  }
+}

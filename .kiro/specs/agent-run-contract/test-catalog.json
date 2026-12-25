@@ -93,9 +93,9 @@
     "10.2": { "tests": ["submit :: still answers a dispatch key when the scope is full or the site is frozen"] },
 
     "11.1": { "tests": ["read :: filters runs and refuses unknown values"] },
-    "11.2": { "noTest": "Not built in 2.7.0 (below the cut line, tasks S11). Open as B82." },
-    "11.3": { "noTest": "Not built in 2.7.0 (below the cut line, tasks S11). Open as B82." },
-    "11.4": { "noTest": "Not built in 2.7.0 (below the cut line, tasks S12). Open as B82." },
+    "11.2": { "noTest": "Not built in 2.7.0 (below the cut line, tasks S11). Open as B329 (origin: B82)." },
+    "11.3": { "noTest": "Not built in 2.7.0 (below the cut line, tasks S11). Open as B329 (origin: B82)." },
+    "11.4": { "noTest": "Not built in 2.7.0 (below the cut line, tasks S12). Open as B329 (origin: B82)." },
 
     "12.1": { "tests": ["descriptor :: names a flag that only a person may switch on", "apps/cms/src/modules/release-flags/__tests__/organization-defaults.db.integration.test.ts"] },
     "12.2": { "tests": ["keys :: tells an administrator what is missing, and a key who it is", "keys :: reports a deployment without the agent queue, and writes nothing", "descriptor :: fails when any column of the migration is missing", "descriptor :: warns when nothing can execute a submitted goal"] },
