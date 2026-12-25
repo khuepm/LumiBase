@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-25T06:51:14.717Z
+version: 11
+lastUpdated: 2026-12-25T07:22:25.661Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a1482b3c3f095992
+sourceHash: 32faccaa21c41788
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T06:51:14.717Z
-codeVerifiedHash: a1482b3c3f095992
+codeVerified: 2026-12-25T07:22:25.661Z
+codeVerifiedHash: 32faccaa21c41788
 codeVerifiedClaims: 18
 ---
 
@@ -74,6 +74,7 @@ Khi một collection không tìm được (engine hoặc phép kiểm hit của 
 collection khác vẫn được trả về và `meta.failedCollections` nêu tên nó: kết quả
 chưa đầy đủ, hãy thử lại. Chỉ các collection mà người gọi đọc được mới được nêu
 tên. Collection chưa từng được index thì không có hit và không nằm trong danh sách.
+Khi mọi collection đã thử đều lỗi, câu trả lời là `503 SERVICE_UNAVAILABLE`.
 
 ### Những hit nào được trả về
 
@@ -206,7 +207,7 @@ Qua API, từng trang một: `POST /api/v1/search/reindex` (site admin) với `{
 | `removed` | Số document không có item còn sống mà lần gọi này xoá. Engine áp dụng việc xoá sau đó, nên một document có thể được đếm hai lần |
 | `orphanScan` | Ở trang cuối. `complete`: không còn document nào thiếu item còn sống. `partial`: chưa xác nhận được điều đó, vì index liên tục thay đổi hoặc search provider không liệt kê được document; hãy chạy lại vào lúc ít hoạt động hơn |
 
-Khi không gọi được engine để kiểm, lời gọi trả về `503`. Gọi lại với cùng cursor.
+Khi không gửi được item nào của một trang, hoặc không gọi được engine để kiểm, lời gọi trả về `503`. Gọi lại với cùng cursor.
 
 ## SearchProvider interface
 
@@ -245,7 +246,7 @@ Thay đổi nhìn thấy được:
 - Người gọi có row rule tham chiếu cột hệ thống như `status` nhận được từ search cùng các item như từ items API.
 - Item đã xoá không còn xuất hiện, và `totalHits` có thể thấp hơn số đếm của chính engine.
 - Không còn tìm, lọc hay sắp xếp theo field mã hoá được nữa, và chúng không có trong hit.
-- `meta.liveChecked` là trường mới, và `meta.failedCollections` xuất hiện khi một collection không tìm được.
+- `meta.liveChecked` là trường mới, và `meta.failedCollections` xuất hiện khi một collection không tìm được. Lượt search qua nhiều collection trả về `503` khi không collection nào tìm được.
 - Erasure, retention và crypto-shredding xoá document của search, và một yêu cầu erasure có thể kết thúc ở `failed` khi việc đó chưa được xác nhận.
 - Một lượt reindex xoá document của các item không còn sống, ở mọi collection, và báo `orphanScan`. Nó cần nhiều lời gọi hơn trước; cứ đi theo `nextCursor`.
 

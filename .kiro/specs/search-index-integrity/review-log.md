@@ -80,12 +80,17 @@ O6 tới O10 được chấp nhận. Tên index: B419.
 | 1.5 | shred không xoá · hardDelete không báo · retry bỏ qua item mới · job thiếu `envelope` · nuốt lỗi engine · nuốt lỗi queue · worker bỏ qua DEK mất · retention thiếu engine · trạng thái che lỗi · route thiếu queue · cron thiếu engine · consumer Workers bỏ `envelope` | 3 · 5 · 1 · 1 · 4 · 1 · 1 · 3 · 4 · 1 · 1 · 1 |
 | 1.7 | không bỏ field ở `indexItem` · ở worker · tên field trong `l10n` của job cũ · ở route · route chỉ bỏ cho người bị hạn chế · `filter`/`sort` không xét · `searchLocalizationFor` giữ field · giữ `_title` | 5 · 1 · 1 · 3 · 2 · 3 · 1 · 3 (`search-encrypted-fields`; trước khi sửa: các ca ghi, Hit, `filter`/`sort` đều đỏ) |
 | 1.8 | chỉ dọn collection có ngôn ngữ · giấu lỗi dọn · tiến theo số id đã đọc · bỏ `scopeSite` · bỏ collection · tính cả thùng rác · không có lượt kế · không xét tổng giảm · đọc id bằng `search('')` · trần một lượt | 11 · 1 · 1 · 1 · 1 · 1 · 5 · 1 · 6 · 6 (`search-reindex-orphans`) |
+| F9 | không trả 503 · coi "không có gì để tìm" là lỗi · không tính index chưa có là đã trả lời · một lỗi là đủ 503 | 2 · 1 · 1 · 4 (`search`) |
+| F11 | không trả 503 · 503 cả khi chỉ lỗi một phần | 1 · 1 (`search-reindex-orphans`) |
 
 **Test có sẵn đã sửa** (chủ ý, đúng danh sách của tasks.md): `search.test.ts`, `search-hidden-fields.test.ts`,
 `search-locale.db.integration.test.ts`: spy `PermissionService.matches` chuyển thành spy `ItemService.readableIds` (ca locale chạy Live
 check thật), và app giả đặt `c.env = {}` vì route nay dựng `ItemService`. Kỳ vọng về kết quả không đổi.
 Slice 1.7: hai file route và `content-queue-fallback` dùng DB giả, nên thêm stub `SchemaService.getCompiled` (không field mã hoá).
 `cloudflare-cron-parity`, `cloudflare-content-queue`, `worker-queue-consumers.wiring`: chỉ thêm ca.
+F9: ca "never names a collection the caller cannot read" (`search.test.ts`) thêm một collection trả lời được, vì khi mọi collection đều lỗi
+thì nay là 503; kỳ vọng `failedCollections` giữ nguyên. `search-locale`: ca reindex đi theo `nextCursor` tới hết khi chạy với engine thật
+(quét từng trang, slice 1.8); với provider giả vẫn đòi `null` ngay.
 
 **G1-T4, độ trễ.** Postgres 16 cục bộ, 1 000 000 dòng trong một collection (1,5 GB, 2 % đã soft delete), cache ấm. Câu SQL thật của
 `readableIds`, đo bằng `auto_explain` (`log_analyze`), trung vị của khoảng 30 lần trở lên, id ngẫu nhiên mỗi lần. Cả 260 lần đều là Index
@@ -102,6 +107,10 @@ bỏ Live check; 200 Hit 5,25 ms so với 1,47 ms. Phần thêm gồm cả việ
 **Meilisearch thật** (v1.7.6 cục bộ, cả hai adapter Docker và Workers): search qua nhiều collection, collection chưa từng index không bị
 báo lỗi, erasure xoá đúng một tài liệu; `search-locale` cũng xanh với engine này. Slice 1.8: 2 500 tài liệu,
 1 200 mồ côi, qua adapter Docker, adapter Workers và `scripts/reindex.ts`: còn đúng 1 300 tài liệu.
+
+**Ca của phiên chất lượng**: `search-callers` (chuỗi đăng nhập thật, đối chứng `GET /items`) và `search-reindex-upgrade` (nâng cấp, ghi và
+xoá trong lúc quét, hai lượt cùng lúc, CLI). `search-real-engine` chạy khi có `MEILI_TEST_HOST`: reindex 2 500 tài liệu và erasure; xanh với
+v1.7.6. F10: `removed` có thể đếm một tài liệu hai lần vì cursor không mang được danh sách id; đã ghi trong docs và SDK.
 
 **Toàn bộ kiểm tra** trên `c9ff197` (Postgres 16, Redis, `JWT_SECRET` như CI): CMS 13 188 xanh, 34 bỏ qua, 0 đỏ (4 shard, mỗi shard một
 database); `packages/runtime` 344 và `packages/sdk` 329 xanh; `pnpm typecheck` 26/26 và `pnpm lint` 6/6 thành công.

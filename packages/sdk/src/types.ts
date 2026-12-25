@@ -708,7 +708,7 @@ export interface SearchReindexPage {
   /** Items of this page the engine or the queue did not accept. */
   failed?: number;
   nextCursor: string | null;
-  /** Documents without a live item removed by this call. */
+  /** Documents without a live item removed by this call. One the engine has not removed yet can be counted again. */
   removed?: number;
   /**
    * On the last page: `complete` when no document without a live item is left,

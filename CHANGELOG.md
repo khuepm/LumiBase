@@ -106,6 +106,8 @@ _No unreleased changes yet._
     Execute it again to retry only that part.
   - `POST /api/v1/search/reindex` takes more calls than before: after the items it checks the index for documents without
     a live item. Clients that follow `nextCursor` need no change.
+  - `GET /api/v1/search` across collections answers `503` when none of them could be searched, and a reindex page of which
+    no item was accepted answers `503`: call again with the same cursor.
 
 ### Added
 - **Flows send real mail (`flows.mail`, off by default).** The Send Mail step takes a template or its own subject and text,

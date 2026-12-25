@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-25T06:51:14.717Z
+version: 11
+lastUpdated: 2026-12-25T07:22:25.661Z
 sourceLang: en
-contentHash: a1482b3c3f095992
-codeVerified: 2026-12-25T06:51:14.717Z
-codeVerifiedHash: a1482b3c3f095992
+contentHash: 32faccaa21c41788
+codeVerified: 2026-12-25T07:22:25.661Z
+codeVerifiedHash: 32faccaa21c41788
 codeVerifiedClaims: 18
 ---
 
@@ -72,6 +72,7 @@ When a collection could not be searched (the engine or the check of its hits
 failed), the others are still returned and `meta.failedCollections` names it: the
 result is incomplete, so try again. Only collections the caller may read are named.
 A collection that was never indexed has no hits and is not listed.
+When every collection that was tried failed, the answer is `503 SERVICE_UNAVAILABLE`.
 
 ### Which hits are returned
 
@@ -204,7 +205,7 @@ Through the API, page by page: `POST /api/v1/search/reindex` (site admin) with `
 | `removed` | Documents without a live item that this call removed. The engine applies removals later, so a document can be counted twice |
 | `orphanScan` | On the last page. `complete`: no document without a live item is left. `partial`: that could not be established, because the index kept changing or the search provider cannot list its documents; run it again at a quieter time |
 
-When the engine cannot be reached for the check, the call answers `503`. Repeat it with the same cursor.
+When no item of a page could be sent, or the engine cannot be reached for the check, the call answers `503`. Repeat it with the same cursor.
 
 ## SearchProvider interface
 
@@ -243,7 +244,7 @@ Visible changes:
 - A caller whose row rule refers to a system column such as `status` gets the same items from search as from the items API.
 - Deleted items no longer appear, and `totalHits` can be lower than the engine's own count.
 - Encrypted fields can no longer be searched, filtered or sorted on, and are not in the hits.
-- `meta.liveChecked` is new, and `meta.failedCollections` appears when a collection could not be searched.
+- `meta.liveChecked` is new, and `meta.failedCollections` appears when a collection could not be searched. A search across collections answers `503` when none of them could be searched.
 - Erasure, retention and crypto-shredding remove the search document, and an erasure request can end as `failed` when that was not confirmed.
 - A reindex removes the documents of items that are no longer live, in every collection, and reports `orphanScan`. It takes more calls than before; keep following `nextCursor`.
 

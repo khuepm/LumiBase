@@ -290,7 +290,11 @@ describe.skipIf(!hasDbIntegrationUrl)('per-language search (real PostgreSQL)', (
     expect(second.body.data.indexed).toBe(1);
     expect(new Set([first.body.data.nextCursor, second.body.data.nextCursor])).toEqual(new Set([firstId, secondId]));
     const last = await post({ collection: 'posts', limit: 1, cursor: second.body.data.nextCursor });
-    expect(last.body.data).toMatchObject({ indexed: 0, nextCursor: null, removed: 1 });
+    expect(last.body.data).toMatchObject({ indexed: 0, removed: 1 });
+    // An engine that lists its documents is checked page by page; the double ends here.
+    let cursor = last.body.data.nextCursor;
+    if (!real) expect(cursor).toBeNull();
+    while (cursor) cursor = (await post({ collection: 'posts', limit: 1, cursor })).body.data.nextCursor;
     await settle();
     expect(await ids('q=apple&locale=vi')).toEqual([B]);
     expect((await find('q=apple&locale=vi')).body.meta.reindexRequired).toBeUndefined();

@@ -1984,7 +1984,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          description: The search engine or the check of the hits is unavailable
+          description: The search engine or the check of the hits is unavailable, for every collection that was searched
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

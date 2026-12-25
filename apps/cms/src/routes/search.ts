@@ -419,6 +419,7 @@ searchRouter.get('/', async (c) => {
       const searched: string[] = [];
       const needsReindex: string[] = [];
       const failed: string[] = [];
+      let answered = 0;
       const perCollection = await Promise.all(
         names.map(async (name) => {
           const perm = await permissionService.canAccess(name, 'read');
@@ -433,12 +434,15 @@ searchRouter.get('/', async (c) => {
             const { result: r, stale } = await runSearch(search, searchIndexName(siteId, name), q, searchOptions, localized);
             if (stale) needsReindex.push(name);
             const { data } = await visibleHits(itemService, name, r.hits, perm, encrypted, localized);
+            answered += 1;
             return data.map((hit) => ({ _collection: name, ...hit }));
           } catch (err) {
             // One collection must not fail the whole query. A collection that was
             // never indexed has no hits; any other failure (engine or live check)
             // leaves the answer incomplete, and the caller is told so.
-            if (!isMissingIndex(err)) {
+            if (isMissingIndex(err)) {
+              answered += 1;
+            } else {
               failed.push(name);
               console.warn('[search] collection left out of a cross-collection search', {
                 siteId,
@@ -450,6 +454,15 @@ searchRouter.get('/', async (c) => {
           }
         }),
       );
+
+      // Every collection that was tried failed: that is no empty result. With
+      // nothing to try (no readable collection, or all skipped) it is one.
+      if (failed.length > 0 && answered === 0) {
+        return c.json(
+          { errors: [{ code: 'SERVICE_UNAVAILABLE', message: 'Search service encountered an error.' }] },
+          503,
+        );
+      }
 
       const merged = perCollection.flat();
       if (truncated) {
@@ -596,6 +609,12 @@ searchRouter.post('/reindex', requireSiteAdmin(), async (c) => {
     const page: { indexed: number; failed?: number; nextCursor: string | null } = scanning
       ? { indexed: 0, nextCursor: null }
       : await itemServiceForRequest(c).reindexSearch(collection, { cursor: parsed.data.cursor ?? null, limit });
+    // Not one item of the page was accepted: stay on this page instead of walking the collection.
+    if (page.indexed === 0 && page.failed) {
+      return c.json({
+        errors: [{ code: 'SERVICE_UNAVAILABLE', message: 'No item of this page could be sent to the search index. Call again with the same cursor.' }],
+      }, 503);
+    }
     if (page.nextCursor !== null) return c.json({ data: { collection, ...page } });
 
     try {

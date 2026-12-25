@@ -263,10 +263,56 @@ describe('GET /search', () => {
 
     it('never names a collection the caller cannot read', async () => {
       vi.spyOn(PermissionService.prototype, 'canAccess').mockImplementation(async (name?: string) =>
-        name === 'articles' ? allowAll : null);
-      vi.spyOn(ItemService.prototype, 'readableIds').mockRejectedValue(new Error('db down'));
+        name === 'pages' ? null : allowAll);
+      vi.spyOn(ItemService.prototype, 'readableIds').mockImplementation(async (collection, ids) => {
+        if (collection !== 'notes') throw new Error('db down');
+        return new Set(ids);
+      });
       vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const { body } = await get(buildApp({ search: engine(hits('a')), collectionRows: two }), '');
+      const { body } = await get(buildApp({ search: engine(hits('a')), collectionRows: [...two, { name: 'notes' }] }), '');
+      expect(body.meta.failedCollections).toEqual(['articles']);
+    });
+
+    it.each([
+      ['the engine', async () => { throw new Error('connect ECONNREFUSED'); }, null],
+      ['the check of the hits', null, async () => { throw new Error('db down'); }],
+    ])('answers 503 when %s fails for every collection searched', async (_name, engineFails, checkFails) => {
+      vi.spyOn(PermissionService.prototype, 'canAccess').mockImplementation(async (name?: string) =>
+        name === 'secret_plans' ? null : allowAll);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      allReadable();
+      if (checkFails) vi.spyOn(ItemService.prototype, 'readableIds').mockImplementation(checkFails);
+      const search = engine(hits('a'));
+      if (engineFails) search.search.mockImplementation(engineFails);
+      const { status, body } = await get(buildApp({ search, collectionRows: [...two, { name: 'secret_plans' }] }), '');
+      expect(status).toBe(503);
+      expect(body.errors?.[0]?.code).toBe('SERVICE_UNAVAILABLE');
+      expect(body).not.toHaveProperty('data');
+      expect(JSON.stringify(body)).not.toContain('secret');
+    });
+
+    it('stays 200 and empty when there was nothing to search, whatever the engine does', async () => {
+      const dead = engine([]);
+      dead.search.mockRejectedValue(new Error('connect ECONNREFUSED'));
+      const empty = { status: 200, body: { data: [], meta: { totalHits: 0, collections: [] } } };
+      // No collection the caller may read.
+      vi.spyOn(PermissionService.prototype, 'canAccess').mockResolvedValue(null);
+      expect(await get(buildApp({ search: dead, collectionRows: two }), '')).toMatchObject(empty);
+      // Every readable collection skipped, for a filter on a field the caller cannot read.
+      grant({ fields: ['title'] });
+      expect(await get(buildApp({ search: dead, collectionRows: two }), '&filter=salary%20%3D%201')).toMatchObject(empty);
+      expect(dead.search).not.toHaveBeenCalled();
+    });
+
+    it('stays 200 when the only collection that did not fail was never indexed', async () => {
+      grant();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const search = engine([]);
+      search.search.mockImplementation(async (index: string) => {
+        throw new Error(index.endsWith('pages') ? 'index_not_found' : 'connect ECONNREFUSED');
+      });
+      const { status, body } = await get(buildApp({ search, collectionRows: two }), '');
+      expect(status).toBe(200);
       expect(body.meta.failedCollections).toEqual(['articles']);
     });
 

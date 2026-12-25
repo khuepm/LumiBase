@@ -272,8 +272,27 @@ describe.skipIf(!hasDbIntegrationUrl)('reindex and documents without a live item
   it('counts the items the engine did not accept', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await insert(['one', 'two']);
+    const accept = search.index.bind(search);
+    vi.spyOn(search, 'index').mockImplementation(async (index, docs) => {
+      if (docs.some((doc) => doc.id === 'one')) throw new Error('refused');
+      return accept(index, docs);
+    });
+    expect(await call({})).toMatchObject({ status: 200, body: { data: { indexed: 1, failed: 1 } } });
+    vi.restoreAllMocks();
+  });
+
+  it('a page of which no item was accepted is not a success, and the same cursor continues', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await insert(['a', 'b', 'c', 'd']);
+    const first = await call({ limit: 2 });
+    const cursor = first.body.data!.nextCursor;
+    expect(first.body.data).toMatchObject({ indexed: 2 });
     search.failIndex = true;
-    expect((await call({})).body.data).toMatchObject({ indexed: 0, failed: 2 });
+    const refused = await call({ cursor, limit: 2 });
+    expect(refused.status).toBe(503);
+    expect(refused.body.errors![0]!.code).toBe('SERVICE_UNAVAILABLE');
+    search.failIndex = false;
+    expect((await call({ cursor, limit: 2 })).body.data).toMatchObject({ indexed: 2 });
     vi.restoreAllMocks();
   });
 
