@@ -1,13 +1,13 @@
 ---
-version: 14
-lastUpdated: 2026-12-25T01:12:55.828Z
+version: 16
+lastUpdated: 2026-12-25T07:29:33.086Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fc71c0bf6eb5c501
+sourceHash: da34ee8d4f5c1305
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:12:55.828Z
-codeVerifiedHash: fc71c0bf6eb5c501
+codeVerified: 2026-12-25T07:29:33.086Z
+codeVerifiedHash: da34ee8d4f5c1305
 codeVerifiedClaims: 45
 ---
 
@@ -375,8 +375,9 @@ cách này.
 
 Đổi giá trị chỉ ảnh hưởng approval được giữ lại từ lúc đó. Con người đổi ở khung Rollout của Mission Control hoặc bằng
 `PUT /api/v1/agent/approvals/policy`; agent đề xuất bằng `setApprovalTtl`, một kỹ năng chỉ người duyệt. Setting của
-site đứng sau nó là `agentApprovals` (`{ "ttlHours": 168 }`); API settings nhận nó từ mọi credential có
-quyền admin, kể cả API key, và từ chối giá trị ngoài khoảng với `SETTING_INVALID`.
+site đứng sau nó là `agentApprovals` (`{ "ttlHours": 168 }`); API settings chỉ nhận nó từ một admin đã đăng nhập vào
+chính LumiBase, và từ chối giá trị ngoài khoảng với `SETTING_INVALID`. Tính năng
+`approvals` trong [feature catalog](feature-lifecycle.md) kiểm policy nhưng không đổi được hạn này.
 
 **Constitution và model.** Evaluator `llm_judge` đọc toàn bộ nội dung, tối đa 48.000 ký tự JSON; dài hơn thì bị từ chối
 với `LLM_JUDGE_CONTENT_TOO_LARGE`, không bao giờ chấm một phần. `POST /api/v1/agent/artifacts/:id/publish` gọi model của
@@ -402,7 +403,7 @@ chat trả `503 LLM_NOT_CONFIGURED` khi `LLM_PROVIDER` là tên lạ hoặc thi�
 | Bật / tắt | Hết hạn bật sẵn. Muốn tắt, đề xuất `setApprovalTtl` với `{ "ttlHours": null, "reason": "…" }`. Luật chỉ người duyệt không tắt được |
 | Sửa | `setApprovalTtl` với `{ "ttlHours": 72, "reason": "…" }` được giữ lại; một người duyệt trong Mission Control |
 | Nâng cấp | Không phải chạy gì. Đọc lưu ý nâng cấp ở trên và `pendingWithoutExpiry` |
-| Kiểm chứng | `getApprovalPolicy` trả `ttlHours` vừa duyệt, `source: "site"` và `findings` rỗng |
+| Kiểm chứng | `getApprovalPolicy` trả `ttlHours` vừa duyệt, `source: "site"` và `findings` rỗng; `verifyFeature` với `{ "key": "approvals" }` báo cùng các finding đó |
 | Quay lại | `setApprovalTtl` với giá trị `before` trong dòng activity `approval.policy_updated`. Approval đã giữ lại vẫn giữ hạn của nó |
 
 ## 6. App Generation Layer

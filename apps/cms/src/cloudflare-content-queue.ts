@@ -47,6 +47,7 @@ const searchIndexData = z.object({
   siteId: id, collection: id, id,
   data: z.record(z.string(), z.unknown()),
   dataHash: z.string().min(1).optional(),
+  envelope: z.boolean().optional(),
   retrievalBatched: z.boolean().optional(),
 }) satisfies z.ZodType<SearchIndexJob>;
 const searchRemoveData = z.object({ siteId: id, collection: id, id }) satisfies z.ZodType<SearchRemoveJob>;

@@ -22,7 +22,7 @@ const search = vi.hoisted(() => ({
 const fake = vi.hoisted(() => ({
   settingsRows: [] as Array<{ value: unknown }>,
   /** The item row the indexing consumer re-reads (`null`: hard-deleted / unknown). */
-  itemRows: [] as Array<{ data: unknown; deletedAt: Date | null }>,
+  itemRows: [] as Array<{ data: unknown; deletedAt: Date | null; dekWrapped?: string | null }>,
 }));
 
 vi.mock('@lumibase/database', async (importOriginal) => {
@@ -197,6 +197,15 @@ describe('content-indexing never applies a stale snapshot on retry (#857)', () =
     expect(search.index).not.toHaveBeenCalled();
     expect(legacyV1.ack).toHaveBeenCalledOnce();
     warn.mockRestore();
+  });
+
+  it('removes the document of a record whose own key is gone', async () => {
+    const data = { title: 'v1' };
+    fake.itemRows = [{ data, deletedAt: null, dekWrapped: null }];
+    const job = message({ id: 'j1', jobName: 'search:index', data: { siteId: 'site_a', collection: 'posts', id: 'p1', data, dataHash: await searchSnapshotHash(data), envelope: true } });
+    await processCloudflareContentIndexingQueue(batch(INDEXING, [job]), env);
+    expect(search.index).not.toHaveBeenCalled();
+    expect(search.delete).toHaveBeenCalledWith('site_a__posts', ['p1']);
   });
 
   it('still applies a snapshot that matches the current row', async () => {

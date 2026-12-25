@@ -81,6 +81,9 @@ không bao giờ tự mở cổng cho agent.
    - kênh chat **webhook chung** (`POST /api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide`):
      `403 HUMAN_APPROVAL_REQUIRED`, vì danh tính người duyệt ở đó là do bên gọi tự khai dưới một
      shared secret (design §3, P6).
+   Ở hai route `decide` của người, bên gọi không xác định được là ai nhận `403 FORBIDDEN`, vì phép kiểm
+   capability chạy trước; `HUMAN_APPROVAL_REQUIRED` là câu trả lời của harness cho bên gọi đã
+   qua phép kiểm đó mà không khai decider.
    Sau lần từ chối, Approval SHALL vẫn `pending` và một người vẫn duyệt được.
 8. `POST /api/v1/agent/approvals/:id/decide` SHALL trả đúng mã lỗi của harness khi có
    (`HUMAN_APPROVAL_REQUIRED` → 403), thay vì gói mọi thất bại thành `409 EXECUTION_FAILED`.

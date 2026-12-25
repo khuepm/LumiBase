@@ -1,6 +1,6 @@
 import { LumiClient } from "../client";
 import { appendLocale } from "./locale-query";
-import type { LocaleReadOptions } from "../types";
+import type { LocaleReadOptions, SearchReindexPage } from "../types";
 import {
   DefaultSchema,
   ListItemsParams,
@@ -78,11 +78,12 @@ export function search<Schema extends DefaultSchema>(query: string, params?: Sea
 /**
  * Send one page of a collection to the search index again (site admins).
  * Needed after the site's languages or fallback chains change. Call again
- * with `nextCursor` until it is `null`.
+ * with `nextCursor` until it is `null`; the last page says in `orphanScan`
+ * whether the documents of deleted items are gone.
  */
 export function reindexSearch(collection: string, options: { cursor?: string | null; limit?: number } = {}) {
-  return async (client: LumiClient): Promise<{ collection: string; indexed: number; nextCursor: string | null }> => {
-    const res = await client.rawRequest<{ collection: string; indexed: number; nextCursor: string | null }>(
+  return async (client: LumiClient): Promise<SearchReindexPage> => {
+    const res = await client.rawRequest<SearchReindexPage>(
       "/api/v1/search/reindex",
       { method: "POST", body: JSON.stringify({ collection, ...options }) },
     );

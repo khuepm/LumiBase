@@ -80,6 +80,33 @@ describe.skipIf(!hasDbIntegrationUrl)('#1116 agent run reads — DB integration'
     expect(seen).toEqual(expected.map((row) => row.id));
   });
 
+  // @covers agent-run-contract 1.3
+  it('returns each run once when new ones arrive with the timestamp of the page being read', async () => {
+    const goal = await f.goal();
+    const same = new Date('2026-01-02T03:04:05.678Z');
+    const existing: string[] = [];
+    for (let i = 0; i < 6; i += 1) existing.push(await f.run(goal, { createdAt: same }));
+
+    const seen: string[] = [];
+    let arrived = 0;
+    let cursor: string | null = null;
+    do {
+      const res = await get(`/runs?limit=2${cursor ? `&cursor=${cursor}` : ''}`);
+      expect(res.status).toBe(200);
+      seen.push(...res.body.data.map((row: { id: string }) => row.id));
+      cursor = res.body.meta.nextCursor;
+      // One sorts before everything read so far, one after everything left.
+      if (cursor && arrived < 4) {
+        await f.run(goal, { id: `zzz_${arrived}`, createdAt: same });
+        await f.run(goal, { id: `---_${arrived}`, createdAt: same });
+        arrived += 2;
+      }
+    } while (cursor && seen.length < 30);
+    expect(arrived).toBe(4);
+    expect(new Set(seen).size, 'no run twice').toBe(seen.length);
+    expect(seen.filter((id) => existing.includes(id)).sort()).toEqual([...existing].sort());
+  });
+
   it('keeps microseconds apart that a JavaScript date cannot', async () => {
     const goal = await f.goal();
     const ids = [];

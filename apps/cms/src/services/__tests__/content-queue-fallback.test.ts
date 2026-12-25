@@ -5,6 +5,7 @@ import { searchSnapshotHash } from '../content-indexing-worker';
 import { dispatchItemRevalidation } from '../content-invalidation';
 import { ItemService } from '../item-service';
 import { dispatchRevalidation } from '../revalidation';
+import { SchemaService } from '../schema-service';
 
 /**
  * B131: on Workers a queue exists as a provider even when the logical queue
@@ -74,6 +75,8 @@ describe('ItemService search indexing without a content-indexing binding (B131)'
       delete: ReturnType<typeof vi.fn>;
     };
     const svc = new ItemService({ siteId: 'site_a', queue, search } as unknown as ConstructorParameters<typeof ItemService>[0]);
+    // No database here: the collection has no encrypted field.
+    vi.spyOn(SchemaService.prototype, 'getCompiled').mockImplementation(async (name) => ({ name, fields: [] }) as never);
     const internals = svc as unknown as {
       indexItem(collection: string, id: string, data: Record<string, unknown>, storedData?: unknown): Promise<void>;
       deindexItem(collection: string, id: string): Promise<void>;

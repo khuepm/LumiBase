@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 113
-lastUpdated: 2026-12-25T01:25:27.311Z
+version: 115
+lastUpdated: 2026-12-25T06:49:19.014Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fedd5aaf6925e591
+sourceHash: 43b3eddafb736ae4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:48:43.744Z
-codeVerifiedHash: fedd5aaf6925e591
+codeVerified: 2026-12-25T06:49:19.014Z
+codeVerifiedHash: 43b3eddafb736ae4
 codeVerifiedClaims: 1004
 ---
 
@@ -111,7 +111,7 @@ Phản hồi lỗi:
 | `groupBy` | `groupBy=status` | Gom nhóm kết quả aggregate |
 | `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau; quan hệ to-many còn nhận `deep[tags][limit]` |
 
-> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. `locale=<code>` tìm và trả về field translatable theo một ngôn ngữ; `POST /api/v1/search/reindex` (site admin) dựng lại document của một collection theo từng trang. Xem [features/search.md](../features/search.md).
+> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. `locale=<code>` tìm và trả về field translatable theo một ngôn ngữ; `POST /api/v1/search/reindex` (site admin) dựng lại document của một collection theo từng trang và xoá document không có item còn sống (`orphanScan`). Không tìm được theo field mã hoá và chúng không có trong hit. Các hit được kiểm với item hiện tại (`meta.liveChecked`), và `meta.failedCollections` nêu các collection không tìm được. Xem [features/search.md](../features/search.md).
 
 ### Toán tử bộ lọc (Filter operators)
 
@@ -1797,7 +1797,7 @@ Gắn tại `/api/v1/admin/erasure`. Hủy mã hóa (bỏ DEK từng bản ghi) 
 |--------|------|-------------|
 | `POST` | `/api/v1/admin/erasure` | Tạo yêu cầu xóa. Body `{ collection, filter }` + lý do. Lưu hash của chủ thể, không bao giờ lưu văn bản rõ. |
 | `POST` | `/api/v1/admin/erasure/:id/confirm` | Admin thứ hai xác nhận (kiểm soát kép). |
-| `POST` | `/api/v1/admin/erasure/:id/execute` | Thực thi việc xóa đã xác nhận; audit `data_erased` kèm `recordCount`. |
+| `POST` | `/api/v1/admin/erasure/:id/execute` | Thực thi việc xóa đã xác nhận; audit `data_erased` kèm `recordCount`. Đồng thời xóa các item khỏi search engine và trả về kết quả trong `search`; khi một lần xóa chưa được xác nhận, yêu cầu có trạng thái `failed`, và gọi lại `execute` chỉ thử lại phần đó. |
 
 ### Field access log & Subject Access Request
 

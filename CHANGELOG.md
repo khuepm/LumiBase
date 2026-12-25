@@ -31,6 +31,8 @@ _No unreleased changes yet._
   branch of a Condition.
 - **Forms** (#870): public forms with an inbox, export, notifications, retention and encryption of personal data.
 - Forms, flow mail, agent-scoped keys and agent-proposed feature changes ship switched off.
+- **Search follows the items API:** every hit is checked against the current item, erased or shredded items leave the
+  search engine, and encrypted fields are not part of the search document. Reindex after upgrading.
 - **Security:** item writes and content versions answer with what the caller may read, and agent skills follow the same
   checks as the REST routes.
 
@@ -39,6 +41,16 @@ _No unreleased changes yet._
 - **Support window.** Fixes, security fixes included, now ship only for the latest minor of the current major and are not
   backported. The earlier commitment to security fixes for `1.0.x` until 2027-05-10 ends with this release; upgrade to stay
   covered. See `SECURITY.md`.
+- **Going back to 2.6.0 after this upgrade.** Keep the database as it is and start 2.6.0 with its migration step off, because
+  the 2.6.0 runner refuses migrations it does not know and its error message tells you to drop the database. Do not drop it.
+  - Docker and Compose: set `SKIP_MIGRATIONS=true` in the environment of the CMS container (in Compose under `environment:`;
+    `.env` alone does not reach it).
+  - Helm: not `helm rollback`, but `helm upgrade … --version 2.6.0 -f my-values.yaml --set migrations.mode=none`.
+  - Cloudflare Workers: roll back the Worker only.
+
+  Remove the setting when you upgrade again. For the same reason, a 2.6.0 pod that restarts during the rollout to 2.7.0 stays
+  in `Init` until the rollout replaces it. Going back to 2.7.0 from a later version needs none of this (see Fixed). See
+  `docs/en/operations/upgrades.md#rollback-app`.
 - Item writes answer with only the fields the caller may read (see Changed). A client that writes with a restricted role and
   relied on other fields in the response must be granted `read` on them. What is stored does not change.
 - **Flows.** These change as soon as you upgrade; details and the migration steps are in
@@ -97,6 +109,18 @@ _No unreleased changes yet._
   `POST /api/v1/settings` (`403 HUMAN_REQUIRED`). A signed-in admin can, and anyone who could before can still switch
   them off.
 - Migration `0095` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
+- **Search: reindex after upgrading.** Run `lumibase reindex`, or `POST /api/v1/search/reindex` until `nextCursor` is
+  `null`, for every collection that has encrypted fields or from which items were erased, shredded or removed by a
+  retention policy. Until then the engine keeps the documents the earlier version wrote. These changes are not
+  backported. Details in `docs/en/features/search.md#upgrade`.
+  - Encrypted fields can no longer be searched, filtered or sorted on (`403 FIELD_FORBIDDEN`), and are not in the hits.
+  - A page can be shorter than `limit`; keep paging by `limit`.
+  - An erasure request ends as `failed` when the search engine did not confirm the removal, although the items are erased.
+    Execute it again to retry only that part.
+  - `POST /api/v1/search/reindex` takes more calls than before: after the items it checks the index for documents without
+    a live item. Clients that follow `nextCursor` need no change.
+  - `GET /api/v1/search` across collections answers `503` when none of them could be searched, and a reindex page of which
+    no item was accepted answers `503`: call again with the same cursor.
 
 ### Added
 - **Flows send real mail (`flows.mail`, off by default).** The Send Mail step takes a template or its own subject and text,
@@ -165,7 +189,8 @@ _No unreleased changes yet._
 - **Feature catalog API** (epic feature-lifecycle), for site admins at `/api/v1/system/feature-catalog`: list features
   with their state, preflight a change, make it, verify, read the history and roll back. The same reads
   are agent tools: `listFeatures`, `getFeature`, `preflightFeature`, `verifyFeature`, `listFeatureChanges` (stdio:
-  `list_features`, `get_feature`, `preflight_feature`, `verify_feature`, `list_feature_changes`).
+  `list_features`, `get_feature`, `preflight_feature`, `verify_feature`, `list_feature_changes`). The feature
+  `approvals` reports an expiry sweep that does not run and a stored deadline that is ignored.
 - **Studio: Settings → System → Features** (epic feature-lifecycle): every feature with its switches, a check, and the
   history with undo. Site admins only.
 - **Agents can propose feature changes** (epic feature-lifecycle): `proposeFeatureChange` and `rollbackFeatureChange`
@@ -217,6 +242,17 @@ _No unreleased changes yet._
   (epic feature-lifecycle). The refusal comes before an approval is created.
 
 ### Fixed
+- **Security: search** returns an item only when the items API would return it to the same caller at that moment. This includes row
+  rules on system columns such as `status`, and deleted items are never returned. `meta.liveChecked` reports the check, and
+  `meta.failedCollections` names collections a cross-collection search could not reach. We advise upgrading; this is not
+  backported to earlier versions.
+- **Erasure, retention and crypto-shredding** remove the item from the search engine and report a removal that was not
+  confirmed, in the response of the erasure and in the audit log.
+- **Security: encrypted fields** are not part of the search document, on any write path, and search leaves them out of
+  every hit. Read them through the items API.
+- **Reindexing** a collection removes every document whose item is not live, in every collection and for an index of any
+  size, and reports `removed` and `orphanScan`. It no longer stops at an item whose key was destroyed, and `failed` counts
+  the items the engine did not accept. Search providers can implement the new optional `documentIds`.
 - **Security:** flow agent skills apply the same site-admin check as the REST routes, to the caller and again to the
   requester when an approval runs, and hide webhook tokens in their results (B340, B342).
 - **Security:** the email renderer fills the layout around the finished body and reads every placeholder once.
@@ -233,6 +269,10 @@ _No unreleased changes yet._
   pending in the Mission Control inbox.
 - The Approvals tab of the agent harness page never showed interrupted (`failed`) approvals, so their Reopen button was
   out of reach.
+- **App rollback and rolling upgrades:** the migration runner refused a database that a newer release had already migrated,
+  and told the operator to drop it. It now reports `Database is ahead of this build`, applies nothing and exits 0, so an
+  older version from 2.7.0 on starts again after a rollback or a pod restart. A history that differs in any other way is
+  still refused.
 
 ### Notes
 - Before you switch forms on for a public site, read the conditions in

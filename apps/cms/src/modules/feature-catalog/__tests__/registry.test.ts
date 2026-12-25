@@ -34,6 +34,25 @@ describe('the feature registry', () => {
     expect(FEATURE_CATALOG.size).toBe(descriptorFiles.length);
   });
 
+  // Written out, not derived: a feature that was never described, or was dropped, shows here.
+  // @covers feature-lifecycle 1.7
+  it('describes exactly these features', () => {
+    expect([...FEATURE_CATALOG.keys()].sort()).toEqual([
+      'agent-runs',
+      'ai-decisions',
+      'approvals',
+      'co-editing',
+      'content-environments',
+      'content-os-agent-review',
+      'content-os-mcp',
+      'content-os-reconciler',
+      'content-os-veto-window',
+      'feature-lifecycle',
+      'flows',
+      'forms',
+    ]);
+  });
+
   it('points every feature to a page that exists in both languages', () => {
     const missing = [...FEATURE_CATALOG.values()].flatMap(({ docs }) =>
       ['en', 'vi'].map((locale) => `docs/${locale}/${docs}`).filter((path) => !existsSync(resolve(srcRoot, '../../..', path))),

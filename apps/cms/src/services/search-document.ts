@@ -68,6 +68,36 @@ export function buildSearchDocument(
   };
 }
 
+/**
+ * Encrypted fields are not part of the search document: their values are read
+ * through the items API only, which checks who may decrypt them. The key is
+ * left out, without a stand-in value, which would be searchable text and could
+ * become `_title`.
+ */
+export function withoutFields(data: Record<string, unknown>, names: ReadonlySet<string>): Record<string, unknown> {
+  if (names.size === 0) return data;
+  return Object.fromEntries(Object.entries(data).filter(([key]) => !names.has(key)));
+}
+
+/** Names of a collection's encrypted fields. */
+export function encryptedFieldNames(fields: ReadonlyArray<{ name: string; encrypted?: boolean | null }>): Set<string> {
+  return new Set(fields.filter((f) => f.encrypted).map((f) => f.name));
+}
+
+/**
+ * A hit without the encrypted fields of its collection, for every caller. Only
+ * a document indexed before encrypted fields were left out still has them; its
+ * `_title` may come from one, so it is derived again from the rest.
+ */
+export function withoutEncryptedFields(hit: Record<string, unknown>, encrypted: ReadonlySet<string>): Record<string, unknown> {
+  if (![...encrypted].some((name) => name in hit)) return hit;
+  const out = withoutFields(hit, encrypted);
+  const meta = new Set<string>(['id', ...Object.values(SEARCH_META_ATTRS), ...INTERNAL_KEYS]);
+  const language = hit[SEARCH_L10N_ATTRS.language];
+  out[SEARCH_META_ATTRS.title] = deriveTitle(String(hit.id ?? ''), withoutFields(out, meta), typeof language === 'string' ? language : undefined);
+  return out;
+}
+
 /* ───────────── Per-language search (#1164 LM7) ───────────── */
 
 /** Reserved document attributes of per-language search. Never returned to a caller. */

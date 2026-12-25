@@ -137,6 +137,43 @@ describe('FeaturesPage', () => {
     expect(await screen.findByText(en.forbidden)).toBeTruthy();
   });
 
+  // @covers feature-lifecycle 11.4
+  it('says that the features could not be loaded, and shows neither a list nor a history', async () => {
+    rawRequest.mockRejectedValue(new LumiError(500, { errors: [{ code: 'INTERNAL', message: 'boom' }] }));
+    renderPage();
+    expect(await screen.findByText(en.error)).toBeTruthy();
+    expect(screen.queryByText(en.loading)).toBeNull();
+    expect(screen.queryByText(en.forbidden)).toBeNull();
+    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.queryByText(en.history)).toBeNull();
+    expect(screen.queryByText('boom')).toBeNull();
+  });
+
+  // @covers feature-lifecycle 11.4
+  it('tells a history that could not be loaded from one that is empty', async () => {
+    const answer = rawRequest.getMockImplementation()!;
+    rawRequest.mockImplementation(async (path: string, init?: unknown) => {
+      if (path.startsWith(`${BASE}/changes`)) throw new LumiError(500, { errors: [{ code: 'INTERNAL', message: 'boom' }] });
+      return answer(path, init);
+    });
+    renderPage();
+    expect(await screen.findByText(en.historyError)).toBeTruthy();
+    expect(screen.queryByText(en.historyEmpty)).toBeNull();
+    expect(screen.getByRole('listitem', { name: 'Greeter' })).toBeTruthy();
+  });
+
+  // @covers feature-lifecycle 11.4
+  it('shows an empty history as text, and no dropdown without values', async () => {
+    renderPage();
+    expect(await screen.findByText(en.historyEmpty)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: en.rollback })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Switch on greeter' }));
+    await screen.findByRole('dialog');
+    for (const select of document.querySelectorAll('select, [role="listbox"], [role="menu"], [role="combobox"]')) {
+      expect(select.querySelectorAll('option, [role="option"], [role="menuitem"]').length).toBeGreaterThan(0);
+    }
+  });
+
   it('has the same strings in every language', () => {
     const paths = (node: object, at = ''): string[] =>
       Object.entries(node).flatMap(([key, value]) => (typeof value === 'string' ? [`${at}${key}`] : paths(value, `${at}${key}.`)));
