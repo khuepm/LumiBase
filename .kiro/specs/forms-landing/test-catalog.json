@@ -29,7 +29,7 @@
     "1.1": { "tests": ["merge :: streams a form event only to a reader that names the form (#355)", "merge :: never touches forms through a schema-scoped import (#348)"], "noTest": "The merge itself is a one-time event; the two cases pin the conflict resolutions that carry behaviour." },
     "1.2": { "tests": ["journal"] },
     "1.3": { "noTest": "Additive and re-runnable by reading the SQL (three CREATE TABLE IF NOT EXISTS, no ALTER).", "gaps": ["No automated check that 2.6 code works on a schema that already has the three form tables. [owner: E11 rolling-upgrade-safety]"] },
-    "1.4": { "gaps": ["No test applies the migration to a database that is at 0093 with 2.6 data and checks the result; CI migrates an empty database only. [owner: E11 rolling-upgrade-safety]"] },
+    "1.4": { "gaps": ["The upgrade suite starts from a database at 0093; the clean-database half is proven only by CI applying all migrations, not by a test that checks the three tables. [owner: orchestrator]"] },
     "1.5": { "tests": ["rls"] },
     "1.6": { "noTest": "Bookkeeping, gated by `pnpm registry:check`." },
     "1.7": { "noTest": "Process requirement: CI." },
