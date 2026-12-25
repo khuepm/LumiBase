@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-19T09:55:13.801Z
+version: 11
+lastUpdated: 2026-12-25T06:19:58.336Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 98cee10d6af2ee82
+sourceHash: e8abb08a1b6091e8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T09:55:13.801Z
-codeVerifiedHash: 98cee10d6af2ee82
+codeVerified: 2026-12-25T06:19:58.336Z
+codeVerifiedHash: e8abb08a1b6091e8
 codeVerifiedClaims: 22
 ---
 
@@ -259,6 +259,21 @@ Rollback app nghĩa là route traffic về deployment app trước đó trong kh
 - Sau rollback, kiểm tra `/api/v1/system/version` và chạy smoke test.
 - Xác nhận phiên bản app trước đó tương thích với database schema hiện tại trước khi giữ nó phục vụ traffic.
 
+### Migration runner của phiên bản cũ
+
+Phiên bản cũ tự chạy bước migration của nó khi khởi động, trên một database có những migration mới hơn những gì nó biết.
+
+- **Rollback về 2.7.0 trở lên:** không cần đặt gì. Runner thấy toàn bộ lịch sử của nó đã được áp dụng và theo sau chỉ là migration mới hơn, in `Database is ahead of this build by N migration(s)`, không áp dụng gì và thoát với mã 0. Lịch sử khác đi theo bất kỳ cách nào khác vẫn bị từ chối.
+- **Rollback về 2.6.x trở về trước:** tắt bước migration trước. Runner của các bản đó từ chối mọi migration mà nó không biết, nên container dừng sau năm lần thử với `this database carries a migration history that is not in the local journal`. Thông báo đó còn bảo bạn xoá và tạo lại database. **Đừng làm vậy khi rollback: database vẫn khoẻ.** Cũng đừng dùng `FORCE_MIGRATE=true`; nó tắt luôn phép kiểm lịch sử thật sự xa lạ.
+
+| Kiểu deployment | Rollback về 2.6.x trở về trước |
+|---|---|
+| Docker, Compose | Đặt `SKIP_MIGRATIONS=true` trong môi trường của container `cms` (và của container worker riêng, nếu có) cùng lúc với tag image cũ. Với Compose, đặt nó dưới `environment:` của service; chỉ thêm một dòng vào `.env` thì biến không tới được container. |
+| Helm | Đừng dùng `helm rollback`: lệnh đó khôi phục values cũ, và bước migration của chúng sẽ lỗi. Chạy `helm upgrade` với phiên bản chart cũ và `--set migrations.mode=none`. Xem [Kubernetes (Helm chart)](../deployment/kubernetes-helm.md#rollback). |
+| Cloudflare Workers | Chỉ rollback Worker. Worker không chạy migration khi khởi động; đừng chạy `pnpm db:migrate` từ checkout cũ. |
+
+Bỏ thiết lập này khi nâng cấp lại, nếu không phiên bản mới sẽ khởi động mà không chạy migration của nó.
+
 ## Rollback Docker image
 
 Nên dùng tag hoặc digest bất biến khi có thể:
@@ -275,6 +290,8 @@ Nếu image trước đó chưa có ở local, pull đúng tag hoặc digest tr�
 docker compose pull cms
 docker compose up -d cms
 ```
+
+Quay về 2.6.x trở về trước cần `SKIP_MIGRATIONS=true` trên container, xem [Migration runner của phiên bản cũ](#migration-runner-của-phiên-bản-cũ).
 
 Không rollback mù về `latest`; hãy cập nhật image reference trong compose về đúng tag `X.Y.Z` hoặc digest mong muốn trước.
 

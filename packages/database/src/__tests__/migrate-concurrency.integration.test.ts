@@ -148,4 +148,48 @@ describe.skipIf(!url)('migration runner concurrency (real PostgreSQL)', () => {
     expect(rows).toHaveLength(ALL);
     expect(new Set(rows.map((r) => r.hash)).size).toBe(ALL);
   }, 180_000);
+
+  it('a build older than the schema applies nothing and exits 0', async () => {
+    const db = await freshDatabase();
+    const current = runMigrator(db, ['apply']);
+    expect(await current.code, current.output()).toBe(0);
+    const before = await migrationRows(db);
+
+    // MIGRATE_TARGET cuts the bundled journal, as the previous release's image has it.
+    const older = { MIGRATE_TARGET: PREVIOUS };
+    const ahead = `Database is ahead of this build by 1 migration(s) (this build ends at ${PREVIOUS})`;
+    const [apply, preflight, version, wait] = [
+      runMigrator(db, ['apply'], older),
+      runMigrator(db, ['preflight'], older),
+      runMigrator(db, ['version'], older),
+      runMigrator(db, ['wait', '--timeout', '5'], older),
+    ];
+    for (const run of [apply, preflight, version, wait]) expect(await run.code, run.output()).toBe(0);
+    for (const run of [apply, preflight, version]) {
+      expect(run.output()).toContain(ahead);
+      expect(run.output()).not.toContain('Drop and recreate');
+    }
+    expect(version.output()).toContain(`Current schema version: ahead of ${PREVIOUS}`);
+    expect(await migrationRows(db)).toEqual(before);
+  }, 180_000);
+
+  it('a foreign history is still refused and left untouched', async () => {
+    const db = await freshDatabase();
+    const first = runMigrator(db, ['apply'], { MIGRATE_TARGET: PREVIOUS });
+    expect(await first.code, first.output()).toBe(0);
+    // Another branch's migration, newer than anything bundled, while ours is missing.
+    const sql = postgres(db, { max: 1 });
+    try {
+      await sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
+        VALUES ('other-branch', ${journal.entries.at(-1)!.when + 1})`;
+    } finally {
+      await sql.end();
+    }
+    const before = await migrationRows(db);
+
+    const refused = runMigrator(db, ['apply'], { FORCE_MIGRATE: '' });
+    expect(await refused.code).toBe(1);
+    expect(refused.output()).toContain('is not in the local journal');
+    expect(await migrationRows(db)).toEqual(before);
+  }, 180_000);
 });

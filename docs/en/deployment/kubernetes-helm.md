@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-11T20:00:13.876Z
-contentHash: bf7767c3c6b7fb08
-codeVerified: 2026-12-11T20:00:50.539Z
-codeVerifiedHash: bf7767c3c6b7fb08
+version: 9
+lastUpdated: 2026-12-25T06:19:58.614Z
+contentHash: 4c6e029082ed89c8
+codeVerified: 2026-12-25T06:19:58.614Z
+codeVerifiedHash: 4c6e029082ed89c8
 codeVerifiedClaims: 38
 ---
 
@@ -280,6 +280,26 @@ On `helm upgrade` to an image with new migrations, with `initContainer` mode:
 
 A failed migration rolls back its transaction, releases the lock and keeps the
 new pods in `Init`: the rollout stops, and the old pods keep serving.
+
+An old web pod that restarts after the apply runs its own, older migrator. From
+2.7.0 on it finds the database ahead, applies nothing and starts. A pod of 2.6.x
+or earlier refuses the newer history and stays in `Init` until the rollout
+replaces it, so you run with fewer old pods for that time.
+
+### Rolling back
+
+The database keeps its newer schema. To 2.7.0 or later, `helm rollback` works as
+usual. To 2.6.x or earlier it does not: it restores the old values, and the old
+migrator refuses the newer history. Install the old chart version with
+migrations off instead:
+
+```bash
+helm upgrade lumibase oci://ghcr.io/khuepm/charts/lumibase --version 2.6.0 -n lumibase \
+  -f my-values.yaml --set migrations.mode=none
+```
+
+Drop `migrations.mode=none` on the next upgrade, or its migrations do not run.
+Details for every deployment type: [Rollback app](../operations/upgrades.md#rollback-app).
 
 Read [Upgrades](../operations/upgrades.md) before moving `image.tag` across a
 major release.

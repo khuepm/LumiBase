@@ -39,6 +39,16 @@ _No unreleased changes yet._
 - **Support window.** Fixes, security fixes included, now ship only for the latest minor of the current major and are not
   backported. The earlier commitment to security fixes for `1.0.x` until 2027-05-10 ends with this release; upgrade to stay
   covered. See `SECURITY.md`.
+- **Going back to 2.6.0 after this upgrade.** Keep the database as it is and start 2.6.0 with its migration step off, because
+  the 2.6.0 runner refuses migrations it does not know and its error message tells you to drop the database. Do not drop it.
+  - Docker and Compose: set `SKIP_MIGRATIONS=true` in the environment of the CMS container (in Compose under `environment:`;
+    `.env` alone does not reach it).
+  - Helm: not `helm rollback`, but `helm upgrade … --version 2.6.0 -f my-values.yaml --set migrations.mode=none`.
+  - Cloudflare Workers: roll back the Worker only.
+
+  Remove the setting when you upgrade again. For the same reason, a 2.6.0 pod that restarts during the rollout to 2.7.0 stays
+  in `Init` until the rollout replaces it. Going back to 2.7.0 from a later version needs none of this (see Fixed). See
+  `docs/en/operations/upgrades.md#rollback-app`.
 - Item writes answer with only the fields the caller may read (see Changed). A client that writes with a restricted role and
   relied on other fields in the response must be granted `read` on them. What is stored does not change.
 - **Flows.** These change as soon as you upgrade; details and the migration steps are in
@@ -233,6 +243,10 @@ _No unreleased changes yet._
   pending in the Mission Control inbox.
 - The Approvals tab of the agent harness page never showed interrupted (`failed`) approvals, so their Reopen button was
   out of reach.
+- **App rollback and rolling upgrades:** the migration runner refused a database that a newer release had already migrated,
+  and told the operator to drop it. It now reports `Database is ahead of this build`, applies nothing and exits 0, so an
+  older version from 2.7.0 on starts again after a rollback or a pod restart. A history that differs in any other way is
+  still refused.
 
 ### Notes
 - Before you switch forms on for a public site, read the conditions in
