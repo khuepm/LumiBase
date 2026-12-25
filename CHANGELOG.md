@@ -9,7 +9,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Fixed
+- Marketplace: the Studio **Publish extension** dialog listed the extensions installed on the site, which the API
+  always refused with `404`. It now lists approved submissions waiting to be published.
+- Marketplace: installing an extension twice through the API created two rows; the second install now answers
+  `409 ALREADY_INSTALLED`. Install also picks the newest published version of a slug.
+- Marketplace: a bundle that cannot be downloaded is reported as `BUNDLE_UNAVAILABLE` instead of a bad signature.
+- Sending domains: adding a domain or rotating its DKIM key on a deployment without `ENCRYPTION_KEY` answers
+  `503 KEYS_NOT_CONFIGURED` instead of `500`.
 
 ## [2.6.0] - 2026-12-24
 

@@ -61,6 +61,17 @@ async function requireInstallPermission(c: Context<AppEnv>): Promise<Response | 
   );
 }
 
+/** Error body for a bundle that failed {@link ExtensionVerifierService}. */
+function verificationError(reason: string) {
+  return reason === "bundle-unavailable"
+    ? {
+        code: "BUNDLE_UNAVAILABLE",
+        message:
+          "The extension bundle could not be downloaded (unreachable, blocked, or larger than 5 MiB), so its signature was not checked. Try again.",
+      }
+    : { code: "SIGNATURE_INVALID", message: `Signature check failed: ${reason}` };
+}
+
 function extensionKey(input: { key?: string | null; marketplaceSlug?: string | null; name: string }): string {
   return (input.key ?? input.marketplaceSlug ?? input.name)
     .trim()
@@ -548,7 +559,7 @@ marketplaceRouter.post("/extensions/:slug/install", async (c) => {
   const db = c.get("db");
   const slug = c.req.param("slug");
 
-  const [source] = await db
+  const candidates = await db
     .select()
     .from(extensions)
     .where(
@@ -558,10 +569,31 @@ marketplaceRouter.post("/extensions/:slug/install", async (c) => {
         isNotNull(extensions.publishedAt),
       ),
     );
+  // A slug can have several published versions: install the newest one, the
+  // same row the catalog and the download endpoint show.
+  const [source] = latestPublishedRows(candidates);
   if (!source)
     return c.json(
       { errors: [{ code: "NOT_FOUND", message: "Not found" }] },
       404,
+    );
+
+  // A site holds one row per extension; a second install would run it twice.
+  const alreadyInstalled = await db
+    .select({ id: extensions.id })
+    .from(extensions)
+    .where(and(eq(extensions.siteId, siteId), eq(extensions.marketplaceSlug, slug)));
+  if (alreadyInstalled.length > 0)
+    return c.json(
+      {
+        errors: [
+          {
+            code: "ALREADY_INSTALLED",
+            message: `Extension "${slug}" is already installed on this site.`,
+          },
+        ],
+      },
+      409,
     );
 
   // Verify the bundle signature (mandatory + fail-closed for official
@@ -583,7 +615,7 @@ marketplaceRouter.post("/extensions/:slug/install", async (c) => {
 
   if (requireSignature && !verdict.ok) {
     return c.json(
-      { errors: [{ code: "SIGNATURE_INVALID", message: `Signature check failed: ${verdict.reason}` }] },
+      { errors: [verificationError(verdict.reason)] },
       400,
     );
   }
@@ -708,12 +740,7 @@ marketplaceRouter.post("/publish", async (c) => {
   if (requireSignature && !verdict.ok) {
     return c.json(
       {
-        errors: [
-          {
-            code: "SIGNATURE_INVALID",
-            message: `Signature check failed: ${verdict.reason}`,
-          },
-        ],
+        errors: [verificationError(verdict.reason)],
       },
       400,
     );

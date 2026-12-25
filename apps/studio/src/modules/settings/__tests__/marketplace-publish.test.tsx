@@ -14,7 +14,7 @@ const rawRequest = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/api', () => ({
   getApiClient: () => ({
     extensions: {
-      list: vi.fn().mockResolvedValue({ data: [{ id: 'ext_1', name: 'My Hook' }] }),
+      list: vi.fn().mockResolvedValue({ data: [{ id: 'installed_1', name: 'Installed Hook' }] }),
     },
     rawRequest,
   }),
@@ -27,6 +27,13 @@ vi.mock('react-i18next', () => ({
 import { MarketplacePage } from '../marketplace-page';
 
 const SHA = 'a'.repeat(64);
+const row = { version: '1.0.0', marketplaceSlug: 'my-hook', publisher: 'acme', bundleSha256: SHA, publishedAt: null };
+const APPROVED = [
+  { ...row, id: 'ext_1', name: 'My Hook' },
+  { ...row, id: 'ext_2', name: 'Live Hook', publishedAt: '2026-12-01T00:00:00.000Z' },
+];
+const respond = (path: string) =>
+  Promise.resolve({ data: path === '/api/v1/marketplace/submissions?status=approved' ? APPROVED : [] });
 
 function renderPage() {
   const client = new QueryClient({
@@ -40,7 +47,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
-  rawRequest.mockResolvedValue({ data: [] });
+  rawRequest.mockImplementation(respond);
 });
 
 afterEach(() => {
@@ -53,7 +60,7 @@ describe('Marketplace publish', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /publish extension/i }));
 
-    await screen.findByRole('option', { name: 'My Hook' });
+    await screen.findByRole('option', { name: 'My Hook 1.0.0' });
     fireEvent.change(screen.getByLabelText('Extension to publish'), {
       target: { value: 'ext_1' },
     });
@@ -81,16 +88,28 @@ describe('Marketplace publish', () => {
     });
   });
 
+  it('offers approved, unpublished catalog rows and fills in what they carry', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /publish extension/i }));
+    await screen.findByRole('option', { name: 'My Hook 1.0.0' });
+    expect(screen.queryByRole('option', { name: /Live Hook|Installed Hook/ })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Extension to publish'), { target: { value: 'ext_1' } });
+    expect(screen.getByPlaceholderText('my-extension')).toHaveValue('my-hook');
+    expect(screen.getByLabelText(/^Publisher \*/)).toHaveValue('acme');
+    expect(screen.getByLabelText(/Bundle SHA-256/)).toHaveValue(SHA);
+  });
+
   it('shows the backend error inline (Req 3.2)', async () => {
     rawRequest.mockImplementation((path: string) =>
       path === '/api/v1/marketplace/publish'
         ? Promise.reject(new Error('Extension not found'))
-        : Promise.resolve({ data: [] }),
+        : respond(path),
     );
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /publish extension/i }));
 
-    await screen.findByRole('option', { name: 'My Hook' });
+    await screen.findByRole('option', { name: 'My Hook 1.0.0' });
     fireEvent.change(screen.getByLabelText('Extension to publish'), {
       target: { value: 'ext_1' },
     });

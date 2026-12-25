@@ -1,10 +1,10 @@
 ---
-version: 6
-lastUpdated: 2026-12-10T16:45:56.044Z
+version: 7
+lastUpdated: 2026-12-25T06:33:27.336Z
 sourceLang: vi
-contentHash: 9422f08b9b7aa88f
-codeVerified: 2026-12-10T16:45:56.044Z
-codeVerifiedHash: 9422f08b9b7aa88f
+contentHash: 47f2570a5861583a
+codeVerified: 2026-12-25T06:33:27.336Z
+codeVerifiedHash: 47f2570a5861583a
 codeVerifiedClaims: 34
 ---
 
@@ -131,8 +131,10 @@ Khi `POST /install`:
 2. Recompute SHA-256 → so sánh với `bundleSha256`.
 3. Lookup `publisherKeyId` trong `lumibase_publisher_keys`, rồi tới `MARKETPLACE_PUBLIC_KEYS` (xem [Public keys registry](#public-keys-registry)).
 4. Verify `signature` qua `crypto.subtle.verify(algorithm, key, signatureBytes, sha256Bytes)`.
-5. Nếu thất bại → reject install, không mount.
+5. Nếu thất bại → reject install, không mount: `400 SIGNATURE_INVALID` kèm lý do, hoặc `400 BUNDLE_UNAVAILABLE` khi không tải được bundle, nên chữ ký chưa hề được kiểm tra (thử lại sau).
 6. Nếu thành công → ghi extension vào DB cho `siteId` hiện tại với `enabled: false` mặc định, admin enable thủ công.
+
+Bản được cài là phiên bản đã publish mới nhất của slug. Mỗi site chỉ có một bản của một extension: cài lần thứ hai trả về `409 ALREADY_INSTALLED`.
 
 ## Publish flow
 
@@ -144,6 +146,8 @@ Khi `POST /install`:
 - Slug duy nhất + `publisher` info.
 
 Chỉ moderator có permission `extensions:configure` được phép — cùng guard với `/submissions/:id/review`, vì publish ghi vào catalog global dùng chung cho mọi tenant.
+
+Trong Studio, hộp thoại **Publish extension** liệt kê các submission đã duyệt mà chưa publish, và điền sẵn slug, publisher cùng SHA-256 đã gửi. Studio chưa có màn hình duyệt submission; hãy duyệt bằng `/submissions/:id/review`.
 
 ## Roadmap
 

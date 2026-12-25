@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { EnvKeyProvider } from '@lumibase/runtime';
+import { describe, expect, it, vi } from 'vitest';
 import { resolveSignupCopy, signupCardOverrides, normalizeLocale } from '@lumibase/contracts/members';
 import { MailchannelsTransport, NodemailerTransport, pemToBase64Der, safeHeaders } from '../../../services/email/transport';
 import { isStudioAccessPath } from '../../../middleware/studio-access';
 import { isPortalPublicPath } from '../portal-paths';
 import { composeFromItem, pickText, sanitizeEmailHtml } from '../newsletters';
-import { dkimAligned, joinTxtData, splitTxtValue, generateDkimKeyPair, dkimRecordValue } from '../sending-domains';
+import { createSendingDomain, dkimAligned, joinTxtData, splitTxtValue, generateDkimKeyPair, dkimRecordValue } from '../sending-domains';
 import { signTrackToken, signUnsubscribeToken, verifyTrackToken, verifyUnsubscribeToken } from '../mailer';
 import { parseSegmentFilter, segmentWhere } from '../segments';
 import { SEQUENCE_TEMPLATES, sequenceInputSchema } from '../sequences';
@@ -144,6 +145,14 @@ describe('newsletter compose', () => {
 });
 
 describe('sending domain helpers (N06)', () => {
+  it('answers 503 KEYS_NOT_CONFIGURED when the deployment has no encryption key', async () => {
+    const insert = vi.fn();
+    await expect(
+      createSendingDomain({ insert } as never, 'site_1', new EnvKeyProvider(new Map(), 'default'), 'example.test'),
+    ).rejects.toMatchObject({ code: 'KEYS_NOT_CONFIGURED', status: 503 });
+    expect(insert).not.toHaveBeenCalled();
+  });
+
   it('splits 2048-bit DKIM values into ≤255-byte strings and joins them back', async () => {
     const { publicKey, privateKeyPem } = await generateDkimKeyPair();
     expect(privateKeyPem).toContain('BEGIN PRIVATE KEY');

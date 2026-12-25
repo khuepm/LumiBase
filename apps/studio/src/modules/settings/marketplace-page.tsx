@@ -61,21 +61,35 @@ interface ExtensionDetail extends PublishedExtension {
   publisherKeyId: string;
 }
 
+/** An approved row of `GET /marketplace/submissions`. */
+interface ApprovedSubmission {
+  id: string;
+  name: string;
+  version: string;
+  marketplaceSlug: string | null;
+  publisher: string | null;
+  bundleSha256: string | null;
+  publishedAt: string | null;
+}
+
 /**
  * Publish dialog (studio-ops-ui task 3; Req 3): completes the publish loop
- * in the UI — pick a registered extension, attach slug + signing material,
+ * in the UI — pick an approved submission, attach slug + signing material,
  * POST /marketplace/publish. Signature fields are pass-through: signing
  * happens offline with the publisher key; this form only carries the result.
  */
-function PublishDialog({
-  extensions,
-  onClose,
-}: {
-  extensions: Array<{ id: string; name: string }>;
-  onClose: () => void;
-}) {
+function PublishDialog({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   const client = getApiClient();
   const qc = useQueryClient();
+  // Publishing acts on rows of the shared catalog, never on the copies
+  // installed on this site (the API answers 404 for those).
+  const approvedQuery = useQuery({
+    queryKey: ['marketplace-submissions', 'approved'],
+    queryFn: async () =>
+      (await client.rawRequest<ApprovedSubmission[]>('/api/v1/marketplace/submissions?status=approved')).data,
+  });
+  const candidates = (approvedQuery.data ?? []).filter((ext) => !ext.publishedAt);
   const [form, setForm] = useState({
     extensionId: '',
     marketplaceSlug: '',
@@ -95,6 +109,7 @@ function PublishDialog({
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['marketplace-extensions'] });
+      qc.invalidateQueries({ queryKey: ['marketplace-submissions'] });
       onClose();
     },
   });
@@ -103,6 +118,17 @@ function PublishDialog({
     (key: keyof typeof form) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
       setForm((prev) => ({ ...prev, [key]: e.target.value }));
+
+  const pick = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const ext = candidates.find((row) => row.id === e.target.value);
+    setForm((prev) => ({
+      ...prev,
+      extensionId: ext?.id ?? '',
+      marketplaceSlug: ext?.marketplaceSlug ?? '',
+      publisher: ext?.publisher ?? '',
+      bundleSha256: ext?.bundleSha256 ?? '',
+    }));
+  };
 
   const valid =
     form.extensionId &&
@@ -129,18 +155,28 @@ function PublishDialog({
           <span className="mb-1 block text-muted-foreground">Extension *</span>
           <select
             value={form.extensionId}
-            onChange={set('extensionId')}
+            onChange={pick}
             aria-label="Extension to publish"
             className="w-full rounded-md border bg-background px-2 py-1.5"
           >
             <option value="">choose…</option>
-            {extensions.map((ext) => (
+            {candidates.map((ext) => (
               <option key={ext.id} value={ext.id}>
-                {ext.name}
+                {`${ext.name} ${ext.version}`}
               </option>
             ))}
           </select>
         </label>
+        {approvedQuery.isError && (
+          <p role="alert" className="text-xs text-destructive">
+            {approvedQuery.error instanceof Error ? approvedQuery.error.message : 'Could not load submissions.'}
+          </p>
+        )}
+        {approvedQuery.isSuccess && candidates.length === 0 && (
+          <p className="text-xs text-muted-foreground">
+            {t('marketplace_no_approved', 'No approved submissions are waiting to be published.')}
+          </p>
+        )}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="text-xs">
             <span className="mb-1 block text-muted-foreground">Marketplace slug *</span>
@@ -442,13 +478,7 @@ export function MarketplacePage() {
       {submitting && <SubmitDialog onClose={() => setSubmitting(false)} />}
 
       {publishing && (
-        <PublishDialog
-          extensions={installed.map((ext) => ({
-            id: (ext as { id: string }).id,
-            name: (ext as { name: string }).name,
-          }))}
-          onClose={() => setPublishing(false)}
-        />
+        <PublishDialog onClose={() => setPublishing(false)} />
       )}
 
       {/* Filter and Search Bar */}

@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-12-10T16:45:56.044Z
+version: 8
+lastUpdated: 2026-12-25T06:33:27.336Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 9422f08b9b7aa88f
+sourceHash: 47f2570a5861583a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T16:45:56.044Z
-codeVerifiedHash: 9422f08b9b7aa88f
+codeVerified: 2026-12-25T06:33:27.336Z
+codeVerifiedHash: 47f2570a5861583a
 codeVerifiedClaims: 34
 ---
 
@@ -134,8 +134,10 @@ On `POST /install`:
 2. Recompute SHA-256 → compare against `bundleSha256`.
 3. Look up `publisherKeyId` in `lumibase_publisher_keys`, then in `MARKETPLACE_PUBLIC_KEYS` (see [Public keys registry](#public-keys-registry)).
 4. Verify `signature` via `crypto.subtle.verify(algorithm, key, signatureBytes, sha256Bytes)`.
-5. On failure → reject the install, do not mount.
+5. On failure → reject the install, do not mount: `400 SIGNATURE_INVALID` with the reason, or `400 BUNDLE_UNAVAILABLE` when the bundle could not be downloaded, so the signature was never checked (try again later).
 6. On success → write the extension to the DB for the current `siteId` with `enabled: false` by default; the admin enables it manually.
+
+The version installed is the newest published one for the slug. A site holds one copy of an extension: a second install answers `409 ALREADY_INSTALLED`.
 
 ## Publish flow
 
@@ -147,6 +149,8 @@ On `POST /install`:
 - A unique slug + `publisher` info.
 
 Only a moderator with the `extensions:configure` permission is allowed — the same gate as `/submissions/:id/review`, since publishing writes the shared global catalog every tenant reads.
+
+In Studio, the **Publish extension** dialog lists approved submissions that are not published yet, and fills in the slug, publisher and submitted SHA-256. Studio has no screen for reviewing submissions yet; use `/submissions/:id/review`.
 
 ## Roadmap
 
