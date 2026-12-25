@@ -1,3 +1,4 @@
+import { v7 as uuidv7 } from 'uuid';
 import type { RetrievalService } from './retrieval-service';
 import type { EntitlementDenialBody } from '@lumibase/contracts/platform';
 import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '../platform/quota';
@@ -67,11 +68,13 @@ import {
 import { ToolRegistryService, type AgentToolDefinition } from './tool-registry-service';
 import {
   HUMAN_REQUIRED_APPROVAL_POLICY,
+  bindCallItemAccess,
   externalActionMetadata,
   externalActionTools,
   governanceFor,
   scrubSecrets,
   validateExternalActionInput,
+  type ExternalActionContext,
   type ExternalActionMetadata,
   type ExternalActionToolDefinition,
   type ExternalActionToolRegistry,
@@ -84,6 +87,8 @@ import {
   type ExternalActionAuditEntry,
 } from './external-action-audit';
 import { isHumanOnlySkill } from './approval-human-only';
+import { ApprovalPolicyService, approvalDeadline, approvalNotExpired } from './approval-policy-service';
+import { approvalPolicySkills, type ApprovedBy } from '../modules/approvals/skills';
 import { evaluateExternalActionPolicy, type ExternalActionPolicyVerdict } from './external-action-policy';
 import { ToolSecretError, ToolSecretService } from './tool-secret-service';
 import { VetoService } from './veto-service';
@@ -191,6 +196,8 @@ function quotaDeniedResult(err: QuotaExceededError, envelope: AgentRunEnvelope):
  * When omitted (e.g. in tests), handlers fall back to stub responses.
  */
 export interface AISecureHarnessConfig {
+  /** Clock for approval deadlines; tests only. */
+  now?: () => Date;
   organizationId?: string;
   /** Governed retrieval for content assist (ADR-016); see `retrievalServiceForRequest`. */
   retrieval?: () => Promise<RetrievalService | null>;
@@ -332,6 +339,10 @@ interface SkillServices {
   requester?: () => MagicContext | null;
   /** Deployment bindings, for tools that report configuration (never values). */
   env?: Readonly<Record<string, unknown>>;
+  /** Who released the approval being executed; null on a direct call. */
+  approvedBy?: () => ApprovedBy | null;
+  /** The registry this factory's skills end up in, external tools included. */
+  registry?: () => Record<string, SkillDefinition>;
 }
 
 // ---------------------------------------------------------------------------
@@ -2676,6 +2687,16 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
     // E06: on a request, the same admin check serves both tool groups.
     flowSkills({ db, siteId, cache: services.cache, env: services.env, keys: services.keys, access: services.flowAccess ?? services.backendTemplates }, services.requester ?? (() => null), () => services.markTouched?.()),
   );
+  Object.assign(
+    skills,
+    approvalPolicySkills({
+      db,
+      siteId,
+      skills: services.registry ?? (() => skills),
+      approvedBy: services.approvedBy ?? (() => null),
+      touched: () => services.markTouched?.(),
+    }),
+  );
 
   // One schema source, two consumers (#454). The canonical Zod contracts in
   // `@lumibase/contracts` are what the harness validates against; deriving the
@@ -2963,6 +2984,8 @@ export class AISecureHarness {
   private activeRunId: string | null = null;
   /** Who is deciding the approval in flight; set for the span of `executeApproved`. */
   private activeDecider: ApprovalDecider | null = null;
+  /** `agent_approvals.id` being executed, next to `activeDecider`. */
+  private activeApprovalId: string | null = null;
   /**
    * The requester's permission context while an approval executes (#906): a
    * skill that must re-check the REQUESTER at execution (backend template
@@ -2971,6 +2994,7 @@ export class AISecureHarness {
   private activeRequester: MagicContext | null = null;
   /** Set when a skill handler reaches a service; drives retry safety (#453). */
   private readonly serviceTouch = new ServiceTouchTracker();
+  private readonly now: () => Date;
 
   constructor(config: AISecureHarnessConfig) {
     this.db = config.db;
@@ -2988,6 +3012,7 @@ export class AISecureHarness {
       config.env ?? (typeof process !== 'undefined' ? (process.env as Record<string, unknown>) : undefined),
     );
     this.notify = config.notify;
+    this.now = config.now ?? (() => new Date());
     this.keys = config.keys;
     this.llm = config.llm ?? null;
     this.externalTools = config.externalTools ?? externalActionTools;
@@ -3032,6 +3057,8 @@ export class AISecureHarness {
         backendTemplates: config.backendTemplates,
         flowAccess: config.flowAccess,
         requester: () => this.activeRequester,
+        approvedBy: () => (this.activeDecider ? { decider: this.activeDecider, approvalId: this.activeApprovalId } : null),
+        registry: () => this.skills,
         // Preserve the "offline registry" mode when callers never resolved
         // an LLM; forward null/instance when they did (Req 2.1/2.2).
         ...('llm' in config ? { llm: config.llm ?? null } : {}),
@@ -3832,6 +3859,11 @@ export class AISecureHarness {
   }): Promise<HarnessExecutionResult> {
     const { skillName, args, contextMessage, run, toolCallId, startedAt } = input;
 
+    // Read before the transaction. A failed read parks nothing: it must not
+    // turn into an approval without a deadline.
+    const ttl = await new ApprovalPolicyService({ db: this.db, siteId: this.siteId }).getTtl();
+    const expiresAt = approvalDeadline(ttl, this.now());
+
     // The guarded transition and both approval records are one durable unit.
     // The status UPDATE locks the run until commit: cancellation either wins
     // before it (no approvals), or observes a fully parked run afterwards.
@@ -3842,6 +3874,7 @@ export class AISecureHarness {
       const [record] = await tx
         .insert(aiApprovals)
         .values({
+          id: uuidv7(),
           siteId: this.siteId,
           agentName: run.agentName,
           skillName,
@@ -3854,6 +3887,7 @@ export class AISecureHarness {
       const [agentApproval] = await tx
         .insert(agentApprovals)
         .values({
+          id: uuidv7(),
           runId: run.runId,
           siteId: this.siteId,
           legacyApprovalId: record!.id,
@@ -3871,6 +3905,7 @@ export class AISecureHarness {
           // available when a human approves is the decider's, so a requester who
           // was revoked or demoted in the meantime still gets their action run.
           requestedByPrincipal: input.requestedByPrincipal ?? null,
+          expiresAt,
         })
         .returning();
       return { record: record!, agentApproval: agentApproval! };
@@ -4064,6 +4099,7 @@ export class AISecureHarness {
       const [record] = await this.db
         .insert(aiApprovals)
         .values({
+          id: uuidv7(),
           siteId: this.siteId,
           skillName,
           arguments: args,
@@ -4213,7 +4249,8 @@ export class AISecureHarness {
    */
   async executeApproved(
     approvalId: string,
-    userId: string,
+    /** `null` when the decider is not a user (an agent reviewer): `decided_by` references `users`. */
+    userId: string | null,
     userCapabilities: string[],
     /**
      * Who is deciding. Required for an approval only a human may decide (every
@@ -4255,8 +4292,8 @@ export class AISecureHarness {
     const agentApproval = await this.loadAgentApprovalFor(record.id);
 
     if (this.agentHarnessEnabled && agentApproval) {
-      if (agentApproval.expiresAt && agentApproval.expiresAt <= new Date()) {
-        return { status: 'denied', message: 'Approval expired' };
+      if (agentApproval.expiresAt && agentApproval.expiresAt <= this.now()) {
+        return { status: 'denied', code: 'EXPIRED', message: 'Approval expired' };
       }
       if (agentApproval.status !== 'pending') {
         // Not the race guard — that is the conditional claim further down, which
@@ -4346,6 +4383,7 @@ export class AISecureHarness {
     // harness built per request is reused for anything else on that request.
     const restoreScope = this.scopeToRequester(requesterGrant);
     this.activeDecider = decider ?? null;
+    this.activeApprovalId = agentApproval?.id ?? null;
     this.activeRequester =
       requesterGrant.permissionContext && requesterGrant.permissionContext.siteId === this.siteId
         ? requesterGrant.permissionContext
@@ -4354,6 +4392,7 @@ export class AISecureHarness {
       return await this.executeApprovedUnderScope(record, userId);
     } finally {
       this.activeDecider = null;
+      this.activeApprovalId = null;
       this.activeRequester = null;
       restoreScope();
     }
@@ -4410,7 +4449,7 @@ export class AISecureHarness {
   /** The stored skill, executed with whatever scope is currently bound. */
   private async executeApprovedUnderScope(
     record: typeof aiApprovals.$inferSelect,
-    userId: string,
+    userId: string | null,
   ): Promise<HarnessExecutionResult> {
     if (this.agentHarnessEnabled) {
       return this.executeApprovedWithAudit(record, userId);
@@ -4528,7 +4567,7 @@ export class AISecureHarness {
 
   private async executeApprovedWithAudit(
     record: typeof aiApprovals.$inferSelect,
-    userId: string,
+    userId: string | null,
   ): Promise<HarnessExecutionResult> {
     const [existingAgentApproval] = await this.db
       .select()
@@ -4565,8 +4604,8 @@ export class AISecureHarness {
       });
     if ('status' in run) return run;
     if (existingAgentApproval) {
-      if (existingAgentApproval.expiresAt && existingAgentApproval.expiresAt <= new Date()) {
-        return { status: 'denied', message: 'Approval expired', runId: run.runId };
+      if (existingAgentApproval.expiresAt && existingAgentApproval.expiresAt <= this.now()) {
+        return { status: 'denied', code: 'EXPIRED', message: 'Approval expired', runId: run.runId };
       }
 
       // CLAIM the decision atomically before doing any work (#453).
@@ -4599,11 +4638,17 @@ export class AISecureHarness {
             eq(agentApprovals.id, existingAgentApproval.id),
             eq(agentApprovals.siteId, this.siteId),
             eq(agentApprovals.status, 'pending'),
+            // The read above can be stale by now. With the deadline in the
+            // claim itself, an approval either runs or expires, never both.
+            approvalNotExpired(this.now()),
           ),
         )
         .returning({ id: agentApprovals.id });
 
       if (claimed.length === 0) {
+        if (await this.approvalExpired(record.id)) {
+          return { status: 'denied', code: 'EXPIRED', message: 'Approval expired', runId: run.runId };
+        }
         return { status: 'denied', message: 'Approval not found or already processed', runId: run.runId };
       }
     }
@@ -4639,7 +4684,7 @@ export class AISecureHarness {
    */
   private async runClaimedApproval(
     record: typeof aiApprovals.$inferSelect,
-    userId: string,
+    userId: string | null,
     run: { goalId: string; runId: string; agentName: string },
     existingAgentApproval: typeof agentApprovals.$inferSelect | undefined,
   ): Promise<HarnessExecutionResult> {
@@ -4980,13 +5025,20 @@ export class AISecureHarness {
       );
   }
 
+  /** Whether the approval behind a legacy id has expired, swept already or not. */
+  async approvalExpired(legacyApprovalId: string): Promise<boolean> {
+    const row = await this.loadAgentApprovalFor(legacyApprovalId);
+    if (!row) return false;
+    return row.status === 'expired' || (row.status === 'pending' && Boolean(row.expiresAt && row.expiresAt <= this.now()));
+  }
+
   /**
    * Rejects an approval record.
    * Updates the status to 'rejected' and records who rejected it and when.
    */
   async rejectApproval(
     approvalId: string,
-    userId: string,
+    userId: string | null,
     decider?: ApprovalDecider,
   ): Promise<boolean> {
     // A reject races the same decision boundary an approve does, so it has to
@@ -5014,6 +5066,7 @@ export class AISecureHarness {
             eq(agentApprovals.legacyApprovalId, approvalId),
             eq(agentApprovals.siteId, this.siteId),
             eq(agentApprovals.status, 'pending'),
+            approvalNotExpired(this.now()),
           ),
         )
         .returning({ id: agentApprovals.id });
@@ -5146,7 +5199,7 @@ export class AISecureHarness {
     // From here on the outcome is unknown if anything fails (#453).
     this.serviceTouch.markTouched();
     try {
-      const output = await tool.handler(args, {
+      const context: ExternalActionContext = {
         siteId: this.siteId,
         runId: this.activeRunId,
         secret: (name) => {
@@ -5156,8 +5209,13 @@ export class AISecureHarness {
           }
           return value;
         },
-      });
-      return scrubSecrets(output, secrets);
+      };
+      // Taken from the service bound now (the requester's while an approval
+      // executes) and fixed for this call, so a handler that outlives its
+      // deadline does not pick up whatever is bound afterwards.
+      const itemAccess = this.itemServiceRef?.proxy.extensionDataAccess?.();
+      if (itemAccess) bindCallItemAccess(context, itemAccess);
+      return scrubSecrets(await tool.handler(args, context), secrets);
     } catch (err) {
       throw new Error(scrubSecrets(runErrorMessage(err), secrets));
     }

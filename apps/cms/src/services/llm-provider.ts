@@ -17,8 +17,9 @@
  *   VERTEX_ACCESS_TOKEN  — required when LLM_PROVIDER = 'vertex' (+ VERTEX_PROJECT_ID)
  *   WORKERS_AI_GATEWAY   — optional Workers AI gateway URL
  *
- * The `echo` provider is a no-LLM fallback that uses the legacy keyword
- * matcher (backward compat with the mock parser).
+ * The `echo` provider calls no model and uses the legacy keyword matcher. It
+ * runs only when asked for or when `LLM_PROVIDER` is unset; a provider that is
+ * unknown or lacks its credentials refuses each call instead.
  */
 
 import { USAGE_KINDS } from '@lumibase/contracts/platform';
@@ -148,6 +149,7 @@ export class AIProviderResolutionError extends Error {
 
 export function publicLLMFailure(error: unknown): { code: string; message: string; status: 413 | 422 | 502 | 503 } | null {
   if (error instanceof LLMContextLimitError) return { code: error.code, message: error.message, status: 413 };
+  if (error instanceof LLMNotConfiguredError) return { code: error.code, message: error.message, status: 503 };
   if (error instanceof AIProviderResolutionError) {
     return { code: error.code, message: 'The model provider for this site could not be resolved. Check the AI provider configuration.', status: 503 };
   }
@@ -365,6 +367,15 @@ export class LLMContextLimitError extends Error {
   constructor() {
     super('The latest request, system instructions and tools exceed the configured model context budget. Shorten the request or configure a compatible model context window.');
     this.name = 'LLMContextLimitError';
+  }
+}
+
+/** `LLM_PROVIDER` names a provider that is unknown or has no credentials. */
+export class LLMNotConfiguredError extends Error {
+  readonly code = 'LLM_NOT_CONFIGURED';
+  constructor(message: string) {
+    super(message);
+    this.name = 'LLMNotConfiguredError';
   }
 }
 
@@ -1091,7 +1102,7 @@ export function createLLMProvider(env: LLMProviderEnv): LLMProvider {
  */
 function withModelUsageReporting(provider: LLMProvider, env: LLMProviderEnv): LLMProvider {
   if (!usageEnabled() || provider instanceof EchoProvider) return provider;
-  const name = env.LLM_PROVIDER ?? 'echo';
+  const name = providerName(env);
   const model = env.LLM_MODEL ?? PROVIDER_DEFAULT_MODELS[name] ?? 'default';
   return {
     chat: async (messages, options) => {
@@ -1116,6 +1127,8 @@ function withModelUsageReporting(provider: LLMProvider, env: LLMProviderEnv): LL
 
 function createWindowedLLMProvider(env: LLMProviderEnv): LLMProvider {
   const provider = createRawLLMProvider(env);
+  // Before the context window: an unknown model must not hide the real cause.
+  if (provider instanceof UnconfiguredLLMProvider) return provider;
   // A missing or invalid window is refused per model call, not at construction:
   // routes build providers eagerly (MCP, agent, intents, decisions), and a throw
   // here would fail requests that never call a model.
@@ -1131,84 +1144,81 @@ function createWindowedLLMProvider(env: LLMProviderEnv): LLMProvider {
   return { chat: (messages, options) => provider.chat(messages, { ...options, contextWindowTokens }) };
 }
 
+const LLM_PROVIDER_NAMES = ['openai', 'anthropic', 'claude', 'gemini', 'nvidia', 'vertex', 'workers-ai', 'echo'] as const;
+
+/** `LLM_PROVIDER` as set, or `echo` when unset or blank (compose passes `${VAR:-}` as ""). */
+function providerName(env: LLMProviderEnv): string {
+  return env.LLM_PROVIDER?.trim() || 'echo';
+}
+
+/**
+ * Refuses every call and says why. Built instead of the echo stub when
+ * `LLM_PROVIDER` names something that cannot run, so a missing secret in
+ * production is not answered with stub text. Construction never throws: routes
+ * build providers for requests that never call a model.
+ */
+class UnconfiguredLLMProvider implements LLMProvider {
+  constructor(private readonly reason: string) {
+    console.warn(`[llm] ${reason}`);
+  }
+  chat(): Promise<LLMResponse> {
+    return Promise.reject(new LLMNotConfiguredError(this.reason));
+  }
+}
+
 function createRawLLMProvider(env: LLMProviderEnv): LLMProvider {
-  const provider = env.LLM_PROVIDER ?? 'echo';
+  const provider = providerName(env);
+  // Names of variables only, never their values.
+  const missing = (variables: string) =>
+    new UnconfiguredLLMProvider(
+      `LLM_PROVIDER=${provider} requires ${variables}; set it, or set LLM_PROVIDER=echo for the offline stub.`,
+    );
 
   switch (provider) {
-    case 'openai': {
-      if (!env.OPENAI_API_KEY) {
-        console.warn('[llm] OPENAI_API_KEY not set, falling back to echo provider');
-        return new EchoProvider();
-      }
-      return new OpenAIProvider(env.OPENAI_API_KEY, env.LLM_MODEL);
-    }
+    case 'openai':
+      return env.OPENAI_API_KEY ? new OpenAIProvider(env.OPENAI_API_KEY, env.LLM_MODEL) : missing('OPENAI_API_KEY');
 
-    case 'anthropic': {
-      if (!env.ANTHROPIC_API_KEY) {
-        console.warn('[llm] ANTHROPIC_API_KEY not set, falling back to echo provider');
-        return new EchoProvider();
-      }
-      return new AnthropicProvider(env.ANTHROPIC_API_KEY, env.LLM_MODEL);
-    }
+    case 'anthropic':
+    case 'claude':
+      return env.ANTHROPIC_API_KEY
+        ? new AnthropicProvider(env.ANTHROPIC_API_KEY, env.LLM_MODEL)
+        : missing('ANTHROPIC_API_KEY');
 
-    case 'claude': {
-      if (!env.ANTHROPIC_API_KEY) {
-        console.warn('[llm] ANTHROPIC_API_KEY not set, falling back to echo provider');
-        return new EchoProvider();
-      }
-      return new AnthropicProvider(env.ANTHROPIC_API_KEY, env.LLM_MODEL);
-    }
+    case 'gemini':
+      return env.GEMINI_API_KEY ? new GeminiProvider(env.GEMINI_API_KEY, env.LLM_MODEL) : missing('GEMINI_API_KEY');
 
-    case 'gemini': {
-      if (!env.GEMINI_API_KEY) {
-        console.warn('[llm] GEMINI_API_KEY not set, falling back to echo provider');
-        return new EchoProvider();
-      }
-      return new GeminiProvider(env.GEMINI_API_KEY, env.LLM_MODEL);
-    }
+    case 'nvidia':
+      return env.NVIDIA_API_KEY
+        ? new NvidiaProvider(env.NVIDIA_API_KEY, env.LLM_MODEL, env.NVIDIA_BASE_URL ?? undefined)
+        : missing('NVIDIA_API_KEY');
 
-    case 'nvidia': {
-      if (!env.NVIDIA_API_KEY) {
-        console.warn('[llm] NVIDIA_API_KEY not set, falling back to echo provider');
-        return new EchoProvider();
-      }
-      return new NvidiaProvider(
-        env.NVIDIA_API_KEY,
-        env.LLM_MODEL,
-        env.NVIDIA_BASE_URL ?? undefined,
-      );
-    }
+    case 'vertex':
+      return env.VERTEX_ACCESS_TOKEN && env.VERTEX_PROJECT_ID
+        ? new VertexProvider({
+            accessToken: env.VERTEX_ACCESS_TOKEN,
+            projectId: env.VERTEX_PROJECT_ID,
+            location: env.VERTEX_LOCATION,
+            model: env.LLM_MODEL,
+          })
+        : missing('VERTEX_ACCESS_TOKEN and VERTEX_PROJECT_ID');
 
-    case 'vertex': {
-      if (!env.VERTEX_ACCESS_TOKEN || !env.VERTEX_PROJECT_ID) {
-        console.warn(
-          '[llm] VERTEX_ACCESS_TOKEN / VERTEX_PROJECT_ID not set, falling back to echo provider',
-        );
-        return new EchoProvider();
-      }
-      return new VertexProvider({
-        accessToken: env.VERTEX_ACCESS_TOKEN,
-        projectId: env.VERTEX_PROJECT_ID,
-        location: env.VERTEX_LOCATION,
-        model: env.LLM_MODEL,
-      });
-    }
+    case 'workers-ai':
+      return env.WORKERS_AI_ACCOUNT_ID && env.WORKERS_AI_API_TOKEN
+        ? new WorkersAIProvider({
+            accountId: env.WORKERS_AI_ACCOUNT_ID,
+            apiToken: env.WORKERS_AI_API_TOKEN,
+            model: env.LLM_MODEL,
+            gatewayUrl: env.WORKERS_AI_GATEWAY,
+          })
+        : missing('WORKERS_AI_ACCOUNT_ID and WORKERS_AI_API_TOKEN');
 
-    case 'workers-ai': {
-      if (!env.WORKERS_AI_ACCOUNT_ID || !env.WORKERS_AI_API_TOKEN) {
-        console.warn('[llm] Workers AI credentials not set, falling back to echo provider');
-        return new EchoProvider();
-      }
-      return new WorkersAIProvider({
-        accountId: env.WORKERS_AI_ACCOUNT_ID,
-        apiToken: env.WORKERS_AI_API_TOKEN,
-        model: env.LLM_MODEL,
-        gatewayUrl: env.WORKERS_AI_GATEWAY,
-      });
-    }
+    case 'echo':
+      return new EchoProvider();
 
     default:
-      return new EchoProvider();
+      return new UnconfiguredLLMProvider(
+        `LLM_PROVIDER=${provider.slice(0, 40)} is not a known provider (${LLM_PROVIDER_NAMES.join(', ')}).`,
+      );
   }
 }
 
@@ -1237,12 +1247,11 @@ export interface ConfiguredLLM {
 
 /**
  * Whether the environment names a real (paid) provider with its credentials.
- * `false` exactly when `createLLMProvider` answers with the `EchoProvider`
- * fallback, which calls no model.
+ * `false` exactly when `createLLMProvider` calls no model: the echo stub, or a
+ * provider that refuses because it is not configured.
  */
 export function hasConfiguredLLMProvider(env: LLMProviderEnv): boolean {
-  const name = env.LLM_PROVIDER;
-  if (!name || name === 'echo') return false;
+  const name = providerName(env);
   return (
     (name === 'openai' && Boolean(env.OPENAI_API_KEY)) ||
     ((name === 'anthropic' || name === 'claude') && Boolean(env.ANTHROPIC_API_KEY)) ||
@@ -1260,8 +1269,8 @@ export function hasConfiguredLLMProvider(env: LLMProviderEnv): boolean {
  * instead of silently returning stub output.
  */
 export function createConfiguredLLMProvider(env: LLMProviderEnv): ConfiguredLLM | null {
-  const name = env.LLM_PROVIDER;
-  if (!name || !hasConfiguredLLMProvider(env)) return null;
+  if (!hasConfiguredLLMProvider(env)) return null;
+  const name = providerName(env);
 
   const inputPrice = Number(env.LLM_PRICE_INPUT_PER_MTOK);
   const outputPrice = Number(env.LLM_PRICE_OUTPUT_PER_MTOK);

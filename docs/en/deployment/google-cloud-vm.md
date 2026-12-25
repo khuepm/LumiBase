@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-19T14:13:46.473Z
+version: 4
+lastUpdated: 2026-12-24T22:14:49.088Z
 sourceLang: en
-contentHash: 5f6f1b9e52f73057
-codeVerified: 2026-12-19T14:13:46.473Z
-codeVerifiedHash: 5f6f1b9e52f73057
+contentHash: 73e75428b605cbec
+codeVerified: 2026-12-24T22:14:49.088Z
+codeVerifiedHash: 73e75428b605cbec
 codeVerifiedClaims: 8
 ---
 
@@ -131,10 +131,10 @@ curl -fsS http://<EXTERNAL_IP>:1989/health
 ### Confirm Gemini is actually wired
 
 `LLM_PROVIDER=gemini` with a valid key routes AI Copilot / agent reasoning calls
-to `generativelanguage.googleapis.com`. If the key is missing or invalid the
-provider factory falls back to the no-LLM `echo` provider and logs
-`GEMINI_API_KEY not set, falling back to echo provider` — grep the CMS logs for
-that line to confirm you are NOT on the fallback. After exercising the Copilot,
+to `generativelanguage.googleapis.com`. If the key is missing the
+Copilot answers `503 LLM_NOT_CONFIGURED` with a message that names
+`GEMINI_API_KEY`, and the CMS logs the same message; it does not fall back to the
+`echo` stub. After exercising the Copilot,
 confirm token usage in **Google AI Studio → API keys** (or Cloud console billing
 if using a Cloud-billed key).
 

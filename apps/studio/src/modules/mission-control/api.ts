@@ -55,7 +55,19 @@ export interface AgentApproval {
   autoCommitAt: string | null;
   requestedByAgent: string;
   approverType: string;
+  /** `human_required`: only a signed-in person may approve it. */
+  approvalPolicy?: string;
+  /** Null when the approval has no deadline. */
+  expiresAt?: string | null;
   createdAt: string;
+}
+
+/** How long approvals wait on this site (`/agent/approvals/policy`). */
+export interface ApprovalPolicy {
+  ttlHours: number | null;
+  source: 'default' | 'site';
+  bounds: { minHours: number; maxHours: number; defaultHours: number };
+  findings: Array<{ code: string; message: string }>;
 }
 
 /**
@@ -377,6 +389,12 @@ export const missionControlApi = {
     agentFetch<AgentQuestion>(`/api/v1/agent/questions/${encodeURIComponent(id)}/answer`, {
       method: 'POST',
       body: JSON.stringify({ answer }),
+    }),
+  approvalPolicy: () => agentFetch<ApprovalPolicy>('/api/v1/agent/approvals/policy'),
+  setApprovalTtl: (ttlHours: number | null) =>
+    agentFetch<ApprovalPolicy>('/api/v1/agent/approvals/policy', {
+      method: 'PUT',
+      body: JSON.stringify({ ttlHours }),
     }),
   staged: () => agentFetch<StagedVeto[]>('/api/v1/agent/staged'),
   veto: (approvalId: string, reason?: string) =>

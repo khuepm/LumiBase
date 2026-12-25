@@ -29,8 +29,8 @@ tạo approval thực thi được, `runSkill` không có caller production ngo�
 | C7 | Hai skill cùng loại với tập never-autonomous nhưng không nằm trong đó | `createCdcSubscription` (`services/ai-harness.ts:2696`) mở kênh đẩy dữ liệu ra webhook/extension, như `createWebhook`. `createIntent` (`:2007`) đặt được `budget.maxPublishesPerHour`, tức nới ngân sách publish của chính agent (`:3274`) — trái tinh thần D4 | Khai `humanOnly: true` trên hai skill này (không thêm tên vào tập). Là đổi hành vi ngoài D3 nên cần điều phối đồng ý | Không; chưa làm | **accepted** (điều phối chốt): khai `humanOnly: true` trên hai skill, hai tập tên không đổi. Req 1.13, design §4.1, §4.7 mục 0, task mới S1-T10 |
 | C8 | S1-T7 (promotion) nằm ở vùng của E03 | `portfolio.md` §3.4; tasks.md đã ghi phải báo trước | Xin phép điều phối: sửa đúng một phép kiểm trong handler `routes/agent.ts:394` | Không; chờ trả lời | **accepted**: điều phối cho phép; S1-T7 không còn tuỳ chọn |
 | C9 | Lỗi tham chiếu | Req 1.7 ghi webhook chat là "P7"; ở design §3.2 nó là P6 | Sửa thành P6 | Không | **accepted**: Req 1.7 sửa thành P6 |
-| C10 | **API key hôm nay không quyết định được approval nào, kể cả từ chối**, nên Req 1.9 và K6 mô tả một hành vi không tồn tại | `decided_by` là khoá ngoại tới `users`, còn route truyền `auth.userId ?? auth.externalId ?? 'unknown'` (`routes/agent.ts:1216`, `routes/ai.ts:792`). Chạy trên mã gốc `137eed7a`, cả hai route, approve và reject: 500, `Key (decided_by)=(unknown) is not present in table "lumibase_users"` | Không sửa ở slice 1: sửa là **mở** cho key duyệt approval thường, cần quyết định. Test K6 và đối chứng dùng principal `delegatedBy` (không phải người, có user id). Đề xuất: ghi `null` khi không có user, hoặc trả 403 rõ ràng nếu không muốn key quyết định | Không; chờ quyết định | |
-| C11 | Từ chối qua `/ai/approvals/:id/decide` (cả nút Slack và webhook) **để lại dòng `agent_approvals` ở `pending`** | `routes/ai.ts:805` dựng harness không có service nên `agentHarnessEnabled = false`, và `rejectApproval` bỏ qua `agent_approvals`. Action không chạy được nữa vì dòng legacy đã `rejected`, nhưng inbox còn một mục ma | Sửa ở slice 2 (cùng chỗ với expiry): dùng `buildAuthorizedHarness` cho cả nhánh reject | Không | |
+| C10 | **API key hôm nay không quyết định được approval nào, kể cả từ chối**, nên Req 1.9 và K6 mô tả một hành vi không tồn tại | `decided_by` là khoá ngoại tới `users`, còn route truyền `auth.userId ?? auth.externalId ?? 'unknown'` (`routes/agent.ts:1216`, `routes/ai.ts:792`). Chạy trên mã gốc `137eed7a`, cả hai route, approve và reject: 500, `Key (decided_by)=(unknown) is not present in table "lumibase_users"` | Không sửa ở slice 1: sửa là **mở** cho key duyệt approval thường, cần quyết định. Test K6 và đối chứng dùng principal `delegatedBy` (không phải người, có user id). Đề xuất: ghi `null` khi không có user, hoặc trả 403 rõ ràng nếu không muốn key quyết định | Không; chờ quyết định | **accepted là phát hiện; design §3.2 P1 và ma trận §10 của tôi sai** (tôi đọc guard và `canDecideApprovals`, không chạy). Chưa tự chạy lại ca 500, nhưng khoá ngoại `decided_by → users.id` có trong `packages/database/src/schema/ai.ts` ở cả hai bảng. Đề xuất gửi điều phối: **không mở** — principal không có `userId` nhận `403 HUMAN_APPROVAL_REQUIRED` rõ ràng ở hai route decide (đúng hành vi thực tế hôm nay, bỏ lỗi 500); riêng route reviewer ghi `decided_by = null` vì người quyết định là agent (đã có `approver_type`/`approver_run_id`). Ghi `null` cho API key là mở một khả năng mới trong một epic siết cổng |
+| C11 | Từ chối qua `/ai/approvals/:id/decide` (cả nút Slack và webhook) **để lại dòng `agent_approvals` ở `pending`** | `routes/ai.ts:805` dựng harness không có service nên `agentHarnessEnabled = false`, và `rejectApproval` bỏ qua `agent_approvals`. Action không chạy được nữa vì dòng legacy đã `rejected`, nhưng inbox còn một mục ma | Sửa ở slice 2 (cùng chỗ với expiry): dùng `buildAuthorizedHarness` cho cả nhánh reject | Không | **accepted**, sửa ở slice 2 như C13 |
 
 ### Ghi nhận, không yêu cầu đổi
 
@@ -111,10 +111,110 @@ map validator của settings, guard B207. Giả định 2 của §16 **đúng**:
 
 | # | Điểm | Bằng chứng | Đề xuất | Chặn build? | Trả lời |
 |---|---|---|---|---|---|
-| C12 | Reopen đặt `expires_at` cho **mọi** `kind` | Route reopen nhận cả dòng `veto` ở `failed` (`routes/agent.ts`, nhánh `VETO_ALREADY_APPLIED`). Dòng veto dùng `auto_commit_at`; cho nó hạn approval thì `/decide` trả `409 EXPIRED` mà không sweeper nào dọn (sweeper chỉ xét `kind='approval'`) | Chỉ đặt hạn khi `kind = 'approval'`; dòng khác giữ `expires_at` như cũ | Không, làm luôn | |
-| C13 | `409/403 EXPIRED` ở `/ai/approvals/:id/decide` với `rejected` không đạt được nếu giữ harness hiện tại | Harness của nhánh reject dựng không có service, nên bỏ qua `agent_approvals` (C11): không thấy hạn, và sweeper sau đó sẽ ghi `expired` cho một đề xuất đã bị từ chối | Nhánh reject dùng `buildAuthorizedHarness`, đóng luôn C11; hết hạn trả `403 EXPIRED` như Req 2.7 | Không, làm luôn | |
-| C14 | Nhãn metric `approval_expired` sẽ thành `other` | Danh sách `stopReason` cho phép ở `services/agent-metrics.ts:229` | Thêm `approval_expired` vào danh sách | Không, làm luôn | |
-| C15 | Khử trùng thông báo chỉ theo `approvalId` làm approval được reopen **không bao giờ** được báo lần nữa | Reopen giữ nguyên id nhưng đặt hạn mới (Req 2.9), còn dòng `approval.expiring` cũ vẫn ở đó | Khử trùng theo cặp (`approvalId`, `expiresAt`) trong payload | Không, làm luôn | |
-| C16 | `LLM_PROVIDER` lạ + `LLM_MODEL` lạ báo sai nguyên nhân | `createWindowedLLMProvider` thay provider bằng lỗi giới hạn ngữ cảnh khi model lạ (`services/llm-provider.ts:1117-1132`), che `LLM_NOT_CONFIGURED` | Provider chưa cấu hình được trả ra trước bước cửa sổ ngữ cảnh | Không, làm luôn | |
-| C17 | Approval hết hạn làm đứt chuỗi thành công của agent | Run `failed` phá `runStatuses` ở `services/trust-ledger-service.ts:75-79`, dù lỗi là không ai duyệt. Câu hỏi hết hạn đã cư xử như vậy, có chú thích là chủ ý; tỉ lệ duyệt thì không bị tính | Giữ như câu hỏi, nêu trong docs | Không | |
-| C18 | Con số "23 skill" ở Req 1.13 và docs lệch khi có `setApprovalTtl` | §5.8 khai nó `humanOnly: true` | Sau slice 2 là 24; docs và CHANGELOG không ghi số cứng nữa | Không, làm luôn | |
+| C12 | Reopen đặt `expires_at` cho **mọi** `kind` | Route reopen nhận cả dòng `veto` ở `failed` (`routes/agent.ts`, nhánh `VETO_ALREADY_APPLIED`). Dòng veto dùng `auto_commit_at`; cho nó hạn approval thì `/decide` trả `409 EXPIRED` mà không sweeper nào dọn (sweeper chỉ xét `kind='approval'`) | Chỉ đặt hạn khi `kind = 'approval'`; dòng khác giữ `expires_at` như cũ | Không, làm luôn | **accepted.** Sửa design §5.4 và Req 2.9: chỉ `kind = 'approval'` |
+| C13 | `409/403 EXPIRED` ở `/ai/approvals/:id/decide` với `rejected` không đạt được nếu giữ harness hiện tại | Harness của nhánh reject dựng không có service, nên bỏ qua `agent_approvals` (C11): không thấy hạn, và sweeper sau đó sẽ ghi `expired` cho một đề xuất đã bị từ chối | Nhánh reject dùng `buildAuthorizedHarness`, đóng luôn C11; hết hạn trả `403 EXPIRED` như Req 2.7 | Không, làm luôn | **accepted.** Nhánh reject của `/ai/approvals/:id/decide` dùng `buildAuthorizedHarness`; thêm ca vào S2-T3: sau reject qua route này dòng `agent_approvals` là `rejected`, và sweeper không đổi nó |
+| C14 | Nhãn metric `approval_expired` sẽ thành `other` | Danh sách `stopReason` cho phép ở `services/agent-metrics.ts:229` | Thêm `approval_expired` vào danh sách | Không, làm luôn | **accepted** |
+| C15 | Khử trùng thông báo chỉ theo `approvalId` làm approval được reopen **không bao giờ** được báo lần nữa | Reopen giữ nguyên id nhưng đặt hạn mới (Req 2.9), còn dòng `approval.expiring` cũ vẫn ở đó | Khử trùng theo cặp (`approvalId`, `expiresAt`) trong payload | Không, làm luôn | **accepted.** Khử trùng theo (`approvalId`, `expiresAt`); design §6, S3-T1 thêm ca reopen ⇒ báo lại |
+| C16 | `LLM_PROVIDER` lạ + `LLM_MODEL` lạ báo sai nguyên nhân | `createWindowedLLMProvider` thay provider bằng lỗi giới hạn ngữ cảnh khi model lạ (`services/llm-provider.ts:1117-1132`), che `LLM_NOT_CONFIGURED` | Provider chưa cấu hình được trả ra trước bước cửa sổ ngữ cảnh | Không, làm luôn | **accepted.** Đã đọc `llm-provider.ts:1117-1132`: model lạ thay provider bằng lỗi ngữ cảnh. Thêm ca vào S5-T1: provider lạ + model lạ ⇒ `LLM_NOT_CONFIGURED` |
+| C17 | Approval hết hạn làm đứt chuỗi thành công của agent | Run `failed` phá `runStatuses` ở `services/trust-ledger-service.ts:75-79`, dù lỗi là không ai duyệt. Câu hỏi hết hạn đã cư xử như vậy, có chú thích là chủ ý; tỉ lệ duyệt thì không bị tính | Giữ như câu hỏi, nêu trong docs | Không | **accepted** giữ như câu hỏi; docs nêu rõ. Ghi backlog nếu owner muốn tách "không ai duyệt" khỏi "agent sai" |
+| C18 | Con số "23 skill" ở Req 1.13 và docs lệch khi có `setApprovalTtl` | §5.8 khai nó `humanOnly: true` | Sau slice 2 là 24; docs và CHANGELOG không ghi số cứng nữa | Không, làm luôn | **accepted** |
+| C19 | `POST /api/v1/settings` vẫn đổi được TTL bằng API key có quyền admin, trong khi `PUT /agent/approvals/policy` và `setApprovalTtl` chỉ nhận người | Route settings chung chỉ kiểm quyền admin; Req 1.13/2 mới yêu cầu validator ở đường này. Skill `upsertSetting` thì đã human-only | Giữ đúng spec (chỉ validator) ở E02; E01 khoá key này ở đường chung. Research xác nhận giúp | Không | |
+
+### Trả lời của research (vòng 2) và đọc sơ bộ slice 1
+
+Vòng 2: C12–C18 đều `accepted`; C10 cần điều phối quyết (đề xuất ở ô trả lời). Hết hai vòng.
+
+Đọc sơ bộ slice 1 tại `2ec046ec` — **chưa phải verdict**:
+
+- Đã đọc toàn bộ diff mã sản phẩm của slice 1. Khớp spec, kể cả C1–C9 và phần thu hẹp C6.
+- Đã tự chạy (Postgres 16 local, 94 migration): 9 file test của slice 1 + chat-agent, 147/147 đạt.
+- Đã tự áp ba đột biến và hoàn nguyên: bỏ `humanOnly` khỏi `isDangerous` ⇒ đỏ 8; đổi
+  `isLocalHumanDecider` thành `kind === 'human'` ⇒ đỏ 2; bỏ `!delegatedBy` ⇒ đỏ 6. Khớp bảng của implementer.
+- Đã kiểm: không skill core nào tự quyết định approval hay đổi autonomy grant.
+- Chưa chạy: toàn bộ suite CMS, typecheck, các đột biến còn lại.
+
+Ghi nhận cho verdict cuối (mức thấp, không chặn E01):
+
+1. `services/ai-harness.ts` (`executeApproved`): external tool park với `humanOnly: true` rồi đăng ký lại
+   **không** có cờ thì rơi về mức "người thường" (nhận phiên external issuer), vì policy đã lưu dùng chung
+   giá trị với external tool. Hệ quả của thiết kế tôi đề xuất; chấp nhận, cần một dòng trong docs.
+2. Dòng `createIntent`/`createCdcSubscription` park trước nâng cấp: reviewer không bị chặn ở lớp đầu,
+   `executeApproved` chặn. Đã có trong ghi chú của implementer; đủ.
+
+### Slice 2 — kết quả build
+
+- `PUT /agent/approvals/policy` dùng `isLocalHumanDecider`, chặt hơn chữ "Human decider" của §5.7: JWT của nhà phát
+  hành ngoài không duyệt được `setApprovalTtl` (C6), nên cũng không được đổi thẳng qua route.
+- `runs` được khoá trước khi đếm approval còn chờ. Thiếu khoá, hai lượt quét cho hết hạn hai approval cuối của một
+  run cùng lúc đều thấy cái kia còn `pending`, và run kẹt ở `awaiting_approval` mãi. Có test dựng đúng cảnh này.
+- Giả định 2 (§16) **đúng**, nay có test chạy dispatcher thật: goal bị chặn `RUN_FAILED`, không có run mới.
+- Test có sẵn đã sửa: không có. Chỉ sửa test của chính E02 (`human-only-gate`: thêm `setApprovalTtl` vào danh sách).
+
+Kiểm đột biến (bỏ hoặc đổi từng phép kiểm, chạy test, khôi phục): **23/23 đỏ**.
+
+| Chỗ | Đột biến |
+|---|---|
+| Settings | bỏ validator; giá trị sai đọc thành `null`; bỏ khoá dòng trong `setTtl` |
+| Park, claim, reject | bỏ `expires_at` lúc park; bỏ điều kiện hạn ở claim, ở reject của harness, ở reject thẳng của route, ở reviewer |
+| Reopen, `/ai` | bỏ hạn mới; đặt hạn cho mọi `kind`; reject bằng harness không có service |
+| Sweeper | bỏ `kind`; bỏ `status` (ở câu ghi, ở cả hai câu); bỏ hạn; bỏ kiểm approval khác; bỏ khoá run; bỏ kiểm trạng thái run; bỏ `scope` |
+| Policy | bỏ kiểm người ở `PUT`; nhận mọi loại người; bỏ `humanOnly` của `setApprovalTtl`; bỏ lọc site ở số đếm |
+
+### Slice 3 — kết quả build
+
+- Khử trùng theo `approvalId` + `expiresAt` (C15); có test cho approval reopen được báo lại.
+- `agent-harness-page.tsx` gọi `GET /agent/approvals` không kèm `status`, mà route mặc định `pending` (B209). Vì
+  vậy tab Approvals chưa từng hiện approval `failed`, dù có sẵn cảnh báo và nút Reopen cho chúng. Muốn hiện
+  `expired` cũng phải sửa: nay gọi `?status=all`.
+- Thứ tự inbox: hạn chỉ đẩy một approval **lên**. Tính thẳng theo hạn thì TTL trên ~11 ngày sẽ đẩy nó xuống dưới
+  approval không hạn.
+- Test có sẵn đã sửa: `agent-harness-approvals-recovery.test.tsx` — mock khớp đúng URL cũ, đổi sang
+  `/approvals?status=all`; không đổi khẳng định nào.
+
+### Slice 4, 5, 6 — kết quả build
+
+- **S4.** `publishGate` chỉ cho lỗi hết quota nổi lên khi **không** có `overrideReason`: override vẫn phải publish
+  được khi hết quota. Các đường khác (publish tự động ở L4, policy của external action) giữ nguyên, fail closed.
+  Test constitution có sẵn không ca nào dựa vào việc cắt 6000 ký tự.
+- **S5.** Ánh xạ lỗi đặt ở `publicLLMFailure`, nơi route chat, worker chat và translation memory cùng đi qua.
+  C16 làm như đề xuất.
+- **S6 / B207.** Điều kiện ở guard dùng lại `approvalDeciderFromAuth(auth).kind === 'human'` thay vì chép danh sách ở
+  §9. Nó phủ đủ danh sách đó và thêm OAuth client, thứ mà một agent có thể đang cầm.
+- **S6 / `GET /questions/:id`.** Theo đúng chữ §9 (chỉ `questionAnswerer`) thì API key tổ chức có quyền admin, hôm
+  nay đọc được, sẽ nhận `404`. Giữ quyền đọc cho control-plane admin; key vẫn không trả lời được.
+- **S6 / B197.** Giả định id **đúng**: vòng park → decide qua `/agent` và `/ai` chạy với id mới; id cũ vẫn dùng được.
+- Test có sẵn đã sửa: `llm-provider.test.ts` — ba ca "thiếu key ⇒ echo" (openai/anthropic/gemini, nvidia, vertex)
+  thay bằng bảng `LLM_NOT_CONFIGURED`; đó là hành vi B186 đổi có chủ ý. `http-tools-list.json` (golden của
+  mcp-server): thêm hai tool mới, không đổi tool nào có sẵn. `security-guards.wiring.test.ts`: chỉ thêm.
+
+Kiểm đột biến slice 3–6: **18/18 đỏ**.
+
+| Chỗ | Đột biến |
+|---|---|
+| Judge | không truyền `llm`; route truyền `null`; bỏ từ chối nội dung dài; chỉ đưa 6000 ký tự; nuốt lỗi quota; quota thắng override |
+| Provider | bị lỗi ngữ cảnh che; tên lạ trả echo; bỏ ánh xạ lỗi |
+| Câu hỏi | bỏ kiểm ở `GET`; bỏ kiểm ở `answer` |
+| Guard | nới thành prefix; nhận mọi method; nhận mọi `userId`; bỏ ngoại lệ |
+| Thông báo | bỏ `expiresAt` khỏi khoá; bỏ kiểm đã báo; bỏ điều kiện nửa thời gian |
+
+### S1-T11 (C10a) — kết quả build
+
+- `deciderNotAUser` (`services/governed-capabilities.ts`) dùng chung cho hai route decide, đặt ngay sau tồn tại +
+  capability; ở `/ai` là sau `checkCapabilities`. Key scope site vẫn dừng ở `FORBIDDEN` trước đó.
+- Reviewer sau một API key trước đây cũng gặp lỗi khoá ngoại (`'agent-reviewer'` không phải user); nay duyệt được và
+  ghi `decided_by = null`, `approver_type = 'agent'`.
+- Đột biến: bỏ kiểm ở `/agent` ⇒ đỏ 2; ở `/ai` ⇒ đỏ 2; khôi phục `'agent-reviewer'` ⇒ đỏ 1.
+- Golden thêm hai tool: `canonical-agent-tool-schemas.json` của mcp-server (ngoài `http-tools-list.json`).
+
+### Sửa sau review của slice 2–6 (`661ef1eb`)
+
+- **Finding 1 (cần sửa): đúng, đã sửa.** Thông báo sắp hết hạn đổi `timestamp` sang `timestamptz` ở hai chỗ, nên phụ
+  thuộc múi giờ của phiên database. Tái hiện bằng test chạy sweep trong phiên `Asia/Ho_Chi_Minh` và
+  `America/Los_Angeles`: đỏ trước khi sửa (6 thông báo thay vì 2). Nay so sánh hoàn toàn trong kiểu `timestamp`. Đột
+  biến: khôi phục riêng từng chỗ đổi kiểu ⇒ mỗi lần đỏ 2.
+- **Low 2**: B335. **Low 3** (mỗi request ghi một dòng cảnh báo provider): giữ nguyên.
+- **Tool của extension sau khi duyệt**: chạy với quyền item của principal đã gọi, như skill lõi. Quyền được chốt lúc gọi,
+  nên một handler chạy quá hạn cũng không đổi quyền giữa chừng. Test
+  `extension-tool-approval-scope.db.integration.test.ts` dùng sandbox thật ở cả hai runtime. Đột biến: không gắn quyền
+  vào lời gọi ⇒ đỏ 6; loader bỏ qua quyền đó ⇒ đỏ 6; đọc quyền muộn thay vì chốt ⇒ đỏ 2.
+  Mỗi lời gọi tool của extension nay nạp module một lần, vì module giữ quyền nó được trao lúc nạp.

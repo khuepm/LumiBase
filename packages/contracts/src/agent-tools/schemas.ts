@@ -650,6 +650,15 @@ export const AgentToolSchemas = {
     .strict(),
   // ── backend templates (#906) ─────────────────────────────────────────────
   ...BackendTemplateToolSchemas,
+  // ── approval policy (v2.7.0) ─────────────────────────────────────────────
+  getApprovalPolicy: z.object({}).strict(),
+  setApprovalTtl: z
+    .object({
+      /** Hours a new approval waits; `null` for no deadline. */
+      ttlHours: z.number().int().min(1).max(2160).nullable(),
+      reason: z.string().trim().min(1).max(500),
+    })
+    .strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type AgentToolName = keyof typeof AgentToolSchemas;

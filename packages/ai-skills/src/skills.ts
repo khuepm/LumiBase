@@ -1472,4 +1472,23 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
     },
     requiredCapabilities: ['flows:write'],
   },
+  getApprovalPolicy: {
+    name: 'getApprovalPolicy',
+    description: 'Read how long approvals wait on this site, how many are pending or expired, and which tools only a person may approve.',
+    parameters: { type: 'object', properties: {}, required: [] },
+    requiredCapabilities: ['config:read'],
+  },
+  setApprovalTtl: {
+    name: 'setApprovalTtl',
+    description: 'Propose how many hours new approvals wait before they expire. Always requires approval by a person.',
+    parameters: {
+      type: 'object',
+      properties: {
+        ttlHours: { type: 'integer', description: '1 to 2160, or null for no deadline.' },
+        reason: { type: 'string', description: 'Why the deadline should change.' },
+      },
+      required: ['ttlHours', 'reason'],
+    },
+    requiredCapabilities: ['config:write'],
+  },
 };

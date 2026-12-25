@@ -477,6 +477,10 @@
     "properties": [],
     "required": []
   },
+  "getApprovalPolicy": {
+    "properties": [],
+    "required": []
+  },
   "getBackendTemplate": {
     "properties": [
       "slug",
@@ -849,6 +853,16 @@
     ],
     "required": [
       "id"
+    ]
+  },
+  "setApprovalTtl": {
+    "properties": [
+      "reason",
+      "ttlHours"
+    ],
+    "required": [
+      "reason",
+      "ttlHours"
     ]
   },
   "triggerDeployment": {

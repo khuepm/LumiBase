@@ -193,7 +193,7 @@ bucket's region.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `LLM_PROVIDER` | ✗ | LLM provider: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (default: `echo`) |
+| `LLM_PROVIDER` | ✗ | LLM provider: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (default: `echo`, a stub that calls no model). An unknown name, or a provider without its credentials, makes each model call fail with `503 LLM_NOT_CONFIGURED` naming what is missing |
 | `OPENAI_API_KEY` | If `openai` provider | OpenAI API key |
 | `ANTHROPIC_API_KEY` | If `anthropic` / `claude` provider | Anthropic API key |
 | `GEMINI_API_KEY` | If `gemini` provider | Google Gemini API key |

@@ -64,6 +64,7 @@ export const ROUTED_DOCKER_CRON_TASKS: readonly string[] = Object.freeze([
   'veto-sweep',
   'backend-template-effects-sweep',
   'approval-claim-sweep',
+  'approval-expiry-sweep',
   'agent-run-stale-sweep',
   'agent-question-sweep',
   'content-scheduler',

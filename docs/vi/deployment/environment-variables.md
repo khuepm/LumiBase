@@ -202,7 +202,7 @@ bucket.
 
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
-| `LLM_PROVIDER` | ✗ | Provider LLM: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (mặc định: `echo`) |
+| `LLM_PROVIDER` | ✗ | Provider LLM: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (mặc định: `echo`, stub không gọi model nào). Tên lạ, hoặc provider thiếu credential, khiến mỗi lần gọi model lỗi `503 LLM_NOT_CONFIGURED` và nêu rõ thiếu gì |
 | `OPENAI_API_KEY` | Nếu provider `openai` | API key OpenAI |
 | `ANTHROPIC_API_KEY` | Nếu provider `anthropic` / `claude` | API key Anthropic |
 | `GEMINI_API_KEY` | Nếu provider `gemini` | API key Google Gemini |

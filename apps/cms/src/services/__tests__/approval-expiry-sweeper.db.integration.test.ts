@@ -1,0 +1,283 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq, sql } from 'drizzle-orm';
+import { agentApprovals, agentGoals, agentRuns, aiApprovals, collections, contentIntents, fields, items, settings, type Database } from '@lumibase/database';
+import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
+import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../__tests__/helpers/approval-fixture';
+import { CORE_SKILLS } from '../ai-harness';
+import { sweepExpiredApprovals } from '../approval-claim-sweeper';
+import { DriftService } from '../drift-service';
+import { GoalDispatchService } from '../goal-dispatch-service';
+import { ReconcilerService } from '../reconciler-service';
+
+describe.skipIf(!hasDbIntegrationUrl)('approval expiry sweep — DB integration', () => {
+  let db: Database;
+  const f = approvalFixture(() => db, 'appr_sweep');
+  const ran = vi.fn(async () => ({ ran: true }));
+  const sweep = (over = {}) => sweepExpiredApprovals({ db, scope: { include: [f.SITE, f.OTHER] }, ...over });
+
+  beforeAll(async () => {
+    db = await connectDbIntegration('approval-expiry-sweep');
+  });
+  beforeEach(async () => {
+    ran.mockClear();
+    f.registerProbe(ran);
+    await f.setup();
+  });
+  afterEach(() => {
+    delete CORE_SKILLS[EXPIRY_PROBE];
+  });
+  afterAll(async () => {
+    if (db) await f.cleanup();
+  });
+
+  async function overdue(over = {}) {
+    const parked = await f.park(over);
+    await f.setDeadline(parked.agentId, ago(1_000));
+    return parked;
+  }
+  /** Two approvals waiting in the same run. */
+  async function pair(secondDeadline: Date) {
+    const first = await overdue();
+    const second = await f.park();
+    await db.update(agentApprovals).set({ runId: first.runId, expiresAt: secondDeadline }).where(eq(agentApprovals.id, second.agentId));
+    return { first, second };
+  }
+
+  it('closes the approval, its stored action, its tool call and its run', async () => {
+    const parked = await overdue();
+    expect(await sweep()).toEqual([{ approvalId: parked.agentId, siteId: f.SITE, runId: parked.runId, runFailed: true }]);
+    expect(await f.approval(parked.agentId)).toMatchObject({ status: 'expired', decidedBy: null, decisionReason: 'Not decided before the deadline.' });
+    expect((await f.legacy(parked.legacyId)).status).toBe('expired');
+    expect(await f.toolCall(parked.toolCallId)).toMatchObject({ status: 'denied', error: 'Approval expired before a decision.' });
+    const run = await f.run(parked.runId);
+    expect(run).toMatchObject({ status: 'failed', metrics: { stopReason: 'approval_expired', approvalId: parked.agentId } });
+    expect((await f.events('approval.expired')).map((e) => e.payload)).toMatchObject([{ approvalId: parked.agentId, toolName: EXPIRY_PROBE, runFailed: true }]);
+    expect(ran).not.toHaveBeenCalled();
+    expect(await sweep()).toEqual([]);
+  });
+
+  it('leaves alone what is not due, has no deadline, is being decided, or is another kind', async () => {
+    const rows: Array<Partial<typeof agentApprovals.$inferInsert>> = [
+      { expiresAt: ahead(HOUR) },
+      { expiresAt: null, createdAt: ago(400 * 24 * HOUR) },
+      { status: 'deciding', decidedAt: new Date(), expiresAt: ago(HOUR) },
+      ...['question', 'veto', 'promotion'].map((kind) => ({ kind, expiresAt: ago(HOUR) })),
+    ];
+    const before = [];
+    for (const row of rows) {
+      const { agentId } = await f.park();
+      await db.update(agentApprovals).set(row).where(eq(agentApprovals.id, agentId));
+      before.push(await f.approval(agentId));
+    }
+    expect(await sweep()).toEqual([]);
+    for (const row of before) expect(await f.approval(row.id)).toEqual(row);
+  });
+
+  it('a run fails only when nothing else in it is waiting', async () => {
+    const { first, second } = await pair(ahead(HOUR));
+    expect((await sweep()).map((e) => e.runFailed)).toEqual([false]);
+    expect((await f.approval(second.agentId)).status).toBe('pending');
+    expect((await f.run(first.runId)).status).toBe('awaiting_approval');
+    await f.setDeadline(second.agentId, ago(1_000));
+    expect((await sweep()).map((e) => e.runFailed)).toEqual([true]);
+    expect((await f.run(first.runId)).status).toBe('failed');
+  });
+
+  it('two sweeps expiring the last two approvals of a run at the same moment still close it', async () => {
+    for (let i = 0; i < 10; i++) {
+      const { first, second } = await pair(ahead(HOUR));
+      // Each sweep has scanned a different approval; both transactions then
+      // start together, and both reach the run before either commits.
+      let arrived = 0;
+      let release = () => {};
+      const together = new Promise<void>((resolve) => (release = resolve));
+      let scanned = () => {};
+      const firstScanned = new Promise<void>((resolve) => (scanned = resolve));
+      const gated = new Proxy(db, {
+        get(target, key) {
+          if (key !== 'transaction') return Reflect.get(target, key);
+          return async (cb: (tx: Database) => Promise<unknown>) => {
+            scanned();
+            if (++arrived === 2) release();
+            await together;
+            return target.transaction((tx) => cb(tx as unknown as Database));
+          };
+        },
+      });
+      const one = sweep({ db: gated });
+      await firstScanned;
+      await f.setDeadline(second.agentId, ago(5_000));
+      const two = sweep({ db: gated, now: () => ago(3_000) });
+      await Promise.all([one, two]);
+      expect((await f.approval(first.agentId)).status).toBe('expired');
+      expect((await f.approval(second.agentId)).status).toBe('expired');
+      expect((await f.run(first.runId)).status, `round ${i}`).toBe('failed');
+    }
+  });
+
+  it('approving and expiring the same approval: exactly one happens', async () => {
+    const outcomes = { approved: 0, expired: 0 };
+    for (let i = 0; i < 50; i++) {
+      ran.mockClear();
+      const parked = await f.park();
+      const deadline = ahead(3 + (i % 25));
+      await f.setDeadline(parked.agentId, deadline);
+      const [decision] = await Promise.all([
+        f.harness().executeApproved(parked.legacyId, f.ADMIN, ['admin'], { kind: 'human', userId: f.ADMIN }),
+        // The sweep's clock is ahead, as another machine's can be.
+        sweep({ now: () => new Date(deadline.getTime() + 1) }),
+      ]);
+      const { status } = await f.approval(parked.agentId);
+      if (status === 'approved') {
+        expect(decision.status).toBe('executed');
+        expect(ran).toHaveBeenCalledTimes(1);
+        outcomes.approved++;
+      } else {
+        expect(status).toBe('expired');
+        expect(decision).toMatchObject({ status: 'denied' });
+        expect(ran).not.toHaveBeenCalled();
+        outcomes.expired++;
+      }
+    }
+    expect(outcomes.approved + outcomes.expired).toBe(50);
+  });
+
+  it('announces a deadline once: in its last 24 hours, or the last half of a shorter one', async () => {
+    const minute = 60_000;
+    const seeds: Array<[label: string, createdAt: Date, expiresAt: Date | null, announced: boolean]> = [
+      ['7 days, 23 hours left', ago(145 * HOUR), ahead(23 * HOUR), true],
+      ['7 days, 25 hours left', ago(143 * HOUR), ahead(25 * HOUR), false],
+      ['2 hours, 90 minutes left', ago(30 * minute), ahead(90 * minute), false],
+      ['2 hours, 50 minutes left', ago(70 * minute), ahead(50 * minute), true],
+      ['no deadline', ago(400 * 24 * HOUR), null, false],
+    ];
+    const expected: string[] = [];
+    for (const [, createdAt, expiresAt, announced] of seeds) {
+      const { agentId } = await f.park();
+      await db.update(agentApprovals).set({ createdAt, expiresAt }).where(eq(agentApprovals.id, agentId));
+      if (announced) expected.push(agentId);
+    }
+    const question = await f.park();
+    await db.update(agentApprovals).set({ kind: 'question', createdAt: ago(HOUR), expiresAt: ahead(minute) }).where(eq(agentApprovals.id, question.agentId));
+
+    const notify = vi.fn();
+    expect(await sweep({ notify })).toEqual([]);
+    await sweep({ notify });
+    expect(notify.mock.calls.map(([siteId, input]) => [siteId, input.entityId]).sort()).toEqual(expected.map((id) => [f.SITE, id]).sort());
+    expect(notify.mock.calls[0]![1]).toMatchObject({ kind: 'approval', severity: 'warning', deepLink: expect.stringContaining('entry=approval:') });
+    expect(await f.events('approval.expiring')).toHaveLength(2);
+
+    // Reopened: the same approval with a new deadline is announced again.
+    await f.setDeadline(expected[0]!, ahead(2 * HOUR));
+    await sweep({ notify });
+    expect(notify).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['Asia/Ho_Chi_Minh', 'America/Los_Angeles'])('announces the same deadlines once when the database session runs in %s', async (zone) => {
+    const minute = 60_000;
+    const seed = async (createdAt: Date, expiresAt: Date) => {
+      const { agentId } = await f.park();
+      await db.update(agentApprovals).set({ createdAt, expiresAt }).where(eq(agentApprovals.id, agentId));
+      return agentId;
+    };
+    const due = [await seed(ago(145 * HOUR), ahead(23 * HOUR)), await seed(ago(70 * minute), ahead(50 * minute))];
+    await seed(ago(30 * minute), ahead(90 * minute));
+
+    const notify = vi.fn();
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('timezone', ${zone}, true)`);
+      const inZone = tx as unknown as Database;
+      await sweep({ db: inZone, notify });
+      await sweep({ db: inZone, notify });
+    });
+    expect(notify.mock.calls.map(([, input]) => input.entityId).sort()).toEqual([...due].sort());
+    expect(await f.events('approval.expiring')).toHaveLength(2);
+  });
+
+  it('a failing notice stops nothing', async () => {
+    const soon = await f.park();
+    await f.setDeadline(soon.agentId, ahead(HOUR));
+    await db.update(agentApprovals).set({ createdAt: ago(5 * HOUR) }).where(eq(agentApprovals.id, soon.agentId));
+    const due = await overdue();
+    const swept = await sweep({ notify: () => { throw new Error('push down'); } });
+    expect(swept.map((e) => e.approvalId)).toEqual([due.agentId]);
+  });
+
+  it('stays inside its scope', async () => {
+    const other = await overdue({ siteId: f.OTHER });
+    expect(await sweep({ scope: { include: [f.SITE] } })).toEqual([]);
+    expect((await f.approval(other.agentId)).status).toBe('pending');
+  });
+
+  it('two sweeps on one approval record it once', async () => {
+    await overdue();
+    const swept = await Promise.all([sweep(), sweep(), sweep()]);
+    expect(swept.flat()).toHaveLength(1);
+    expect(await f.events('approval.expired')).toHaveLength(1);
+  });
+
+  it('a goal whose approval expired is not started again by the dispatcher', async () => {
+    const siteId = f.SITE;
+    await db.insert(settings).values({ siteId, key: 'contentOs', value: { reconciler: true } });
+    const [posts] = await db.insert(collections).values({ siteId, name: 'articles', label: 'Articles' }).returning();
+    await db.insert(fields).values(
+      ['title', 'translations'].map((name) => ({ siteId, collectionId: posts!.id, name, type: name === 'title' ? 'string' : 'json', interface: 'input' })),
+    );
+    await db.insert(items).values({ siteId, collectionId: posts!.id, status: 'published', data: { title: 'T', translations: { en: 'Hello' } } });
+    const [intent] = await db
+      .insert(contentIntents)
+      .values({
+        siteId,
+        name: 'translate',
+        collection: 'articles',
+        rules: [{ type: 'translations', fields: ['translations'], locales: ['en', 'vi'] }],
+        schedule: '0 * * * *',
+        budget: { maxGoalsPerCycle: 5 },
+        autonomyCap: 2,
+        status: 'active',
+      })
+      .returning();
+    await new DriftService({ db, siteId }).scanIntent(intent!.id);
+    await new ReconcilerService({ db, siteId }).reconcileIntent(intent!.id);
+    const [goal] = await db.select().from(agentGoals).where(eq(agentGoals.intentId, intent!.id));
+    const parked = await overdue();
+    await db.update(agentRuns).set({ goalId: goal!.id }).where(eq(agentRuns.id, parked.runId));
+    await sweep();
+
+    const enqueue = vi.fn(async () => 'job');
+    const dispatch = () => new GoalDispatchService({ db, siteId, queue: { enqueue, process: () => undefined } as never }).dispatchReconcilerGoals(5);
+    expect((await dispatch()).outcomes).toMatchObject([{ goalId: goal!.id, action: 'block', reason: 'RUN_FAILED' }]);
+    await dispatch();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(await db.select().from(agentRuns).where(eq(agentRuns.goalId, goal!.id))).toHaveLength(1);
+  });
+
+  it('a run that is no longer waiting keeps its status', async () => {
+    const parked = await overdue();
+    await db.update(agentRuns).set({ status: 'cancelled' }).where(eq(agentRuns.id, parked.runId));
+    expect((await sweep())[0]).toMatchObject({ runFailed: false });
+    expect((await f.run(parked.runId)).status).toBe('cancelled');
+  });
+
+  it('one failing approval is rolled back whole and does not stop the others', async () => {
+    const bad = await overdue();
+    const good = await overdue();
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const failing = new Proxy(db, {
+      get(target, key) {
+        if (key !== 'transaction') return Reflect.get(target, key);
+        return (cb: (tx: Database) => Promise<unknown>) =>
+          target.transaction(async (tx) => {
+            const result = (await cb(tx as unknown as Database)) as { approval?: { id: string } } | null;
+            if (result?.approval?.id === bad.agentId) throw new Error('injected');
+            return result;
+          });
+      },
+    });
+    expect((await sweep({ db: failing })).map((e) => e.approvalId)).toEqual([good.agentId]);
+    quiet.mockRestore();
+    expect((await f.approval(bad.agentId)).status).toBe('pending');
+    expect((await db.select().from(aiApprovals).where(eq(aiApprovals.id, bad.legacyId)))[0]!.status).toBe('pending');
+    expect((await f.run(bad.runId)).status).toBe('awaiting_approval');
+  });
+});

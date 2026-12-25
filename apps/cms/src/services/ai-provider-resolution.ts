@@ -280,7 +280,7 @@ export async function resolveBudgetedConfiguredLLM(
 }
 
 /**
- * {@link resolveLLMProvider} charged to a generation budget. The echo fallback
+ * {@link resolveLLMProvider} charged to a generation budget. The echo stub
  * (nothing configured, or the resolver disabled generation) calls no model and
  * is neither charged nor refused.
  */

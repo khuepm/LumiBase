@@ -67,7 +67,8 @@ beforeEach(() => {
     if (url.includes('/approvals/apr_crashed/reopen')) {
       return Promise.resolve(jsonResponse({ id: 'apr_crashed', status: 'pending' }));
     }
-    if (url.endsWith('/approvals')) return Promise.resolve(jsonResponse([QUARANTINED, PENDING]));
+    // The list defaults to `pending`; recovery needs every status.
+    if (url.endsWith('/approvals?status=all')) return Promise.resolve(jsonResponse([QUARANTINED, PENDING]));
     if (url.endsWith('/memory')) {
       return Promise.resolve(jsonResponse({ memories: [], recentRuns: [], approvedArtifacts: [] }));
     }
@@ -96,6 +97,17 @@ describe('Approvals tab — quarantined recovery', () => {
     expect(screen.getByText(/quarantined/i)).toBeInTheDocument();
     // The reason drives what a human verifies next, so it must be visible.
     expect(screen.getByText(/the side effect is unknown/i)).toBeInTheDocument();
+  });
+
+  it('shows an expired approval with its reason, and offers no Reopen for it', async () => {
+    const expired = { ...PENDING, id: 'apr_late', status: 'expired', decisionReason: 'Not decided before the deadline.' };
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      Promise.resolve(jsonResponse(String(input).endsWith('/approvals?status=all') ? [expired] : String(input).endsWith('/memory') ? { memories: [], recentRuns: [], approvedArtifacts: [] } : [])),
+    );
+    await openApprovalsTab();
+    expect(await screen.findByText('expired')).toBeInTheDocument();
+    expect(screen.getByText('Not decided before the deadline.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reopen/i })).not.toBeInTheDocument();
   });
 
   it('offers Reopen only for a quarantined approval', async () => {
@@ -137,7 +149,7 @@ describe('Approvals tab — quarantined recovery', () => {
 
     // The list is refetched so the row leaves the quarantine state.
     await waitFor(() => {
-      const listCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/approvals'));
+      const listCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/approvals?status=all'));
       expect(listCalls.length).toBeGreaterThan(1);
     });
   });

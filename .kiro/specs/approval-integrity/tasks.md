@@ -241,7 +241,30 @@ Slice 1 nằm trên nhánh `claude/v270-approval-integrity`, **tách commit** kh
 - **Đột biến:** bỏ `humanOnly: true` trên từng skill ⇒ ca tương ứng đỏ (handler chạy ở L4).
 - **Xong khi:** xanh; test có sẵn nào cho hai skill này tự chạy ở L4 ⇒ sửa và liệt kê.
 
-**Điều kiện xong của Slice 1:** S1-T1…T10 xanh; bảng đột biến đầy đủ trong
+### S1-T11 · 🔒 Decider không có `userId` bị từ chối tường minh; reviewer ghi `null` (Req 1.9, 1.9b, C10a)
+
+- **File:** `apps/cms/src/routes/agent.ts` (`:1088`, `:1216`, `:1264`); `apps/cms/src/routes/ai.ts`
+  (`:792`); `apps/cms/src/services/ai-harness.ts` (kiểu `userId` của `executeApproved`,
+  `rejectApproval`).
+- **Test (DB thật, mỗi route một nhóm):**
+  1. `/agent/approvals/:id/decide`, API key scope organization, approval **thường** (`updateItem`):
+     `approved` ⇒ `403 HUMAN_APPROVAL_REQUIRED`; `rejected` ⇒ `403`; sau mỗi lần dòng
+     `agent_approvals` và `ai_approvals` vẫn `pending`, `decided_by` null, run `awaiting_approval`,
+     không tool call mới; không có `500`;
+  2. cùng bốn khẳng định cho `/ai/approvals/:id/decide`;
+  3. cùng hai route với approval human-only ⇒ 403 như cũ;
+  4. `/agent/approvals/:id/agent-decide`, reviewer là API key (không `userId`), approval thường,
+     đủ confidence ⇒ `decided`, action chạy một lần, `decided_by = null`,
+     `approver_type = 'agent'`, `approver_run_id` = run của reviewer;
+  5. reviewer có `userId` ⇒ `decided_by` = user đó (như cũ);
+  6. principal có `userId` nhưng `delegatedBy`: `rejected` approval human-only ⇒ `200` (K6 còn
+     nguyên).
+- **Đột biến:** (a) bỏ phép kiểm `!auth.userId` ở từng route ⇒ ca 1 / ca 2 đỏ (500 hoặc dòng đổi);
+  (b) khôi phục `'agent-reviewer'` ⇒ ca 4 đỏ.
+- **Xong khi:** xanh; ca h của S1-T5 (reject bằng API key ⇒ 200) đổi thành principal `delegatedBy`
+  như implementer đã làm; `B333` không ghi vào backlog nữa.
+
+**Điều kiện xong của Slice 1:** S1-T1…T11 xanh; bảng đột biến đầy đủ trong
 báo cáo; `pnpm -F @lumibase/cms test` và `pnpm typecheck` xanh toàn bộ; E01 khai được
 `humanOnly: true` trên một skill ở file module của mình và nhận đủ bảng bảo đảm mà không sửa
 `ai-harness.ts`.
@@ -527,8 +550,7 @@ và `pnpm typecheck` xanh; không file migration mới.
 
 - **File:** `CHANGELOG.md`; `.kiro/steering/out-of-scope-backlog.md` (B171, B183, B186, B197,
   B207 → `done` với tên test; thêm `B330` reject không kết thúc run, `B331` LLM cho
-  `autonomousPublishHold`, `B332` UI trả lời câu hỏi cho non-admin, `B333` API key duyệt approval
-  thường, và mọi phát hiện ngoài phạm vi khác); `.kiro/specs/admin-setup-wizard/setup-impact.md`
+  `autonomousPublishHold`, `B332` UI trả lời câu hỏi cho non-admin, và mọi phát hiện ngoài phạm vi khác); `.kiro/specs/admin-setup-wizard/setup-impact.md`
   (dòng `590`, `591` — số xác nhận bằng `pnpm registry:check`).
 - **Xong khi:** DoD `.kiro/steering/definition-of-done.md` rà đủ §1–§7, kết quả từng mục trong
   báo cáo; cập nhật `Status` đầu `requirements.md`.

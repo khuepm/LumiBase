@@ -14,7 +14,7 @@
 | K4 | Human-only ⇒ dangerous + trần L2, đặt trong **gate** (`execute`), không dựa vào `dangerous: true` của từng skill | Skill module khai `humanOnly: true` mà quên `dangerous` sẽ rơi vào "Step 4: execute directly" (`ai-harness.ts:3876-3890`) hoặc chạy autopilot khi có grant L4 (`:3759-3803`) | Bắt buộc mọi skill human-only khai `dangerous: true` + test đồng bộ: một phép kiểm lúc test, không phải lúc chạy |
 | K7 | Hai mức "người". **Human decider** (hàm dùng chung): loại thêm phiên impersonation (`act`) và principal `delegatedBy` — áp ở mọi nơi. **Local human decider**: thêm điều kiện không đến từ JWT external issuer — chỉ áp cho duyệt approval human-only và promotion | Điều phối chốt (review-log C3, C6, rồi thu hẹp C6). Người đứng sau phiên impersonation không phải người phiên nêu tên ⇒ từ chối ở mọi nơi. External JWT: code không phân biệt được SSO tương tác với token máy (`middleware/auth.ts:470-509` không đặt `auth.oauth` ngoài MCP resource) ⇒ fail closed ở hai cổng tự nới quyền; deploy/GitOps/tool secret giữ nguyên để site chỉ dùng SSO không mất việc đang làm | (a) Từ chối external JWT ở mọi nơi dùng chung hàm: phá deploy/GitOps của site SSO. (b) Giữ external JWT là người ở mọi nơi: token máy của issuer duyệt được `createApiKey` |
 | K5 | Kênh chat **webhook chung** không phải Human decider; Slack interactions thì có (OD-1 đã chốt) | Slack ký payload và tự nêu người bấm nút; webhook chung chỉ chứng minh bên gọi giữ shared secret rồi **tự khai** `userId` (`modules/chat-agent/routes.ts:453-466`) — đúng thứ một agent/automation nắm được | (a) Chặn cả Slack: an toàn hơn nhưng làm nút Approve trong Slack vô dụng với nhóm skill này — để ngỏ cho owner (§17 OD-1). (b) Giữ nguyên cả hai: một bot giữ webhook secret duyệt được `createApiKey` dưới tên admin đã link |
-| K6 | Từ chối (`rejected`) không đòi Human decider | Từ chối không chạy gì; đòi người sẽ đổi hành vi của API key đang dọn inbox | Đòi người cho cả reject: không đóng rủi ro nào ngoài "agent từ chối đề xuất của agent khác" (từ chối dịch vụ, fail-safe) |
+| K6 | Từ chối (`rejected`) không đòi Human decider, nhưng mọi quyết định đòi decider có `userId` (C10a) | Từ chối không chạy gì. Phần "API key đang dọn inbox" tôi viết ban đầu là **sai**: key chưa bao giờ quyết định được gì (`decided_by` FK ⇒ 500, implementer đo trên `137eed7a`); điều phối chốt nói thẳng thành 403 thay vì mở | Đòi người cho cả reject: không đóng rủi ro nào ngoài "agent từ chối đề xuất của agent khác" (từ chối dịch vụ, fail-safe) |
 
 ## 2. Chỗ portfolio nói chưa đúng về code
 
@@ -62,7 +62,7 @@ trong `tasks.md`.
 
 | # | Đường | Code | Hôm nay với skill never-autonomous | Sau E02 | Test |
 |---|---|---|---|---|---|
-| P1 | Người/API key duyệt: `POST /agent/approvals/:id/decide` `approved` | `routes/agent.ts:1143-1232` → `executeApproved` `ai-harness.ts:4306` | API key scope organization qua được control-plane guard (`middleware/control-plane-access-guard.ts:55`) và `canDecideApprovals` ⇒ **duyệt được** | Chỉ Human decider; còn lại `403 HUMAN_APPROVAL_REQUIRED` | S1-T5a |
+| P1 | Người/API key duyệt: `POST /agent/approvals/:id/decide` `approved` | `routes/agent.ts:1143-1232` → `executeApproved` `ai-harness.ts:4306` | API key scope organization qua được guard và `canDecideApprovals`, nhưng route ghi `'unknown'` vào `decided_by` (FK tới `users`, `routes/agent.ts:1216`) ⇒ **500**, không duyệt được (review-log C10; bản đầu của bảng này ghi "duyệt được" là sai) | Chỉ Human decider; còn lại `403 HUMAN_APPROVAL_REQUIRED` | S1-T5a |
 | P2 | Từ chối qua cùng route | `routes/agent.ts:1253-1311` → `rejectApproval` `ai-harness.ts:5068`; không có legacy: ghi thẳng `:1291` | Ai có `approvals:decide` | Không đổi (K6); slice 2 thêm guard hạn | S2-T3, S2-T6 |
 | P3 | Agent reviewer: `POST /agent/approvals/:id/agent-decide` | `routes/agent.ts:1064-1112` → `ReviewerService.decide` `services/reviewer-service.ts:122-246` → `executeApproved` với `{kind:'agent'}` | Chỉ chặn `veto`, `human_required`, `question` (`:143-156`) ⇒ **duyệt được** `createApiKey`… (D3) | `403 HUMAN_ONLY` trước mọi ghi, cho cả `approved` lẫn `rejected`; `executeApproved` là lớp chặn thứ hai | S1-T4 |
 | P4 | Route legacy: `POST /ai/approvals/:id/decide` | `routes/ai.ts:776-882` → `executeApproved` / `rejectApproval` | Admin (`requireAdmin`), gồm API key admin | Như P1 | S1-T5b |
@@ -280,6 +280,19 @@ if (approvalDeciderFromAuth(c.get('auth')).kind !== 'human') {
 
 `validatePromotionApplication` (`trust-ledger-service.ts:103-112`) giữ nguyên làm lớp thứ hai.
 
+**Decider không có `userId` (C10a).** Ở cả hai route decide, ngay sau phép kiểm tồn tại và
+capability, trước mọi lời gọi harness, cho cả `approved` lẫn `rejected`:
+
+```ts
+if (!auth.userId) return c.json({ errors: [{ code: 'HUMAN_APPROVAL_REQUIRED', message: '…' }] }, 403);
+```
+
+Bỏ fallback `auth.userId ?? auth.externalId ?? 'unknown'` ở `routes/agent.ts:1216`, `:1264` và
+`routes/ai.ts:792`. Route reviewer (`routes/agent.ts:1088`) truyền `auth.userId ?? null` thay cho
+`'agent-reviewer'`; `executeApproved`/`rejectApproval` nhận `userId: string | null` và ghi
+`decided_by = null` khi không có; `ReviewerService` vẫn ghi `approver_type = 'agent'` và
+`approver_run_id` (`reviewer-service.ts:233-241`), đó là bản ghi người quyết định.
+
 ### 4.5 Khám phá (`GET /agent/tools`)
 
 Toàn bộ phần khám phá nằm ở **bước cuối của `listTools`** (`services/tool-registry-service.ts:230-265`),
@@ -455,7 +468,9 @@ Sửa ba câu UPDATE có sẵn và thêm một:
 | claim | `ai-harness.ts:4667-4688` | `or(isNull(expiresAt), gt(expiresAt, now))` |
 | reject | `ai-harness.ts:5087-5101`; `routes/agent.ts:1291-1304` | cùng điều kiện |
 | expire | mới, `sweepExpiredApprovals` | `kind='approval' AND status='pending' AND expires_at <= now` |
-| reopen | `routes/agent.ts:1393-1407` | `SET expires_at = <now + TTL \| null>` |
+| reopen | `routes/agent.ts:1393-1407` | `SET expires_at = <now + TTL \| null>` **chỉ khi `kind = 'approval'`** (review-log C12: dòng `veto` dùng `auto_commit_at`, không sweeper nào dọn hạn của nó) |
+
+Nhánh reject của `POST /ai/approvals/:id/decide` (`routes/ai.ts:805`, `:868`) phải dùng `buildAuthorizedHarness`: harness dựng không có service ở đó bỏ qua `agent_approvals`, nên không thấy hạn và để lại dòng `pending` mà sweeper sau đó ghi `expired` cho một đề xuất đã bị từ chối (review-log C11, C13).
 
 Phép **đọc** hạn ở `:4350` và `:4649` giữ lại để trả lý do đúng (`code: 'EXPIRED'`, thêm vào kết
 quả harness hiện chỉ có `message`). Khi câu claim trả 0 dòng, harness đọc lại dòng để phân biệt
@@ -507,7 +522,7 @@ Lịch: thêm một lời gọi cạnh `agent-question-sweep` ở `serve.ts:686-
 `leaderLockedCallback`, tên `approval-expiry-sweep`) và `cloudflare.ts:283-296`. Hai file này
 thuộc E07 theo `portfolio.md` §3.4 — mỗi file thêm đúng một khối, báo điều phối.
 
-**[Giả định cần implementer kiểm]** Run `failed` với `stopReason: 'approval_expired'` không bị
+**Đã kiểm bởi implementer (review-log vòng 2):** dispatcher chặn goal có run cuối `failed` (`goal-dispatch-service.ts:322`). Thêm `approval_expired` vào danh sách nhãn `stop_reason` của metric (`agent-metrics.ts:229`, C14). Approval hết hạn làm đứt chuỗi thành công của agent như câu hỏi hết hạn (C17) — nêu trong docs. Nguyên văn giả định: Run `failed` với `stopReason: 'approval_expired'` không bị
 dispatcher tự phát lại vô hạn. Tôi chọn `failed` để giống hệt `question_timeout`
 (`agent-question-service.ts:606-622`) nhưng chưa đọc hết `goal-dispatch-service.ts`. Test S2-T4
 ca 9 đo điều này; nếu dispatcher phát lại, đổi sang `cancelled` + `stopReason` và báo trong
@@ -581,7 +596,7 @@ Khi E01 có `proposeFeatureChange`, descriptor `approvals` của catalog gọi l
 
 **Báo trước.** Trong cùng lượt sweep, trước bước expire: chọn approval `kind='approval'`,
 `status='pending'`, `expires_at > now`, `expires_at - now <= min(24h, (expires_at - created_at)/2)`,
-và chưa có dòng `activity` `approval.expiring` cho `approvalId` đó. Với mỗi dòng: ghi `activity`
+và chưa có dòng `activity` `approval.expiring` cho cặp (`approvalId`, `expiresAt`) đó (review-log C15: reopen giữ id nhưng đặt hạn mới). Với mỗi dòng: ghi `activity`
 rồi gọi `deps.notify?.(siteId, { kind: 'approval', severity: 'warning', title: 'Approval expires soon', body, deepLink: '/mission-control/inbox?entry=approval:<id>', entityId })`.
 `notify` do nơi lên lịch dựng từ `emitAgentNotification({ db, siteId, env })`
 (`modules/notifications/agent-notifications.ts:86-100`) — hàm này không cần request context, khác
@@ -648,7 +663,7 @@ class UnconfiguredLLMProvider implements LLMProvider { constructor(readonly reas
 | tên lạ (`opnai`) | echo, **không** cảnh báo | `UnconfiguredLLMProvider("LLM_PROVIDER=opnai is not a known provider (openai, anthropic, claude, gemini, nvidia, vertex, workers-ai, echo)")` |
 
 Thông điệp chỉ chứa **tên** biến và giá trị của `LLM_PROVIDER` (không phải bí mật), không bao giờ
-giá trị key. `console.warn` lúc dựng giữ lại (một dòng, cùng thông điệp).
+giá trị key. `console.warn` lúc dựng giữ lại (một dòng, cùng thông điệp). Provider chưa cấu hình được trả ra **trước** bước cửa sổ ngữ cảnh (`createWindowedLLMProvider`, `:1117-1132`), nếu không một `LLM_MODEL` lạ sẽ che nguyên nhân bằng lỗi giới hạn ngữ cảnh (review-log C16).
 
 Local dev: `docker/docker-compose.yml:138` mặc định `echo`, `docker/.env.example:55` đặt `echo`,
 `.env.example:87` để comment ⇒ `pnpm dev` và compose local không đổi.
@@ -718,9 +733,9 @@ vòng park → decide với id mới qua cả hai route.
 
 | Hành động | Admin (phiên) | User có `approvals:decide` (phiên) | Requester không admin (phiên) | API key site | API key org | Reviewer agent | Slack (user link) | Webhook chat |
 |---|---|---|---|---|---|---|---|---|
-| Duyệt approval thường | ✔ | ✔ | ✘ guard | ✘ guard | ✔ | ✔ nếu `agentReview` + `review:*` + khác goal tree + đủ confidence | ✔ nếu user là admin | ✔ nếu user là admin |
+| Duyệt approval thường | ✔ | ✔ | ✘ guard | ✘ guard | **✘** `HUMAN_APPROVAL_REQUIRED` (C10a) | ✔ nếu `agentReview` + `review:*` + khác goal tree + đủ confidence | ✔ nếu user là admin | ✔ nếu user là admin |
 | Duyệt approval **human-only** | ✔ | ✔ | ✘ | ✘ | **✘** `HUMAN_APPROVAL_REQUIRED` | **✘** `HUMAN_ONLY` | ✔ (OD-1) | **✘** `HUMAN_APPROVAL_REQUIRED` |
-| Từ chối (mọi approval) | ✔ | ✔ | ✘ | ✘ | ✔ | ✘ (reject của reviewer luôn escalate; human-only: `HUMAN_ONLY`) | ✔ | ✔ |
+| Từ chối (mọi approval) | ✔ | ✔ | ✘ | ✘ | **✘** (C10a) | ✘ (reject của reviewer luôn escalate; human-only: `HUMAN_ONLY`) | ✔ | ✔ |
 | Reopen `failed` | ✔ | ✔ | ✘ | ✘ | ✔ (không đổi) | ✘ | ✘ (không có route) | ✘ |
 | Duyệt/từ chối/reopen `expired` | ✘ 409 | ✘ | ✘ | ✘ | ✘ | ✘ | ✘ | ✘ |
 | Quyết định promotion | ✔ | theo `agents:freeze` | ✘ | ✘ | ✘ | ✘ | ✘ | ✘ |
@@ -788,7 +803,7 @@ khiển một automation có webhook secret.
 | # | Đe doạ | Trước E02 | Kiểm soát | Còn lại |
 |---|---|---|---|---|
 | T1 | Agent A đề xuất `createApiKey`; agent B (reviewer, goal tree khác) duyệt | Được (`reviewer-service.ts:143-156`) | Req 1.6, 1.7; hai lớp (reviewer + `executeApproved`) | — |
-| T2 | Agent giữ API key scope organization tự duyệt đề xuất của mình | Được (P1) | Req 1.7 | Key đó vẫn duyệt được approval **thường** (ví dụ publish) — ngoài phạm vi, backlog `B333` |
+| T2 | Agent giữ API key scope organization tự duyệt đề xuất của mình | Thực tế 500 (FK), không phải thiết kế | Req 1.7, 1.9: 403 tường minh cho mọi approval | — (`B333` không còn cần) |
 | T3 | Bot giữ webhook secret duyệt dưới tên admin đã link | Được (P6) | K5 | Slack: ai chiếm được tài khoản Slack của admin thì duyệt được (OD-1) |
 | T3b | Token máy do external issuer tin cậy cấp, hoặc phiên impersonation, duyệt dưới tên một admin | Được: cả hai là `human` | K7 | — |
 | T3c | Agent tự nới ngân sách publish (`createIntent`) hoặc mở kênh đẩy dữ liệu ra ngoài (`createCdcSubscription`) khi có grant L4 | Được | Req 1.13 | Sửa/xoá intent và subscription có sẵn không thuộc phạm vi |
@@ -807,7 +822,7 @@ khiển một automation có webhook secret.
 | T16 | Nội dung artifact chứa chỉ thị cho judge | `untrustedBlock` + luật (`constitution-service.ts:494-511`) | Không đổi | Judge là model; fail closed khi `error` |
 | T17 | Vi phạm đặt ở cuối artifact dài để lọt judge | Sẽ lọt khi nối LLM (cắt 6000) | `LLM_JUDGE_CONTENT_TOO_LARGE` ⇒ error | — |
 | T18 | Deploy thiếu key, Copilot trả lời bằng stub, người tưởng là model | Có | B186 | — |
-| T19 | Từ chối dịch vụ: agent có key từ chối mọi đề xuất | Được | Không đổi (K6) | Fail-safe; audit có `decidedBy` |
+| T19 | Từ chối dịch vụ: agent có key từ chối mọi đề xuất | Thực tế 500 | Req 1.9: key không từ chối được | Webhook chat (có `userId`) vẫn từ chối được: fail-safe, audit có `decidedBy` |
 
 Nội dung do người dùng/site cung cấp (lý do park, `contextMessage`, `reason` của
 `setApprovalTtl`) là dữ liệu: hiển thị, không bao giờ được diễn giải thành quyết định.

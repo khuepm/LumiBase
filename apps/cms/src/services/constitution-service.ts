@@ -230,6 +230,9 @@ export interface ConstitutionServiceDeps {
   llm?: ConfiguredLLM | null;
 }
 
+/** About 12k tokens; longer content is refused, never judged in part. */
+export const LLM_JUDGE_MAX_CONTENT_CHARS = 48_000;
+
 export class ConstitutionService {
   constructor(private readonly deps: ConstitutionServiceDeps) {}
 
@@ -384,7 +387,10 @@ export class ConstitutionService {
    * content. A blocking fail (or blocking error — fail closed) blocks
    * publish; callers may override with an explicit reason, which is audited.
    */
-  async publishGate(content: Record<string, unknown>): Promise<{
+  async publishGate(
+    content: Record<string, unknown>,
+    options: { propagateQuota?: boolean } = {},
+  ): Promise<{
     allowed: boolean;
     hash: string | null;
     failures: EvaluatorResult[];
@@ -393,7 +399,7 @@ export class ConstitutionService {
     if (!active) {
       return { allowed: true, hash: null, failures: [] };
     }
-    const results = await this.evaluate(active.evaluators as ConstitutionEvaluator[], content);
+    const results = await this.evaluate(active.evaluators as ConstitutionEvaluator[], content, options);
     const failures = results.filter((result) => result.status !== 'pass');
     const blockingFailure = failures.some((f) => f.blocking);
     return { allowed: !blockingFailure, hash: active.hash, failures };
@@ -402,18 +408,21 @@ export class ConstitutionService {
   /**
    * Runs every evaluator of a version against one record, in order. Never
    * throws for an evaluator: a broken regex or an unreachable judge is an
-   * `error` result, which callers treat as a failure (fail closed).
+   * `error` result, which callers treat as a failure (fail closed). The one
+   * exception is an exhausted generation quota under `propagateQuota`, for a
+   * caller that can report it as such.
    */
   async evaluate(
     evaluators: readonly ConstitutionEvaluator[],
     record: Record<string, unknown>,
+    options: { propagateQuota?: boolean } = {},
   ): Promise<EvaluatorResult[]> {
     const results: EvaluatorResult[] = [];
     for (const evaluator of evaluators) {
       results.push(
         evaluator.type === 'rule'
           ? evaluateRuleEvaluator(evaluator, record)
-          : await this.runLlmJudge(evaluator, record),
+          : await this.runLlmJudge(evaluator, record, options),
       );
     }
     return results;
@@ -492,6 +501,16 @@ export class ConstitutionService {
       // Explicit error, no stub fallback (design "Error Handling").
       return { ...base, status: 'error', message: 'LLM_NOT_CONFIGURED: llm_judge evaluators need a configured provider.' };
     }
+    const review = JSON.stringify(content);
+    if (review.length > LLM_JUDGE_MAX_CONTENT_CHARS) {
+      // Judging a part and calling the whole thing reviewed would let a
+      // violation past the cut through.
+      return {
+        ...base,
+        status: 'error',
+        message: `LLM_JUDGE_CONTENT_TOO_LARGE: the content is ${review.length} characters; the judge reads at most ${LLM_JUDGE_MAX_CONTENT_CHARS}.`,
+      };
+    }
     try {
       // Trust boundary (#579). The evaluator prompt is admin-authored policy, so
       // it goes in the system slot with the judge rules. The content under
@@ -507,7 +526,7 @@ export class ConstitutionService {
           'Policy to apply:',
           evaluator.prompt,
         ].join('\n'),
-        untrustedBlock('content-under-review', JSON.stringify(content).slice(0, 6000)),
+        untrustedBlock('content-under-review', review),
       );
       const verdict = (response.content ?? '').trim().toUpperCase();
       if (verdict.startsWith('PASS')) return { ...base, status: 'pass' };
@@ -516,7 +535,7 @@ export class ConstitutionService {
       }
       return { ...base, status: 'error', message: `Unparseable judge verdict: ${verdict.slice(0, 120)}` };
     } catch (err) {
-      // Elsewhere (publish gate, external-action policy) a refusal stays an
+      // Elsewhere (automatic publish, external-action policy) a refusal stays an
       // `error` result, which those callers treat as a failure (fail closed).
       if (options.propagateQuota && err instanceof GenerationQuotaError) throw err;
       return { ...base, status: 'error', message: `Judge error: ${err instanceof Error ? err.message : String(err)}` };

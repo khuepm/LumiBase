@@ -380,6 +380,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 
 ### `settings` (key/value per site)
 - `id`, `siteId`, `key`, `value jsonb`, `scope` (`site`/`module`), `updatedAt`.
+- Key `agentApprovals`: `{ ttlHours }`, how long a parked approval waits (1–2160 hours, `null` for no deadline; unset means 168). Validated on every write path. See [Approvals: human-only and expiry](./features/agent-harness-layer.md#approvals-human-only-and-expiry).
 
 ### `webhooks`
 - `id`, `siteId`, `name`, `url`, `actions text[]`, `collections text[]`, `headers jsonb`, `status`, `secret`, `createdAt`.
@@ -522,7 +523,7 @@ Content OS columns on existing tables:
 - `revisions`: `authorType`, `createdByRunId`, `model`, `constitutionHash`, `sources`, `confidence`, `staged`, `autoCommitAt` (provenance + veto staging).
 - `items`: `pinnedFields` (Law Zero — fields a human edit locked against agent writes).
 - `agent_goals`: `parentGoalId` (goal tree), `origin` (`user/reconciler/planner/flow`), `intentId`, `driftFingerprint`, `agentRole`.
-- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. A `question` row (`askUser`, #710) uses the existing columns: `subject_id` is the `askUser` tool call (whose `input` holds the question, options and context), `status` is `pending`/`answered`/`expired`/`cancelled`, `expires_at` is the deadline, and `decision_reason`/`decided_by`/`decided_at` record the answer and who gave it.
+- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. A `question` row (`askUser`, #710) uses the existing columns: `subject_id` is the `askUser` tool call (whose `input` holds the question, options and context), `status` is `pending`/`answered`/`expired`/`cancelled`, `expires_at` is the deadline, and `decision_reason`/`decided_by`/`decided_at` record the answer and who gave it. An `approval` row gets `expires_at` when it is parked (null for no deadline, and on rows from before v2.7.0) and ends as `expired` when nobody decides in time; `approval_policy = 'human_required'` marks one only a person may approve; `decided_by` references `users` and is null when an agent reviewer without a user decided. New approval ids are UUIDv7; earlier ids stay as they are.
 
 ### Directus-inspired tables (`cms.ts`)
 

@@ -225,6 +225,7 @@ async function main() {
   let claimSweepTask: ScheduledTask | undefined;
   let staleRunSweepTask: ScheduledTask | undefined;
   let questionSweepTask: ScheduledTask | undefined;
+  let approvalExpiryTask: ScheduledTask | undefined;
   let schedulerTask: ScheduledTask | undefined;
   let retentionTask: ScheduledTask | undefined;
   let revisionRetentionTask: ScheduledTask | undefined;
@@ -703,6 +704,40 @@ async function main() {
           })
           .catch((err) => {
             console.error('[agent-question-sweep] failed', formatSafeError(err));
+          });
+      },
+      lockOpts,
+    ),
+  );
+
+  // ── Approval deadline ──────────────────────────────────────────────────────
+  //
+  // Closes approvals nobody decided in time and fails the runs that waited only
+  // for them, so they stop counting as active. Guarded conditional updates; an
+  // overdue approval cannot be approved even before this runs.
+  const { sweepExpiredApprovals } = await import('./services/approval-claim-sweeper');
+  const { emitAgentNotification } = await import('./modules/notifications/agent-notifications');
+  approvalExpiryTask = cron.schedule(
+    '*/5 * * * *',
+    leaderLockedCallback(
+      'approval-expiry-sweep',
+      240_000,
+      async () => {
+        await perDatabase('approval-expiry-sweep', (pass) =>
+          sweepExpiredApprovals({
+            db: pass.db,
+            scope: pass.scope,
+            notify: (siteId, input) =>
+              emitAgentNotification({ db: pass.db, siteId, env: process.env as Record<string, string | undefined> }, input),
+          }),
+        )
+          .then((passes) => {
+            for (const approval of passes.flat()) {
+              console.warn('[approval-expiry-sweep] approval expired', JSON.stringify(approval));
+            }
+          })
+          .catch((err) => {
+            console.error('[approval-expiry-sweep] failed', formatSafeError(err));
           });
       },
       lockOpts,
@@ -1211,6 +1246,7 @@ async function main() {
     claimSweepTask?.stop();
     staleRunSweepTask?.stop();
     questionSweepTask?.stop();
+    approvalExpiryTask?.stop();
     schedulerTask?.stop();
     retentionTask?.stop();
     revisionRetentionTask?.stop();

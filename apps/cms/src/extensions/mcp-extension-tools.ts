@@ -39,6 +39,7 @@ import {
   ExternalActionToolError,
   ExternalActionToolRegistry,
   externalActionTools,
+  itemAccessOfCall,
   type ExternalActionToolDefinition,
 } from '../services/external-action-tools';
 import { ExtensionSandbox, type ExtensionActorDataAccess, type ExtensionModule } from './sandbox';
@@ -81,14 +82,21 @@ export interface SiteExtensionMcp {
   skipped: Array<{ extension: string; reason: string }>;
 }
 
-/** Loads a row's module. Injected in tests; production uses the sandbox. */
-export type ExtensionModuleLoader = (row: ExtensionRow) => Promise<ExtensionModule | null>;
+/**
+ * Loads a row's module with the item access of the call it will serve.
+ * Injected in tests; production uses the sandbox.
+ */
+export type ExtensionModuleLoader = (row: ExtensionRow, itemAccess?: ExtensionActorDataAccess) => Promise<ExtensionModule | null>;
 
 export interface SiteExtensionMcpDeps {
   db: Database;
   siteId: string;
   env?: Bindings | Record<string, unknown>;
-  /** Actor-scoped item access handed to the sandbox (the request's ItemService). */
+  /**
+   * Item access for a call the harness bound none to. A harness with an
+   * ItemService binds that of the principal the call runs for, which for an
+   * approved call is the requester and not the request that approves it.
+   */
   dataAccess?: ExtensionActorDataAccess;
   loadModule?: ExtensionModuleLoader;
   timeoutMs?: number;
@@ -155,9 +163,9 @@ function withAbortingTimeout<T>(work: () => Promise<T>, ms: number, label: strin
 
 function sandboxLoader(deps: SiteExtensionMcpDeps): ExtensionModuleLoader {
   const env = (deps.env ?? {}) as Record<string, unknown>;
-  const sandbox = new ExtensionSandbox(env, deps.db, deps.dataAccess);
-  return (row) =>
-    sandbox.load({
+  // One sandbox per call: a loaded module keeps the item access it was given.
+  return (row, itemAccess) =>
+    new ExtensionSandbox(env, deps.db, itemAccess ?? deps.dataAccess).load({
       name: row.name,
       bundleUrl: row.bundleUrl,
       siteId: row.siteId,
@@ -186,7 +194,7 @@ function toolDefinition(
     // passed the kill switch, input validation, capability and autonomy, and
     // any approval it needed was decided by a human.
     handler: async (args, context) => {
-      const mod = await loadModule(row);
+      const mod = await loadModule(row, itemAccessOfCall(context));
       const impl = mod?.mcp?.tools?.find((tool) => tool.name === declaration.name);
       if (!impl || typeof impl.handler !== 'function') {
         throw new Error(
