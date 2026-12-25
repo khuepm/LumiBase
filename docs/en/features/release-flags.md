@@ -1,10 +1,10 @@
 ---
-version: 8
-lastUpdated: 2026-12-24T22:03:52.307Z
+version: 9
+lastUpdated: 2026-12-25T01:50:58.518Z
 sourceLang: en
-contentHash: b3d8141532b6ee55
-codeVerified: 2026-12-24T22:03:52.307Z
-codeVerifiedHash: b3d8141532b6ee55
+contentHash: ebcd54e99afb14b9
+codeVerified: 2026-12-25T01:50:58.518Z
+codeVerifiedHash: ebcd54e99afb14b9
 codeVerifiedClaims: 50
 ---
 
@@ -272,13 +272,14 @@ Rules for a new flag:
 3. When the feature is generally available, delete the flag and its checks.
 4. Work that protects people must not ask the flag. [Forms](./forms.md) keeps
    retention, erasure, access requests and key rotation running while it is off.
-4. Every flag belongs to one feature of the
+5. Every flag belongs to one feature of the
    [feature catalog](feature-lifecycle.md). A test fails for a flag without one.
-5. Set `humanOnly: true` on a flag that decides how closely people watch agents.
+6. Set `humanOnly: true` on a flag that decides how closely people watch agents.
    Only a signed-in site admin can then switch it on, agents cannot propose it,
    and an organization cannot set a default for it. Anyone who may change flags
    can still switch it off. Today these are `content-os.agent-review`,
-   `content-os.veto-window` and `feature-lifecycle.agent-writes`.
+   `content-os.veto-window`, `feature-lifecycle.agent-writes` and
+   `agent-runs.scoped-credentials`.
 
 ## Existing switches
 

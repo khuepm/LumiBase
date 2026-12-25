@@ -1,15 +1,15 @@
 ---
-version: 16
-lastUpdated: 2026-12-25T01:25:27.108Z
-sourceLang: en
+version: 15
+lastUpdated: 2026-12-25T01:51:04.011Z
+sourceLang: vi
 translatedFrom: vi
-sourceHash: e6431db9d23a1c5c
+sourceHash: 6a196ce0aa4be1be
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:25:27.108Z
-codeVerifiedHash: 7edb11cdbe66822b
+codeVerified: 2026-12-25T01:51:04.011Z
+codeVerifiedHash: 6a196ce0aa4be1be
 codeVerifiedClaims: 28
-contentHash: 7edb11cdbe66822b
+contentHash: a3fe5733ba13b42f
 ---
 
 # Flows / Operations Engine

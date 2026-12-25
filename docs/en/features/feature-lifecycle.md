@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-12-25T01:03:32.822Z
-contentHash: da5d932f4dad919c
-codeVerified: 2026-12-25T01:03:32.822Z
-codeVerifiedHash: da5d932f4dad919c
+version: 4
+lastUpdated: 2026-12-25T01:51:11.789Z
+contentHash: 5a1f2026644c3a0d
+codeVerified: 2026-12-25T01:51:11.789Z
+codeVerifiedHash: 5a1f2026644c3a0d
 codeVerifiedClaims: 22
 ---
 
@@ -206,8 +206,8 @@ to LumiBase and is a site admin, that the person the agent works for is still a
 site admin, the fingerprint and the whole preflight.
 
 **Some switches only a person may change.** They decide how closely people watch
-agents: `content-os.agent-review`, `content-os.veto-window` and
-`feature-lifecycle.agent-writes`, plus the config field `minConfidence` of
+agents: `content-os.agent-review`, `content-os.veto-window`,
+`feature-lifecycle.agent-writes` and `agent-runs.scoped-credentials`, plus the config field `minConfidence` of
 `content-os-agent-review`. Agents cannot propose a change to them in either
 direction. An API key or a connector token gets `403 HUMAN_REQUIRED` when it
 tries to switch one on, and may switch one off, so that a script can still close

@@ -1,13 +1,13 @@
 ---
-version: 8
-lastUpdated: 2026-12-24T22:03:52.307Z
+version: 9
+lastUpdated: 2026-12-25T01:50:58.518Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b3d8141532b6ee55
+sourceHash: ebcd54e99afb14b9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:03:52.307Z
-codeVerifiedHash: b3d8141532b6ee55
+codeVerified: 2026-12-25T01:50:58.518Z
+codeVerifiedHash: ebcd54e99afb14b9
 codeVerifiedClaims: 50
 ---
 
@@ -274,14 +274,14 @@ Quy tắc cho một flag mới:
 3. Khi tính năng đã phổ biến, xoá flag và các chỗ kiểm tra nó.
 4. Những việc bảo vệ con người không được hỏi flag. [Biểu mẫu](./forms.md) vẫn chạy
    lưu giữ, yêu cầu xoá, yêu cầu truy cập và xoay khoá khi flag tắt.
-4. Mỗi flag thuộc về đúng một tính năng của
+5. Mỗi flag thuộc về đúng một tính năng của
    [feature catalog](feature-lifecycle.md). Một test sẽ fail với flag không có
    tính năng.
-5. Đặt `humanOnly: true` cho flag quyết định con người giám sát agent chặt tới
+6. Đặt `humanOnly: true` cho flag quyết định con người giám sát agent chặt tới
    đâu. Khi đó chỉ admin của site đã đăng nhập mới bật được, agent không đề xuất
    được, và organization không đặt mặc định cho nó được. Ai có quyền đổi flag vẫn
-   tắt được nó. Hiện nay gồm `content-os.agent-review`, `content-os.veto-window`
-   và `feature-lifecycle.agent-writes`.
+   tắt được nó. Hiện nay gồm `content-os.agent-review`, `content-os.veto-window`,
+   `feature-lifecycle.agent-writes` và `agent-runs.scoped-credentials`.
 
 ## Các công tắc có sẵn
 

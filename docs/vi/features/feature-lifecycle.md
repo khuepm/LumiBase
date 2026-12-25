@@ -1,13 +1,13 @@
 ---
 sourceLang: en
 translatedFrom: en
-version: 3
-lastUpdated: 2026-12-25T01:03:32.822Z
-sourceHash: da5d932f4dad919c
+version: 4
+lastUpdated: 2026-12-25T01:51:11.789Z
+sourceHash: 5a1f2026644c3a0d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:03:32.822Z
-codeVerifiedHash: da5d932f4dad919c
+codeVerified: 2026-12-25T01:51:11.789Z
+codeVerifiedHash: 5a1f2026644c3a0d
 codeVerifiedClaims: 22
 ---
 
@@ -207,8 +207,8 @@ vẫn bật, người duyệt đã đăng nhập vào LumiBase và là admin c�
 agent làm việc cho vẫn là admin của site, fingerprint và toàn bộ preflight.
 
 **Một số công tắc chỉ con người được đổi.** Chúng quyết định con người giám sát
-agent chặt tới đâu: `content-os.agent-review`, `content-os.veto-window` và
-`feature-lifecycle.agent-writes`, cùng trường cấu hình `minConfidence` của
+agent chặt tới đâu: `content-os.agent-review`, `content-os.veto-window`,
+`feature-lifecycle.agent-writes` và `agent-runs.scoped-credentials`, cùng trường cấu hình `minConfidence` của
 `content-os-agent-review`. Agent không đề xuất đổi chúng được, theo cả hai chiều.
 API key hoặc token của connector nhận `403 HUMAN_REQUIRED` khi tìm cách bật một
 công tắc như vậy, nhưng được phép tắt, để một script vẫn đóng được cổng khi khẩn

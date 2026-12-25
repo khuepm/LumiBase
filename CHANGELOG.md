@@ -9,7 +9,33 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [2.7.0] - 2026-12-25
+
+### Version
+- `v2.7.0`
+
+### Date
+- `2026-12-25`
+
+### Highlights
+- **Feature catalog** (epic feature-lifecycle): every switchable feature in one place, with a check before a change, a
+  verification after it, a history and an undo. In Studio, over REST and as agent tools; an agent can propose a change and
+  a signed-in site admin approves it.
+- **Approvals people can rely on** (epic approval-integrity): approvals expire, and only a signed-in person can approve
+  what cannot be undone or what extends the system's own privileges.
+- **Agent run contract** (#1116): an outside orchestrator submits goals idempotently, follows runs and reads versioned
+  results, optionally with a key bound to one agent.
+- **Flows send real mail** (epic flows-reliability), keep earlier versions, run a redelivered job once and take the NO
+  branch of a Condition.
+- **Forms** (#870): public forms with an inbox, export, notifications, retention and encryption of personal data.
+- Forms, flow mail, agent-scoped keys and agent-proposed feature changes ship switched off.
+- **Security:** item writes and content versions answer with what the caller may read, and agent skills follow the same
+  checks as the REST routes.
+
 ### Upgrade notes
+- Apply the migrations `0094`–`0097`, then re-apply `rls-policies.sql` if you use it.
 - Item writes answer with only the fields the caller may read (see Changed). A client that writes with a restricted role and
   relied on other fields in the response must be granted `read` on them. What is stored does not change.
 - **Flows.** These change as soon as you upgrade; details and the migration steps are in
@@ -130,7 +156,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   approval, at any autonomy level, and only a signed-in user can give that approval. `GET /api/v1/agent/tools` and the
   SDK's `AgentToolDefinition` carry `humanOnly`.
 - **Switches only a person can loosen** (epic feature-lifecycle). A release flag can be declared `humanOnly`:
-  `content-os.agent-review`, `content-os.veto-window` and the new `feature-lifecycle.agent-writes` are. An organization
+  `content-os.agent-review`, `content-os.veto-window` and the new `feature-lifecycle.agent-writes` and
+  `agent-runs.scoped-credentials` are. An organization
   cannot set a default for them. `GET /api/v1/release-flags` returns `humanOnly` to site admins.
 - **Feature catalog API** (epic feature-lifecycle), for site admins at `/api/v1/system/feature-catalog`: list features
   with their state, preflight a change, make it, verify, read the history and roll back. The same reads
@@ -195,8 +222,6 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - A redelivered flow job ran the whole flow again and overwrote the first result (B166).
 - Saving a flow dropped the positions of its nodes (B116).
 - The Send Mail step reported `queued: true` without sending anything (B243).
-
-### Fixed
 - Publishing an artifact under a constitution with an `llm_judge` evaluator always failed with `LLM_NOT_CONFIGURED`. The
   judge now runs, on the whole content instead of its first 6,000 characters.
 - **Security:** an extension tool that runs after an approval uses the item permissions of the principal that called it,
@@ -205,6 +230,17 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   pending in the Mission Control inbox.
 - The Approvals tab of the agent harness page never showed interrupted (`failed`) approvals, so their Reopen button was
   out of reach.
+
+### Notes
+- Before you switch forms on for a public site, read the conditions in
+  `docs/en/architecture/decisions/adr-870-forms.md`.
+
+### Migrations
+- `0094_forms`: three new tables for forms.
+- `0095_feature_changes`: the history of feature changes.
+- `0096_agent_run_contract`: columns and indexes on `lumibase_agent_goals`, `lumibase_agent_runs` and API keys. Apply it before the new version serves
+  requests; see the upgrade notes for large tables.
+- `0097_flow_revisions_mail_sends`: earlier versions of flows and the mail ledger.
 
 ## [2.6.0] - 2026-12-24
 
