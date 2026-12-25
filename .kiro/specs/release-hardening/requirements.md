@@ -92,6 +92,47 @@ phản hồi vẫn là `200` chung. Nếu bản sửa vượt cỡ nêu ở `tas
 backport, và **không** mô tả cách khai thác bản cũ. Upgrade note cho R1–R7. Ba câu docs cho các mục can wait có ảnh
 hưởng tới người vận hành (§3: B400, B401, B402, B403).
 
+**R12 — Ba skill thành human-only (B352).** `triggerDeployment`, `deleteFlow`, `deleteWebhook`.
+1. Không chạy khi chưa có approval, ở mọi mức autonomy.
+2. Chỉ user đăng nhập LumiBase duyệt được; API key, OAuth token, agent reviewer, webhook chat chung và phiên
+   impersonation nhận `403 HUMAN_APPROVAL_REQUIRED`. Approval đang chờ từ trước khi nâng cấp theo cùng luật.
+3. `GET /agent/tools` và `tools/list` trả `humanOnly: true` cho cả ba.
+4. `runFlow`, `promoteExperimentWinner`, `applyThemeOverrides` không đổi.
+
+**R13 — Key đã thu hồi không xoay được (B353).**
+1. `POST /api-keys/:id/rotate` và skill `rotateApiKey` trên key đã thu hồi trả `409 API_KEY_REVOKED`.
+2. Sau lần gọi bị từ chối: `revoked_at`, token hash và prefix không đổi; không có dòng audit `api_key_rotated`.
+3. Đúng cho key thường, publishable, scoped và key tổ chức.
+4. Thu hồi và xoay cùng một key chạy song song: kết quả cuối luôn là key đã thu hồi, không có token mới nào dùng được.
+5. Xoay key chưa thu hồi, kể cả key đã hết hạn, chạy như trước.
+6. Scoped key đã xoay rồi bị thu hồi không đọc lại được lịch sử run của scope bằng bất kỳ token nào của nó.
+
+**R14 — Extension tool đã duyệt khi bên yêu cầu không có principal (B354).**
+1. Lời gọi chạy không có quyền đọc hay ghi item nào; handler thử truy cập item thì bị từ chối.
+2. Không còn đường nào lấy quyền của request duyệt làm giá trị dự phòng.
+3. Bên yêu cầu có principal: handler chạy với quyền của bên yêu cầu, như hôm nay.
+4. Tool không chạm item vẫn chạy được trong ca không có principal.
+
+**R15 — Mọi cửa đổi trạng thái hay lịch theo cùng luật (quality H1).** Luật của R1 và R2 (quyền trên item, quyền ghi
+field `status`, cổng editorial) đúng trên mọi đường đổi `items.status`, trạng thái editorial hoặc lịch publish, không chỉ
+các route REST của editorial và releases:
+1. mutation GraphQL trên item;
+2. ghi hàng loạt (`bulk`) và `PUT` thay thế;
+3. promote một content version;
+4. restore và revert một revision;
+5. `publishAt`/`unpublishAt` của item và sweep của chúng;
+6. skill của agent dựng trên các đường trên.
+Mỗi cửa có một test với principal có `update` nhưng không ghi được `status`, và một test với item chưa được duyệt trong
+collection bật editorial workflow.
+
+**R16 — Release không đi vòng qua duyệt editorial (quality H2).** Trong collection bật editorial workflow, release
+không publish item chưa ở trạng thái được duyệt: publish thủ công và theo lịch, `all_or_nothing` (không publish item nào)
+và `best_effort` (publish phần còn lại, nêu tên item bị chặn và lý do).
+
+**R17 — Hai loại principal đặt lịch (quality H3).** Có ca đã chạy cho: API key bị thu hồi sau khi đặt lịch (không
+publish, lý do ghi trên release); user mất quyền trên một trong ba item (`all_or_nothing`: không item nào;
+`best_effort`: hai item, item thứ ba được nêu tên); user bị xoá khỏi site.
+
 ### Can wait (backlog 2.8.0, không chặn)
 
 Xem `tasks.md` §C. Không mục nào làm lộ dữ liệu hay cho ghi trái quyền.
@@ -108,7 +149,7 @@ Xem `tasks.md` §C. Không mục nào làm lộ dữ liệu hay cho ghi trái qu
 
 ## 4. Quyết định của chủ repo
 
-> **Đã quyết 2026-12-25:** chủ repo chọn đề xuất ở cả ba mục; cả ba vào 2.7.0 (R12–R14, T14–T16). Phần phương án dưới
+> **Đã quyết 2026-12-25:** chủ repo chọn đề xuất ở cả ba mục; cả ba vào 2.7.0 và là yêu cầu R12–R14 ở §2 (T14–T16). Phần phương án dưới
 > đây giữ lại làm hồ sơ.
 >
 > - **R12 (B352):** `triggerDeployment`, `deleteFlow`, `deleteWebhook` thành human-only.
@@ -155,3 +196,9 @@ Xem `tasks.md` §C. Không mục nào làm lộ dữ liệu hay cho ghi trái qu
 
 `/test-auth`: đã kiểm, route trả `404` khi `LUMIBASE_ENV` hoặc `NODE_ENV` là `production` (`routes/test-auth.ts`). Bản
 triển khai không đặt biến nào trong hai biến đó vẫn phục vụ trang này; ghi vào B407.
+
+## 6. Từ phiên quality (2026-12-25)
+
+`.kiro/specs/v2.7.0-portfolio/quality-review.md` (nhánh `claude/v270-quality-catalog`), các mục của E21 đã được điều phối
+nhận vào 2.7.0: H1 → R15, H2 → R16, H3 → R17, H4 → T12 (thêm principal và request thứ hai), H8 → R12–R14 viết thành yêu
+cầu. H5, H6 là ca test bổ sung trong `tasks.md` (T3, T4, T8, T15). H7 (trạng thái Studio) chờ 2.8.0.

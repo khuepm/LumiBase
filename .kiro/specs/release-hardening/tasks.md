@@ -41,7 +41,8 @@
   lần), test `apps/cms/src/routes/__tests__/health-queue-probe.test.ts` và một test Redis thật trong `packages/runtime`.
 - **Test:** (a) 50 lần `GET /health` với một `QueueProvider` giả đếm lời gọi: `enqueue` được gọi 0 lần; (b) trên Redis
   thật, `dbsize` trước và sau 200 lần `ping()` bằng nhau; (c) Redis tắt: `/health` báo `queue: unhealthy`;
-  (d) provider không có `ping`: không enqueue.
+  (d) provider không có `ping`: không enqueue; (e) adapter queue của Workers: `ping` không gửi message; (f) dọn queue
+  probe cũ chạy hai lần không lỗi và không chặn khởi động (quality H6).
 - **Xong khi:** bốn ca xanh; `/health/ready` vẫn `503` khi queue chết; dọn queue probe cũ chạy một lần và lỗi của nó
   không chặn khởi động.
 
@@ -49,7 +50,7 @@
 
 ### T4 — Pageview stats (R4)
 - **File:** `apps/cms/src/modules/pageviews/routes.ts`, test cạnh module.
-- **Test:** bốn principal không quyền nhận `403`; admin `200`; khoảng 367 ngày và `to < from` nhận `400 INVALID_QUERY`.
+- **Test:** bốn principal không quyền nhận `403`; admin `200`; khoảng 366 ngày `200`, 367 ngày và `to < from` nhận `400 INVALID_QUERY`; không trả dòng của site khác.
 - **Xong khi:** xanh; Studio vẫn hiện thống kê cho admin.
 
 ### T5 — Push (R5)
@@ -76,6 +77,7 @@
   giao **cùng một job** hai lần cho `processFlowEventJob`. Mong `{ runs: 1, ledger: 1, mails: 1 }`, hôm nay
   `{ runs: 2, ledger: 2, mails: 2 }`. Ca hai: hai flow cùng nghe, enqueue thứ hai lỗi một lần rồi định tuyến lại: mong
   2 job có hiệu lực và 2 mail, hôm nay 3 và 3.
+- **Thêm (quality H5):** hai consumer xử lý cùng một job song song: vẫn một run, một mail.
 - **Xong khi:** hai ca xanh; hai submission khác nhau vẫn cho hai run; bỏ câu "may start twice" khỏi docs hai ngôn ngữ.
 
 ### T9 — `agentApprovals` qua import và restore (R9)
@@ -120,7 +122,8 @@
   của hai đường; docs API en + vi, CHANGELOG.
 - **Test (đỏ hôm nay):** thu hồi một key rồi `POST /api-keys/:id/rotate` và skill `rotateApiKey`: mong
   `409 API_KEY_REVOKED`, `revoked_at` giữ nguyên, token hash không đổi, không có dòng audit `api_key_rotated`. Cả key
-  thường, publishable và scoped.
+  thường, publishable, scoped và key tổ chức. Thu hồi và xoay song song trên một key: kết quả cuối là đã thu hồi, không
+  token mới nào xác thực được (R13.4).
 - **Xong khi:** xanh; xoay key chưa thu hồi và key đã hết hạn chạy như trước.
 
 ### T16 — Extension tool đã duyệt khi bên yêu cầu không có principal (R14, B354)
@@ -131,6 +134,17 @@
   Đối chứng đang xanh: bên yêu cầu có principal thì handler chạy với quyền của bên yêu cầu.
 - **Xong khi:** xanh; không còn nhánh nào trong loader lấy giá trị dự phòng từ request; backlog B354 ghi phần còn lại
   (từ chối hẳn, nạp lại bundle) cho 2.8.0.
+
+### T17 — Mọi cửa đổi trạng thái hay lịch (R15, R16, R17)
+- **File:** nơi đặt phép kiểm dùng chung của T1/T2 (service, không phải route), `apps/cms/src/services/item-service.ts`,
+  `content-version-service.ts`, resolver GraphQL của item, `scheduler-worker.ts`; test integration cho từng cửa.
+- **Test:** bảng cửa × ca. Cửa: REST item `PATCH`/`PUT`/`bulk`, GraphQL mutation, version promote, revision
+  restore/revert, `publishAt`/`unpublishAt` và sweep của chúng, release thủ công, release theo lịch, skill agent tương
+  ứng. Ca: (1) principal có `update` nhưng không ghi được `status` → từ chối, `items.status` không đổi; (2) collection bật
+  editorial workflow, item chưa được duyệt → không publish; (3) id của site khác → `404`. Thêm cho release: hai mode
+  publish theo R16, và ba ca principal của R17.
+- **Xong khi:** mọi ô của bảng có một test đã chạy (hoặc ghi rõ "cửa này không đổi được status", kèm lý do); đột biến bỏ
+  phép kiểm dùng chung làm đỏ ít nhất một test ở **mỗi** cửa.
 
 ## C. Can wait — backlog 2.8.0
 
@@ -165,5 +179,7 @@ trừ T10. Việc nào phình quá cỡ đó thì dừng và báo điều phối
   policy; route nào trả khác `401/403/405` cho một principal không quyền phải có trong allow-list kèm lý do (công khai
   có chủ ý / dữ liệu của chính người gọi / kiểm quyền sau validate, nêu hàm). Đỏ khi có route mở **mới**, và khi một dòng
   allow-list không còn khớp route nào.
+- **Thêm (quality H4):** principal gồm cả API key phạm vi tổ chức và OAuth connector token; với route validate trước
+  khi kiểm quyền, gửi request thứ hai có thân đúng hình dạng để allow-list là bằng chứng chứ không phải suy đoán.
 - **Xong khi:** xanh trên cây sau T1–T7 với allow-list không chứa editorial, releases, `pageviews/stats`, push,
   translations ghi, utils; thời gian chạy ghi trong PR (phép quét thử của tôi: 834 route, khoảng 4 phút).
