@@ -205,3 +205,16 @@ Kiểm đột biến slice 3–6: **18/18 đỏ**.
   ghi `decided_by = null`, `approver_type = 'agent'`.
 - Đột biến: bỏ kiểm ở `/agent` ⇒ đỏ 2; ở `/ai` ⇒ đỏ 2; khôi phục `'agent-reviewer'` ⇒ đỏ 1.
 - Golden thêm hai tool: `canonical-agent-tool-schemas.json` của mcp-server (ngoài `http-tools-list.json`).
+
+### Sửa sau review của slice 2–6 (`661ef1eb`)
+
+- **Finding 1 (cần sửa): đúng, đã sửa.** Thông báo sắp hết hạn đổi `timestamp` sang `timestamptz` ở hai chỗ, nên phụ
+  thuộc múi giờ của phiên database. Tái hiện bằng test chạy sweep trong phiên `Asia/Ho_Chi_Minh` và
+  `America/Los_Angeles`: đỏ trước khi sửa (6 thông báo thay vì 2). Nay so sánh hoàn toàn trong kiểu `timestamp`. Đột
+  biến: khôi phục riêng từng chỗ đổi kiểu ⇒ mỗi lần đỏ 2.
+- **Low 2**: B335. **Low 3** (mỗi request ghi một dòng cảnh báo provider): giữ nguyên.
+- **Tool của extension sau khi duyệt**: chạy với quyền item của principal đã gọi, như skill lõi. Quyền được chốt lúc gọi,
+  nên một handler chạy quá hạn cũng không đổi quyền giữa chừng. Test
+  `extension-tool-approval-scope.db.integration.test.ts` dùng sandbox thật ở cả hai runtime. Đột biến: không gắn quyền
+  vào lời gọi ⇒ đỏ 6; loader bỏ qua quyền đó ⇒ đỏ 6; đọc quyền muộn thay vì chốt ⇒ đỏ 2.
+  Mỗi lời gọi tool của extension nay nạp module một lần, vì module giữ quyền nó được trao lúc nạp.
