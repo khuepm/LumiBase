@@ -1,0 +1,127 @@
+# Release hardening (E21) — requirements
+
+> v2.7.0 · epic E21 `release-hardening` · phiên research/reviewer · 2026-12-25
+> Cây đã kiểm: ứng viên 2.7.0 tại `74cc5ce` (PR 1348), so với `origin/main`.
+> Phạm vi: làm cho những gì 2.7.0 **đã chứa** an toàn để phát hành. Không có tính năng mới.
+> Search và indexing thuộc E16; sửa migration runner (database đi trước code) thuộc E11. Cả hai không nằm ở đây.
+
+## 0. Cách đọc
+
+- **Đã chứng minh** nghĩa là có một test đỏ hoặc một lần chạy cụ thể trên Postgres 16 và Redis thật. Phần chỉ đọc code
+  được ghi rõ là "đọc".
+- Chủ repo đã quyết: không backport; mọi bản vá bảo mật chỉ đi trong 2.7.0. Vì repo công khai và các bản trước đã phát
+  hành, **chi tiết về điểm yếu của code đã phát hành không nằm trong file này**: các yêu cầu R1–R7 chỉ nêu hành vi đúng
+  sau khi sửa; bằng chứng, test đỏ và cách tái hiện đã gửi điều phối bằng tin nhắn (2026-12-25, hai tin "result (1)" và
+  "result (2)").
+- Xếp hạng: **blocker** (không ship khi chưa sửa) · **should** (sửa trong 2.7.0 nếu bản sửa giữ được nhỏ) ·
+  **can wait** (backlog 2.8.0).
+
+## 1. Kết quả tổng quát
+
+Năm epic ghép lại không phá nhau ở các điểm đã thử, trừ ba chỗ nhỏ (R8, R9 và các mục can wait). Phần phải sửa trước
+khi ship chủ yếu nằm ở code có từ trước 2.7.0, tìm thấy khi rà mọi mount trong `apps/cms/src/index.ts`.
+
+Đã thử và **giữ được** (không cần việc gì):
+
+| Chỗ giao | Cách thử | Kết quả |
+|---|---|---|
+| Scoped key × mọi route mới | 809 cặp method × path của app thật, so scoped key với site key thường, cờ bật và tắt; 119 MCP tool; 28 skill gửi làm goal | Allow-list; không route hay tool nào của epic khác mở thêm cho scoped key. D12 đúng trên mọi route |
+| Approval hết hạn × run đang chờ | sweep rồi đọc `GET /agent/runs/:id/result` bằng admin và scoped key; huỷ rồi duyệt; TTL `null` rồi đặt lại | Kết quả parse đúng `runResultV1Schema`, `stopReason: approval_expired`; không chạy hai lần; approval cũ không hết hạn |
+| Catalog × settings/import/restore | sáu đường ghi, API key, rollback sau import | Cờ `humanOnly` không bật được nếu không có người; rollback sau import trả `409 ROLLBACK_CONFLICT`; thay đổi có hiệu lực ngay |
+| Mail của flow × mail của form | đọc và chạy | Hai ngân sách tách nhau; một submission tối đa một thông báo cộng một lần gửi mỗi node `mail` |
+| PII của form vào flow | đọc `flow_runs.input` sau khi chạy | Đã che (`[masked]`) |
+| Xoá, SAR, RLS trên bảng mới | xoá user và site có dòng ở mọi bảng mới; kết nối `NOBYPASSRLS` hai site | Cascade đủ bảy bảng; cô lập hai site giữ; `flow_mail_sends` chỉ giữ số đếm và hash |
+| Migration `0094`–`0097` | database 2.6 đã có 300 000 goal và run, 501 API key, flow, approval đang chờ | 2,6 giây; chạy lại không làm gì; `rls-policies.sql` áp hai lần sạch |
+| Mọi cờ mới tắt | 11 feature trong catalog, route forms, MCP tool | Không đổi hành vi ngoài những gì CHANGELOG đã ghi |
+| Bản vá quyền của extension tool (E02) | đọc mọi nơi dựng harness | Đủ ở mọi harness có thể thả một approval; còn lại đúng ca của B354 |
+
+Chưa kiểm: runtime Cloudflare Workers thật, Studio trong trình duyệt, transport mail thật, GraphQL trong phép quét route.
+
+## 2. Yêu cầu
+
+### Blocker
+
+**R1 — Editorial theo quyền của người gọi.** Mọi route dưới `/api/v1/editorial` chỉ làm việc trên item mà người gọi có
+quyền tương ứng theo collection, row rule và field rule mà `ItemService` đang dùng.
+1. Gửi review cần quyền `update` trên item đó.
+2. Duyệt hoặc từ chối cần quyền `update` trên item đó và một user đăng nhập LumiBase; API key và phiên impersonation
+   nhận `403`.
+3. Hàng đợi review chỉ trả review của item mà người gọi đọc được.
+4. Token của realm `frontend` và tài khoản không có Studio access nhận `403 APP_ACCESS_DENIED`.
+
+**R2 — Releases theo quyền trên từng item.** Một release là một lần ghi vào mọi item trong nó.
+1. Thêm item vào release cần quyền `update` trên item đó.
+2. Tạo, sửa, đặt lịch, xoá release cần quyền `update` trên mọi item đang có trong release.
+3. Đọc release chỉ liệt kê item người gọi đọc được; release không có item nào đọc được và không do người gọi tạo trả `404`.
+4. Publish theo lịch chỉ publish những gì người đặt lịch được phép ghi tại lúc đặt lịch và lúc thêm item.
+5. Token của realm `frontend` nhận `403`.
+
+**R3 — Health probe chỉ đọc.** `GET /health` và `/health/ready` vẫn phát hiện queue chết nhưng không ghi job nào.
+Dữ liệu probe cũ được dọn một lần.
+
+### Should
+
+**R4 — Thống kê pageview.** `GET /api/v1/pageviews/stats` chỉ cho site admin; khoảng ngày tối đa 366 ngày (`400
+INVALID_QUERY` nếu hơn). Không thêm endpoint.
+
+**R5 — Push.** `/api/v1/push/*` chỉ cho user có Studio access; `POST /push/test` chỉ cho site admin.
+
+**R6 — Translations.** Các route ghi của `/api/v1/translations` (tạo, sửa, xoá, bulk, import) chỉ cho site admin. Đọc
+giữ nguyên.
+
+**R7 — Utils.** `/api/v1/utils/render-template` và `/utils/revalidate` chạy sau chuỗi middleware xác thực của `api`;
+`revalidate` chỉ cho site admin và phải chạy được (hiện trả `500` trong phép thử của tôi).
+
+**R8 — Flow do form kích hoạt chạy một lần.** Một job `flow:event` của form submission được giao lại không chạy flow lần
+hai và không gửi mail lần hai, như CHANGELOG 2.7.0 đã hứa cho mọi job. Code mới của 2.7.0.
+
+**R9 — Hạn duyệt không đổi qua import/restore bởi phiên không phải người của LumiBase.** `agentApprovals` trong
+`POST /config/import` và `POST /admin/restore` theo cùng luật với `PUT /agent/approvals/policy` và `POST /settings`
+(`isLocalHumanDecider`); nếu không thì giữ giá trị của site và trả cảnh báo `SETTING_HUMAN_ONLY_FIELD`. Code mới của 2.7.0.
+
+**R10 — Email khôi phục admin path (#1346).** Khi có kênh email, `POST /api/v1/admin/security/forgot-path` gửi thật;
+phản hồi vẫn là `200` chung. Nếu bản sửa vượt cỡ nêu ở `tasks.md` thì chuyển backlog B409.
+
+**R11 — Docs và CHANGELOG nói đúng.** Mục Security của CHANGELOG bảo người vận hành nâng cấp, nêu rằng không có
+backport, và **không** mô tả cách khai thác bản cũ. Upgrade note cho R1–R7. Ba câu docs cho các mục can wait có ảnh
+hưởng tới người vận hành (§3: B400, B401, B402, B403).
+
+### Can wait (backlog 2.8.0, không chặn)
+
+Xem `tasks.md` §C. Không mục nào làm lộ dữ liệu hay cho ghi trái quyền.
+
+## 3. Issue đang mở
+
+| Issue | Kết luận | Bằng chứng |
+|---|---|---|
+| #1252 (1) anomaly lock | **đã sửa** với end user của pool riêng của site: trả `401 INVALID_CREDENTIALS` như sai mật khẩu | đọc `routes/auth.ts` (nhánh `pool.poolId !== DEFAULT_IDENTITY_POOL_ID`); chưa đo thời gian phản hồi |
+| #1252 (2) Redis lúc đang kết nối | **đã sửa một phần**: `RedisCacheProvider` xếp hàng đúng (4 test xanh); `RedisRateLimiter` dùng chung client thì 19/20 lời gọi đầu tiên đồng thời bị từ chối | test tạm trên Redis thật. Cửa sổ là lúc process vừa khởi động. Can wait → B405 |
+| #1252 (3) test nhạy `LUMIBASE_ENV` | **thật**, chỉ là test: `mcp-oauth-hosted-client.e2e` đỏ 4/5 khi `LUMIBASE_ENV=development`, còn `golden-path.e2e` lại cần đúng giá trị đó | chạy hai lần với hai env. CI đặt env theo job nên xanh. Can wait → B406 |
+| #1317 thứ tự Change Feed | **đã sửa** cho một người gọi: route `/settings` và `ConfigService` chờ publish xong | 4 lượt × 8 lần ghi liên tiếp qua REST và qua skill: đúng thứ tự. Hai request đồng thời vẫn có thể xen nhau (giới hạn đã nêu trong issue, phương án 1) |
+| #1346 email khôi phục | **thật** | test tạm: sender cấu hình rồi vẫn ghi log "skipping delivery". R10 |
+
+## 4. Quyết định của chủ repo (không quyết ở đây)
+
+**B352 — có thêm skill nào vào nhóm chỉ-người-duyệt không** (`runFlow`, `triggerDeployment`,
+`promoteExperimentWinner`, `applyThemeOverrides`, `deleteWebhook`, `deleteFlow`).
+- Phương án: (a) giữ nguyên; (b) thêm cả sáu; (c) chỉ thêm những skill có tác động ra ngoài hoặc không đảo được:
+  `triggerDeployment`, `deleteFlow`, `deleteWebhook`.
+- Hỏng gì: automation đang duyệt các skill này bằng API key, OAuth token hoặc agent reviewer sẽ nhận
+  `403 HUMAN_APPROVAL_REQUIRED`; agent có grant L3/L4 không còn tự chạy `runFlow`, tức mọi lịch tự động dựa vào agent
+  chạy flow phải có người bấm.
+- Đề xuất: (c). `runFlow` đã bị chặn bởi cờ `flows.mail`, danh sách người nhận và ngân sách; hai skill còn lại đảo được.
+
+**B353 — xoay một API key đã thu hồi làm key hoạt động lại.**
+- Phương án: (a) giữ; (b) `409 API_KEY_REVOKED` ở cả REST và skill; muốn dùng lại thì tạo key mới.
+- Hỏng gì với (b): quy trình nào dùng "rotate" như nút mở lại key sẽ phải tạo key mới và gắn lại role, policy.
+- Đề xuất: (b). Thu hồi nên là điểm cuối; hiện một dòng audit `api_key_revoked` không còn đúng sau một lần rotate, và
+  với scoped key thì key lấy lại cả lịch sử run của scope.
+
+**B354 — ngữ cảnh quyền của lời gọi đã duyệt khi bên yêu cầu không có principal; loader của extension dùng giá trị dự phòng.**
+- Phương án: (a) giữ: job không principal chạy với quyền hệ thống, extension nhận quyền của request duyệt; (b) từ chối
+  thực thi (`APPROVAL_PROVENANCE_MISSING`) khi không dựng được ngữ cảnh của bên yêu cầu; (c) chạy extension không có
+  quyền đọc/ghi item nào trong ca đó.
+- Hỏng gì với (b): approval do reconciler và job nền không có user tạo ra cho extension tool sẽ không duyệt được nữa
+  cho tới khi job mang principal; (c) chỉ làm hỏng extension tool cần đọc item trong đúng ca đó.
+- Đề xuất: (c) cho 2.7.0 vì nhỏ và đóng kín mặc định; (b) cùng việc nạp lại bundle ở mỗi lời gọi để 2.8.0. Rủi ro
+  hiện tại thấp: bên yêu cầu trong ca này vốn chạy với quyền hệ thống, và người duyệt phải là admin đăng nhập.
