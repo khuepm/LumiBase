@@ -222,7 +222,10 @@ describe.skipIf(!hasDbIntegrationUrl)('site API key and the control plane — DB
   });
 
   it('refuses the key the tools that decide on the caller themselves', async () => {
-    expect((await call(tokens.key, 'listFormSubmissions', { form: 'contact' })).status).toBe('denied');
+    const submissions = await call(tokens.key, 'listFormSubmissions', { form: 'contact' });
+    expect(submissions.status).toBe('denied');
+    // Refused for the capability, not because forms happen to be off here.
+    expect(submissions.text).toContain('Insufficient capabilities');
     for (const [tool, args] of [
       ['listAgentRuns', {}],
       ['getAgentRun', { runId: 'run_mcpkey' }],
