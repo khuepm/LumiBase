@@ -85,6 +85,8 @@ kết quả chưa kiểm.
    `formatSafeError` kèm `siteId` và tên collection (không kèm dữ liệu item), và tên collection
    SHALL nằm trong `meta.failedCollections`. Danh sách này SHALL chỉ chứa collection mà người
    gọi có quyền `read`; index chưa tồn tại (`index_not_found`) SHALL NOT tính là lỗi.
+   IF **mọi** collection được search đều lỗi (ít nhất một collection đã được thử) THEN route SHALL
+   trả `503` như nhánh một collection, không trả `200` với `data` rỗng.
 3. WHEN engine không trả Hit nào THEN route SHALL NOT gọi Postgres cho Live check.
 4. Hành vi khi `runtime.search` vắng (`503`) và khi engine lỗi (`503`) SHALL không đổi.
 
