@@ -55,15 +55,15 @@ về bị freeze; ví dụ trong README biên dịch được (import nó trong 
 
 ## Slice 1 — Release flags: `humanOnly`, flag mới, tách hàm ghi (Req 7.1, 7.4; §3, §7)
 
-- [ ] `cms/modules/release-flags/registry.ts`: field `humanOnly?`; đánh dấu
+- [x] `cms/modules/release-flags/registry.ts`: field `humanOnly?`; đánh dấu
       `content-os.veto-window`, `content-os.agent-review`; thêm flag
       `feature-lifecycle.agent-writes` (đúng §3); `defineReleaseFlags` ném khi `humanOnly` mà
       không `siteToggle`; `organizationDefaultable` loại `humanOnly`.
-- [ ] `cms/modules/release-flags/human-only.ts` (mới): `isHumanPrincipal(auth)`,
+- [x] `cms/modules/release-flags/human-only.ts` (mới): `isHumanPrincipal(auth)`,
       `humanOnlyLoosenings(settingsKey, before, after, registry)` — thuần.
-- [ ] `cms/modules/release-flags/service.ts`: tách `writeSiteSettingsFields` và
+- [x] `cms/modules/release-flags/service.ts`: tách `writeSiteSettingsFields` và
       `refreshSiteReleaseCache`; `saveSiteReleaseValues` gọi hai hàm đó.
-- [ ] `routes.ts` `GET /`: admin thấy thêm `humanOnly`.
+- [x] `routes.ts` `GET /`: admin thấy thêm `humanOnly`.
 
 **Test**
 - `registry.test.ts` (thêm ca, không sửa ca cũ): ba flag `humanOnly`; `organizationDefaultable`
@@ -83,11 +83,11 @@ về bị freeze; ví dụ trong README biên dịch được (import nó trong 
 
 ## Slice 2 — Đóng đường vòng `upsertSetting` (Req 8; §8)
 
-- [ ] `cms/services/settings-write-guard.ts`: thêm `'SETTING_MANAGED'` vào
+- [x] `cms/services/settings-write-guard.ts`: thêm `'SETTING_MANAGED'` vào
       `SettingWriteErrorCode`. **Không** thêm phép kiểm nào vào `assertSettingWritable`.
-- [ ] `cms/services/config-service.ts`: dep `managedKeys?`, mặc định
+- [x] `cms/services/config-service.ts`: dep `managedKeys?`, mặc định
       `new Set(siteSettingsKeysOf(RELEASE_FLAGS))`; `upsertSetting` và `deleteSetting` từ chối.
-- [ ] (sau slice 3) `cms/routes/ai.ts:213`, `cms/routes/mcp.ts:187`: truyền
+- [x] (sau slice 3) `cms/routes/ai.ts:213`, `cms/routes/mcp.ts:187`: truyền
       `managedSettingsKeys(FEATURE_CATALOG)`. Ở slice này để mặc định.
 
 **Test** `cms/services/__tests__/config-service-managed-keys.test.ts` và một suite DB:
@@ -244,7 +244,7 @@ chạy qua wrapper RLS. Không được → dùng `SET TRANSACTION READ ONLY` v�
       (`source: 'rest_flags'`, `skipCustomChecks`), giữ nguyên validation, response, audit.
 - [x] `packages/contracts/src/feature-catalog/api.ts`: Zod cho body/response REST (Studio và
       SDK dùng chung).
-- [ ] OpenAPI/`hono-api-spec.md` (cả hai locale; stamp ở slice 11).
+- [x] OpenAPI/`hono-api-spec.md` (cả hai locale; stamp ở slice 11).
 
 **Test** `routes.db.integration.test.ts` (module mới)
 - ma trận quyền: ẩn danh 401; member 403 trên mọi route; site admin 200; API key admin 200 trên

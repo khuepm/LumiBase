@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { expandRefs, loadCatalog, parseRequirements, parseTasks, parseTestFile, query, runCommand } from '../test-catalog.mjs';
+import { expandRefs, loadCatalog, parseRequirements, parseTasks, parseTestFile, query, runCommand, testNeeds, titlePattern } from '../test-catalog.mjs';
 
 const REQUIREMENTS = `# Requirements
 
@@ -55,7 +55,7 @@ function repo(catalog, { requirements = REQUIREMENTS, tests = { 'apps/cms/src/__
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), text);
   };
-  write('.kiro/specs/demo/requirements.md', requirements);
+  if (requirements !== null) write('.kiro/specs/demo/requirements.md', requirements);
   write('.kiro/specs/demo/tasks.md', tasks);
   write('.kiro/specs/demo/test-catalog.json', JSON.stringify(catalog));
   write('.kiro/steering/out-of-scope-backlog.md', '| B166 | 2026-01-01 · demo | bug | `runs.ts` | A run executes twice. |\n');
@@ -71,7 +71,7 @@ const COMPLETE = {
   files: { runs: 'apps/cms/src/__tests__/runs.test.ts' },
   requirements: {
     '1.1': { tests: ['runs :: claims a run once'] },
-    '1.2': { tests: ['runs :: drops %s'], gaps: ['No case for two consumers.'] },
+    '1.2': { tests: ['runs :: drops %s'], gaps: ['No case for two consumers. [owner: someone]'] },
     '2.1': { noTest: 'Reviewed by hand.' },
   },
 };
@@ -101,6 +101,9 @@ test('expands ranges of criteria the way tasks.md writes them', () => {
 test('reads tasks, their state and the criteria they name', () => {
   const tasks = parseTasks('### Slice 2 (Req 2.1)\n\n- [x] 2.1 claim\n  - _Requirements: 1.1–1.2_\n- [ ] 2.2 sweep\n');
   assert.deepEqual(tasks.map((t) => [t.done, t.refs.sort()]), [[true, ['1.1', '1.2', '2.1']], [false, ['2.1']]]);
+  // A heading that names criteria and has no checkbox is a task of its own, with the tests it asks for.
+  const headed = parseTasks('### T3 — Health probe (R3)\n- **File:** x\n- **Test:** (a) 50 calls, 0 jobs\n- **Xong khi:** green\n');
+  assert.deepEqual(headed.map((t) => [t.done, t.refs, t.tests]), [[null, ['3'], ['(a) 50 calls, 0 jobs']]]);
 });
 
 test('finds test titles behind each-tables and generics, and the @covers comment above a test', () => {
@@ -139,6 +142,25 @@ test('refuses a criterion with neither a test nor a stated reason, and one that 
   });
 });
 
+test('reads the other heading styles, and a requirement without numbered criteria as one criterion', () => {
+  const parsed = parseRequirements('### R1 — Scope\n\n1. First.\n\n**R3 — Probe is read-only.** It writes no job.\nOld data is cleaned once.\n\n### Requirement 5b — Erasure\n\n1. Gone.\n');
+  assert.deepEqual(parsed.map((r) => [r.id, r.criteria.map((c) => c.id)]), [['1', ['1.1']], ['3', ['3']], ['5b', ['5b.1']]]);
+  assert.equal(parsed[1].criteria[0].text, 'Probe is read-only. It writes no job. Old data is cleaned once.');
+});
+
+test('until an epic ships, a task that names a criterion is its planned case; a catalog ahead of its spec is not checked', () => {
+  const ahead = { epic: 'E98', release: '0.0.0', status: 'building', requirements: {} };
+  withRepo(ahead, { tasks: '### S1 (Req 1)\n- [ ] claim\n  - Test: two consumers, one run\n### S2\n- [ ] history\n  - _Requirements: 2.1_\n' }, (root, catalog) => {
+    assert.deepEqual(catalog.problems, []);
+    assert.deepEqual(catalog.epics[0].requirements[0].criteria[0].tasks[0].tests, ['two consumers, one run']);
+  });
+  withRepo({ ...ahead, status: 'shipped' }, { tasks: '### S1 (Req 1, 2.1)\n- [x] all\n' }, (root, catalog) => assert.equal(catalog.problems.length, 3));
+  withRepo(ahead, { requirements: null }, (root, catalog) => {
+    assert.deepEqual(catalog.problems, []);
+    assert.equal(catalog.epics[0].specMissing, true);
+  });
+});
+
 test('planned cases stand in for tests only until the epic ships', () => {
   const planned = structuredClone(COMPLETE);
   planned.requirements['2.1'] = { planned: ['PATCH a flow → one revision holding the state before'] };
@@ -163,8 +185,66 @@ test('answers by epic, criterion, backlog id and text, with the command that run
     assert.deepEqual(query(catalog, ['two consumers']).hits.map((h) => h.id), ['1.2']);
     assert.equal(
       runCommand(root, 'apps/cms/src/__tests__/runs.test.ts', 'drops %s'),
-      'pnpm -F @lumibase/cms exec vitest run src/__tests__/runs.test.ts -t "drops"',
+      "pnpm -F @lumibase/cms exec vitest run src/__tests__/runs.test.ts -t 'drops .*'",
     );
+  });
+});
+
+test('a test name becomes a literal pattern with its placeholders left open', () => {
+  assert.equal(titlePattern('refuses $label (path "%s", %o) [1+1]'), 'refuses .* \\(path ".*", .*\\) \\[1\\+1\\]');
+  assert.equal(titlePattern('keeps the newest ${KEPT}'), 'keeps the newest .*');
+});
+
+test('names the runner and the services a test needs', () => {
+  assert.equal(runCommand('/x', 'scripts/__tests__/a.test.mjs', "isn't lost"), "node --test --test-name-pattern='isn'\\''t lost' scripts/__tests__/a.test.mjs");
+  assert.match(runCommand('/x', 'e2e/a.spec.ts', 'opens', "import { test } from '@playwright/test';"), /playwright test e2e\/a\.spec\.ts -g 'opens' --trace off$/);
+  assert.deepEqual(testNeeds('a.db.integration.test.ts', 'process.env.REDIS_URL'), ['Postgres (DATABASE_URL)', 'Redis (REDIS_URL)']);
+  assert.deepEqual(testNeeds('a.test.ts', ''), []);
+});
+
+test('answers for a file: its own tests, the tests that import it, and the tasks that name it', () => {
+  const tests = {
+    'apps/cms/src/__tests__/runs.test.ts': `import { claim } from '../services/runs';\n${TEST_FILE}`,
+    'apps/cms/src/services/runs.ts': 'export const claim = 1;\n',
+  };
+  const tasks = '### S2\n- [x] history\n  - File: `apps/cms/src/services/history.ts`\n  - _Requirements: 2.1_\n';
+  withRepo(COMPLETE, { tests, tasks }, (root, catalog) => {
+    assert.deepEqual(query(catalog, ['apps/cms/src/services/runs.ts']).hits.map((h) => [h.id, h.why]), [
+      ['1.1', 'exercised by its tests'], ['1.2', 'exercised by its tests'], ['1.2a', 'exercised by its tests'],
+    ]);
+    assert.deepEqual(query(catalog, ['apps/cms/src/__tests__/runs.test.ts']).hits.map((h) => h.why), ['test', 'test', 'test']);
+    assert.deepEqual(query(catalog, ['apps/cms/src/services/history.ts']).hits.map((h) => [h.id, h.why]), [['2.1', 'named by its task']]);
+  });
+});
+
+test('answers for a release flag or feature only when the source declares it, and suggests what a miss may have meant', () => {
+  const tests = {
+    'apps/cms/src/__tests__/runs.test.ts': TEST_FILE,
+    'apps/cms/src/modules/release-flags/registry.ts': "export const flags = [{ key: 'runs.once' }];\n",
+    'apps/cms/src/modules/runs/feature.descriptor.ts': "export const featureDescriptor = { key: 'runs' };\n",
+  };
+  withRepo({ ...COMPLETE, flags: ['runs.once'], features: ['runs'] }, { tests }, (root, catalog) => {
+    assert.deepEqual(catalog.problems, []);
+    assert.equal(query(catalog, ['runs.once']).hits.length, 4);
+    assert.deepEqual(query(catalog, ['dem0']).suggestions, ['demo']);
+  });
+  withRepo({ ...COMPLETE, flags: ['runs.twice'], features: ['walks'] }, { tests }, (root, catalog) => {
+    assert.deepEqual(catalog.problems.map((p) => p.replace(/^.*json: /, '')), [
+      'flag "runs.twice" is not declared in apps/cms/src/modules/release-flags/registry.ts',
+      'feature "walks" is not declared by a feature descriptor',
+    ]);
+  });
+});
+
+test('a gap needs a backlog id or an owner, and noTest a reason', () => {
+  const loose = structuredClone(COMPLETE);
+  loose.requirements['1.2'].gaps = ['No case for two consumers.', 'Tracked. (B166)'];
+  loose.requirements['2.1'] = { noTest: 'n/a' };
+  withRepo(loose, {}, (root, catalog) => {
+    assert.deepEqual(catalog.problems.map((p) => p.replace(/^.*json: /, '').slice(0, 39)), [
+      '1.2: a gap needs a backlog id (B123) or',
+      '2.1: noTest needs a reason',
+    ]);
   });
 });
 
