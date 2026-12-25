@@ -249,7 +249,7 @@ export class ErasureService {
       .update(erasureRequests)
       .set({
         status: pending ? 'failed' : 'completed',
-        completedAt: new Date(),
+        completedAt: pending ? null : new Date(),
         scope: pending ? { ...rest, searchPending: { action, ids: report.failed } } : rest,
         ...(recordCount === undefined ? {} : { recordCount }),
       })

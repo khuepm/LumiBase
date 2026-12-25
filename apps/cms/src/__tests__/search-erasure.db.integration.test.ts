@@ -139,7 +139,7 @@ describe.skipIf(!hasDbIntegrationUrl)('search removal on erasure and retention (
       const request = await confirmed(svc, 'ann');
       search.failDelete = true;
       const first = await svc.execute(request, action);
-      expect(first).toMatchObject({ status: 'failed', recordCount: 1, search: { removed: 0, queued: 0, skipped: 0, failed: 1 } });
+      expect(first).toMatchObject({ status: 'failed', completedAt: null, recordCount: 1, search: { removed: 0, queued: 0, skipped: 0, failed: 1 } });
       const [row] = await db.select().from(items).where(eq(items.id, id));
       expect(row?.dekWrapped ?? null).toBeNull();
       expect(row === undefined).toBe(action === 'hard_delete');
@@ -150,6 +150,7 @@ describe.skipIf(!hasDbIntegrationUrl)('search removal on erasure and retention (
       search.failDelete = false;
       const done = await svc.execute(request);
       expect(done).toMatchObject({ status: 'completed', recordCount: 1, search: { removed: 1, failed: 0 } });
+      expect(done!.completedAt).toBeInstanceOf(Date);
       expect(done!.scope).not.toHaveProperty('searchPending');
       expect(search.has(id)).toBe(false);
       expect(await audit('erasure_search_retried')).toHaveLength(2);
@@ -184,6 +185,19 @@ describe.skipIf(!hasDbIntegrationUrl)('search removal on erasure and retention (
     await svc.execute(await confirmed(svc, 'ann'), action);
     expect(search.has(id)).toBe(false);
     expect(search.docs.get(other)!.has(id)).toBe(true);
+  });
+
+  it('a retry removes the document when the id is in use in another collection only', async () => {
+    const { id } = await create('ann');
+    const svc = erasure();
+    const request = await confirmed(svc, 'ann');
+    search.failDelete = true;
+    await svc.execute(request);
+    search.failDelete = false;
+    const [visits] = await db.insert(collections).values({ siteId: SITE, name: 'visits' }).returning();
+    await db.insert(items).values({ id, siteId: SITE, collectionId: visits!.id, status: 'draft', data: {} });
+    expect(await svc.execute(request)).toMatchObject({ status: 'completed', search: { removed: 1, failed: 0 } });
+    expect(search.has(id)).toBe(false);
   });
 
   it('a retry leaves the document of a new item that took the id', async () => {

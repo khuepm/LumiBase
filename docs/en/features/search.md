@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-12-25T06:49:11.529Z
+version: 10
+lastUpdated: 2026-12-25T06:51:14.717Z
 sourceLang: en
-contentHash: 94df72308d1cb371
-codeVerified: 2026-12-25T06:49:11.529Z
-codeVerifiedHash: 94df72308d1cb371
+contentHash: a1482b3c3f095992
+codeVerified: 2026-12-25T06:51:14.717Z
+codeVerifiedHash: a1482b3c3f095992
 codeVerifiedClaims: 18
 ---
 
@@ -170,11 +170,11 @@ well, and report the outcome.
 | Count | Meaning |
 |-------|---------|
 | `removed` | The engine accepted the removal |
-| `queued` | `MEILISEARCH_HOST` is not set where this ran, so only the queue job was sent |
+| `queued` | `MEILISEARCH_HOST` is not set where this ran, so only the queue job was sent. The removal is not confirmed; a [reindex](#reindex) that ends `complete` settles it |
 | `skipped` | Neither an engine nor a queue is configured |
 | `failed` | The engine or the queue refused. The item itself is erased; its document may still be in the engine |
 
-- **Erasure:** `POST /api/v1/admin/erasure/:id/execute` returns the counts as `search`, and the `data_erased` audit entry holds them with the ids (`failedIds`, at most 100). With a failure the request ends as `failed` although the items are erased. Call `execute` on the same request again: it only repeats the search removal, writes `erasure_search_retried`, and the request becomes `completed`.
+- **Erasure:** `POST /api/v1/admin/erasure/:id/execute` returns the counts as `search`, and the `data_erased` audit entry holds them with the ids (`failedIds`, at most 100). With a failure the request is `failed` with `completedAt: null`: **the items are erased, and only the search removal is pending**. Call `execute` on the same request again. It repeats the search removal only, writes `erasure_search_retried`, and the request becomes `completed`.
 - **Retention** (`hard_delete`, `crypto_shred`): the `retention_applied` audit entry holds the same counts and ids. Items are deleted on time even when the engine is down. The queue job is retried; if the engine still has a document after that, [reindex](#reindex) the collection.
 - **Crypto-shredding** keeps the item, but its document is removed, and an index job that was still waiting is not applied. The next write or reindex adds it to search again with what the items API still shows: its unencrypted fields.
 

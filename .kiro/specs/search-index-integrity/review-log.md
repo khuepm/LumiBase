@@ -46,6 +46,19 @@
 
 Reindex không còn giải mã gì, nên không dừng ở item đã mất khoá.
 
+## Verdict 1 của research (diff tới `01178e0`): changes required
+
+| # | Phát hiện | Xử lý |
+|---|---|---|
+| F1 | Lần thử lại của erasure chỉ xét id theo site, không theo collection | Dùng `liveItemIds` (site + collection). Ca "a retry removes the document when the id is in use in another collection only", đỏ trước khi sửa |
+| F2 | Job xếp hàng trước nâng cấp, không có `envelope`, của item đã shred | Worker bỏ field mã hoá (1.7); ca "is taken out of a job queued before an item lost its key". Tài liệu còn lại chỉ có field mà items API vẫn trả (O10, research chấp nhận) |
+| F3 | TS2353 trong `cloudflare-content-queue.test.ts` | Sửa kiểu |
+| F4 | Reindex dừng ở item đã shred | Reindex không còn giải mã; ca "a reindex goes past an item whose key was destroyed" |
+| F5 | CHANGELOG chưa nói không backport | Thêm |
+| F6 | Request `failed` có `completedAt` | `null` cho tới khi việc xoá khỏi search xong; docs nói rõ item đã bị xoá |
+
+O6 và O10 được research chấp nhận.
+
 ## Kết quả thực hiện
 
 **Kiểm đột biến** (mỗi dòng: bỏ phép kiểm ⇒ số test đỏ; đã hoàn nguyên)

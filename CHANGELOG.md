@@ -228,7 +228,8 @@ _No unreleased changes yet._
 ### Fixed
 - **Security: search** returns an item only when the items API would return it to the same caller at that moment. This includes row
   rules on system columns such as `status`, and deleted items are never returned. `meta.liveChecked` reports the check, and
-  `meta.failedCollections` names collections a cross-collection search could not reach. We advise upgrading.
+  `meta.failedCollections` names collections a cross-collection search could not reach. We advise upgrading; this is not
+  backported to earlier versions.
 - **Erasure, retention and crypto-shredding** remove the item from the search engine and report a removal that was not
   confirmed, in the response of the erasure and in the audit log.
 - **Security: encrypted fields** are not part of the search document, on any write path, and search leaves them out of

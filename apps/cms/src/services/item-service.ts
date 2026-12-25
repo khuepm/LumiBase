@@ -136,6 +136,7 @@ import {
 } from './content-invalidation';
 import { runSiteTransaction, type SiteTransaction } from './rls-transaction';
 import { queueAccepts } from './queue-routing';
+import { liveItemIds } from './search-orphans';
 import { newSearchRemovalReport, removeFromSearch, type SearchRemovalReport } from './search-removal';
 import {
   CASTABLE_OPS,
@@ -2942,13 +2943,8 @@ export class ItemService {
     opts: { keepLive: boolean },
   ): Promise<SearchRemovalReport> {
     const report = newSearchRemovalReport();
-    const live = opts.keepLive && ids.length > 0
-      ? await this.deps.db
-          .select({ id: items.id })
-          .from(items)
-          .where(and(scopeSite(items.siteId, this.deps.siteId), inArray(items.id, [...ids]), isNull(items.deletedAt)))
-      : [];
-    const skip = new Set(live.map((row) => row.id));
+    // In this collection: the same id elsewhere belongs to another index.
+    const skip = opts.keepLive ? await liveItemIds(this.deps.db, this.deps.siteId, collectionName, ids) : new Set<string>();
     for (const id of ids) if (!skip.has(id)) await removeFromSearch(this.deps, collectionName, id, report);
     return report;
   }

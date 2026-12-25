@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-12-25T06:49:11.529Z
+version: 10
+lastUpdated: 2026-12-25T06:51:14.717Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 94df72308d1cb371
+sourceHash: a1482b3c3f095992
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T06:49:11.529Z
-codeVerifiedHash: 94df72308d1cb371
+codeVerified: 2026-12-25T06:51:14.717Z
+codeVerifiedHash: a1482b3c3f095992
 codeVerifiedClaims: 18
 ---
 
@@ -172,11 +172,11 @@ vào queue, và báo kết quả.
 | Số đếm | Ý nghĩa |
 |-------|---------|
 | `removed` | Engine đã nhận yêu cầu xoá |
-| `queued` | `MEILISEARCH_HOST` không được đặt ở nơi chạy, nên chỉ có job queue được gửi |
+| `queued` | `MEILISEARCH_HOST` không được đặt ở nơi chạy, nên chỉ có job queue được gửi. Việc xoá chưa được xác nhận; một lượt [reindex](#reindex) kết thúc ở `complete` sẽ giải quyết |
 | `skipped` | Không cấu hình cả engine lẫn queue |
 | `failed` | Engine hoặc queue từ chối. Bản thân item đã bị xoá; document của nó có thể còn trong engine |
 
-- **Erasure:** `POST /api/v1/admin/erasure/:id/execute` trả về các số đếm trong `search`, và mục audit `data_erased` giữ chúng kèm id (`failedIds`, tối đa 100). Khi có lỗi, yêu cầu kết thúc ở `failed` dù item đã bị xoá. Gọi lại `execute` trên chính yêu cầu đó: nó chỉ lặp lại việc xoá khỏi search, ghi `erasure_search_retried`, và yêu cầu chuyển sang `completed`.
+- **Erasure:** `POST /api/v1/admin/erasure/:id/execute` trả về các số đếm trong `search`, và mục audit `data_erased` giữ chúng kèm id (`failedIds`, tối đa 100). Khi có lỗi, yêu cầu ở trạng thái `failed` với `completedAt: null`: **item đã bị xoá, chỉ còn việc xoá khỏi search là chưa xong**. Gọi lại `execute` trên chính yêu cầu đó. Nó chỉ lặp lại việc xoá khỏi search, ghi `erasure_search_retried`, và yêu cầu chuyển sang `completed`.
 - **Retention** (`hard_delete`, `crypto_shred`): mục audit `retention_applied` giữ cùng các số đếm và id. Item vẫn bị xoá đúng hạn kể cả khi engine ngừng hoạt động. Job queue được thử lại; nếu sau đó engine vẫn còn document, hãy [reindex](#reindex) collection đó.
 - **Crypto-shredding** giữ lại item, nhưng document của nó bị xoá, và job index còn đang chờ không được áp dụng. Lần ghi hoặc reindex kế tiếp đưa item trở lại search với những gì items API vẫn hiển thị: các field không mã hoá.
 

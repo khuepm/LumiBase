@@ -9,7 +9,7 @@ import { searchRouter } from '../routes/search';
 import { itemServiceForPrincipal, itemServiceForSystem } from '../services/item-service-factory';
 import type { MagicContext } from '../services/permission-dsl';
 import { PermissionService, type CompiledPermission } from '../services/permission-service';
-import { dbCurrentItemReader, processSearchIndexJob, type SearchIndexJob } from '../services/content-indexing-worker';
+import { dbCurrentItemReader, processSearchIndexJob, searchSnapshotHash, type SearchIndexJob } from '../services/content-indexing-worker';
 
 /** Encrypted fields are not part of the search document, and search never returns them (E16 slice 1.7). */
 
@@ -174,6 +174,18 @@ describe.skipIf(!hasDbIntegrationUrl)('search and encrypted fields (real Postgre
       l10n: { defaultLanguage: 'en', languages: [{ code: 'en', chain: ['en'] }], fields: ['ssn'], blocks: [], templates: {}, plain: ['ssn', 'title'] },
     };
     await processSearchIndexJob(search, queuedBefore, new Set(), dbCurrentItemReader(db));
+    expectClean(document(id));
+  });
+
+  it('is taken out of a job queued before an item lost its key', async () => {
+    await db.insert(settings).values({ siteId: SITE, key: 'encryption.envelope', value: { enabled: true } });
+    const { id } = (await system().create('patients', { data: DATA })) as { id: string };
+    const [row] = await db.select().from(items).where(and(eq(items.siteId, SITE), eq(items.id, id)));
+    // As earlier versions queued it: the value in `data`, no `envelope` marker.
+    const job: SearchIndexJob = { siteId: SITE, collection: 'patients', id, data: DATA, dataHash: await searchSnapshotHash(row!.data) };
+    await system().cryptoShred('patients', id);
+    expect(document(id)).toBeUndefined();
+    await processSearchIndexJob(search, job, new Set(), dbCurrentItemReader(db));
     expectClean(document(id));
   });
 
