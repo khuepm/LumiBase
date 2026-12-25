@@ -134,23 +134,25 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only approval decisions — DB inte
     { route: '/ai', path: (p: { agentId: string; legacyId: string }) => `/ai/approvals/${p.legacyId}/decide` },
   ];
 
-  const REFUSED: Array<{ label: string; auth: AuthPrincipal }> = [
-    { label: 'an organization API key', auth: orgKey },
-    { label: 'an MCP OAuth token', auth: { ...admin, oauth: { issuer: 'https://idp.invalid', resource: 'r', scopes: [] } } },
-    { label: 'an identity asserted by another system', auth: delegated },
-    { label: 'a session acting as another user', auth: impersonated },
-    { label: 'a session from an external issuer', auth: external },
-    { label: 'an end-user session of the site frontend', auth: frontend },
+  const NOT_A_PERSON = 'HUMAN_APPROVAL_REQUIRED';
+  const REFUSED: Array<{ label: string; auth: AuthPrincipal; code: string }> = [
+    { label: 'an organization API key', auth: orgKey, code: NOT_A_PERSON },
+    { label: 'an MCP OAuth token', auth: { ...admin, oauth: { issuer: 'https://idp.invalid', resource: 'r', scopes: [] } }, code: NOT_A_PERSON },
+    { label: 'an identity asserted by another system', auth: delegated, code: NOT_A_PERSON },
+    { label: 'a session acting as another user', auth: impersonated, code: NOT_A_PERSON },
+    { label: 'a session from an external issuer', auth: external, code: NOT_A_PERSON },
+    // Has no administration right at all, whatever role the account holds, so it is refused before the question of who decides.
+    { label: 'an end-user session of the site frontend', auth: frontend, code: 'FORBIDDEN' },
   ];
 
   describe.each(ROUTES)('$route route', ({ path }) => {
     // @covers approval-integrity 1.7
-    it.each(REFUSED)('refuses $label, changes nothing, and a person can still approve', async ({ auth }) => {
+    it.each(REFUSED)('refuses $label, changes nothing, and a person can still approve', async ({ auth, code }) => {
       const parked = await parkKey();
       const [before] = await db.select().from(agentApprovals).where(eq(agentApprovals.id, parked.agentId));
 
       const refused = await post(auth, path(parked), { decision: 'approved' });
-      expect(refused).toMatchObject({ status: 403, body: { errors: [{ code: 'HUMAN_APPROVAL_REQUIRED' }] } });
+      expect(refused).toMatchObject({ status: 403, body: { errors: [{ code }] } });
 
       expect((await db.select().from(agentApprovals).where(eq(agentApprovals.id, parked.agentId)))[0]).toEqual(before);
       expect((await db.select().from(agentRuns).where(eq(agentRuns.id, parked.runId)))[0]!.status).toBe('awaiting_approval');
@@ -261,9 +263,9 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only approval decisions — DB inte
     const path = `/agent/autonomy/promotions/${proposal!.id}/decide`;
     const grants = () => db.select().from(agentAutonomyGrants).where(eq(agentAutonomyGrants.siteId, SITE));
 
-    for (const { label, auth } of REFUSED) {
+    for (const { label, auth, code } of REFUSED) {
       const refused = await post(auth, path, { decision: 'approved' });
-      expect(refused, label).toMatchObject({ status: 403, body: { errors: [{ code: 'HUMAN_APPROVAL_REQUIRED' }] } });
+      expect(refused, label).toMatchObject({ status: 403, body: { errors: [{ code }] } });
     }
     expect((await db.select().from(agentApprovals).where(eq(agentApprovals.id, proposal!.id)))[0]).toEqual(proposal);
     expect(await grants()).toHaveLength(0);
