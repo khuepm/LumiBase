@@ -15,6 +15,9 @@
  * - `wait [--timeout N]` is a read-only gate: exits 0 once no migration of the
  *   bundled journal is pending, polling with backoff, and 1 after N seconds
  *   (default 600). The Helm chart's worker runs it before the worker starts.
+ * - A database that holds this build's whole history plus newer migrations (a
+ *   rolling upgrade, an app rollback) is accepted: nothing is applied, exit 0.
+ *   A history that differs in any other way is refused (src/migration-guard.ts).
  * - `MIGRATE_TARGET=<tag>` stops the history at that tag for every command.
  *
  * Usage:
@@ -29,7 +32,12 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import type { Sql } from 'postgres';
-import { detectHistoryMismatch, formatHistoryMismatchError } from '../src/migration-guard';
+import {
+  classifyHistory,
+  formatDatabaseAhead,
+  formatHistoryMismatchError,
+  type HistoryState,
+} from '../src/migration-guard';
 import {
   materializeMigrationsFolder,
   pendingMigrations,
@@ -134,9 +142,18 @@ async function getAppliedMigrations(client: Sql): Promise<AppliedMigration[]> {
   `;
 }
 
+async function getHistoryState(client: Sql): Promise<HistoryState> {
+  const applied = await getAppliedMigrations(client);
+  return classifyHistory(
+    readLocalMigrations(),
+    applied.map((migration) => ({ hash: migration.hash, createdAt: Number(migration.created_at) })),
+  );
+}
+
 function resolveCurrentVersion(
   localMigrations: MigrationMetadata[],
   appliedMigrations: AppliedMigration[],
+  history: HistoryState,
 ): Pick<MigrationStatus, 'currentVersion' | 'currentVersionTimestamp'> {
   const latestApplied = appliedMigrations.at(-1);
   if (!latestApplied) {
@@ -146,13 +163,16 @@ function resolveCurrentVersion(
   const latestAppliedTimestamp = Number(latestApplied.created_at);
   const matchingLocalMigration = localMigrations.find((migration) => migration.when === latestAppliedTimestamp);
 
+  const unbundled =
+    history.kind === 'database-ahead' ? `ahead of ${history.lastLocalTag}` : `unknown (${latestAppliedTimestamp})`;
+
   return {
-    currentVersion: matchingLocalMigration?.tag ?? `unknown (${latestAppliedTimestamp})`,
+    currentVersion: matchingLocalMigration?.tag ?? unbundled,
     currentVersionTimestamp: latestAppliedTimestamp,
   };
 }
 
-async function getMigrationStatus(client: Sql): Promise<MigrationStatus> {
+async function getMigrationStatus(client: Sql, history: HistoryState): Promise<MigrationStatus> {
   const [connection] = await client<{ current_database: string; current_user: string }[]>`
     SELECT current_database() AS current_database, current_user AS current_user
   `;
@@ -166,7 +186,7 @@ async function getMigrationStatus(client: Sql): Promise<MigrationStatus> {
   const appliedCutoff = latestAppliedTimestamp === undefined ? null : Number(latestAppliedTimestamp);
   const pending = pendingMigrations(localMigrations, appliedCutoff);
   const latestAvailable = localMigrations.at(-1) ?? null;
-  const current = resolveCurrentVersion(localMigrations, appliedMigrations);
+  const current = resolveCurrentVersion(localMigrations, appliedMigrations, history);
 
   return {
     connected: true,
@@ -210,13 +230,17 @@ async function applyMigrations(client: Sql): Promise<void> {
     async () => {
       // Refuse to run a squashed history on top of a database migrated with
       // the pre-squash history (would strand data in tables the app no longer reads).
-      const mismatch = detectHistoryMismatch(readLocalMigrations(), await getAppliedMigrations(client));
-      if (mismatch) {
+      const history = await getHistoryState(client);
+      if (history.kind === 'database-ahead') {
+        console.log(formatDatabaseAhead(history));
+        return;
+      }
+      if (history.kind === 'foreign') {
         if (process.env.FORCE_MIGRATE === 'true') {
-          console.warn(formatHistoryMismatchError(mismatch));
+          console.warn(formatHistoryMismatchError(history));
           console.warn('[migrate] FORCE_MIGRATE=true set — continuing anyway.');
         } else {
-          console.error(formatHistoryMismatchError(mismatch));
+          console.error(formatHistoryMismatchError(history));
           process.exitCode = 1;
           return;
         }
@@ -281,11 +305,13 @@ async function main() {
     }
 
     if (command === 'preflight' || command === 'version') {
-      const mismatch = detectHistoryMismatch(readLocalMigrations(), await getAppliedMigrations(client));
-      const status = await getMigrationStatus(client);
+      const history = await getHistoryState(client);
+      const status = await getMigrationStatus(client, history);
       printStatus(status, command);
-      if (mismatch) {
-        console.warn(formatHistoryMismatchError(mismatch));
+      if (history.kind === 'database-ahead') {
+        console.log(formatDatabaseAhead(history));
+      } else if (history.kind === 'foreign') {
+        console.warn(formatHistoryMismatchError(history));
       }
       if (command === 'preflight') {
         console.log('[migrate] Preflight complete; no migrations were applied.');
