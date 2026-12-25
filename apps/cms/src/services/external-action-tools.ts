@@ -26,12 +26,14 @@
 
 import {
   EXTERNAL_ACTION_FACT_KEYS,
+  type ExternalActionContext,
   type ExternalActionPolicy,
   type ExternalActionToolDefinition,
   type ExternalActionReversibility,
   type ExternalActionRisk,
   type ExternalActionBlastRadius,
 } from '@lumibase/contracts/platform';
+import type { ExtensionActorDataAccess } from '../extensions/sandbox';
 
 // The declaration shapes are contracts: a package outside the CMS writes them.
 export type {
@@ -44,6 +46,21 @@ export type {
   ExternalActionToolDefinition,
   ExternalActionToolSource,
 } from '@lumibase/contracts/platform';
+
+/**
+ * The item access of the principal a call runs for, kept beside the call's
+ * context instead of in it: only extension tools (#715) read it, and it is not
+ * part of the contract other external tools are written against.
+ */
+const callItemAccess = new WeakMap<ExternalActionContext, ExtensionActorDataAccess>();
+
+export function bindCallItemAccess(context: ExternalActionContext, access: ExtensionActorDataAccess): void {
+  callItemAccess.set(context, access);
+}
+
+export function itemAccessOfCall(context: ExternalActionContext): ExtensionActorDataAccess | undefined {
+  return callItemAccess.get(context);
+}
 
 /** The declared metadata without the handler: safe to list, store and audit. */
 export interface ExternalActionMetadata {

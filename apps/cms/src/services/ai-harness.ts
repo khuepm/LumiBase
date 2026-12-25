@@ -70,11 +70,13 @@ import {
 import { ToolRegistryService, type AgentToolDefinition } from './tool-registry-service';
 import {
   HUMAN_REQUIRED_APPROVAL_POLICY,
+  bindCallItemAccess,
   externalActionMetadata,
   externalActionTools,
   governanceFor,
   scrubSecrets,
   validateExternalActionInput,
+  type ExternalActionContext,
   type ExternalActionMetadata,
   type ExternalActionToolDefinition,
   type ExternalActionToolRegistry,
@@ -5268,7 +5270,7 @@ export class AISecureHarness {
     // From here on the outcome is unknown if anything fails (#453).
     this.serviceTouch.markTouched();
     try {
-      const output = await tool.handler(args, {
+      const context: ExternalActionContext = {
         siteId: this.siteId,
         runId: this.activeRunId,
         secret: (name) => {
@@ -5278,8 +5280,13 @@ export class AISecureHarness {
           }
           return value;
         },
-      });
-      return scrubSecrets(output, secrets);
+      };
+      // Taken from the service bound now (the requester's while an approval
+      // executes) and fixed for this call, so a handler that outlives its
+      // deadline does not pick up whatever is bound afterwards.
+      const itemAccess = this.itemServiceRef?.proxy.extensionDataAccess?.();
+      if (itemAccess) bindCallItemAccess(context, itemAccess);
+      return scrubSecrets(await tool.handler(args, context), secrets);
     } catch (err) {
       throw new Error(scrubSecrets(runErrorMessage(err), secrets));
     }

@@ -64,6 +64,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Fixed
 - Publishing an artifact under a constitution with an `llm_judge` evaluator always failed with `LLM_NOT_CONFIGURED`. The
   judge now runs, on the whole content instead of its first 6,000 characters.
+- **Security:** an extension tool that runs after an approval uses the item permissions of the principal that called it,
+  like the core skills.
 - Rejecting through `POST /api/v1/ai/approvals/:id/decide`, the Slack button or the chat webhook left the approval
   pending in the Mission Control inbox.
 - The Approvals tab of the agent harness page never showed interrupted (`failed`) approvals, so their Reopen button was
