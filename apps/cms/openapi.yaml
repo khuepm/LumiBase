@@ -6280,6 +6280,29 @@ paths:
                     items: { $ref: '#/components/schemas/AgentApproval' }
         '400': { description: VALIDATION (unknown status) }
 
+  /agent/approvals/policy:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+    get:
+      summary: Read how long approvals wait on the site, how many are pending or expired, and which tools only a person may approve
+      responses:
+        '200': { description: OK }
+    put:
+      summary: Change how long new approvals wait (an admin signed in to LumiBase)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ttlHours]
+              properties:
+                ttlHours: { type: integer, nullable: true, minimum: 1, maximum: 2160, description: 'Hours, or null for no deadline' }
+      responses:
+        '200': { description: The policy after the change }
+        '400': { description: VALIDATION }
+        '403': { description: HUMAN_APPROVAL_REQUIRED or CONTROL_PLANE_FORBIDDEN }
+
   /agent/approvals/{id}/decide:
     parameters:
       - $ref: '#/components/parameters/SiteHeader'
@@ -7139,6 +7162,76 @@ paths:
       summary: Delete a flow
       responses:
         '204': { description: Deleted }
+
+  /flows/doctor:
+    get:
+      summary: Read-only checks of mail, runs and old Conditions (site admin)
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+      responses:
+        '200': { description: '`checks[]` with pass, warn, fail or off, and `upgrade.flows[]` with the Conditions that need a choice' }
+        '403': { description: FORBIDDEN }
+
+  /flows/{id}/upgrade:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Apply a choice to each old Condition of a flow (site admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [baseUpdatedAt, choices]
+              properties:
+                baseUpdatedAt: { type: string, format: date-time, description: The updatedAt you read }
+                choices:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [nodeId, action]
+                    properties:
+                      nodeId: { type: string }
+                      action: { type: string, enum: [no-branch, error-edge, end-on-false] }
+      responses:
+        '200': { description: '`flow` and the `revisionId` of the earlier version; `meta.warnings`' }
+        '400': { description: VALIDATION or FLOW_UPGRADE_CHOICE_INVALID }
+        '404': { description: Not found }
+        '409': { description: FLOW_VERSION_CONFLICT }
+
+  /flows/{id}/revisions:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Earlier versions of a flow, newest first, up to 50 (site admin)
+      responses:
+        '200': { description: OK }
+        '404': { description: Not found }
+
+  /flows/{id}/revisions/{revisionId}/revert:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: revisionId, in: path, required: true, schema: { type: string } }
+    post:
+      summary: Put a flow back to an earlier version; the current webhook token stays (site admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [baseUpdatedAt]
+              properties:
+                baseUpdatedAt: { type: string, format: date-time, description: The updatedAt you read }
+      responses:
+        '200': { description: '`flow` and the `revisionId` of the version it replaced; `meta.warnings`' }
+        '404': { description: Not found }
+        '409': { description: FLOW_VERSION_CONFLICT }
 
   /flows/{id}/run:
     parameters:
@@ -8462,6 +8555,128 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+  /system/feature-catalog:
+    get:
+      tags: [Feature catalog]
+      summary: Every feature with its state on the site (site admin)
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+      responses:
+        '200': { description: OK }
+        '403': { description: FORBIDDEN }
+
+  /system/feature-catalog/features/{key}:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: key, in: path, required: true, description: Feature key, schema: { type: string } }
+    get:
+      tags: [Feature catalog]
+      summary: One feature, with the schemas of its config fields and its checks (site admin)
+      responses:
+        '200': { description: OK }
+        '404': { description: FEATURE_NOT_FOUND }
+
+  /system/feature-catalog/features/{key}/preflight:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: key, in: path, required: true, description: Feature key, schema: { type: string } }
+    post:
+      tags: [Feature catalog]
+      summary: Check a change without making it (site admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                change:
+                  type: object
+                  properties:
+                    flags: { type: object, additionalProperties: { type: boolean, nullable: true }, description: 'Release flag to on, off, or null to forget the choice of the site' }
+                    config: { type: object, additionalProperties: true, description: Config field id to new value }
+                    unset: { type: array, maxItems: 100, items: { type: string }, description: Config field ids to put back to their default }
+      responses:
+        '200': { description: '`ok`, `findings`, `effective` and the `fingerprint` to send with the change' }
+        '400': { description: VALIDATION }
+        '404': { description: FEATURE_NOT_FOUND }
+
+  /system/feature-catalog/features/{key}/verify:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: key, in: path, required: true, description: Feature key, schema: { type: string } }
+    get:
+      tags: [Feature catalog]
+      summary: Check a feature as it is now (site admin)
+      responses:
+        '200': { description: '`ok`, `findings` and `checkedAt`' }
+        '404': { description: FEATURE_NOT_FOUND }
+
+  /system/feature-catalog/features/{key}/changes:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: key, in: path, required: true, description: Feature key, schema: { type: string } }
+    post:
+      tags: [Feature catalog]
+      summary: Change a feature (site admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                flags: { type: object, additionalProperties: { type: boolean, nullable: true }, description: 'Release flag to on, off, or null to forget the choice of the site' }
+                config: { type: object, additionalProperties: true, description: Config field id to new value }
+                unset: { type: array, maxItems: 100, items: { type: string }, description: Config field ids to put back to their default }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+                expectedFingerprint: { type: string, pattern: '^[0-9a-f]{64}$', description: Refuses the change when a value it is about has changed since the preflight }
+      responses:
+        '200': { description: The change as recorded }
+        '400': { description: VALIDATION }
+        '403': { description: 'HUMAN_REQUIRED: only a signed-in person may switch this on' }
+        '404': { description: FEATURE_NOT_FOUND }
+        '409': { description: 'PREFLIGHT_FAILED (`meta.findings`), STALE_PROPOSAL or NO_CHANGE' }
+        '503': { description: HISTORY_UNAVAILABLE }
+
+  /system/feature-catalog/changes:
+    get:
+      tags: [Feature catalog]
+      summary: History of feature changes, newest first (site admin)
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: feature, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: cursor, in: query, description: '`meta.nextCursor` of the page before', schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: OK }
+        '400': { description: VALIDATION }
+
+  /system/feature-catalog/changes/{id}/rollback:
+    parameters:
+      - $ref: '#/components/parameters/SiteHeader'
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Feature catalog]
+      summary: Undo a change (site admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '200': { description: The rollback as recorded }
+        '400': { description: VALIDATION }
+        '403': { description: HUMAN_REQUIRED }
+        '404': { description: CHANGE_NOT_FOUND }
+        '409': { description: 'ROLLBACK_CONFLICT (`meta.targets`), ALREADY_ROLLED_BACK or PREFLIGHT_FAILED' }
+        '503': { description: HISTORY_UNAVAILABLE }
+
   /release-flags:
     get:
       tags: [Release Flags]
