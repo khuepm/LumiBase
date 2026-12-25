@@ -2,7 +2,8 @@
 
 - Nhánh: `claude/v270-forms-landing` tại `9d802903` (đọc diff và tấn công tại `aeaa7738`; ba commit sau đó chỉ chạm `config-cli.ts`, `cloudflare-cron-parity.ts` và một wiring test, đã đọc và chạy lại).
 - Người review: phiên research của E07. Không sửa code.
-- **Verdict: `changes required`** — một sửa bắt buộc (F1). Không có finding High nào còn mở. Sau F1 tôi sẽ ra `accepted` mà không cần chạy lại toàn bộ.
+- Verdict tại `9d802903`: `changes required` (F1).
+- **Verdict cuối tại `8a2e2bb7`: `accepted`.** F1 đã sửa và được kiểm lại (mục "Kiểm lại F1"). Không còn finding High hay Medium nào mở trong code; sáu rủi ro còn lại ở cuối file là điều kiện owner ký trước khi bật Forms cho site thật.
 
 ## Đã chạy
 
@@ -36,6 +37,13 @@
 | F2 | Low | hai route công khai | Cờ tắt trả `404`, còn đường lạ khác dưới `/api/v1` trả `401` cho người ẩn danh; cờ bật thì form thiếu trả "Form not found.". Người ngoài biết site bật hay tắt Forms. Không lộ form nào | Ghi docs, hoặc chấp nhận |
 | F3 | Low | `forms/crypto.ts` (`hiddenFields`) | Field phân loại `pii` sau rồi bị xoá khỏi form: câu trả lời cũ hiện rõ lại | Một câu docs |
 | F4 | Info | `forms/submission-schema.ts` | `__proto__` trong `data` bị bỏ im lặng thay vì `422` | Tuỳ |
+
+## Kiểm lại F1 tại `8a2e2bb7`
+
+- Sửa: validator từ chối U+0000 và surrogate lẻ (`forms/submission-schema.ts`), trước `admit()`; `FormService.resolve` coi id chứa U+0000 là form không tồn tại.
+- Tôi thử lại 12 vị trí đầu vào (chuỗi, văn bản dài, email, số, giá trị lựa chọn, tên khoá, honeypot, idempotency key, token challenge, `%00` trong URL): không còn `500`; cặp surrogate đủ (emoji) vẫn được nhận.
+- Đột biến của tôi (bỏ `refine`): test `🔒 refuses a character the database cannot store…` đỏ.
+- `modules/forms` + ba wiring test: 18 file, 1672 test xanh; `forms-routing` chạy riêng 5 lần đều xanh (SEC-15 hết chập chờn); `tsc` của CMS sạch.
 
 ## Rủi ro còn lại, owner cần biết khi ký
 
