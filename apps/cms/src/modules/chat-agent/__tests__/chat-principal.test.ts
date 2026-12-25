@@ -23,6 +23,12 @@ describe('chat principals as approval deciders', () => {
     expect(approvalDeciderFromAuth({ type: 'user', userId: 'u1', raw: { act: null } }).kind).toBe('human');
   });
 
+  it('an end-user session of the site frontend is not a person who decides', () => {
+    const decider = approvalDeciderFromAuth({ type: 'user', userId: 'u1', isFrontendUser: true, roles: [], raw: {} });
+    expect(decider).toEqual({ kind: 'api_key' });
+    expect(isLocalHumanDecider(decider)).toBe(false);
+  });
+
   it('an external issuer session is human, but not a local one', () => {
     const decider = approvalDeciderFromAuth({ type: 'user', userId: 'u1', externalIssuer: 'https://idp.invalid', raw: {} });
     expect(decider).toEqual({ kind: 'human', userId: 'u1', viaExternalIssuer: true });
