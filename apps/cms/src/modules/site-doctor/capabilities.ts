@@ -6,6 +6,7 @@ import type { AppEnv } from '../../env';
 import { backgroundAiScope, resolveModelRoute } from '../../services/ai-provider-resolution';
 import { EmailService } from '../../services/email/email-service';
 import { runtimeProviderProbe } from '../feature-catalog/provider-probe';
+import { READ_PROBE_LIMIT_MS, readProbe, type ReadProbeCapability, type ReadProbeResult } from './probes/read';
 import type { CapabilityFact, SourceFinding } from './sources/types';
 
 /**
@@ -19,8 +20,6 @@ export interface CapabilityDeps {
   readonly env: Readonly<Record<string, unknown>>;
   readonly runtime?: RuntimeContext;
 }
-
-const RUNTIME_PROVIDERS = ['queue', 'search', 'storage', 'cache'] as const;
 
 const fact = (capability: DoctorCapability, evidence: DoctorEvidence, findings: readonly SourceFinding[]): CapabilityFact => {
   const status: CapabilityStatus = { capability, evidence, probe: 'none' };
@@ -55,6 +54,25 @@ const unknown = (capability: DoctorCapability, extra: readonly SourceFinding[] =
     }),
     ...extra,
   ]);
+
+const probed = (capability: ReadProbeCapability, result: ReadProbeResult | null): CapabilityFact => {
+  if (!result) return configured(capability);
+  const { ok, reason, at } = result;
+  return {
+    status: { capability, evidence: ok ? 'verified' : 'failed', verifiedAt: at.toISOString(), verifiedBy: 'read_probe', probe: 'none' },
+    findings: ok
+      ? []
+      : [
+          finding(capability, {
+            code: 'PROVIDER_UNREACHABLE',
+            severity: 'blocker',
+            target: capability,
+            message: `The ${capability} provider did not answer a read.`,
+            data: { capability, reason: reason ?? 'error' },
+          }),
+        ],
+  };
+};
 
 async function llm({ db, siteId, env, runtime }: CapabilityDeps): Promise<CapabilityFact> {
   try {
@@ -98,12 +116,15 @@ function email({ env }: CapabilityDeps): CapabilityFact {
   return service.transportKind === 'mailchannels' ? unknown('email', from) : configured('email', from);
 }
 
+/** Longer than a read probe may take. */
+export const CAPABILITIES_LIMIT_MS = READ_PROBE_LIMIT_MS + 1_000;
+
 export async function capabilityFacts(deps: CapabilityDeps): Promise<CapabilityFact[]> {
   const probe = deps.runtime && runtimeProviderProbe(deps.runtime, deps.env);
-  const provider = async (name: (typeof RUNTIME_PROVIDERS)[number]): Promise<CapabilityFact> => {
+  const provider = async (name: ReadProbeCapability): Promise<CapabilityFact> => {
     const state = (await probe?.(name)) ?? null;
-    if (state === null) return unknown(name);
-    if (state) return configured(name);
+    if (state === null || !deps.runtime) return unknown(name);
+    if (state) return probed(name, await readProbe(name, deps.runtime));
     return fact(name, 'not_configured', [
       finding(name, {
         code: 'PROVIDER_MISSING',

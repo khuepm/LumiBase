@@ -30,6 +30,7 @@ export const PLATFORM_CODES = {
   EMAIL_TRANSPORT_MISSING: spec('operator', 'Set LUMIBASE_SMTP_URL (Docker), or bind EMAIL (Workers).', ['capability']),
   EMAIL_FROM_DEFAULT: spec('operator', 'Set LUMIBASE_MAIL_FROM to an address the mail provider accepts.', ['capability']),
   PROVIDER_UNVERIFIED: spec('operator', 'The configuration was seen, but no call was made to prove it works.', ['capability', 'probe']),
+  PROVIDER_UNREACHABLE: spec('operator', 'Check the provider of the deployment, then read GET /api/v1/ops/diagnostics.', ['capability', 'reason']),
 } satisfies Record<string, DoctorCodeSpec>;
 
 const SHARED_FLOW_CODES = {

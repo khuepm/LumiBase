@@ -4,6 +4,7 @@ import { inArray, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { rememberReleaseEnv } from '../../release-flags/gate';
 import { resetReleaseFlagStateForTests } from '../../release-flags/service';
+import { resetReadProbesForTests } from '../probes/read';
 import { SiteDoctorService, type SiteDoctorDeps } from '../service';
 
 /** Sites, broken things and a service for the tests of the site doctor. */
@@ -18,6 +19,7 @@ export async function cleanSites(db: Database, ids: readonly string[]): Promise<
   await db.delete(sites).where(inArray(sites.id, [...ids]));
   await seedSites(db, ids);
   resetReleaseFlagStateForTests();
+  resetReadProbesForTests();
   rememberReleaseEnv({});
 }
 
@@ -32,6 +34,9 @@ export const testRuntime = (over: Partial<RuntimeContext> = {}): RuntimeContext 
     cache: new MemoryCacheProvider(),
     rateLimiter: new MemoryRateLimiter(),
     keys: { listKeys: async () => [] },
+    storage: { list: async () => ({ keys: [] }) },
+    search: { getIndex: async () => ({ numberOfDocuments: 0 }) },
+    queue: { getStatus: async () => null },
     ...over,
   }) as unknown as RuntimeContext;
 

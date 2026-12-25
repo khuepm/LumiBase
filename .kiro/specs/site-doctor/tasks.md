@@ -104,9 +104,9 @@ Chưa có probe thật: Capability dừng ở `configured` / `not_configured` / 
 
 ## Slice 3 — Evidence: Read_Probe, cache 60 s, canary (Req 2, 4.2, 4.6, 4.8; §4.1, §4.2)
 
-- [ ] `cms/modules/site-doctor/probes/read.ts` — bốn Read_Probe, hạn 3 s, Map TTL 60 s.
-- [ ] `sources/platform.ts` — ánh xạ Evidence → Finding (§4.1).
-- [ ] Test `__tests__/evidence.test.ts` (provider giả):
+- [x] `cms/modules/site-doctor/probes/read.ts` — bốn Read_Probe, hạn 3 s, Map TTL 60 s.
+- [x] `sources/platform.ts` — ánh xạ Evidence → Finding (§4.1).
+- [x] Test `__tests__/capabilities.test.ts` (provider giả):
       - chỉ có cấu hình → `configured` + `PROVIDER_UNVERIFIED`, **không** `verified`;
       - probe thành công → `verified`, `verifiedBy: 'read_probe'`;
       - probe ném / treo → `failed` + `PROVIDER_UNREACHABLE`, `reason` là enum;
@@ -115,10 +115,10 @@ Chưa có probe thật: Capability dừng ở `configured` / `not_configured` / 
       - provider giả đếm lời gọi: 100 lần `report()` trong 60 s → mỗi Capability ≤ 1 lời gọi;
       - provider giả ghi lại tên phương thức: không có `enqueue`, `set`, `put`, `send`, `index`,
         `delete` nào được gọi.
-- [ ] Test `__tests__/queue-probe.docker.integration.test.ts` — Redis tắt → `getStatus` ném →
+- [x] Test `__tests__/redis-probe.docker.test.ts` — Redis tắt → `getStatus` ném →
       `failed`. **Nếu không ném**, đổi `queue` trên Docker thành "không có Read_Probe" và cập
       nhật §4.1 (giả định đã nêu ở design).
-- [ ] Test `__tests__/canary.db.integration.test.ts` — đặt canary vào `LUMIBASE_SMTP_URL`,
+- [x] Test `__tests__/canary.db.integration.test.ts` — đặt canary vào `LUMIBASE_SMTP_URL`,
       `MEILISEARCH_HOST`, `MEILISEARCH_API_KEY`, `REDIS_URL`, `DATABASE_URL`, `OPENAI_API_KEY`,
       `ANTHROPIC_API_KEY`, `LLM_MODEL`; provider giả ném lỗi **có chứa canary**; khẳng định
       `JSON.stringify(report)` không chứa canary nào.
@@ -399,6 +399,10 @@ Implementer điền: `slice · đột biến · test · đỏ/xanh · ghi chú`.
 | 2 | bỏ lọc `dataKeys` | `site-doctor/report.db.integration` | đỏ (1/14) |
 | 2 | bỏ lọc `audience` | `site-doctor/report.db.integration` | đỏ (1/14) |
 | 2 | bỏ `eq(siteId)` ở truy vấn settings | `site-doctor/isolation.db.integration` | đỏ (1/1) |
+| 3 | `configured` coi là `verified` | `capabilities.test` | đỏ (2/8) |
+| 3 | đưa chuỗi lỗi vào `data` | `canary.db.integration` | đỏ (2/2) |
+| 3 | bỏ cache 60 s | `capabilities.test` | đỏ (1/8) |
+| 3 | probe queue bằng `enqueue` | `capabilities.test` | đỏ (3/8) |
 | 4 | bỏ `eq(contentDrifts.siteId)` | `intent-slo.db.integration` | đỏ (1/3) |
 | 4 | bỏ `eq(contentIntents.siteId)` | `intent-slo.db.integration` | đỏ (1/3) |
 | 4 | Studio: lỗi SLO trả `health: 100` | `semantic-drift.test.tsx` | đỏ (2/17) |

@@ -1,3 +1,4 @@
+import { CAPABILITIES_LIMIT_MS } from '../capabilities';
 import { PLATFORM_CODES } from '../codes';
 import type { CoreSourceDefinition } from './types';
 
@@ -7,5 +8,7 @@ export const platformSource: CoreSourceDefinition = {
   audience: 'site',
   codes: PLATFORM_CODES,
   ownConnection: true,
+  // The read probes give up first.
+  limitMs: CAPABILITIES_LIMIT_MS + 1_000,
   collect: async ({ capabilities }) => (await capabilities()).flatMap(({ findings }) => findings),
 };

@@ -6,12 +6,13 @@ import { sloReport } from '../../services/intent-slo';
 import { CheckTimeout, runReadOnly } from '../feature-catalog/checks';
 import { runtimeProviderProbe } from '../feature-catalog/provider-probe';
 import { FeatureCatalogService } from '../feature-catalog/service';
-import { capabilityFacts } from './capabilities';
+import { CAPABILITIES_LIMIT_MS, capabilityFacts } from './capabilities';
 import { UNKNOWN_CODE } from './codes';
 import { SiteDoctorError } from './errors';
 import { readSiteDoctorSettings, type SiteDoctorSettings } from './settings';
 import { DOCTOR_SOURCES, type DoctorSourceRegistry } from './sources/registry';
 import { SOURCE_LIMIT_MS, SOURCE_MAX_FINDINGS, type CoreSourceContext, type CoreSourceDefinition, type CoreSourceFinding } from './sources/types';
+import { withTimeout } from './timeout';
 
 export interface SiteDoctorDeps {
   /** The site's connection. */
@@ -73,7 +74,9 @@ export class SiteDoctorService {
     });
 
     const slo = runReadOnly(db, SOURCE_LIMIT_MS, (tx) => sloReport(tx, siteId, settings.sloThreshold));
-    const capabilities = capabilityFacts(this.deps);
+    const capabilities = withTimeout(capabilityFacts(this.deps), CAPABILITIES_LIMIT_MS, () => {
+      throw new CheckTimeout();
+    });
     // The sources await both and report a failure; nobody else has to.
     slo.catch(() => {});
     capabilities.catch(() => {});
@@ -136,20 +139,16 @@ export class SiteDoctorService {
   /** Never rejects: a source that throws or hangs is one finding, and the others still count. */
   private async collect(source: CoreSourceDefinition, context: CoreSourceContext): Promise<readonly CoreSourceFinding[]> {
     const limitMs = source.limitMs ?? SOURCE_LIMIT_MS;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new CheckTimeout()), limitMs);
-    });
     const work = (async () => {
       if (source.applies && !(await source.applies(context))) return [];
       return source.ownConnection
         ? source.collect(context)
         : runReadOnly(context.db, limitMs, (tx) => source.collect({ ...context, db: tx }));
     })();
-    // The loser of the race may still reject; nobody is waiting for it.
-    work.catch(() => {});
     try {
-      const findings = await Promise.race([work, timeout]);
+      const findings = await withTimeout(work, limitMs, () => {
+        throw new CheckTimeout();
+      });
       if (findings.length <= SOURCE_MAX_FINDINGS) return findings;
       return [
         ...findings.slice(0, SOURCE_MAX_FINDINGS),
@@ -159,8 +158,6 @@ export class SiteDoctorService {
       const reason = err instanceof CheckTimeout ? 'timeout' : 'error';
       console.warn('[site-doctor] source failed', { siteId: this.deps.siteId, source: source.id, reason, error: formatSafeError(err) });
       return [checkError(`${source.id}.collect`, reason)];
-    } finally {
-      clearTimeout(timer);
     }
   }
 
