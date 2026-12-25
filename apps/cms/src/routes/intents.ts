@@ -3,7 +3,9 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
+import { readSiteDoctorSettings } from '../modules/site-doctor/settings';
 import { IntentService, IntentServiceError, intentInputSchema } from '../services/intent-service';
+import { sloReport } from '../services/intent-slo';
 import type { ConfiguredLLM } from '../services/llm-provider';
 import { aiScopeFor, resolveBudgetedConfiguredLLM } from '../services/ai-provider-resolution';
 import {
@@ -73,6 +75,15 @@ function handleError(c: Context<AppEnv>, err: unknown) {
 intentsRouter.get('/', async (c) => {
   const data = await service(c).list();
   return c.json({ data });
+});
+
+/** SLO health of every intent, counted here so that no client reads the drifts. Before `/:id`. */
+intentsRouter.get('/slo', async (c) => {
+  const db = c.get('db');
+  const siteId = c.get('siteId');
+  const { sloThreshold } = await readSiteDoctorSettings(db, siteId);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ data: await sloReport(db, siteId, sloThreshold) });
 });
 
 intentsRouter.get('/:id', async (c) => {
