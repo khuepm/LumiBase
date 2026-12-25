@@ -185,6 +185,34 @@ tạo từ chunk của retrieval index. Không nơi nào trong ba đường đó
 Giới hạn còn lại sau slice này (B415): tài liệu cũ nằm trong engine tới khi operator reindex;
 trong lúc đó truy vấn không có `locale` vẫn có thể khớp trên chúng.
 
+### 4.7 Slice 1.8 — reindex dọn mọi tài liệu mồ côi (Req 5d)
+
+Hiện trạng: `removeOrphanedDocuments` (`routes/search.ts:282-316`) chỉ chạy cho collection có
+`SearchLocalization`, chỉ xét tài liệu có `_l10nv` cũ hoặc thiếu, và đọc id bằng `search('')` với
+`offset`, nên dừng ở trần phân trang của engine (Meilisearch mặc định 1000 kết quả cho một
+truy vấn, bất kể `offset`) **[Chỉ đọc]**.
+
+Thiết kế:
+
+- `SearchProvider` có thêm `documentIds(index, { offset, limit })`, đọc qua API liệt kê tài
+  liệu của engine (Meilisearch: `GET /indexes/{uid}/documents?fields=id`), không qua search nên
+  không chịu trần phân trang. Cài ở cả hai adapter (`packages/runtime/src/adapters/docker/search.ts`,
+  `cloudflare/search.ts`) và các provider giả trong test.
+- Reindex có hai pha dùng chung `nextCursor`: pha ghi (như hiện nay, keyset theo id của item),
+  rồi pha dọn với con trỏ dạng `orphans:<offset>`. Mỗi request của pha dọn đọc một trang id
+  (tối đa `limit`, trần 500 như pha ghi), hỏi Postgres các id sống trong trang đó
+  (`site_id`, `collection_id`, `deleted_at IS NULL`), gỡ phần còn lại, rồi trả con trỏ kế.
+- Con trỏ tiến thêm **số tài liệu được giữ** của trang, không tiến qua tài liệu vừa gỡ. Nếu
+  engine chưa áp dụng lệnh xoá thì trang sau đọc lại một số id đã gỡ (gỡ lần nữa, vô hại); nếu
+  đã áp dụng thì đọc đúng phần kế. Cả hai trường hợp không bỏ sót tài liệu nào và không đụng
+  tài liệu của row sống (Req 5d.4).
+- Pha dọn xong khi một trang trả ít id hơn `limit` ⇒ `nextCursor: null`. Response mỗi request
+  có `removed`; request cuối có `orphanScan: 'complete'`.
+- Provider không có `documentIds` (provider của bên thứ ba): rơi về cách cũ và trả
+  `orphanScan: 'partial'` (Req 5d.5).
+- Client có sẵn (`apps/cms/scripts/reindex.ts`, Studio nếu có nút reindex, CLI) chỉ cần tiếp
+  tục vòng `nextCursor` như đang làm; kiểm lại rằng không client nào tự dừng khi `indexed = 0`.
+
 ## 5. Ma trận quyền (sau Nhóm 1)
 
 | Người gọi | Collection không có quyền `read` | Row ngoài rule | Row đã xoá | Field ngoài whitelist | Hit của site khác |

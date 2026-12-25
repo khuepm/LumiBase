@@ -1,7 +1,7 @@
 # Requirements Document — `search-index-integrity` (v2.7.0 · E16)
 
 > Status: **Spec phase 1** (research), đã cập nhật theo quyết định của điều phối và vòng phản
-> biện của implementer (2026-12-25). Nhóm 1, gồm cả slice 1.5 và 1.7, là **bắt buộc** cho v2.7.0: owner
+> biện của implementer (2026-12-25). Nhóm 1, gồm cả slice 1.5, 1.7 và 1.8, là **bắt buộc** cho v2.7.0: owner
 > chốt không backport, bản sửa chỉ có ở v2.7.0.
 > Nguồn: `.kiro/specs/v2.7.0-portfolio/portfolio.md` §E16 · `agent-operability-contract.md` ·
 > backlog B181 (`.kiro/steering/out-of-scope-backlog.md`). Cây nguồn khảo sát: ứng viên v2.7.0 tại
@@ -202,6 +202,29 @@ field mã hoá (chi tiết đã gửi điều phối).
    mã hoá, và nói rõ rằng trước khi reindex một truy vấn vẫn có thể **khớp** trên tài liệu cũ
    (Hit trả về thì đã được bỏ field). CHANGELOG SHALL ghi thay đổi hành vi: field mã hoá không
    còn tìm được và không còn xuất hiện trong kết quả search.
+7. Slice này SHALL NOT cần migration.
+
+### Requirement 5d — Reindex xong thì index không còn tài liệu của item không sống (slice 1.8)
+
+**User Story:** Là operator, tôi muốn chạy reindex một collection là đủ để dọn mọi tài liệu mà
+item của nó không còn, kể cả những tài liệu có từ trước nâng cấp.
+
+#### Acceptance Criteria
+
+1. WHEN một lượt `POST /search/reindex` của một collection hoàn tất (`nextCursor: null`) THEN
+   index của collection đó SHALL NOT còn tài liệu nào mà id không phải Live row của đúng site
+   và collection đó. Điều này SHALL đúng cho **mọi** collection, không chỉ collection có nội
+   dung theo ngôn ngữ, và không phụ thuộc chữ ký `_l10nv` của tài liệu.
+2. Phép quét SHALL đi hết index kể cả khi số tài liệu vượt trần phân trang của search engine
+   (Meilisearch: `pagination.maxTotalHits`, mặc định 1000).
+3. Công việc của mỗi request SHALL có giới hạn: pha dọn được chia trang qua cùng cơ chế
+   `nextCursor` của reindex; client gọi tiếp tới khi `nextCursor` là `null`.
+4. Tài liệu của một Live row SHALL NOT bao giờ bị gỡ, kể cả khi engine áp dụng lệnh xoá trễ.
+5. Response SHALL cho biết số tài liệu đã gỡ (`removed`). IF phép quét không đi hết được THEN
+   response SHALL nói rõ điều đó bằng một trường máy đọc được; im lặng coi như xong là không
+   được phép.
+6. Phép quét SHALL lọc theo `site_id` và `collection_id`; reindex ở site A SHALL NOT gỡ hay giữ
+   tài liệu dựa trên row của site B.
 7. Slice này SHALL NOT cần migration.
 
 ## Requirements — Nhóm 2 (v2.8.0, không làm trong v2.7.0)

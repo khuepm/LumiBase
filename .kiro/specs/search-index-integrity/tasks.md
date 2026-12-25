@@ -17,11 +17,11 @@
 ## Thứ tự và phụ thuộc
 
 ```
-Nhóm 1 (v2.7.0):  G1-T1 ─► G1-T2 ─► G1-T3 ─► G1-T4 ─► G1-T6 (slice 1.5) ─► G1-T7 (slice 1.7) ─► G1-T5
+Nhóm 1 (v2.7.0):  G1-T1 ─► G1-T2 ─► G1-T3 ─► G1-T4 ─► G1-T6 (slice 1.5) ─► G1-T7 (slice 1.7) ─► G1-T8 (slice 1.8) ─► G1-T5
 Nhóm 2 (v2.8.0):  G2-T1 … G2-T6, độc lập với nhau, làm sau khi Nhóm 1 merge
 ```
 
-Nhóm 1 không có migration, không flag, không đổi `packages/runtime`.
+Nhóm 1 không có migration, không flag. Chỉ G1-T8 đổi `packages/runtime` (thêm một method).
 
 ---
 
@@ -168,6 +168,38 @@ Nhóm 1 không có migration, không flag, không đổi `packages/runtime`.
   bước ở route cho người không có `read_decrypted` ⇒ ca 4 (admin) đỏ; (e) bỏ nhánh field mã hoá
   trong `unreadableSearchAttribute` ⇒ ca 5 đỏ.
 - **Xong khi:** test xanh; năm đột biến và kết quả "đỏ trước khi sửa" ghi trong báo cáo.
+
+### G1-T8 · 🔒 Slice 1.8: reindex dọn mọi tài liệu mồ côi (Req 5d)
+
+- **File:** `packages/runtime/src/interfaces/search.ts` (`documentIds`), hai adapter search,
+  `apps/cms/src/routes/search.ts` (`removeOrphanedDocuments`, `POST /reindex`),
+  `apps/cms/src/services/item-service.ts` (`reindexSearch`, nếu con trỏ pha dọn đặt ở đó),
+  `apps/cms/scripts/reindex.ts` và mọi client của `/search/reindex`.
+- **Làm:** design §4.7.
+- **Test:** mới `apps/cms/src/__tests__/search-reindex-orphans.db.integration.test.ts`
+  (Postgres thật; provider trong bộ nhớ **mô phỏng trần phân trang**: `search()` không bao giờ
+  trả quá 1000 kết quả tính cả `offset`, `documentIds()` thì không có trần):
+  1. collection **không** có field translatable, index có tài liệu của item đã hard delete, đã
+     soft delete và của id chưa từng tồn tại ⇒ sau khi đi hết `nextCursor`, cả ba không còn;
+     tài liệu của item sống còn nguyên;
+  2. 2 500 tài liệu, trong đó 1 200 mồ côi rải đều (có cái nằm sau vị trí 1000) ⇒ sau khi đi
+     hết, còn đúng 1 300; tổng `removed` = 1 200; request cuối có `orphanScan: 'complete'`;
+  3. như ca 2 với provider áp dụng lệnh xoá **trễ** (xoá chỉ có hiệu lực sau request kế) ⇒
+     kết quả cuối như ca 2, không tài liệu sống nào bị gỡ;
+  4. mỗi request của pha dọn gọi `documentIds` đúng một lần với `limit` ≤ 500;
+  5. hai site cùng tên collection và cùng một id: reindex site A chỉ đọc và gỡ trong index của
+     A; id chỉ sống ở site B thì bị gỡ khỏi index của A;
+  6. provider không có `documentIds` ⇒ response có `orphanScan: 'partial'`;
+  7. adapter: test đơn vị cho `documentIds` của hai adapter (URL, `fields=id`, `offset`,
+     `limit`, tên index theo `searchIndexName`).
+  Nếu có Meilisearch thật (`MEILI_TEST_HOST`), chạy ca 2 trên nó và ghi kết quả; không có thì
+  ghi rõ là chưa chạy với engine thật.
+- **Đột biến:** (a) chỉ chạy pha dọn khi collection có `SearchLocalization` ⇒ ca 1 đỏ; (b) đọc
+  id bằng `search('')` thay cho `documentIds` ⇒ ca 2 đỏ; (c) cho con trỏ tiến theo số id đã đọc
+  thay vì số được giữ ⇒ ca 2 hoặc 3 đỏ; (d) bỏ `scopeSite` / `collection_id` trong truy vấn id
+  sống ⇒ ca 5 đỏ.
+- **Xong khi:** test xanh; bốn đột biến ghi trong báo cáo; client reindex trong repo đi hết cả
+  hai pha.
 
 ### G1-T5 · Tài liệu, CHANGELOG, DoD
 
