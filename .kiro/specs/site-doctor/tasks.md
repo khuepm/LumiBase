@@ -42,25 +42,25 @@
 
 Chỉ file mới, trừ một dòng `exports`.
 
-- [ ] `packages/contracts/src/site-doctor/types.ts` — đúng các kiểu ở §2.3.
-- [ ] `packages/contracts/src/site-doctor/slo.ts` — `sloRow`, `sloSummary`, `hasSemanticRules`,
+- [x] `packages/contracts/src/site-doctor/types.ts` — đúng các kiểu ở §2.3.
+- [x] `packages/contracts/src/site-doctor/slo.ts` — `sloRow`, `sloSummary`, `hasSemanticRules`,
       chuyển nguyên từ `apps/studio/src/modules/mission-control/slo-table.tsx:44-59`, `:72-80`,
       `:100-104`.
-- [ ] `packages/contracts/src/site-doctor/slo.vectors.ts` — bộ vector vàng (đầu vào → `SloRow`):
+- [x] `packages/contracts/src/site-doctor/slo.vectors.ts` — bộ vector vàng (đầu vào → `SloRow`):
       không drift; không drift + rule semantic; chỉ `unevaluated`; `open`+`assigned`; có `stale`
       và `resolved`; 1/3 (làm tròn 67); intent `paused`; tổng hợp có `unknown` và `partial`.
-- [ ] `packages/contracts/src/site-doctor/index.ts`; `exports` `./site-doctor` trong
+- [x] `packages/contracts/src/site-doctor/index.ts`; `exports` `./site-doctor` trong
       `packages/contracts/package.json`.
-- [ ] Test `packages/contracts/src/site-doctor/__tests__/slo.test.ts`: chạy mọi vector.
+- [x] Test `packages/contracts/src/site-doctor/__tests__/slo.test.ts`: chạy mọi vector.
 
 **Xong khi:** `pnpm -F @lumibase/contracts test` xanh; `apps/cms` và `apps/studio` import được
 `@lumibase/contracts/site-doctor`.
 
 ## Slice 1 — Engine dùng chung: tách `runChecks` (Req 1.1; §2.1)
 
-- [ ] `cms/modules/feature-catalog/checks.ts` — thêm `RunnableCheck`, `runChecks`;
+- [x] `cms/modules/feature-catalog/checks.ts` — thêm `RunnableCheck`, `runChecks`;
       `customFindings` gọi `runChecks`. Không đổi hành vi, không đổi log.
-- [ ] Test mới `cms/modules/feature-catalog/__tests__/run-checks.db.integration.test.ts`: check
+- [x] Test mới `cms/modules/feature-catalog/__tests__/run-checks.db.integration.test.ts`: check
       ghi DB → `CHECK_ERROR`; check treo → `CHECK_ERROR` `reason: 'timeout'` và check sau vẫn
       chạy; hết tổng thời gian → các check còn lại thành `CHECK_ERROR`.
 
@@ -71,29 +71,29 @@ Chỉ file mới, trừ một dòng `exports`.
 
 Chưa có probe thật: Capability dừng ở `configured` / `not_configured` / `unknown`.
 
-- [ ] `cms/modules/site-doctor/codes.ts` — `SITE_DOCTOR_CODES` (mọi mã ở bảng "Mã Finding").
-- [ ] `cms/modules/site-doctor/sources/{catalog,flows,forms,platform}.ts` — adapter của §3.2;
+- [x] `cms/modules/site-doctor/codes.ts` — `SITE_DOCTOR_CODES` (mọi mã ở bảng "Mã Finding").
+- [x] `cms/modules/site-doctor/sources/{catalog,flows,forms,platform}.ts` — adapter của §3.2;
       `platform` dùng `runtimeProviderProbe`, `resolveModelRoute`, `EmailService.fromEnv`.
-- [ ] `cms/modules/site-doctor/service.ts` — `SiteDoctorService.report()` (§3.1, §3.3).
-- [ ] `cms/modules/site-doctor/errors.ts`, `request.ts` (`siteDoctorServiceFor(c)`),
+- [x] `cms/modules/site-doctor/service.ts` — `SiteDoctorService.report()` (§3.1, §3.3).
+- [x] `cms/modules/site-doctor/errors.ts`, `request.ts` (`siteDoctorServiceFor(c)`),
       `routes.ts` (`GET /`), `index.ts`.
-- [ ] `cms/index.ts` — một dòng `api.route('/site-doctor', siteDoctorRouter)`.
-- [ ] Test `__tests__/report.db.integration.test.ts`:
+- [x] `cms/index.ts` — một dòng `api.route('/site-doctor', siteDoctorRouter)`.
+- [x] Test `__tests__/report.db.integration.test.ts`:
       - site rỗng, không provider → có `LLM_ECHO_ONLY`, `EMAIL_TRANSPORT_MISSING`;
       - mỗi nguồn ném lần lượt → `CHECK_ERROR` của nguồn đó, `complete: false`, `ok: false`,
         các nguồn khác vẫn có;
       - trùng mã flows giữa descriptor và `runFlowDoctor` → một Finding;
       - mọi Finding có `nextStep`; `id` ổn định qua hai lần gọi;
       - Forms tắt → không có Finding nguồn `forms`.
-- [ ] Test `__tests__/codes.test.ts`: (1) quét hằng `code: '…'` trong `flow-doctor.ts`,
+- [x] Test `__tests__/codes.test.ts`: (1) quét hằng `code: '…'` trong `flow-doctor.ts`,
       `flow-checks.ts`, `forms/status.ts`, `forms/status-checks.ts`, mọi `feature.descriptor.ts`
       và `checks.ts` → đều có trong registry (trừ ba mã forms bị bỏ có chủ ý, liệt kê tường
       minh); (2) `nextStep.skill` tồn tại trong `buildCoreSkills` và `actor === 'agent'`.
-- [ ] Test `__tests__/routes.db.integration.test.ts`: ẩn danh 401; không admin 403; admin 200;
+- [x] Test `__tests__/routes.db.integration.test.ts`: ẩn danh 401; không admin 403; admin 200;
       thiếu site 400; `Cache-Control: no-store`.
-- [ ] Test `__tests__/isolation.db.integration.test.ts`: hai site; site B có flow hỏng, form
+- [x] Test `__tests__/isolation.db.integration.test.ts`: hai site; site B có flow hỏng, form
       tồn đọng → report của A không đổi (so sánh sâu, bỏ `checkedAt`).
-- [ ] `cms/__tests__/security-guards.wiring.test.ts` — thêm router mới.
+- [x] `cms/__tests__/security-guards.wiring.test.ts` — thêm router mới.
 
 **Xong khi:** `GET /api/v1/site-doctor` trả `DoctorReport` hợp lệ theo kiểu; mọi test trên xanh.
 **Đột biến:**
@@ -392,4 +392,11 @@ Implementer điền: `slice · đột biến · test · đỏ/xanh · ghi chú`.
 
 | Slice | Đột biến | Test | Kết quả |
 |---|---|---|---|
-| | | | |
+| 1 | `accessMode` thành `read write` trong `runReadOnly` | `run-checks.db.integration` | đỏ (1/3) |
+| 2 | bỏ `requireSiteAdmin` khỏi router | `site-doctor/routes.db.integration` | đỏ (1/4) |
+| 2 | `complete = true` cố định | `site-doctor/report.db.integration` | đỏ (6/14) |
+| 2 | bỏ lọc `dataKeys` | `site-doctor/report.db.integration` | đỏ (1/14) |
+| 2 | bỏ lọc `audience` | `site-doctor/report.db.integration` | đỏ (1/14) |
+| 2 | bỏ `eq(siteId)` ở truy vấn settings | `site-doctor/isolation.db.integration` | đỏ (1/1) |
+| 4 | bỏ `eq(contentDrifts.siteId)` | `intent-slo.db.integration` | đỏ (1/3) |
+| 4 | bỏ `eq(contentIntents.siteId)` | `intent-slo.db.integration` | đỏ (1/3) |
