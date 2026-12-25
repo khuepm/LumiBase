@@ -7,7 +7,7 @@ import postgres from 'postgres';
 import { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryCacheProvider } from '@lumibase/runtime';
-import { agentApprovals, agentGoals, agentRuns, apiKeys, flowRuns, type Database } from '@lumibase/database';
+import { agentApprovals, agentGoals, agentRuns, aiApprovals, apiKeys, flowRuns, items, type Database } from '@lumibase/database';
 import type { AppEnv } from '../env';
 import { featureCatalogRouter } from '../modules/feature-catalog';
 import { getPublicForm } from '../modules/forms/public-routes';
@@ -45,7 +45,12 @@ const ADMIN = `usr_${PREFIX}_admin`;
 const SCOPE = 'orchestra';
 const RLS_POLICIES = readFileSync(resolve(DATABASE_PACKAGE, 'migrations/rls-policies.sql'), 'utf8');
 const TOKENS = {
-  publishable: `lbk_pub_${randomUUID()}`, live: `lbk_${randomUUID()}`, organization: `lbo_${randomUUID()}`, revoked: `lbk_${randomUUID()}`, expired: `lbk_${randomUUID()}` };
+  publishable: `lbk_pub_${randomUUID()}`,
+  live: `lbk_${randomUUID()}`,
+  organization: `lbo_${randomUUID()}`,
+  revoked: `lbk_${randomUUID()}`,
+  expired: `lbk_${randomUUID()}`,
+};
 
 type Rows = Record<string, Array<Record<string, unknown>>>;
 
@@ -82,7 +87,7 @@ const condition = (id: string, edges: Record<string, unknown>) => ({
 const marker = (id: string) => ({ id, key: 'transform', options: { set: { reached: id } } });
 /** What a site chose in 2.6. */
 const SETTINGS = {
-  contentOs: { mcp: true, agentReviewMinConfidence: 0.95 },
+  contentOs: { mcp: true, agentReview: true, vetoWindow: true, agentReviewMinConfidence: 0.95 },
   aiDecisions: { enabled: true, flows: true },
   'release.flags': { 'content-environments': true },
 };
@@ -100,6 +105,13 @@ const FLOWS = {
     entry: 'm',
     nodes: [{ id: 'm', key: 'mail', options: { to: 'ann@example.test', subject: 'Hello' }, next: 'after' }, marker('after')],
   },
+  // The first canvas saved React Flow's own shape.
+  flow_canvas: { nodes: [{ id: 'x', type: 'log', position: { x: 0, y: 0 }, data: {} }], edges: [] },
+};
+/** Dangerous calls 2.6 parked for a person. */
+const PARKED = {
+  mint: { skill: 'createApiKey', args: { name: 'minted' } },
+  edit: { skill: 'updateItem', args: { collection: 'posts', id: 'itm_2', data: { title: 'Approved title' } } },
 };
 
 async function seed(sql: postgres.Sql): Promise<void> {
@@ -143,26 +155,37 @@ async function seed(sql: postgres.Sql): Promise<void> {
   await sql`INSERT INTO lumibase_agent_goals (id, site_id, title, source, created_by, assignee_agent, status) VALUES
     ('goal_lookalike', ${SITE}, 'Look-alike', 'api', ${ADMIN}, ${`ext:${SCOPE}`}, 'completed'),
     ('goal_approval', ${SITE}, 'Waits', 'copilot', ${ADMIN}, 'copilot', 'active'),
-    ('goal_mint', ${SITE}, 'Mints', 'copilot', ${ADMIN}, 'copilot', 'active'),
+    ('goal_question', ${SITE}, 'Asks', 'copilot', ${ADMIN}, 'copilot', 'active'),
     ('goal_queued', ${SITE}, 'Queued look-alike', 'api', ${ADMIN}, ${`ext:${SCOPE}`}, 'active')`;
   await sql`INSERT INTO lumibase_agent_runs (id, goal_id, site_id, agent_name, status, created_at) VALUES
     ('run_lookalike', 'goal_lookalike', ${SITE}, ${`ext:${SCOPE}`}, 'succeeded', '2026-10-01 08:00:00'),
     ('run_approval', 'goal_approval', ${SITE}, 'copilot', 'awaiting_approval', '2026-10-01 08:00:00'),
-    ('run_mint', 'goal_mint', ${SITE}, 'copilot', 'awaiting_approval', '2026-10-01 08:00:00'),
+    ('run_question', 'goal_question', ${SITE}, 'copilot', 'waiting_user', '2026-10-01 08:00:00'),
     ('run_queued', 'goal_queued', ${SITE}, ${`ext:${SCOPE}`}, 'queued', '2026-10-01 08:00:00')`;
   await sql`INSERT INTO lumibase_agent_approvals
     (id, run_id, site_id, subject_type, subject_id, status, kind, requested_by_agent, created_at) VALUES
     ('apr_old', 'run_approval', ${SITE}, 'tool_call', 'call_old', 'pending', 'approval', 'copilot', '2026-10-01 08:00:00')`;
-  // What the 2.6 harness wrote when it parked a dangerous call (`parkForApproval`).
-  await sql`INSERT INTO lumibase_ai_approvals (id, site_id, agent_name, skill_name, arguments, status, context)
-    VALUES ('ai_mint', ${SITE}, 'copilot', 'createApiKey', ${json({ name: 'minted' })}, 'pending', 'please')`;
-  await sql`INSERT INTO lumibase_agent_tool_calls (id, run_id, site_id, tool_name, input, output, status, risk, approval_id)
-    VALUES ('call_mint', 'run_mint', ${SITE}, 'createApiKey', ${json({ name: 'minted' })},
-      ${json({ approvalId: 'ai_mint', agentApprovalId: 'apr_mint' })}, 'pending_approval', 'dangerous', 'apr_mint')`;
+  // A question, whose deadline passed while the site was being upgraded.
   await sql`INSERT INTO lumibase_agent_approvals
-    (id, run_id, site_id, legacy_approval_id, subject_type, subject_id, status, approval_policy, requested_by_agent, requested_by_principal, created_at)
-    VALUES ('apr_mint', 'run_mint', ${SITE}, 'ai_mint', 'tool_call', 'call_mint', 'pending', 'before_execute', 'copilot',
-      ${json({ kind: 'principal', ref: { type: 'user', siteId: SITE, userId: ADMIN } })}, '2026-10-01 08:00:00')`;
+    (id, run_id, site_id, subject_type, subject_id, status, kind, approval_policy, requested_by_agent, expires_at, created_at) VALUES
+    ('apr_question', 'run_question', ${SITE}, 'tool_call', 'call_question', 'pending', 'question', 'answer_required', 'copilot',
+      '2026-10-01 09:00:00', '2026-10-01 08:00:00')`;
+  // The linked rows the 2.6 harness wrote when it parked a call (`parkForApproval`).
+  for (const [id, { skill, args }] of Object.entries(PARKED)) {
+    await sql`INSERT INTO lumibase_agent_goals (id, site_id, title, source, created_by, assignee_agent, status)
+      VALUES (${`goal_${id}`}, ${SITE}, ${skill}, 'copilot', ${ADMIN}, 'copilot', 'active')`;
+    await sql`INSERT INTO lumibase_agent_runs (id, goal_id, site_id, agent_name, status, created_at)
+      VALUES (${`run_${id}`}, ${`goal_${id}`}, ${SITE}, 'copilot', 'awaiting_approval', '2026-10-01 08:00:00')`;
+    await sql`INSERT INTO lumibase_ai_approvals (id, site_id, agent_name, skill_name, arguments, status, context)
+      VALUES (${`ai_${id}`}, ${SITE}, 'copilot', ${skill}, ${json(args)}, 'pending', 'please')`;
+    await sql`INSERT INTO lumibase_agent_tool_calls (id, run_id, site_id, tool_name, input, output, status, risk, approval_id)
+      VALUES (${`call_${id}`}, ${`run_${id}`}, ${SITE}, ${skill}, ${json(args)},
+        ${json({ approvalId: `ai_${id}`, agentApprovalId: `apr_${id}` })}, 'pending_approval', 'dangerous', ${`apr_${id}`})`;
+    await sql`INSERT INTO lumibase_agent_approvals
+      (id, run_id, site_id, legacy_approval_id, subject_type, subject_id, status, approval_policy, requested_by_agent, requested_by_principal, created_at)
+      VALUES (${`apr_${id}`}, ${`run_${id}`}, ${SITE}, ${`ai_${id}`}, 'tool_call', ${`call_${id}`}, 'pending', 'before_execute', 'copilot',
+        ${json({ kind: 'principal', ref: { type: 'user', siteId: SITE, userId: ADMIN } })}, '2026-10-01 08:00:00')`;
+  }
 
   for (const [id, graph] of Object.entries(FLOWS)) {
     await sql`INSERT INTO lumibase_flows (id, site_id, name, status, trigger_type, graph)
@@ -253,22 +276,42 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     expect(swept.map((row) => row.approvalId)).toEqual(['apr_new']);
     const [old] = await db.select().from(agentApprovals).where(eq(agentApprovals.id, 'apr_old'));
     expect(old).toMatchObject({ status: 'pending', expiresAt: null, decidedAt: null });
+    // A question ends through its own timeout, not through the approval sweep.
+    const [question] = await db.select().from(agentApprovals).where(eq(agentApprovals.id, 'apr_question'));
+    expect(question).toMatchObject({ kind: 'question', status: 'pending', decidedAt: null });
     const policy = await f.request(person, 'GET', '/api/v1/agent/approvals/policy');
-    expect(policy).toMatchObject({ status: 200, body: { data: { counts: { pending: 2, pendingWithoutExpiry: 2 } } } });
+    expect(policy).toMatchObject({ status: 200, body: { data: { counts: { pending: 3, pendingWithoutExpiry: 3 } } } });
     const decided = await f.request(person, 'POST', '/api/v1/agent/approvals/apr_old/decide', { decision: 'rejected' });
     expect(decided.status, JSON.stringify(decided.body)).toBe(200);
   });
 
-  it('lets only a person approve an old call that mints a key, and runs it once', async () => {
-    const decide = (caller: Caller) => f.request(caller, 'POST', '/api/v1/agent/approvals/apr_mint/decide', { decision: 'approved' });
-    const minted = () => db.select({ id: apiKeys.id }).from(apiKeys).where(eq(apiKeys.name, 'minted'));
+  it.each(Object.keys(PARKED))('lets only a person approve a call that 2.6 parked, and runs it once: %s', async (id) => {
+    const decide = (caller: Caller) => f.request(caller, 'POST', `/api/v1/agent/approvals/apr_${id}/decide`, { decision: 'approved' });
+    const state = async () => ({
+      approval: (await db.select().from(agentApprovals).where(eq(agentApprovals.id, `apr_${id}`)))[0]!,
+      legacy: (await db.select().from(aiApprovals).where(eq(aiApprovals.id, `ai_${id}`)))[0]!,
+      run: (await db.select().from(agentRuns).where(eq(agentRuns.id, `run_${id}`)))[0]!,
+      minted: await db.select().from(apiKeys).where(eq(apiKeys.name, 'minted')),
+      item: (await db.select().from(items).where(eq(items.id, 'itm_2')))[0]!,
+    });
+    const parked = await state();
     expect(await decide(as(TOKENS.organization))).toMatchObject({ status: 403, body: { errors: [{ code: 'HUMAN_APPROVAL_REQUIRED' }] } });
-    expect(await minted()).toHaveLength(0);
+    expect(await state()).toEqual(parked);
+
     const approved = await decide(person);
     expect(approved.status, JSON.stringify(approved.body)).toBe(200);
-    expect(await minted()).toHaveLength(1);
+    const done = await state();
+    expect(done.approval).toMatchObject({ status: 'approved', decidedBy: ADMIN, expiresAt: null, approvalPolicy: 'before_execute' });
+    expect(done.run.status).toBe('succeeded');
+    if (id === 'mint') {
+      expect(done.minted).toHaveLength(1);
+      expect(done.minted[0]).toMatchObject({ siteId: SITE, agentScope: null });
+    } else {
+      expect(done.item.data).toEqual({ title: 'Approved title', internal: 'hidden' });
+    }
+
     expect((await decide(person)).status).toBe(409);
-    expect(await minted()).toHaveLength(1);
+    expect(await state()).toEqual(done);
   });
 
   it('keeps what the site chose, and leaves what it never chose off', async () => {
@@ -279,7 +322,9 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     };
     const value = (data: { config: Array<{ id: string; value: unknown }> }, id: string) => data.config.find((field) => field.id === id)?.value;
     const review = await feature('content-os-agent-review');
-    expect(review).toMatchObject({ enabled: false });
+    expect(review).toMatchObject({ enabled: true, flag: { siteValue: true } });
+    expect(await feature('content-os-veto-window')).toMatchObject({ enabled: true, flag: { siteValue: true } });
+    expect(await feature('content-os-reconciler')).toMatchObject({ enabled: false, flag: { siteValue: null } });
     expect(value(review, 'minConfidence')).toBe(0.95);
     const decisions = await feature('ai-decisions');
     expect(value(decisions, 'enabled')).toBe(true);
@@ -289,6 +334,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     ]));
     expect(await feature('content-os-mcp')).toMatchObject({ enabled: true, flag: { siteValue: true } });
     expect(await feature('content-environments')).toMatchObject({ flag: { siteValue: true } });
+    expect((await sql!`SELECT 1 FROM lumibase_feature_changes`).length).toBe(0);
     expect(await feature('forms')).toMatchObject({ enabled: false, flag: { siteValue: null } });
     const staff = await f.request(person, 'GET', '/api/v1/forms');
     expect(staff.status, JSON.stringify(staff.body)).toBe(404);
@@ -355,6 +401,7 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
       const report = JSON.stringify(doctor.body.data.upgrade);
       expect(report).toContain('CONDITION_LEGACY_NO_EDGE');
       expect(report).toContain('MAIL_LEGACY_NODE');
+      expect(report).toContain('LEGACY_CANVAS_GRAPH');
       expect(report).not.toContain('flow_branched');
       const saved = await call('PATCH', '/flow_no_edge', { name: 'Renamed' });
       expect(saved.status, JSON.stringify(saved.body)).toBe(200);
@@ -397,7 +444,9 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
     // An organization key administers its sites, agent routes included. It is not an agent-scoped key.
     const goals = await f.request(as(TOKENS.organization), 'GET', '/api/v1/agent/goals');
     expect(goals.status, JSON.stringify(goals.body)).toBe(200);
-    expect(goals.body.data.map((goal: { id: string }) => goal.id).sort()).toEqual(['goal_approval', 'goal_lookalike', 'goal_mint', 'goal_queued']);
+    expect(goals.body.data.map((goal: { id: string }) => goal.id).sort()).toEqual([
+      'goal_approval', 'goal_edit', 'goal_lookalike', 'goal_mint', 'goal_question', 'goal_queued',
+    ]);
     expect((await f.request(as(TOKENS.live), 'GET', '/api/v1/agent/goals')).status).toBe(403);
     expect((await f.request(as(TOKENS.revoked), 'GET', '/api/v1/items/posts')).status).toBe(401);
     expect((await f.request(as(TOKENS.expired), 'GET', '/api/v1/items/posts')).status).toBe(401);
