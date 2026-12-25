@@ -28,6 +28,7 @@ import {
   type StoredSettings,
 } from './change';
 import {
+  CHECKS_TOTAL_LIMIT_MS,
   configValues,
   coreFindings,
   customFindings,
@@ -71,6 +72,11 @@ export class FeatureCatalogService {
   constructor(protected readonly deps: FeatureCatalogDeps) {
     this.catalog = deps.catalog ?? FEATURE_CATALOG;
     this.registry = deps.registry ?? RELEASE_FLAGS;
+  }
+
+  /** The key of every feature, on or off. */
+  keys(): string[] {
+    return [...this.catalog.keys()];
   }
 
   async list(): Promise<FeatureView[]> {
@@ -122,12 +128,39 @@ export class FeatureCatalogService {
     const [instance, settingsNow] = await Promise.all([this.instanceInputs(feature), this.readSettings(this.deps.db)]);
     const current = snapshotOf(settingsNow, instance.release, this.registry);
     const findings: FeatureFinding[] = isFeatureEnabled(feature, current.flags)
-      ? [
-          ...coreFindings({ feature, catalog: this.catalog, phase: 'verify', current, proposed: current, facts: instance.facts }),
-          ...(await this.customFindings(feature, 'verify', current, current)),
-        ]
+      ? await this.verifyFindings(feature, current, instance.facts)
       : [{ code: 'FEATURE_DISABLED_NOTHING_TO_VERIFY', severity: 'info', check: 'core.enabled', message: 'The feature is off, so there is nothing to verify.' }];
     return { ok: isOk(findings), findings, checkedAt: this.now().toISOString() };
+  }
+
+  /**
+   * The findings `verify` gives for every feature that is on, from one reading
+   * of the settings and the deployment. What `totalLimitMs` leaves no time for
+   * is a `CHECK_ERROR` of its feature. Read-only.
+   */
+  async verifyEnabled(opts: { totalLimitMs?: number } = {}): Promise<ReadonlyMap<string, readonly FeatureFinding[]>> {
+    const deadline = Date.now() + (opts.totalLimitMs ?? CHECKS_TOTAL_LIMIT_MS);
+    const features = [...this.catalog.values()];
+    const [instance, settingsNow] = await Promise.all([this.instanceInputs(...features), this.readSettings(this.deps.db)]);
+    const current = snapshotOf(settingsNow, instance.release, this.registry);
+    const result = new Map<string, readonly FeatureFinding[]>();
+    for (const feature of features) {
+      if (!isFeatureEnabled(feature, current.flags)) continue;
+      result.set(feature.key, await this.verifyFindings(feature, current, instance.facts, deadline - Date.now()));
+    }
+    return result;
+  }
+
+  private async verifyFindings(
+    feature: CmsFeatureDescriptor,
+    current: FeatureSnapshot,
+    facts: FeatureRequirementFacts,
+    totalLimitMs?: number,
+  ): Promise<FeatureFinding[]> {
+    return [
+      ...coreFindings({ feature, catalog: this.catalog, phase: 'verify', current, proposed: current, facts }),
+      ...(await this.customFindings(feature, 'verify', current, current, totalLimitMs)),
+    ];
   }
 
   /** Whether a release flag is in effect on the site. */
@@ -173,19 +206,21 @@ export class FeatureCatalogService {
     return loadInstanceReleaseInputs({ systemDb, cache, siteId, env: pickReleaseEnv(env), registry: this.registry });
   }
 
-  /** Only asks for what the feature declares it needs. */
-  protected async instanceInputs(feature: CmsFeatureDescriptor): Promise<FeatureInstanceInputs> {
-    const { migrations, env, providers } = feature.requires;
+  /** Only asks for what the features declare they need. */
+  protected async instanceInputs(...features: CmsFeatureDescriptor[]): Promise<FeatureInstanceInputs> {
+    const migrations = features.flatMap(({ requires }) => requires.migrations ?? []);
+    const env = features.flatMap(({ requires }) => requires.env ?? []);
+    const providers = new Set(features.flatMap(({ requires }) => requires.providers ?? []));
     const [release, migrationStatus, probed] = await Promise.all([
       this.releaseInputs(),
-      migrations?.length ? readMigrationStatus(this.deps.systemDb) : null,
-      Promise.all((providers ?? []).map(async (name) => [name, await this.probe(name)] as const)),
+      migrations.length > 0 ? readMigrationStatus(this.deps.systemDb) : null,
+      Promise.all([...providers].map(async (name) => [name, await this.probe(name)] as const)),
     ]);
     return {
       release,
       facts: {
         pendingMigrations: migrationStatus?.pending ?? null,
-        missingEnv: (env ?? []).map(({ name }) => name).filter((name) => !this.hasEnv(name)),
+        missingEnv: env.map(({ name }) => name).filter((name) => !this.hasEnv(name)),
         providers: new Map(probed),
       },
     };
@@ -196,9 +231,11 @@ export class FeatureCatalogService {
     phase: FeatureCheckPhase,
     current: FeatureSnapshot,
     proposed: FeatureSnapshot,
+    totalLimitMs?: number,
   ): Promise<FeatureFinding[]> {
     return customFindings({
       feature,
+      totalLimitMs,
       db: this.deps.db,
       context: {
         siteId: this.deps.siteId,

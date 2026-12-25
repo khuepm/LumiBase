@@ -94,4 +94,23 @@ describe.skipIf(!hasDbIntegrationUrl)('FeatureCatalogService — read', () => {
     await service(A).list();
     expect(await db.select().from(settings).where(and(eq(settings.siteId, A)))).toEqual([]);
   });
+
+  it('verifies every feature that is on in one go, with the findings of each verify', async () => {
+    const env = { LUMIBASE_RELEASE_FLAGS: 'forms=on,flows.mail=on,content-environments=on' };
+    await store(A, 'release.flags', { forms: true, 'flows.mail': true, 'content-environments': true });
+    await store(A, 'contentOs', { mcp: true });
+    await store(A, 'aiDecisions', { enabled: 'yes' });
+    const now = new Date();
+    for (const probeProvider of [undefined, async () => false]) {
+      const one = new FeatureCatalogService({ db, systemDb: db, siteId: A, cache: null, env, probeProvider, now: () => now });
+      const all = await one.verifyEnabled();
+      const enabled = (await one.list()).filter((f) => f.enabled).map((f) => f.key);
+      expect([...all.keys()]).toEqual(enabled);
+      expect(enabled).toEqual(expect.arrayContaining(['forms', 'flows', 'content-os-mcp']));
+      expect([...all.values()].flat().length).toBeGreaterThan(0);
+      for (const key of enabled) expect(all.get(key), key).toEqual((await one.verify(key)).findings);
+    }
+    const late = await service(A).verifyEnabled({ totalLimitMs: 0 });
+    expect(late.get('flows')!.some((f) => f.code === 'CHECK_ERROR' && f.data?.reason === 'timeout')).toBe(true);
+  });
 });

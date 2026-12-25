@@ -162,6 +162,7 @@ import { auditRouter } from './modules/audit/routes';
 import { contentIntegrityRouter } from './modules/content-integrity/routes';
 import { cdcRouter } from './modules/cdc';
 import { releaseFlagsRouter } from './modules/release-flags';
+import { siteDoctorRouter } from './modules/site-doctor';
 import { featureCatalogRouter } from './modules/feature-catalog';
 import { upgradeRouter } from './modules/upgrade';
 import { cdcFeedRouter } from './modules/cdc/change-feed/routes';
@@ -613,6 +614,8 @@ api.route('/system/upgrade', upgradeRouter);
 // this site, and changing them with checks, history and rollback. Control-plane
 // and site-admin only. Unrelated to `/system/features` above.
 api.route('/system/feature-catalog', featureCatalogRouter);
+// Site doctor: is this site healthy, what is missing, who can fix it. Site admins only.
+api.route('/site-doctor', siteDoctorRouter);
 
 // ClickHouse CDC control-plane surface (`/api/v1/cdc/*`) — clickhouse-cdc
 // task 12.2; Req 1.1; design "CDC API Routes" §7. Mounted on the

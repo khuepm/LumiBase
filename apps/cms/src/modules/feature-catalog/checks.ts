@@ -184,7 +184,8 @@ export function coreFindings(args: {
 export const CHECK_LIMIT_MS = 2_000;
 export const CHECKS_TOTAL_LIMIT_MS = 10_000;
 
-class CheckTimeout extends Error {}
+/** A check, or a group of them, ran out of time. */
+export class CheckTimeout extends Error {}
 
 const SEVERITY = { fail: 'blocker', warn: 'warning', info: 'info' } as const;
 
@@ -253,16 +254,15 @@ export function customFindings(args: {
 }
 
 /**
+ * Run reads in a READ ONLY transaction of their own. Rejects with
+ * {@link CheckTimeout} after `limitMs`.
+ *
  * The limit is enforced three times, for three ways to hang: inside the
  * transaction (a check that never returns; rejecting there rolls back and
  * frees the connection), by `statement_timeout` (a slow query, which would
  * hold up that rollback), and around it all (no free connection).
  */
-async function runReadOnly(
-  db: Database,
-  limitMs: number,
-  run: (tx: Database) => Promise<FeatureCheckOutcome>,
-): Promise<FeatureCheckOutcome> {
+export async function runReadOnly<T>(db: Database, limitMs: number, run: (tx: Database) => Promise<T>): Promise<T> {
   if (limitMs <= 0) throw new CheckTimeout();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let expired = false;

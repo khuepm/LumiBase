@@ -1,0 +1,1 @@
+export { siteDoctorRouter } from './routes';
