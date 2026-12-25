@@ -3,7 +3,8 @@
 - Nhánh: `claude/v270-forms-landing` tại `9d802903` (đọc diff và tấn công tại `aeaa7738`; ba commit sau đó chỉ chạm `config-cli.ts`, `cloudflare-cron-parity.ts` và một wiring test, đã đọc và chạy lại).
 - Người review: phiên research của E07. Không sửa code.
 - Verdict tại `9d802903`: `changes required` (F1).
-- **Verdict cuối tại `8a2e2bb7`: `accepted`** (giữ nguyên tại `e6056708`: sau đó chỉ có `review-log.md` và `tasks.md`). F1 đã sửa và được kiểm lại (mục "Kiểm lại F1"). Không còn finding High hay Medium nào mở trong code; sáu rủi ro còn lại ở cuối file là điều kiện owner ký trước khi bật Forms cho site thật.
+- **Verdict cuối tại `8a2e2bb7`: `accepted`** (giữ nguyên tại `e6056708`: sau đó chỉ có `review-log.md` và `tasks.md`).
+- **Mở rộng tới `5778157f`: `accepted`.** Thay đổi duy nhất về code là check `sharedLimits` của feature descriptor (chỉ đọc, không thêm bề mặt): chặn bật Forms qua catalog khi limiter vừa đếm bằng bộ nhớ trong 60 giây, không bao giờ chặn tắt. Tôi chạy lại `modules/forms` + hai wiring test (17 file, 208 test xanh), hai đột biến (không báo; chặn cả khi tắt) đều bị bắt, `tsc` sạch. Check này là nỗ lực tốt nhất: trạng thái fallback là của từng isolate, nên nó có thể bỏ sót; và `PUT /release-flags/site` không chạy preflight (B307). Rủi ro số 1 bên dưới vì vậy được giảm, chưa đóng. F1 đã sửa và được kiểm lại (mục "Kiểm lại F1"). Không còn finding High hay Medium nào mở trong code; sáu rủi ro còn lại ở cuối file là điều kiện owner ký trước khi bật Forms cho site thật.
 
 ## Đã chạy
 
