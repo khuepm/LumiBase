@@ -1,13 +1,13 @@
 ---
-version: 14
-lastUpdated: 2026-12-25T01:25:26.482Z
+version: 15
+lastUpdated: 2026-12-25T06:44:54.520Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 16650daa94998dd0
+sourceHash: 402caf70bb4423b3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:48:48.392Z
-codeVerifiedHash: 16650daa94998dd0
+codeVerified: 2026-12-25T06:44:54.520Z
+codeVerifiedHash: 402caf70bb4423b3
 codeVerifiedClaims: 12
 ---
 
@@ -130,7 +130,7 @@ Approval không ai quyết định sẽ [hết hạn](features/agent-harness-lay
 | `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | chỉ site admin; đọc và soạn catalog là an toàn, `instantiate` là control-plane → luôn chờ duyệt, gắn với plan. Chỉ nối trên `POST /api/v1/mcp` và các route duyệt; không cung cấp cho Copilot chat. Xem [Backend templates](features/backend-templates.md#mcp-và-agent-tool) |
 | `listForms` / `listFormSubmissions` · `createForm` · `updateForm` | `schema:read` / `items:read` · `schema:create` · `schema:update` | chỉ site admin, và người yêu cầu được kiểm tra lại khi phê duyệt được thực thi. Hai tool đọc là an toàn: câu trả lời đã che, tối đa 20 mỗi lần, đánh dấu là dữ liệu không tin cậy. `createForm` và `updateForm` chỉ người duyệt. Chỉ nối trên `POST /api/v1/mcp` và các route duyệt; trừ `listForms`, tất cả bị từ chối với `FORMS_DISABLED` khi release flag `forms` tắt. Xem [Biểu mẫu](features/forms.md) |
 | `listFeatures` / `getFeature` / `preflightFeature` / `verifyFeature` / `listFeatureChanges` · `proposeFeatureChange` / `rollbackFeatureChange` | `config:read` · `config:write` | chỉ admin của site; các skill đọc là an toàn, hai skill ghi thì chỉ người duyệt được và nguy hiểm, cần `feature-lifecycle.agent-writes`, và bị từ chối trước khi tạo approval nếu preflight không đạt. Không cung cấp cho Copilot chat. Xem [Vòng đời tính năng](features/feature-lifecycle.md#runbook-cho-agent) |
-| `getUpgradeStatus` / `preflightUpgrade` | `config:write` | chỉ bootstrap admin đã đăng nhập; không bao giờ cho API key hay lượt chạy trong hàng đợi. Chúng chạy không cần approval và không bao giờ bắt đầu nâng cấp, nhưng có thể đánh dấu một yêu cầu nâng cấp đã xong là hoàn tất. Không cung cấp cho Copilot chat |
+| `getUpgradeStatus` / `preflightUpgrade` | `config:write` | chỉ bootstrap admin đã đăng nhập; không bao giờ cho API key hay lượt chạy trong hàng đợi. Chúng chạy không cần approval và không bao giờ bắt đầu nâng cấp, nhưng có thể đánh dấu một yêu cầu nâng cấp đã xong là hoàn tất. `preflightUpgrade` còn trả `schema`: bản trước có chạy tiếp được trên các migration của bản đích không (`rollingSafe`), và bản có thể rollback về (`rollbackTo`). Không cung cấp cho Copilot chat |
 
 **Tên bộ sưu tập dành riêng.** `createCollection` (và mọi thao tác đổi tên qua `updateCollection`) từ chối các tên bắt đầu bằng tiền tố `lumibase_`, vốn thuộc sở hữu của nền tảng (bảng đồng bộ CDC/Firebase, cấu hình nội bộ). Cơ chế bảo vệ nằm trong `SchemaService.ensureName`, áp dụng đồng nhất cho AI harness, các route builder/Studio và bất kỳ caller nào khác; vi phạm sẽ trả về `RESERVED_NAME` (HTTP 422).
 

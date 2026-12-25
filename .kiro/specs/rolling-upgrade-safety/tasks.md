@@ -33,7 +33,7 @@ DATABASE_URL=… REDIS_URL=… pnpm db:compat
 
 > **Trạng thái 2026-12-25:** ô đã tick là đã làm. Chỗ làm khác spec ghi trong `review-log.md`: 6.4
 > và 7.6 bị bỏ (C2, C4), 7.4 chạy sau tag (C3). 6.6 còn mở: thời gian trên runner GitHub chưa đo,
-> trên máy dev là 30 giây.
+> trên máy dev là 30 giây. 6.5 chứng minh đỏ trên máy dev, chưa chạy trên runner GitHub.
 
 ## Tasks
 

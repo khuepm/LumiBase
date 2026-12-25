@@ -62,7 +62,7 @@ cùng file (Req 1.6). Bảng tạo ở `0098` rồi sửa ở `0099` không ản
 **Research:**
 
 **C11 — `SELECT` không được phép** (design §3.4 mục 7 để ngỏ). `SELECT` trần là đường
-gọi một function chứa DDL; migration nào cần thì xin Exception.. `SET` chỉ nhận timeout và `client_min_messages`.
+gọi một function chứa DDL; migration nào cần thì xin Exception. `SET` chỉ nhận timeout và `client_min_messages`.
 Index có biểu thức cast bị báo, vì cast lỗi làm hỏng lần ghi của bản trước.
 **Research:**
 

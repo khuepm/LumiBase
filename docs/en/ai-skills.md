@@ -1,10 +1,10 @@
 ---
-version: 14
-lastUpdated: 2026-12-25T01:25:26.482Z
+version: 15
+lastUpdated: 2026-12-25T06:44:54.520Z
 sourceLang: en
-contentHash: 16650daa94998dd0
-codeVerified: 2026-12-25T01:48:48.392Z
-codeVerifiedHash: 16650daa94998dd0
+contentHash: 402caf70bb4423b3
+codeVerified: 2026-12-25T06:44:54.520Z
+codeVerifiedHash: 402caf70bb4423b3
 codeVerifiedClaims: 12
 ---
 
@@ -127,7 +127,7 @@ An approval that nobody decides [expires](features/agent-harness-layer.md#approv
 | `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | site admins only; reads and catalog authoring are safe, `instantiate` is control-plane → always parks for approval, bound to the plan. Wired on `POST /api/v1/mcp` and the approval routes only; not offered to the Copilot chat. See [Backend templates](features/backend-templates.md#mcp-and-agent-tools) |
 | `listForms` / `listFormSubmissions` · `createForm` · `updateForm` | `schema:read` / `items:read` · `schema:create` · `schema:update` | site admins only, checked again for the requester when an approval executes. Reads are safe: answers come masked, at most 20 at a time, marked as untrusted data. `createForm` and `updateForm` are human-only. Wired on `POST /api/v1/mcp` and the approval routes only; except `listForms`, refused with `FORMS_DISABLED` while the release flag `forms` is off. See [Forms](features/forms.md) |
 | `listFeatures` / `getFeature` / `preflightFeature` / `verifyFeature` / `listFeatureChanges` · `proposeFeatureChange` / `rollbackFeatureChange` | `config:read` · `config:write` | site admins only; reads are safe, the two writes are human-only and dangerous, need `feature-lifecycle.agent-writes`, and are refused before an approval is created when their preflight fails. Not offered to the Copilot chat. See [Feature lifecycle](features/feature-lifecycle.md#agent-runbook) |
-| `getUpgradeStatus` / `preflightUpgrade` | `config:write` | bootstrap admin only, signed in; never an API key or a queued run. They run without an approval and never start an upgrade, but may mark a finished upgrade request as completed. Not offered to the Copilot chat |
+| `getUpgradeStatus` / `preflightUpgrade` | `config:write` | bootstrap admin only, signed in; never an API key or a queued run. They run without an approval and never start an upgrade, but may mark a finished upgrade request as completed. `preflightUpgrade` also returns `schema`: whether the previous release can keep running on the migrations of the target (`rollingSafe`), and the release to roll back to (`rollbackTo`). Not offered to the Copilot chat |
 
 **Reserved collection names.** `createCollection` (and any rename via `updateCollection`) rejects names starting with the `lumibase_` prefix, which is owned by the platform (CDC/Firebase sync tables, internal config). The guard lives in `SchemaService.ensureName`, so it applies uniformly to the AI harness, the builder/Studio routes, and any other caller; violations raise `RESERVED_NAME` (HTTP 422).
 
