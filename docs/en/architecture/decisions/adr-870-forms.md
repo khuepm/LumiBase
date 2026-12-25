@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 4
-lastUpdated: 2026-12-25T01:18:41.127Z
-contentHash: 17689e137f5e3ec7
-codeVerified: 2026-12-25T01:18:41.127Z
-codeVerifiedHash: 17689e137f5e3ec7
+version: 5
+lastUpdated: 2026-12-25T01:28:15.005Z
+contentHash: 6ccc70de47e47db3
+codeVerified: 2026-12-25T01:28:15.005Z
+codeVerifiedHash: 6ccc70de47e47db3
 codeVerifiedClaims: 12
 ---
 
@@ -98,8 +98,10 @@ The security review accepted forms while they are off by default. Whoever
 releases the flag accepts these risks, or closes them first:
 
 1. **The limits need a shared counter.** On Cloudflare Workers without the
-   `PAGEVIEW_COUNTER` binding, each instance counts in its own memory and nothing
-   fails. The status check and the feature check report `RATE_LIMIT_NOT_SHARED`.
+   `PAGEVIEW_COUNTER` binding, each instance counts in its own memory. Submissions
+   are then refused with `503`, and the status check reports
+   `RATE_LIMIT_NOT_SHARED`. Configure the binding before the release. An operator
+   who sets every limit of submissions to `0` has no such protection.
 2. **Storage is bounded, not small.** With the default limits, strangers can store
    about 312 MiB of raw answers per site per day, and a distributed attack can use
    up the daily limit of a form that has no challenge.

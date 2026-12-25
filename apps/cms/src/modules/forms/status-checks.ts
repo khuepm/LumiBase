@@ -28,7 +28,7 @@ async function anyForm({ db, siteId }: SiteReads, setting: SQL): Promise<boolean
 
 export const LIMITS_NOT_SHARED = {
   code: 'RATE_LIMIT_NOT_SHARED',
-  message: 'The rate limiter counts in the memory of each instance, so the limits of public forms do not hold. Configure the shared counter.',
+  message: 'The rate limiter counts in the memory of each instance, so public forms refuse every submission. Configure the shared counter.',
 };
 const FALLBACK_RECENT_MS = 60_000;
 

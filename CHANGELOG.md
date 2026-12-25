@@ -56,6 +56,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `LUMIBASE_FORMS_RATE_LIMIT`, `LUMIBASE_FORMS_FORM_RATE_LIMIT`, `LUMIBASE_FORMS_SITE_DAILY_LIMIT`,
   `LUMIBASE_FORMS_MAX_BODY_BYTES`, `LUMIBASE_FORMS_READ_RATE_LIMIT` and `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT`. The human
   check uses `LUMIBASE_FORMS_CHALLENGE_PROVIDER`, `_SITE_KEY` and `_SECRET`.
+  Submissions are also refused while each instance counts for itself, as on Workers without `PAGEVIEW_COUNTER`.
 - `lumibase.config` manifests carry forms while forms are on. While they are off an import changes no form and warns
   with `FORMS_DISABLED`.
 - **Human-only skills.** A skill or external-action tool can declare `humanOnly: true`: it never runs without an

@@ -370,6 +370,15 @@ không có; `GET /api/v1/forms/status` vẫn thử trực tiếp.
 Giới hạn: đọc code E01 tại `2e21bd864`, `fail` chặn ở feature API và đề xuất của agent, còn `PUT /release-flags/site`
 và `/settings` chủ ý không chạy preflight (B307). Chưa chạy hai nhánh gộp lại.
 
+### Bổ sung: submission trả `503` khi bộ đếm không dùng chung
+
+Điều phối chốt làm trong v2.7.0. `RateLimitConsumeResult` có thêm trường tuỳ chọn `perInstance`, limiter của Workers
+đặt nó khi tự đếm trong bộ nhớ cho chính lần gọi đó. `sharedOnly` (`forms/limits.ts`) coi kết quả ấy là limiter hỏng,
+nên mọi giới hạn của lần ghi trả `503 RATE_LIMIT_UNAVAILABLE` trước khi lưu. Đọc form và email vẫn fail open.
+Docker luôn dùng Redis và ném lỗi khi mất Redis, kể cả một instance, nên không đổi. Đặt mọi giới hạn gửi về `0` thì
+không còn lần đếm nào, và submission được nhận: đó là lựa chọn của operator, docs đã nêu.
+SEC-02 trên Workers đóng bằng code; vẫn chưa thử trên Workers thật.
+
 ### Chưa làm, và để lại có chủ ý
 
 - B300 (hợp nhất captcha), B301 (đo usage email từ sweep), B302 (quyền `form:<key>` trên feed), B303 (bản sao ngoài tầm erasure, O4), B304–B306 (ba điểm Low của reviewer), B307 (đường bật cờ không có preflight).
