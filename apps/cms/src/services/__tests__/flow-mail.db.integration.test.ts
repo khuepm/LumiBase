@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, inArray, like } from 'drizzle-orm';
 import {
-  auditLog, emailLayouts, emailSuppressions, emailTemplates, flowMailSends, flowRuns, settings, userSites, users, type Database,
+  auditLog, emailLayouts, emailSuppressions, emailTemplates, flowMailSends, flowRevisions, flowRuns, settings, userSites, users, type Database,
 } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { dropSites, flowsApp, insertFlow, resetSites } from '../../__tests__/helpers/flows-db';
 import { rememberReleaseEnv } from '../../modules/release-flags/gate';
+import { saveSiteReleaseValues } from '../../modules/release-flags/service';
 import { EmailService } from '../email/email-service';
 import type { EmailMessage } from '../email/transport';
 import { forgetEnvironmentSite } from '../environments/isolation';
@@ -119,6 +120,29 @@ describe.skipIf(!hasDbIntegrationUrl)('flow mail node — DB integration', () =>
       expect(policy!.value).toEqual({ maxRecipientsPerSend: 3 });
     });
 
+    // @covers flows-reliability 8.7
+    it('on, off, on: the revisions of the flow stay and can still be reverted to', async () => {
+      const api = flowsApp(db, A, { userId: 'usr_editor' });
+      const revisions = () => db.select().from(flowRevisions).where(eq(flowRevisions.siteId, A)).orderBy(flowRevisions.createdAt);
+      expect((await api('PATCH', `/${flowId}`, { name: 'Second' })).status).toBe(200);
+      expect((await run(INLINE)).out).toMatchObject({ sent: true });
+      const revisionsBefore = await revisions();
+      expect(revisionsBefore).toHaveLength(1);
+
+      // Switched the way the site admin's route does it.
+      await saveSiteReleaseValues(db, cache, A, { 'flows.mail': false });
+      expect((await run(INLINE)).out).toMatchObject({ skipped: true, code: 'FLOW_MAIL_DISABLED' });
+      expect(await revisions()).toEqual(revisionsBefore);
+
+      await saveSiteReleaseValues(db, cache, A, { 'flows.mail': true });
+      expect((await run(INLINE)).out).toMatchObject({ sent: true });
+      expect(await revisions()).toEqual(revisionsBefore);
+      const current = (await api('GET', `/${flowId}`)).body.data;
+      const reverted = await api('POST', `/${flowId}/revisions/${revisionsBefore[0]!.id}/revert`, { baseUpdatedAt: current.updatedAt });
+      expect(reverted.status, JSON.stringify(reverted.body)).toBe(200);
+      expect((await api('GET', `/${flowId}`)).body.data.name).toBe('Flow');
+    });
+
     it('needs both the release and the site; an unreadable flag is off', async () => {
       rememberReleaseEnv({});
       expect((await run(INLINE)).out).toMatchObject({ code: 'FLOW_MAIL_DISABLED' });
@@ -208,6 +232,17 @@ describe.skipIf(!hasDbIntegrationUrl)('flow mail node — DB integration', () =>
     ])('refuses %s even on an allowed domain', async (_name, value) => {
       await setting(A, 'flowsMail', { allowedRecipients: ['@ok.example'] });
       await refused('FLOW_MAIL_RECIPIENT_INVALID', { ...INLINE, to: '{{input.to}}' }, { input: { to: value } });
+    });
+
+    // @covers flows-reliability 4.6
+    it('takes an address of 254 characters and refuses one of 255', async () => {
+      await setting(A, 'flowsMail', { allowedRecipients: ['@ok.example', `@${'d'.repeat(60)}.${'d'.repeat(60)}.${'d'.repeat(60)}.example`] });
+      const domain = `${'d'.repeat(60)}.${'d'.repeat(60)}.${'d'.repeat(60)}.example`;
+      const address = (length: number) => `${'a'.repeat(length - domain.length - 1)}@${domain}`;
+      expect([address(254).length, address(255).length]).toEqual([254, 255]);
+      expect((await run({ ...INLINE, to: address(254) })).out).toMatchObject({ sent: true, recipients: 1 });
+      expect(sent[0]!.to).toEqual([address(254)]);
+      await refused('FLOW_MAIL_RECIPIENT_INVALID', { ...INLINE, to: '{{input.to}}' }, { input: { to: address(255) } });
     });
 
     it('caps the recipients of one send', async () => {
