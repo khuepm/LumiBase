@@ -20,10 +20,8 @@ const INDEX = searchIndexName(SITE, 'posts');
 const LIVE = 1_300;
 const ORPHANS = 1_200;
 
-describe.skipIf(!hasDbIntegrationUrl || !HOST)(
-  'search index on a real Meilisearch (skipped unless MEILI_TEST_HOST and DATABASE_URL are set)',
-  { timeout: 120_000 },
-  () => {
+describe.skipIf(!hasDbIntegrationUrl)('search index on a real engine (real PostgreSQL)', () => {
+  describe.skipIf(!HOST)('Meilisearch at MEILI_TEST_HOST (skipped when it is not set)', { timeout: 120_000 }, () => {
     let db: Database;
     let search: SearchProvider & Required<Pick<SearchProvider, 'documentIds'>>;
     let collectionId: string;
@@ -104,5 +102,5 @@ describe.skipIf(!hasDbIntegrationUrl || !HOST)(
       expect(await service.execute(request!.id)).toMatchObject({ search: { removed: 1, failed: 0 } });
       expect(await settled(1)).toEqual(['kept']);
     });
-  },
-);
+  });
+});

@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-25T07:22:25.661Z
+version: 12
+lastUpdated: 2026-12-25T07:36:26.044Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 32faccaa21c41788
+sourceHash: 69934f946b6917b8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T07:22:25.661Z
-codeVerifiedHash: 32faccaa21c41788
+codeVerified: 2026-12-25T07:36:26.044Z
+codeVerifiedHash: 69934f946b6917b8
 codeVerifiedClaims: 18
 ---
 
@@ -207,7 +207,7 @@ Qua API, từng trang một: `POST /api/v1/search/reindex` (site admin) với `{
 | `removed` | Số document không có item còn sống mà lần gọi này xoá. Engine áp dụng việc xoá sau đó, nên một document có thể được đếm hai lần |
 | `orphanScan` | Ở trang cuối. `complete`: không còn document nào thiếu item còn sống. `partial`: chưa xác nhận được điều đó, vì index liên tục thay đổi hoặc search provider không liệt kê được document; hãy chạy lại vào lúc ít hoạt động hơn |
 
-Khi không gửi được item nào của một trang, hoặc không gọi được engine để kiểm, lời gọi trả về `503`. Gọi lại với cùng cursor.
+Khi không gửi được item nào của một trang, hoặc không gọi được engine để kiểm, lời gọi trả về `503`. Gọi lại với cùng cursor. Nếu engine từ chối xoá document của một item bị xoá trong lúc reindex đang chạy, document đó còn lại cho tới lần reindex kế tiếp; search không trả nó về.
 
 ## SearchProvider interface
 
