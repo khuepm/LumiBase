@@ -15,8 +15,8 @@ import { connectDbIntegration, hasDbIntegrationUrl } from './helpers/db-harness'
  * `status`, and an item of an editorial collection only once it is approved.
  * Each door below is tried with a status, an editorial state and a publish time.
  *
- * Not listed because they cannot carry any of the three: there is no GraphQL
- * endpoint; duplicating always makes a draft; co-editing, dependents, locale
+ * Not listed because they cannot carry any of the three: duplicating always
+ * makes a draft; co-editing, dependents, locale
  * generation and experiment promotion write `data` alone, through
  * `ItemService.patch`; sending a newsletter is for site administrators and
  * publishes through `ItemService.patch`, the first door here. The editorial and
@@ -86,6 +86,10 @@ describe.skipIf(!hasDbIntegrationUrl)('every door that changes what is public â€
     const { skills } = harness as unknown as { skills: Record<string, { handler: (args: unknown) => Promise<unknown> }> };
     await skills[skill]!.handler(args).catch(() => undefined);
   }
+  async function graphql(who: string, query: string, variables: Record<string, unknown> = {}): Promise<any> {
+    const res = await fx.request(tokens[who]!, 'POST', '/api/v1/graphql', { query, variables });
+    return res.json();
+  }
   async function revision(collection: string, id: string) {
     const [row] = await db
       .insert(revisions)
@@ -137,6 +141,19 @@ describe.skipIf(!hasDbIntegrationUrl)('every door that changes what is public â€
     },
     { name: 'import, new row', carries: true, go: (who, c) => importRows(who, c, 'create', [{ data: { title: 'x' }, ...live() }]) },
     { name: 'import, existing row', carries: true, go: (who, c, id) => importRows(who, c, 'upsert', [{ id, data: { title: 'x' }, ...live() }]) },
+    { name: 'GraphQL create', carries: true, go: (who, c) => graphql(who, `mutation($d: JSON!) { create_${c}(data: $d, status: "published") { id } }`, { d: { title: 'x' } }) },
+    { name: 'GraphQL update', carries: true, go: (who, c, id) => graphql(who, `mutation($d: JSON!) { update_${c}(id: "${id}", data: $d, status: "published") { id } }`, { d: { title: 'x' } }) },
+    {
+      // Neither is an argument of the mutations, so the whole request is refused.
+      name: 'GraphQL publish time and editorial state', carries: false,
+      go: async (who, c, id) => {
+        for (const extra of [`publishAt: "${past()}"`, 'editorialState: "approved"']) {
+          const { errors } = await graphql(who, `mutation { update_${c}(id: "${id}", ${extra}) { id } }`);
+          expect(errors[0].message).toContain('Unknown argument');
+        }
+        await graphql(who, `mutation($d: JSON!) { update_${c}(id: "${id}", data: $d) { id } }`, { d: live() });
+      },
+    },
     { name: 'agent createItem', carries: true, go: (who, c) => agent(who, 'createItem', { collection: c, data: { title: 'x' }, status: 'published' }) },
     { name: 'agent updateItem', carries: true, go: (who, c, id) => agent(who, 'updateItem', { collection: c, id, data: { title: 'x' }, status: 'published' }) },
   ];

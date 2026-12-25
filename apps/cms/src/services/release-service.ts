@@ -299,7 +299,8 @@ export class ReleaseService {
   }
 
   // ── publish (Req 5, 7) — shared by manual + scheduled ──────────────────────
-  async publish(id: string, opts: { trigger: PublishTrigger } = { trigger: 'manual' }) {
+  /** `readAt`: the `updatedAt` a schedule was read with; a release changed since is left alone. */
+  async publish(id: string, opts: { trigger: PublishTrigger; readAt?: Date } = { trigger: 'manual' }) {
     const manual = opts.trigger === 'manual';
     const svc = await this.staffItems();
     // A schedule is not a request: it names its release, and an item its
@@ -309,6 +310,9 @@ export class ReleaseService {
       : { release: await this.loadRelease(id), rows: await this.loadItems(id) };
     if (release.status === 'published') {
       throw new ReleaseServiceError('ALREADY_PUBLISHED', 'Release is already published.', 409);
+    }
+    if (opts.readAt && release.updatedAt.getTime() !== opts.readAt.getTime()) {
+      throw new ReleaseServiceError('RELEASE_CHANGED', 'The release changed while it was due.', 409);
     }
     if (itemRows.length === 0) {
       throw new ReleaseServiceError('EMPTY_RELEASE', 'Cannot publish a release with no items.', 422);
@@ -752,25 +756,42 @@ async function schedulerCaller(
   return { caller };
 }
 
-/** Publish one due release for its scheduler; false when nobody may publish it. */
-async function publishScheduled(db: Database, siteId: string, releaseId: string, scheduledBy: unknown): Promise<boolean> {
+/**
+ * Publish one due release for its scheduler; false when nobody may publish it.
+ * Throws when it was changed (unscheduled, moved, scheduled by somebody else)
+ * since the sweep read it: the next tick decides from what it holds then.
+ */
+async function publishScheduled(
+  db: Database,
+  { siteId, id: releaseId, scheduledBy, updatedAt }: { siteId: string; id: string; scheduledBy: unknown; updatedAt: Date },
+): Promise<boolean> {
   const audit = (event: string, metadata: Record<string, unknown>) =>
     // Audit (Req 12) — same vocabulary as the manual route; the logger never
     // throws, so a failed audit write cannot fail the sweep.
     new AuditLogger({ db, siteId }).write({ event, metadata });
   const scheduler = await schedulerCaller(db, siteId, scheduledBy);
   if ('refused' in scheduler) {
-    await db
+    const [failed] = await db
       .update(releases)
       .set({ status: 'failed', statusReason: scheduler.refused, updatedAt: new Date() })
-      .where(and(scopeSite(releases.siteId, siteId), eq(releases.id, releaseId), eq(releases.status, 'scheduled')));
+      .where(
+        and(
+          scopeSite(releases.siteId, siteId),
+          eq(releases.id, releaseId),
+          eq(releases.status, 'scheduled'),
+          // A `Date` holds milliseconds, the column may hold more.
+          sql`date_trunc('milliseconds', ${releases.updatedAt}) = ${sql.param(updatedAt, releases.updatedAt)}`,
+        ),
+      )
+      .returning({ id: releases.id });
+    if (!failed) throw new ReleaseServiceError('RELEASE_CHANGED', 'The release changed while it was due.', 409);
     await audit(releaseAuditEvent('failed'), {
       ...releaseAuditMetadata(releaseId, 'scheduled', []),
       reason: scheduler.refused.split(':')[0],
     });
     return false;
   }
-  const result = await new ReleaseService({ db, siteId, caller: scheduler.caller }).publish(releaseId, { trigger: 'scheduled' });
+  const result = await new ReleaseService({ db, siteId, caller: scheduler.caller }).publish(releaseId, { trigger: 'scheduled', readAt: updatedAt });
   await audit(releaseAuditEvent(result.status), releaseAuditMetadata(releaseId, 'scheduled', result.outcomes));
   return true;
 }
@@ -792,6 +813,7 @@ export async function sweepDueReleases(
       siteId: releases.siteId,
       maintenanceWindow: releases.maintenanceWindow,
       scheduledBy: releases.scheduledByPrincipal,
+      updatedAt: releases.updatedAt,
     })
     .from(releases)
     .where(
@@ -814,7 +836,7 @@ export async function sweepDueReleases(
     if (!withinMaintenanceWindow(row.maintenanceWindow, now)) continue;
     try {
       if (publishFn) await publishFn(row.siteId, row.id);
-      else if (!(await publishScheduled(deps.db, row.siteId, row.id, row.scheduledBy))) {
+      else if (!(await publishScheduled(deps.db, row))) {
         refused++;
         continue;
       }
@@ -822,7 +844,8 @@ export async function sweepDueReleases(
     } catch {
       // Transient failure (DB/queue glitch): leave 'scheduled' for the next
       // tick. Business failures are already captured as release 'failed' by
-      // publish() itself, so they won't be re-attempted.
+      // publish() itself, so they won't be re-attempted. A release changed since
+      // it was read is looked at again then too.
     }
   }
   if (refused > 0) {
