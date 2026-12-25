@@ -31,9 +31,10 @@ describe.skipIf(!hasDbIntegrationUrl)('human-only in the tool listing — DB int
   it('is stated for every tool, by name or by declaration', async () => {
     const tools = await list();
     for (const tool of tools.values()) expect(typeof tool.humanOnly, tool.name).toBe('boolean');
-    for (const name of ['createApiKey', 'probe', 'createIntent', 'createCdcSubscription']) {
-      expect(tools.get(name)).toMatchObject({ humanOnly: true, riskPolicy: { level: 'dangerous', approvalPolicy: 'human_required' } });
+    for (const name of ['createApiKey', 'probe', 'createIntent', 'createCdcSubscription', 'deleteFlow', 'deleteWebhook', 'triggerDeployment']) {
+      expect(tools.get(name), name).toMatchObject({ humanOnly: true, riskPolicy: { level: 'dangerous', approvalPolicy: 'human_required' } });
     }
+    expect(tools.get('runFlow')!.humanOnly).toBe(false);
     expect(tools.get('listItems')!.humanOnly).toBe(false);
   });
 
