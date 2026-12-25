@@ -110,7 +110,7 @@ báo lỗi, erasure xoá đúng một tài liệu; `search-locale` cũng xanh v�
 
 **Ca của phiên chất lượng**: `search-callers` (chuỗi đăng nhập thật, đối chứng `GET /items`) và `search-reindex-upgrade` (nâng cấp, ghi và
 xoá trong lúc quét, hai lượt cùng lúc, CLI). `search-real-engine` chạy khi có `MEILI_TEST_HOST`: reindex 2 500 tài liệu và erasure; xanh với
-v1.7.6. F10: `removed` có thể đếm một tài liệu hai lần vì cursor không mang được danh sách id; đã ghi trong docs và SDK.
+v1.7.6. F10: `removed` có thể đếm một tài liệu hai lần vì cursor không mang được danh sách id; đã ghi trong docs và SDK, phần còn lại là B440.
 
 **Toàn bộ kiểm tra** trên `c9ff197` (Postgres 16, Redis, `JWT_SECRET` như CI): CMS 13 188 xanh, 34 bỏ qua, 0 đỏ (4 shard, mỗi shard một
 database); `packages/runtime` 344 và `packages/sdk` 329 xanh; `pnpm typecheck` 26/26 và `pnpm lint` 6/6 thành công.
