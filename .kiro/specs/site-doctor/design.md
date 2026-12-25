@@ -1044,6 +1044,11 @@ feature: cùng một sự cố có cùng `id` dù nguồn nào báo. `check` kh�
 là theo `id`; khi trùng, giữ bản của catalog (có `remediation` của descriptor). `disc` được tính
 **trước** khi lọc `dataKeys`.
 
+Bổ sung sau kiểm sớm slice 0–2: với `CHECK_ERROR`, `disc` là id của check
+(`flows:CHECK_ERROR:flows.collect`). Khi cả nguồn catalog hỏng, `source` là `catalog` và mọi
+feature key vào `incompleteAreas`. Nguồn `module:*` không được đặt `ownConnection` và không được
+tự nhận area của feature khác (review E2).
+
 ### 17.2 `complete` theo area (P3)
 
 `report()` trả thêm, chỉ cho nội bộ (không có trong `DoctorReport` ra REST hay skill):

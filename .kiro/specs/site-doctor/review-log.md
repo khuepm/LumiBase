@@ -153,3 +153,78 @@ P21 trong code tại `74cc5ce`; các mục còn lại khớp với code tôi đ�
 
 Không mục nào bị bác. Với slice 0–2: P1–P5, P23, P24 làm như log đề xuất là đúng với spec hiện tại.
 
+
+## Kiểm sớm slice 0–2 và 4 (reviewer, 2026-12-25) — diff `0696b51..1ff0da2`
+
+**Verdict: `accepted` cho hợp đồng nguồn** (`sources/types.ts`, `sources/registry.ts`,
+`@lumibase/contracts/site-doctor`): E12 và E13 xây lên commit này được. Có **hai việc phải làm**
+trước verdict cuối (E1, E2); không việc nào đổi dạng mà E12/E13 dùng.
+
+Đã chạy (Postgres 16 và Redis 7 cục bộ, migrate 98 migration):
+- `vitest run src/modules/site-doctor src/modules/feature-catalog` + hai suite SLO của CMS: 21 file,
+  197 test, xanh.
+- contracts `src/site-doctor`: 10 xanh. Studio `src/modules/mission-control`: 18 file, 121 xanh.
+- `security-guards.wiring`, `router-mount-order.wiring`, `admin-change-audit`: 94 xanh.
+- `tsc --noEmit` của CMS: sạch.
+- Chưa chạy: toàn bộ suite CMS, toàn bộ suite Studio. Khi chạy cả `src/middleware` cùng lúc với biến
+  môi trường DB của tôi, `db-routing*.test.ts` đỏ 20 test; chạy riêng thì xanh (43/43) và diff không
+  chạm các file đó, nên tôi coi là do môi trường của tôi.
+
+Đột biến của tôi (ngoài 9 cái trong `tasks.md`):
+
+| Đột biến | Kết quả |
+|---|---|
+| `subjectOf` bỏ `data.name / provider / feature` (chính là sửa của P1) | **xanh 28/28 — thiếu test** |
+| mã ngoài registry giữ `data` | đỏ (1) |
+| `CHECK_ERROR` không đánh dấu area chưa đầy đủ | đỏ (6) |
+
+### Phải sửa
+
+**E1. P1 không có test.** `service.ts:48-52`: bỏ nhánh `data.name / data.provider / data.feature` thì
+mọi test vẫn xanh. Thêm test: hai Finding cùng area, cùng mã, không `target`, khác `data.name` →
+hai `id` khác nhau, cả hai còn trong report; và một trường hợp thật qua catalog (một feature ví dụ
+khai hai biến môi trường `when: 'always'` đều thiếu → hai `ENV_MISSING`).
+
+**E2. Nguồn module thoát được hai hàng rào.** `registry.sources` có kiểu `CoreSourceDefinition[]`
+(`registry.ts:17`), nên một nguồn `module:*` đặt được `ownConnection: true` (ra khỏi transaction
+chỉ đọc, `service.ts:145-147`) và trả `feature: '<key của người khác>'` (`service.ts:45`), tức là
+tự xếp vào area của feature khác: Finding của nó có thể đè Finding cùng `id`, và một `CHECK_ERROR`
+của nó đóng băng Alert của area đó. → `defineDoctorSources` ném khi id `module:*` có
+`ownConnection`; `areaOf` chỉ đọc `feature` của nguồn `catalog`. Mỗi cái một test.
+
+### Nên sửa (không chặn)
+
+**E3. Mức của `CHECK_ERROR` không nhất quán.** Nguồn hỏng → `warning` (`service.ts:54-56`); một
+check lẻ của feature hỏng → `blocker` (engine đặt cho pha `verify`, `checks.ts` `customFindings`,
+và `COMMON_CODES.CHECK_ERROR` không ghim mức). Một lần timeout 2 s thành "blocker" trên trang.
+→ ghim `severity: 'warning'` trong `COMMON_CODES`; `ok` vẫn `false` nhờ `complete`.
+
+**E4. Kiểu của `siteId` cho nguồn site.** `DoctorSourceContext.siteId` là `string | null`, nên nguồn
+`audience: 'site'` của E13 phải tự khẳng định khác `null`. Nếu sửa thì sửa **bây giờ**, trước khi
+hai epic kia viết nguồn: tách `SiteSourceContext` (`siteId: string`) và `OperatorSourceContext`
+theo `audience`. Implementer quyết; báo E12/E13 nếu đổi.
+
+**E5. Số kết nối cùng lúc.** Một report mở song song tới 4 transaction (SLO, flows, forms, một
+check của catalog) cộng truy vấn tenant của `llm`. Pool trên Workers là 5
+(`packages/runtime/src/adapters/cloudflare/database.ts:52`). Hai report cùng lúc trong một isolate
+sẽ chờ nhau và thành `CHECK_ERROR` (trung thực, không "ok giả", nhưng ồn). → chạy các nguồn dùng
+DB lần lượt, hoặc đo trước khi tới slice 8.
+
+**E6. Chữ.** (a) `LLM_ECHO_ONLY` nói "answers come from the offline stub", nhưng khi `LLM_PROVIDER`
+nêu một provider mà thiếu key thì provider từ chối chứ không phải Echo
+(`services/llm-provider.ts:1159-1180`): đổi câu cho đúng cả hai. (b) Lý do miễn audit
+`/api/v1/site-doctor` ("has no route that changes anything") sai kể từ slice 9.
+
+### Ghi nhận, không cần làm
+
+- Hơn 50 intent cùng vi phạm → area `intents` không đầy đủ cho tới khi còn dưới 50; Alert của
+  intents đứng yên trong lúc đó. Chấp nhận; ghi vào docs.
+- `verifyEnabled()` đọc trạng thái migration khi **bất kỳ** feature nào cần, `verify(key)` chỉ khi
+  feature đó cần. Kết quả theo feature vẫn bằng nhau (test `service.db.integration` có).
+- Studio gửi 2 request (intents + SLO) thay vì N+1. Đúng Req 5.7.
+
+### Về 10 lựa chọn của implementer
+
+1 đồng ý (kèm E2). 2 đồng ý. 3 đồng ý; đã thêm vào `design.md` §17.1. 4 đồng ý; `DoctorSource` có
+thêm `catalog`. 5 đồng ý. 6 đồng ý. 7 đồng ý. 8 đồng ý, cho tới slice 6 và 9. 9 đồng ý. 10 đã xem
+diff: chỉ mock và dạng dòng đổi; 121 test của mission-control xanh ở chỗ tôi.
