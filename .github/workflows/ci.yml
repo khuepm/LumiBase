@@ -226,6 +226,15 @@ jobs:
       - name: Run MCP OAuth hosted-client E2E (real IdP)
         run: pnpm --filter @lumibase/cms exec vitest --run src/__tests__/mcp-oauth-hosted-client.e2e.test.ts
 
+      # The previous release's code on this schema (rolling upgrade, app
+      # rollback), and this code on the previous schema. Own databases.
+      - name: Schema compatibility with the previous release
+        run: node scripts/schema-compat.mjs
+        env:
+          # Until v2.7.0 is tagged. Then delete this: the script takes the tag
+          # from packages/database/migration-policy.json.
+          COMPAT_BASE_REF: feature/charming-goldberg-czm3qa
+
   db-integration:
     name: DB integration suites
     runs-on: ubuntu-latest

@@ -18,6 +18,7 @@
     "db:lint": "node scripts/check-migrations.mjs",
     "db:snapshot": "pnpm --filter @lumibase/database snapshot",
     "db:snapshot:check": "pnpm --filter @lumibase/database snapshot:check",
+    "db:compat": "node scripts/schema-compat.mjs",
     "db:release-baseline": "node scripts/release-baseline.mjs",
     "db:migrate": "pnpm --filter @lumibase/database migrate",
     "db:seed-dev": "pnpm --filter @lumibase/database seed:dev",
