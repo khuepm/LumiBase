@@ -156,7 +156,7 @@
     "exportError": "Không export được chuỗi.",
     "imported": "Đã import: {{created}} mới, {{updated}} cập nhật.",
     "importError": "Không import được file.",
-    "readOnly": "Bạn xem được các chuỗi này nhưng không sửa được. Quản trị viên có thể cấp quyền “Translation memory” trong Cài đặt → Truy cập.",
+    "readOnly": "Bạn xem được các chuỗi này nhưng không sửa được. Quản trị viên có thể cấp quyền “Translation memory and interface strings” trong Cài đặt → Truy cập.",
     "saveError": "Không lưu được thay đổi.",
     "delete": "Xoá {{key}}"
   },

@@ -313,7 +313,7 @@ export function TranslationMemoryPage() {
         <h1 className="text-xl font-semibold">Translation memory</h1>
         <p className="text-sm text-muted-foreground">
           You do not have permission to use translation memory. An administrator can grant
-          “Translation memory” (and “Machine translation” to translate) in Settings → Access.
+          “Translation memory and interface strings” (and “Machine translation” to translate) in Settings → Access.
         </p>
       </div>
     );

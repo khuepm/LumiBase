@@ -216,6 +216,8 @@ describe.skipIf(!hasDbIntegrationUrl)('organization API, auth and tenant isolati
     expect((await request('/orgs', next.token)).status).toBe(200);
     expect((await request(`/orgs/${A}/keys/${key.id}`, ownerToken, 'DELETE')).status).toBe(200);
     expect((await request('/orgs', next.token)).status).toBe(401);
+    expect((await request(`/orgs/${A}/keys/${key.id}/rotate`, ownerToken, 'POST', {})).status).toBe(404);
+    expect((await request('/orgs', next.token)).status).toBe(401);
   });
   it('creates an org with an owner and re-evaluates queued organization-key capabilities', async () => {
     const response = await request('/orgs', ownerToken, 'POST', { name: '637 new', slug: 'org_637_new' });

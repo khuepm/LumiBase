@@ -156,7 +156,7 @@
     "exportError": "Could not export the strings.",
     "imported": "Imported: {{created}} new, {{updated}} updated.",
     "importError": "Could not import the file.",
-    "readOnly": "You can read these strings but not change them. An administrator can grant “Translation memory” in Settings → Access.",
+    "readOnly": "You can read these strings but not change them. An administrator can grant “Translation memory and interface strings” in Settings → Access.",
     "saveError": "Could not save the change.",
     "delete": "Delete {{key}}"
   },

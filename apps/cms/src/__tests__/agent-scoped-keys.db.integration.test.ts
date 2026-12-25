@@ -112,6 +112,17 @@ describe.skipIf(!hasDbIntegrationUrl)('#1116 agent-scoped keys — DB integratio
     expect(viaSkill.agentScope).toBe('orchestra');
   });
 
+  it('answers nothing any more once it was rotated and then revoked', async () => {
+    await f.setFlag(true);
+    const { id } = (await create({ agentScope: 'orchestra' })).body.data;
+    const { token } = (await post(`/${id}/rotate`, {})).body.data;
+    expect((await f.request(asCaller(token), 'GET', CONTRACT)).status).toBe(200);
+    expect((await post(`/${id}/revoke`, {})).status).toBe(200);
+    expect((await f.request(asCaller(token), 'GET', CONTRACT)).status).toBe(401);
+    expect((await post(`/${id}/rotate`, {})).status).toBe(409);
+    expect((await f.request(asCaller(token), 'GET', CONTRACT)).status).toBe(401);
+  });
+
   describe('the createApiKey skill', () => {
     async function proposeSkill(skillName: string, args: Record<string, unknown>, caller = admin) {
       const res = await f.request(caller, 'POST', '/api/v1/agent/goals', {
