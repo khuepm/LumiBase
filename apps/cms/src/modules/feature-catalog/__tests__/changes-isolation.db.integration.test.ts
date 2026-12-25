@@ -5,7 +5,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { featureChanges, organizations, schema, type Database } from '@lumibase/database';
 import { createSiteScopedSql } from '@lumibase/runtime';
-import { dbIntegrationUrl, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
+import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { createRlsTestDatabase, type RlsTestDatabase } from '../../../test-utils/rls-roles';
 import { provisionSite } from '../../../services/site-provisioning';
 
@@ -37,6 +37,7 @@ describe.skipIf(!hasDbIntegrationUrl)('feature change history — isolation and 
     Promise.resolve(run).then(() => 'accepted', (err: { code?: string; cause?: { code?: string } }) => err.cause?.code ?? err.code);
 
   beforeAll(async () => {
+    await connectDbIntegration('feature-changes-rls');
     fx = await createRlsTestDatabase(dbIntegrationUrl!);
     ownerSql = postgres(fx.ownerUrl, { max: 2, prepare: false, onnotice: () => {} });
     appSql = postgres(fx.appUrl, { max: 2, prepare: false, onnotice: () => {} });

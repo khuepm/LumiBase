@@ -1,10 +1,10 @@
 ---
-version: 112
-lastUpdated: 2026-12-24T22:11:08.732Z
+version: 113
+lastUpdated: 2026-12-25T01:03:38.692Z
 sourceLang: en
-contentHash: 7c7ef1dce3a59bd2
-codeVerified: 2026-12-24T22:11:08.732Z
-codeVerifiedHash: 7c7ef1dce3a59bd2
+contentHash: 4551fe7e44c26f0a
+codeVerified: 2026-12-25T01:03:38.692Z
+codeVerifiedHash: 4551fe7e44c26f0a
 codeVerifiedClaims: 972
 ---
 
@@ -918,7 +918,7 @@ items, secrets, or access control (use `/api/v1/access/*` for the latter).
 |--------|------|-------------|
 | `GET` | `/api/v1/config/export?scope=all\|schema\|settings\|webhooks` | Export the config manifest |
 | `POST` | `/api/v1/config/import?dryRun=true&mode=<mode>` | Validate + diff a manifest (no write) |
-| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Apply a manifest in one transaction. Settings the platform owns (`environment.*`) or that would raise a platform limit are never written or deleted, in any mode; they are listed in `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` or `SETTING_LIMIT_EXCEEDS_PLATFORM`), also on a dry run |
+| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Apply a manifest in one transaction. Settings the platform owns (`environment.*`) or that would raise a platform limit are never written or deleted, in any mode; they are listed in `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` or `SETTING_LIMIT_EXCEEDS_PLATFORM`), also on a dry run. Unless a signed-in person imports, a `humanOnly` release flag the manifest would switch on keeps the site's value, with the warning `SETTING_HUMAN_ONLY_FIELD`; the rest of that setting is applied |
 
 `mode` ∈ `merge` (create/update only — never deletes), `replace-managed` (also
 deletes resources within the manifest's `managedScopes`), `replace-all` (full

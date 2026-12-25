@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 111
-lastUpdated: 2026-12-24T22:11:08.732Z
+version: 112
+lastUpdated: 2026-12-25T01:03:38.692Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7c7ef1dce3a59bd2
+sourceHash: 4551fe7e44c26f0a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:11:08.732Z
-codeVerifiedHash: 7c7ef1dce3a59bd2
+codeVerified: 2026-12-25T01:03:38.692Z
+codeVerifiedHash: 4551fe7e44c26f0a
 codeVerifiedClaims: 972
 ---
 
@@ -835,7 +835,7 @@ Xuất / diff / áp dụng **cấu hình schema** của một site — collectio
 |--------|------|-------------|
 | `GET` | `/api/v1/config/export?scope=all\|schema\|settings\|webhooks` | Xuất config manifest |
 | `POST` | `/api/v1/config/import?dryRun=true&mode=<mode>` | Xác thực + diff manifest (không ghi) |
-| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Áp dụng manifest trong một transaction. Setting do nền tảng sở hữu (`environment.*`) hoặc sẽ nâng giới hạn của nền tảng không bao giờ được ghi hay xoá, ở mọi mode; chúng được liệt kê trong `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` hoặc `SETTING_LIMIT_EXCEEDS_PLATFORM`), cả khi dry run |
+| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Áp dụng manifest trong một transaction. Setting do nền tảng sở hữu (`environment.*`) hoặc sẽ nâng giới hạn của nền tảng không bao giờ được ghi hay xoá, ở mọi mode; chúng được liệt kê trong `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` hoặc `SETTING_LIMIT_EXCEEDS_PLATFORM`), cả khi dry run. Trừ khi người import là con người đã đăng nhập, một release flag `humanOnly` mà manifest sẽ bật được giữ nguyên giá trị của site, kèm cảnh báo `SETTING_HUMAN_ONLY_FIELD`; phần còn lại của setting đó vẫn được áp dụng |
 
 `mode` ∈ `merge` (chỉ tạo/cập nhật — không bao giờ xóa), `replace-managed` (xóa cả tài nguyên nằm trong `managedScopes` của manifest), `replace-all` (đồng bộ hoàn toàn — xóa bất kỳ thứ gì không có trong manifest). Các thay đổi phá hủy rủi ro cao (xóa collection/field đang có dữ liệu, đổi kiểu dữ liệu trường, mở rộng `onDelete` của quan hệ sang `cascade`) bị từ chối trừ khi `allowDestructive=true`.
 

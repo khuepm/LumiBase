@@ -36,6 +36,8 @@ export interface FeatureActor {
   readonly apiKeyId?: string | null;
   /** A signed-in person, not something an agent can hold. */
   readonly human: boolean;
+  /** Signed in through a trusted external issuer, not at LumiBase itself. */
+  readonly externalIssuer?: boolean;
 }
 
 export function featureActorFromAuth(auth: AuthPrincipal | undefined): FeatureActor {
@@ -45,6 +47,7 @@ export function featureActorFromAuth(auth: AuthPrincipal | undefined): FeatureAc
     userId: auth?.userId ?? null,
     apiKeyId: auth?.apiKeyId ?? null,
     human: isHumanPrincipal(auth),
+    ...(auth?.externalIssuer ? { externalIssuer: true } : {}),
   };
 }
 
@@ -208,7 +211,7 @@ export class FeatureChangeService extends FeatureCatalogService {
     origin: Omit<FeatureChangeOrigin, 'source'>,
     write: (tx: Database) => Promise<T>,
   ): Promise<T> {
-    return this.deps.db.transaction(async (transaction) => {
+    const done = await this.deps.db.transaction(async (transaction) => {
       const tx = transaction as unknown as Database;
       await lockFeatureChanges(tx, this.deps.siteId);
       const before = await this.readSettings(tx, { forUpdate: true });
@@ -220,9 +223,12 @@ export class FeatureChangeService extends FeatureCatalogService {
         const changed = changedTargets(before, targetsStoredIn(feature, key, after, this.registry));
         return changed.length > 0 ? [{ feature, targets: describeTargets(before, changed) }] : [];
       });
-      await this.record(tx, entries, { ...origin, source: 'settings_api' });
-      return result;
+      const changes = await this.record(tx, entries, { ...origin, source: 'settings_api' });
+      return { result, changes };
     });
+    // The route itself clears the cache and publishes the event.
+    await this.announce([], done.changes, new Map(), origin.actor);
+    return done.result;
   }
 
   /** History of the site, newest first. `cursor` is the id of the last row already seen. */
@@ -275,7 +281,7 @@ export class FeatureChangeService extends FeatureCatalogService {
     });
     if (!done) return [];
 
-    await this.announce(done.accepted.map((a) => a.plan.feature), done.changes, done.written);
+    await this.announce(done.accepted.map((a) => a.plan.feature), done.changes, done.written, origin.actor);
     const snapshot = snapshotOf(new Map([...done.after, ...done.written]), instance.release, this.registry);
     return done.accepted.map(({ plan }, index) => ({ change: done.changes[index]!, feature: this.view(plan.feature, snapshot) }));
   }
@@ -419,6 +425,7 @@ export class FeatureChangeService extends FeatureCatalogService {
     features: readonly CmsFeatureDescriptor[],
     changes: readonly FeatureChangeRow[],
     written: ReadonlyMap<string, unknown>,
+    actor: FeatureActor,
   ): Promise<void> {
     const { db, siteId, cache, onSettingChange, audit } = this.deps;
     const attempt = async (what: string, run: () => unknown) => {
@@ -441,6 +448,7 @@ export class FeatureChangeService extends FeatureCatalogService {
           changeId: change.id,
           featureKey: change.featureKey,
           source: change.source,
+          ...(actor.externalIssuer ? { externalIssuer: true } : {}),
         }),
       );
     }

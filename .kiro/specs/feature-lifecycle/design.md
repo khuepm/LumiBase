@@ -386,7 +386,7 @@ Tách `saveSiteReleaseValues` (`service.ts:412-448`) thành hai hàm, hành vi c
 | `kind` | `text` NOT NULL | `'change'` \| `'rollback'`; CHECK |
 | `source` | `text` NOT NULL | `'agent_approval'` \| `'rest_catalog'` \| `'rest_flags'` \| `'settings_api'`; CHECK |
 | `targets` | `jsonb` NOT NULL | mảng `FeatureChangeTarget`, ≥ 1 phần tử |
-| `reason` | `text` NULL | ≤ 1000 ký tự; bắt buộc với `agent_approval` và `rest_catalog` |
+| `reason` | `text` NULL | ≤ 500 ký tự; bắt buộc với `agent_approval` và `rest_catalog` |
 | `actor_type` | `text` NOT NULL | `'user'` \| `'api_key'`; principal mang thẩm quyền ghi (với approval: người duyệt) |
 | `actor_user_id` | `text` NULL | không FK: xoá user không xoá bằng chứng |
 | `actor_api_key_id` | `text` NULL | |
@@ -594,7 +594,7 @@ Schema (`packages/contracts/src/feature-catalog/tools.ts`, spread vào `AgentToo
 ```ts
 const featureKey = z.string().min(1).max(64).regex(FEATURE_KEY_PATTERN);
 const flagKey = z.string().min(1).max(200).regex(RELEASE_FLAG_KEY_PATTERN);
-const reason = z.string().trim().min(10).max(1000);
+const reason = z.string().trim().min(10).max(500);
 const fingerprint = z.string().regex(/^[0-9a-f]{64}$/);
 
 /** Đồng bộ với `humanOnly` trong registry bằng test; contracts không import apps/cms. */

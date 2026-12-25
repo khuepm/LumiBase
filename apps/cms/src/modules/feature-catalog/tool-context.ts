@@ -2,11 +2,14 @@ import type { Database } from '@lumibase/database';
 import type { RuntimeContext } from '@lumibase/runtime';
 import type { Context } from 'hono';
 import type { AppEnv } from '../../env';
+import { isBootstrapAdmin } from '../../middleware/bootstrap-admin';
 import { isSiteAdmin } from '../../middleware/site-admin';
 import { isLocalHumanDecider } from '../../services/external-action-audit';
 import { approvalDeciderFromAuth } from '../../services/governed-capabilities';
 import type { MagicContext } from '../../services/permission-dsl';
 import { PermissionService } from '../../services/permission-service';
+import { upgradeDepsFor } from '../upgrade/deps';
+import { runPreflight, upgradeStatus } from '../upgrade/service';
 import type { FeatureLifecycleToolContext } from './agent-tools';
 import { featureActorFromAuth, FeatureChangeService } from './change-service';
 import { runtimeProviderProbe } from './provider-probe';
@@ -25,6 +28,11 @@ export function featureLifecycleToolsFor(c: Context<AppEnv>): FeatureLifecycleTo
     decision: {
       isHumanAdmin: async () => isLocalHumanDecider(approvalDeciderFromAuth(c.get('auth'))) && (await isSiteAdmin(c)),
       actor: () => featureActorFromAuth(c.get('auth')),
+    },
+    upgrade: {
+      allowed: () => isBootstrapAdmin(c),
+      status: () => upgradeStatus(upgradeDepsFor(c)),
+      preflight: () => runPreflight(upgradeDepsFor(c)),
     },
   };
 }

@@ -3,6 +3,7 @@ import type { AppEnv } from '../env';
 import { AuditLogger } from '../modules/audit/logger';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { ConfigExportService } from '../services/config-export-service';
+import { isHumanPrincipal } from '../modules/release-flags/human-only';
 import { ConfigImportService } from '../services/config-import-service';
 import type { ApplyMode } from '../services/config-diff';
 import type { SerializeOptions } from '../services/config-serialize';
@@ -56,6 +57,7 @@ configRouter.post('/import', async (c) => {
     cache: c.get('runtime')?.cache,
     environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
     env: c.env as unknown as Record<string, unknown>,
+    humanPrincipal: isHumanPrincipal(c.get('auth')),
   });
 
   let body: unknown;

@@ -1,10 +1,10 @@
 ---
-version: 12
-lastUpdated: 2026-12-24T22:10:54.614Z
+version: 13
+lastUpdated: 2026-12-25T01:03:33.779Z
 sourceLang: en
-contentHash: 146d1e6f3d044615
-codeVerified: 2026-12-24T22:10:54.614Z
-codeVerifiedHash: 146d1e6f3d044615
+contentHash: 8411d37bee95308e
+codeVerified: 2026-12-25T01:03:33.779Z
+codeVerifiedHash: 8411d37bee95308e
 codeVerifiedClaims: 12
 ---
 
@@ -120,6 +120,7 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 | `proposeSiteSkill` | `config:write` | dangerous — always parks for a human's approval below autopilot; an approved proposal creates a **draft** Site Skill (never active, never overwrites an existing slug), with the agent and its `rationale` on the version trail. See [Site Skills](features/site-skills.md#agent-proposals) |
 | `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | site admins only; reads and catalog authoring are safe, `instantiate` is control-plane → always parks for approval, bound to the plan. Wired on `POST /api/v1/mcp` and the approval routes only; not offered to the Copilot chat. See [Backend templates](features/backend-templates.md#mcp-and-agent-tools) |
 | `listFeatures` / `getFeature` / `preflightFeature` / `verifyFeature` / `listFeatureChanges` · `proposeFeatureChange` / `rollbackFeatureChange` | `config:read` · `config:write` | site admins only; reads are safe, the two writes are human-only and dangerous, need `feature-lifecycle.agent-writes`, and are refused before an approval is created when their preflight fails. Not offered to the Copilot chat. See [Feature lifecycle](features/feature-lifecycle.md#agent-runbook) |
+| `getUpgradeStatus` / `preflightUpgrade` | `config:write` | bootstrap admin only, signed in; never an API key or a queued run. They run without an approval and never start an upgrade, but may mark a finished upgrade request as completed. Not offered to the Copilot chat |
 
 **Reserved collection names.** `createCollection` (and any rename via `updateCollection`) rejects names starting with the `lumibase_` prefix, which is owned by the platform (CDC/Firebase sync tables, internal config). The guard lives in `SchemaService.ensureName`, so it applies uniformly to the AI harness, the builder/Studio routes, and any other caller; violations raise `RESERVED_NAME` (HTTP 422).
 

@@ -1,4 +1,4 @@
-import { featureChanges, settings, sites, users, type Database } from '@lumibase/database';
+import { auditLog, featureChanges, settings, sites, users, type Database } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -90,6 +90,27 @@ describe.skipIf(!hasDbIntegrationUrl)('/settings on feature keys', () => {
     expect(await post(apiKey(), 'contentOs', { mcp: true })).toEqual([200, undefined]);
     expect(await stored('contentOs')).toEqual({ mcp: true });
     expect((await history()).map(([key]) => key)).toEqual(['content-os-mcp', 'content-os-agent-review']);
+  });
+
+  it('the approval deadline is written only by an administrator signed in to LumiBase', async () => {
+    const external = { ...person(), externalIssuer: 'https://idp.example.test' } as AuthPrincipal;
+    for (const auth of [apiKey(), external]) {
+      expect(await post(auth, 'agentApprovals', { ttlHours: null })).toEqual([403, 'HUMAN_REQUIRED']);
+      expect(await call(auth, 'DELETE', '/agentApprovals')).toEqual([403, 'HUMAN_REQUIRED']);
+    }
+    expect(await stored('agentApprovals')).toBeUndefined();
+    expect(await post(person(), 'agentApprovals', { ttlHours: 24 })).toEqual([200, undefined]);
+    expect(await call(person(), 'DELETE', '/agentApprovals')).toEqual([200, undefined]);
+  });
+
+  it('the audit row of a change tells a session from an external issuer', async () => {
+    const external = { ...person(), externalIssuer: 'https://idp.example.test' } as AuthPrincipal;
+    const rows = async () => (await db.select().from(auditLog).where(and(eq(auditLog.siteId, SITE), eq(auditLog.event, 'feature.change_applied'))).orderBy(asc(auditLog.timestamp))).map((r) => r.metadata);
+    await db.delete(auditLog).where(eq(auditLog.siteId, SITE));
+    expect(await post(external, 'contentOs', { agentReview: true })).toEqual([200, undefined]);
+    expect(await rows()).toEqual([expect.objectContaining({ featureKey: 'content-os-agent-review', source: 'settings_api', externalIssuer: true })]);
+    await post(person(), 'contentOs', {});
+    expect((await rows())[1]).not.toHaveProperty('externalIssuer');
   });
 
   it('leaves every other key alone', async () => {

@@ -534,6 +534,10 @@
       "id"
     ]
   },
+  "getUpgradeStatus": {
+    "properties": [],
+    "required": []
+  },
   "getUserAnswer": {
     "properties": [
       "questionId"
@@ -732,6 +736,10 @@
     "required": [
       "key"
     ]
+  },
+  "preflightUpgrade": {
+    "properties": [],
+    "required": []
   },
   "promoteExperimentWinner": {
     "properties": [

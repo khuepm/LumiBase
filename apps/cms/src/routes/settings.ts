@@ -10,8 +10,11 @@ import { featureActorFromAuth } from '../modules/feature-catalog/change-service'
 import { FeatureCatalogError } from '../modules/feature-catalog/errors';
 import { FEATURE_CATALOG } from '../modules/feature-catalog/registry';
 import { featureChangeServiceFor, featureErrorResponse } from '../modules/feature-catalog/request';
+import { HUMAN_ONLY_SETTINGS_KEYS } from '../modules/release-flags/human-only';
 import { invalidateSiteReleaseValues } from '../modules/release-flags/service';
 import { RELEASE_FLAGS, siteSettingsKeysOf } from '../modules/release-flags/registry';
+import { isLocalHumanDecider } from '../services/external-action-audit';
+import { approvalDeciderFromAuth } from '../services/governed-capabilities';
 import { redactSettingRow } from '../services/settings-redaction';
 import { assertSettingWritable, isReservedSettingKey, SettingWriteError } from '../services/settings-write-guard';
 import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
@@ -51,8 +54,16 @@ const RELEASE_FLAG_SETTINGS_KEYS = new Set(siteSettingsKeysOf(RELEASE_FLAGS));
 
 const FEATURE_SETTINGS_KEYS = managedSettingsKeys(FEATURE_CATALOG);
 
+/** The same people the key's own route accepts: signed in to LumiBase itself. */
+function assertPersonWrites(c: Context<AppEnv>, key: string): void {
+  if (HUMAN_ONLY_SETTINGS_KEYS.has(key) && !isLocalHumanDecider(approvalDeciderFromAuth(c.get('auth')))) {
+    throw new FeatureCatalogError('HUMAN_REQUIRED', 'Only an administrator signed in to LumiBase may change this setting.', { targets: [key] });
+  }
+}
+
 /** Runs `write`; for a key of the feature catalog, with its guards and its history. */
-function writeSetting<T>(c: Context<AppEnv>, key: string, value: unknown, write: (db: Database) => Promise<T>): Promise<T> {
+async function writeSetting<T>(c: Context<AppEnv>, key: string, value: unknown, write: (db: Database) => Promise<T>): Promise<T> {
+  assertPersonWrites(c, key);
   if (!FEATURE_SETTINGS_KEYS.has(key)) return write(c.get('db'));
   return featureChangeServiceFor(c).writeSettingsObject(key, value, { actor: featureActorFromAuth(c.get('auth')) }, write);
 }

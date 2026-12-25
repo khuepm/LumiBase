@@ -16,7 +16,10 @@ export function featureChangeServiceFor(c: Context<AppEnv>, opts: { eventSource?
   const env = (c.env ?? {}) as unknown as Record<string, unknown>;
   return new FeatureChangeService({
     db,
-    systemDb: systemDbFor(c),
+    // Opened only by what needs it: saving a settings object does not.
+    get systemDb() {
+      return systemDbFor(c);
+    },
     siteId,
     cache: runtime?.cache,
     env,

@@ -406,7 +406,7 @@ async function executeAgentRunJob(
       siteId: payload.siteId,
       runtime: deps.runtime,
       env: deps.env,
-      principal: payload.principal?.type === 'dev' ? 'dev-admin' : bindPrincipal ? (capabilities.permissionContext ?? null) : null,
+      principal: payload.principal?.type === 'dev' ? 'dev-admin' : payload.principal ? (capabilities.permissionContext ?? null) : null,
     }),
     // A queued run that parks (an approval, or an `askUser` question, #710)
     // must reach a person the same way a request-path run does. No Durable

@@ -34,8 +34,10 @@ const change = z
 
 const reason = z.string().trim().min(10).max(500);
 
-/** Agent tools of the feature catalog. Site admins only. */
+/** Agent tools of the feature catalog, for site admins, and of upgrades, for the bootstrap admin. */
 export const FeatureLifecycleToolSchemas = {
+  getUpgradeStatus: z.object({}).strict(),
+  preflightUpgrade: z.object({}).strict(),
   listFeatures: z.object({}).strict(),
   getFeature: z.object({ key }).strict(),
   preflightFeature: z.object({ key, change: change.optional() }).strict(),

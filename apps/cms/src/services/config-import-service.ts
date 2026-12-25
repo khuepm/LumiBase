@@ -37,6 +37,11 @@ import type { CacheProvider } from '@lumibase/runtime';
 import { SchemaService, type FieldInput, type RelationInput, type CollectionInput } from './schema-service';
 import { ConfigExportService } from './config-export-service';
 import { assertSettingWritable, isReservedSettingKey, SettingWriteError, type SettingWriteErrorCode } from './settings-write-guard';
+import { stableStringify } from './agent-artifact-service';
+import { HUMAN_ONLY_SETTINGS_KEYS, withoutLoosenings } from '../modules/release-flags/human-only';
+import { RELEASE_FLAGS, SITE_RELEASE_FLAGS_SETTINGS_KEY } from '../modules/release-flags/registry';
+import { invalidateSiteReleaseValues } from '../modules/release-flags/service';
+import { lockFeatureChanges } from '../modules/feature-catalog/change-service';
 import type { EnvironmentLimits } from './environments/limits';
 import { serializeConfig } from './config-serialize';
 import {
@@ -55,6 +60,11 @@ export interface ConfigImportServiceDeps {
   environmentLimits?: EnvironmentLimits;
   /** Instance env (Worker bindings / process env): checks a captcha secret's site binding on write. */
   env?: Record<string, unknown>;
+  /**
+   * A signed-in person imports. Otherwise (the default) a flag only a person
+   * may switch on keeps the value the site has.
+   */
+  humanPrincipal?: boolean;
 }
 
 export interface ConfigImportError {
@@ -63,9 +73,9 @@ export interface ConfigImportError {
   message: string;
 }
 
-/** A setting the manifest carried that an import never writes (reported, not applied). */
+/** A setting, or a field of one, the manifest carried that the import did not write. */
 export interface ConfigImportWarning {
-  code: SettingWriteErrorCode;
+  code: SettingWriteErrorCode | 'SETTING_HUMAN_ONLY_FIELD';
   key: string;
   message: string;
 }
@@ -104,8 +114,8 @@ export class ConfigImportService {
     if (!parsed.ok) {
       return { dryRun: true, valid: false, errors: parsed.errors, diff: null };
     }
-    const { manifest, warnings } = this.importable(restrictToScope(parsed.manifest, opts.scope));
-    if (manifest.version !== CONFIG_MANIFEST_VERSION) {
+    const importable = this.importable(restrictToScope(parsed.manifest, opts.scope));
+    if (importable.manifest.version !== CONFIG_MANIFEST_VERSION) {
       return {
         dryRun: true,
         valid: false,
@@ -116,6 +126,9 @@ export class ConfigImportService {
 
     const exporter = new ConfigExportService({ db: this.deps.db, siteId: this.deps.siteId });
     const currentState = withoutReservedSettings(await exporter.loadState());
+    const guarded = this.withoutLoosenings(importable.manifest, currentState.settings, opts.scope);
+    const { manifest } = guarded;
+    const warnings = [...importable.warnings, ...guarded.warnings];
     const existingCollections = new Set(currentState.collections.map((c) => c.name));
 
     const integrity = validateManifestIntegrity(manifest, existingCollections);
@@ -168,6 +181,7 @@ export class ConfigImportService {
     } else {
       await run(this.deps.db);
     }
+    if (manifest.settings.length > 0 || mode === 'replace-all') await invalidateSiteReleaseValues(this.deps.cache, this.deps.siteId);
 
     return {
       dryRun: false,
@@ -186,16 +200,21 @@ export class ConfigImportService {
   /** The body that runs inside the outer transaction. */
   private async applyWithin(
     tx: Database,
-    manifest: ConfigManifest,
+    incoming: ConfigManifest,
     mode: ApplyMode,
     scope: ImportScope,
   ): Promise<void> {
+    // The values that decide whether an import loosens a gate must not change under it.
+    if (!this.deps.humanPrincipal && incoming.settings.some((s) => HUMAN_ONLY_SETTINGS.has(s.key))) {
+      await lockFeatureChanges(tx, this.deps.siteId);
+    }
     const schema = new SchemaService({ db: tx, siteId: this.deps.siteId });
 
     // Current state inside the tx, for merge-union + replace deletion decisions.
     const exporter = new ConfigExportService({ db: tx, siteId: this.deps.siteId });
     // Platform-owned keys are invisible to import: never written, never deleted.
     const currentState = withoutReservedSettings(await exporter.loadState());
+    const { manifest } = this.withoutLoosenings(incoming, currentState.settings, scope);
     const existingCollectionNames = new Set(currentState.collections.map((c) => c.name));
 
     const managedScopes = manifest.managedScopes ? new Set(manifest.managedScopes) : null;
@@ -366,6 +385,37 @@ export class ConfigImportService {
     return { manifest: settings.length === manifest.settings.length ? manifest : { ...manifest, settings }, warnings };
   }
 
+  /** Unless a person imports, a flag only a person may switch on keeps the value the site has. */
+  private withoutLoosenings(
+    manifest: ConfigManifest,
+    current: ReadonlyArray<{ key: string; value?: unknown; scope?: string | null }>,
+    scope: ImportScope | undefined,
+  ): { manifest: ConfigManifest; warnings: ConfigImportWarning[] } {
+    if (this.deps.humanPrincipal || scope === 'schema') return { manifest, warnings: [] };
+    const stored = new Map(current.map((s) => [s.key, s.value]));
+    const warnings: ConfigImportWarning[] = [];
+    const settings = manifest.settings.filter((s) => !HUMAN_ONLY_SETTINGS_KEYS.has(s.key)).map((setting) => {
+      const { value, kept } = withoutLoosenings(setting.key, stored.get(setting.key), setting.value, RELEASE_FLAGS);
+      if (kept.length === 0) return setting;
+      warnings.push({
+        code: 'SETTING_HUMAN_ONLY_FIELD',
+        key: setting.key,
+        message: `Only a signed-in person may switch on ${kept.join(', ')}. The site keeps its value.`,
+      });
+      return { ...setting, value: value as typeof setting.value };
+    });
+    // Carried over as stored, so that `replace-all` does not delete them either.
+    for (const { key, value, scope: storedScope } of current) {
+      if (HUMAN_ONLY_SETTINGS_KEYS.has(key)) settings.push({ key, value, scope: storedScope === 'module' ? 'module' : 'site' });
+    }
+    for (const { key, value } of manifest.settings) {
+      if (HUMAN_ONLY_SETTINGS_KEYS.has(key) && stableStringify(value) !== stableStringify(stored.get(key))) {
+        warnings.push({ code: 'SETTING_HUMAN_ONLY_FIELD', key, message: `Only a signed-in person may change ${key}. The site keeps its value.` });
+      }
+    }
+    return { manifest: { ...manifest, settings }, warnings };
+  }
+
   private async applySettings(
     tx: Database,
     manifest: ConfigManifest,
@@ -403,6 +453,11 @@ export class ConfigImportService {
     }
   }
 }
+
+/** Settings keys that hold a flag only a person may switch on. */
+const HUMAN_ONLY_SETTINGS = new Set(
+  [...RELEASE_FLAGS.values()].filter((def) => def.humanOnly).map((def) => def.siteSetting?.key ?? SITE_RELEASE_FLAGS_SETTINGS_KEY),
+);
 
 // ── pure helpers ─────────────────────────────────────────────────────────────
 

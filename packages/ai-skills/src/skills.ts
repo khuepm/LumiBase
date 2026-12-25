@@ -1436,6 +1436,18 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
     },
     requiredCapabilities: ['config:read'],
   },
+  getUpgradeStatus: {
+    name: 'getUpgradeStatus',
+    description: 'Read the latest upgrade request of this deployment. Bootstrap admin only.',
+    parameters: { type: 'object', properties: {}, required: [] },
+    requiredCapabilities: ['config:write'],
+  },
+  preflightUpgrade: {
+    name: 'preflightUpgrade',
+    description: 'Check whether this deployment can be upgraded; it never starts an upgrade. Bootstrap admin only.',
+    parameters: { type: 'object', properties: {}, required: [] },
+    requiredCapabilities: ['config:write'],
+  },
   preflightFeature: {
     name: 'preflightFeature',
     description: 'Check a change to a feature without making it; returns findings and a fingerprint.',

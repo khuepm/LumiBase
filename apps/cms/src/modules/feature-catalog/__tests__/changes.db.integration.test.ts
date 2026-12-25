@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from 'zod';
 import { featureChanges, organizations, schema, settings, type Database } from '@lumibase/database';
 import { createSiteScopedSql, type CacheProvider } from '@lumibase/runtime';
-import { dbIntegrationUrl, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
+import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { provisionSite } from '../../../services/site-provisioning';
 import { createRlsTestDatabase, type RlsTestDatabase } from '../../../test-utils/rls-roles';
 import { defineReleaseFlags, type ReleaseFlagDefinition } from '../../release-flags/registry';
@@ -85,6 +85,7 @@ describe.skipIf(!hasDbIntegrationUrl)('FeatureChangeService', () => {
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   beforeAll(async () => {
+    await connectDbIntegration('feature-changes');
     fx = await createRlsTestDatabase(dbIntegrationUrl!);
     ownerSql = postgres(fx.ownerUrl, { max: 6, prepare: false, onnotice: () => {} });
     appSql = postgres(fx.appUrl, { max: 2, prepare: false, onnotice: () => {} });

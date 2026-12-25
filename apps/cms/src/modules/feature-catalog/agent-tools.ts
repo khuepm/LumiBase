@@ -2,6 +2,7 @@ import type { FeatureFinding } from '@lumibase/contracts/feature-catalog';
 import type { MagicContext } from '../../services/permission-dsl';
 import { SkillError } from '../../services/skill-error';
 import type { FeatureActor, FeatureChangeOrigin, FeatureChangeResult, FeatureChangeService } from './change-service';
+import type { Preflight, UpgradeRequestView } from '../upgrade/service';
 import type { FeatureChangeInput } from './change';
 import { FeatureCatalogError } from './errors';
 
@@ -24,6 +25,13 @@ export interface FeatureLifecycleToolContext {
     /** Is the principal of this request a person, signed in to LumiBase, who is a site admin now? */
     isHumanAdmin(): Promise<boolean>;
     actor(): FeatureActor;
+  };
+  /** The deployment's upgrade state. Absent in queued runs, where no person is signed in. */
+  readonly upgrade?: {
+    /** Is the principal of this request the bootstrap admin, as a person? */
+    allowed(): Promise<boolean>;
+    status(): Promise<UpgradeRequestView | null>;
+    preflight(): Promise<Preflight>;
   };
 }
 
@@ -99,6 +107,29 @@ export function featureLifecycleSkills(
     },
   });
 
+  /**
+   * Upgrade tools look, they never request an upgrade. `config:write`, so that
+   * they are not announced as read-only: the service closes a finished request.
+   */
+  const upgradeRead = (
+    name: string,
+    description: string,
+    run: (upgrade: NonNullable<FeatureLifecycleToolContext['upgrade']>) => Promise<Record<string, unknown>>,
+  ): FeatureLifecycleSkill => ({
+    name,
+    description: `${description} It may mark a finished upgrade request as completed. Bootstrap admin only, signed in; no tool starts an upgrade.`,
+    requiredCapabilities: ['config:write'],
+    service: 'access',
+    handler: async () => {
+      if (!context?.upgrade) throw new SkillError('NOT_CONFIGURED', 'UPGRADE_NOT_CONFIGURED: upgrade tools are not available on this execution path.');
+      // For the person of this request only, not on behalf of somebody else.
+      if (execution.requester() || !(await context.upgrade.allowed())) {
+        throw new SkillError('FORBIDDEN', 'Only the bootstrap admin can see upgrades of this instance.');
+      }
+      return run(context.upgrade);
+    },
+  });
+
   /** A change a person has to approve. `check` and `apply` must refuse the same things. */
   const write = (
     name: string,
@@ -166,6 +197,16 @@ export function featureLifecycleSkills(
   });
 
   return {
+    getUpgradeStatus: upgradeRead(
+      'getUpgradeStatus',
+      'Read the latest upgrade request of this deployment and whether it has completed.',
+      async (upgrade) => ({ request: await upgrade.status() }),
+    ),
+    preflightUpgrade: upgradeRead(
+      'preflightUpgrade',
+      'Check whether this deployment can be upgraded: versions, migrations, configuration. It reads the release manifest over the network.',
+      async (upgrade) => ({ ...(await upgrade.preflight()) }),
+    ),
     listFeatures: read(
       'listFeatures',
       'List the features of this CMS with their state on this site: switches, config values, dependencies.',

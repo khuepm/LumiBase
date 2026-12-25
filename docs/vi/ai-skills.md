@@ -1,13 +1,13 @@
 ---
-version: 12
-lastUpdated: 2026-12-24T22:10:54.614Z
+version: 13
+lastUpdated: 2026-12-25T01:03:33.779Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 146d1e6f3d044615
+sourceHash: 8411d37bee95308e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:10:54.614Z
-codeVerifiedHash: 146d1e6f3d044615
+codeVerified: 2026-12-25T01:03:33.779Z
+codeVerifiedHash: 8411d37bee95308e
 codeVerifiedClaims: 12
 ---
 
@@ -123,6 +123,7 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 | `proposeSiteSkill` | `config:write` | nguy hiểm — dưới autopilot luôn chờ một người duyệt; đề xuất được duyệt tạo ra một Site Skill **draft** (không bao giờ active, không ghi đè slug đã có), với tên agent và `rationale` trên version trail. Xem [Site Skills](features/site-skills.md#agent-đề-xuất-skill) |
 | `listBackendTemplates` / `getBackendTemplate` / `validateBackendTemplate` / `planBackendTemplate` / `getBackendTemplateInstallation` · `createBackendTemplate` / `updateBackendTemplate` / `publishBackendTemplate` / `captureBackendTemplate` · `instantiateBackendTemplate` | `schema:read` · `config:write` · `schema:create` | chỉ site admin; đọc và soạn catalog là an toàn, `instantiate` là control-plane → luôn chờ duyệt, gắn với plan. Chỉ nối trên `POST /api/v1/mcp` và các route duyệt; không cung cấp cho Copilot chat. Xem [Backend templates](features/backend-templates.md#mcp-và-agent-tool) |
 | `listFeatures` / `getFeature` / `preflightFeature` / `verifyFeature` / `listFeatureChanges` · `proposeFeatureChange` / `rollbackFeatureChange` | `config:read` · `config:write` | chỉ admin của site; các skill đọc là an toàn, hai skill ghi thì chỉ người duyệt được và nguy hiểm, cần `feature-lifecycle.agent-writes`, và bị từ chối trước khi tạo approval nếu preflight không đạt. Không cung cấp cho Copilot chat. Xem [Vòng đời tính năng](features/feature-lifecycle.md#runbook-cho-agent) |
+| `getUpgradeStatus` / `preflightUpgrade` | `config:write` | chỉ bootstrap admin đã đăng nhập; không bao giờ cho API key hay lượt chạy trong hàng đợi. Chúng chạy không cần approval và không bao giờ bắt đầu nâng cấp, nhưng có thể đánh dấu một yêu cầu nâng cấp đã xong là hoàn tất. Không cung cấp cho Copilot chat |
 
 **Tên bộ sưu tập dành riêng.** `createCollection` (và mọi thao tác đổi tên qua `updateCollection`) từ chối các tên bắt đầu bằng tiền tố `lumibase_`, vốn thuộc sở hữu của nền tảng (bảng đồng bộ CDC/Firebase, cấu hình nội bộ). Cơ chế bảo vệ nằm trong `SchemaService.ensureName`, áp dụng đồng nhất cho AI harness, các route builder/Studio và bất kỳ caller nào khác; vi phạm sẽ trả về `RESERVED_NAME` (HTTP 422).
 

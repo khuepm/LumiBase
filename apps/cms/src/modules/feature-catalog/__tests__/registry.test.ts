@@ -41,6 +41,11 @@ describe('the feature registry', () => {
     expect(missing).toEqual([]);
   });
 
+  it('leaves starting an upgrade to its route', () => {
+    const users = files(srcRoot).filter((file) => file.endsWith('.ts') && /\brequestUpgrade\b/.test(readFileSync(file, 'utf8')));
+    expect(users.map((file) => relative(srcRoot, file).split(sep).join('/')).sort()).toEqual(['modules/upgrade/routes.ts', 'modules/upgrade/service.ts']);
+  });
+
   it('gives every release flag exactly one feature', () => {
     const owned = [...FEATURE_CATALOG.values()].flatMap(featureFlagKeys);
     expect([...owned].sort()).toEqual([...RELEASE_FLAGS.keys()].sort());

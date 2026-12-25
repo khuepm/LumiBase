@@ -418,30 +418,40 @@ biến, docs song ngữ.
 
 ## Slice 12 — Import / restore giữ Gate_Switch (Req 7.5; §7, §8.1)
 
-- [ ] `cms/services/config-import-service.ts`: dep `humanPrincipal?: boolean` (mặc định
+- [x] `cms/services/config-import-service.ts`: dep `humanPrincipal?: boolean` (mặc định
       `false`); trong `importable`, với principal không phải người, thay giá trị Gate_Switch
       trong settings nhập bằng giá trị hiện tại nếu nhập sẽ nới; cảnh báo
       `SETTING_HUMAN_ONLY_FIELD`.
-- [ ] `cms/routes/config.ts:53`, `git-integration/gitops-schema.ts:204`: truyền `humanPrincipal`.
-- [ ] `cms/routes/admin.ts:205-225`: cùng bộ lọc cho restore.
-- [ ] Xoá cache flag theo site sau import/restore (đóng B310 nếu làm ở đây).
+- [x] `cms/routes/config.ts:53`, `git-integration/gitops-schema.ts:204`: truyền `humanPrincipal`.
+- [x] `cms/routes/admin.ts:205-225`: cùng bộ lọc cho restore.
+- [x] Xoá cache flag theo site sau import/restore (đóng B310 nếu làm ở đây).
 
 **Test:** API key import manifest có `contentOs.agentReview: true` khi site đang `false` → import
 thành công, `agentReview` vẫn `false`, có cảnh báo, các field khác được áp; phiên người → được
 nới; xác nhận **[Giả định]** GitOps chế độ `schema` không ghi settings.
 **Đột biến:** bỏ bộ lọc → ca API key đỏ.
 
+**Kết quả:** GitOps không cần truyền gì: mặc định là không phải người, và chế độ `schema` bỏ hết
+settings (test sẵn có "schema scope never touches webhooks or settings"). Thêm key chỉ người ghi
+`agentApprovals` (B334 của E02) cho `POST`/`DELETE /settings`, import và restore. Giá trị `true` đã
+lưu nhưng đang bị đọc là tắt (object sai dạng) được ghi lại thành `false`, để import không làm nó
+sống dậy.
+
 ## Slice 13 — Skill upgrade chỉ đọc (Req 10.3, 10.4; §6.1)
 
-- [ ] `getUpgradeStatus`, `preflightUpgrade` trong `agent-tools.ts`; `context.upgrade` chỉ ở
+- [x] `getUpgradeStatus`, `preflightUpgrade` trong `agent-tools.ts`; `context.upgrade` chỉ ở
       request path; metadata, schema, golden.
-- [ ] Kiểm `reconcile` (`upgrade/service.ts:99,164`) có ghi DB khi preflight không; nếu có, ghi
+- [x] Kiểm `reconcile` (`upgrade/service.ts:99,164`) có ghi DB khi preflight không; nếu có, ghi
       rõ trong mô tả skill ("may settle a finished request") — **[Giả định]** chưa đọc thân hàm.
 
 **Test:** bootstrap admin (người) → cùng dữ liệu với REST; site admin thường → `FORBIDDEN`; API
 key của bootstrap admin → `FORBIDDEN`; worker → `NOT_CONFIGURED`; không có skill nào gọi
 `requestUpgrade` (test kiến trúc: `requestUpgrade` chỉ được import bởi `modules/upgrade/routes.ts`).
 **Đột biến:** bỏ kiểm bootstrap → ca site admin đỏ.
+
+**Kết quả:** `reconcile` có ghi khi preflight (đóng yêu cầu đã xong), nên hai skill khai
+`config:write`, không mang `readOnlyHint`, và mô tả nói rõ. Không có tool stdio: server đó dùng API
+key, luôn bị từ chối.
 
 ## Slice 14 — Studio: trang Features (Req 11; §14)
 
