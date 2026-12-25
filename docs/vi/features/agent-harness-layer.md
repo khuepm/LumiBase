@@ -1,13 +1,13 @@
 ---
-version: 13
-lastUpdated: 2026-12-24T22:14:30.969Z
+version: 14
+lastUpdated: 2026-12-25T01:12:55.828Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5af00e73592d9025
+sourceHash: fc71c0bf6eb5c501
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:14:30.969Z
-codeVerifiedHash: 5af00e73592d9025
+codeVerified: 2026-12-25T01:12:55.828Z
+codeVerifiedHash: fc71c0bf6eb5c501
 codeVerifiedClaims: 45
 ---
 
@@ -376,7 +376,7 @@ cách này.
 Đổi giá trị chỉ ảnh hưởng approval được giữ lại từ lúc đó. Con người đổi ở khung Rollout của Mission Control hoặc bằng
 `PUT /api/v1/agent/approvals/policy`; agent đề xuất bằng `setApprovalTtl`, một kỹ năng chỉ người duyệt. Setting của
 site đứng sau nó là `agentApprovals` (`{ "ttlHours": 168 }`); API settings nhận nó từ mọi credential có
-quyền admin, kể cả API key, và từ chối giá trị ngoài khoảng với `APPROVAL_TTL_INVALID`.
+quyền admin, kể cả API key, và từ chối giá trị ngoài khoảng với `SETTING_INVALID`.
 
 **Constitution và model.** Evaluator `llm_judge` đọc toàn bộ nội dung, tối đa 48.000 ký tự JSON; dài hơn thì bị từ chối
 với `LLM_JUDGE_CONTENT_TOO_LARGE`, không bao giờ chấm một phần. `POST /api/v1/agent/artifacts/:id/publish` gọi model của

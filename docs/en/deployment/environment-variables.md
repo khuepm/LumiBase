@@ -1,11 +1,11 @@
 ---
-version: 60
-lastUpdated: 2026-12-24T21:45:35.135Z
+version: 61
+lastUpdated: 2026-12-25T01:25:31.851Z
 sourceLang: en
-contentHash: cb135ad27a46e0d8
-codeVerified: 2026-12-24T21:45:35.135Z
-codeVerifiedHash: cb135ad27a46e0d8
-codeVerifiedClaims: 180
+contentHash: a8dfa601808b78ce
+codeVerified: 2026-12-25T01:25:31.851Z
+codeVerifiedHash: a8dfa601808b78ce
+codeVerifiedClaims: 202
 ---
 
 # Environment Variables Reference

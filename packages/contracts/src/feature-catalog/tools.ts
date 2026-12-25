@@ -6,7 +6,7 @@ import { FEATURE_KEY_PATTERN, FEATURE_MEMBER_ID_PATTERN } from './descriptor';
  * name one in a change. Mirrors `humanOnly` in the CMS registry, which this
  * package cannot import; a CMS test keeps the two equal.
  */
-export const HUMAN_ONLY_FLAG_KEYS = ['content-os.agent-review', 'content-os.veto-window', 'feature-lifecycle.agent-writes'] as const;
+export const HUMAN_ONLY_FLAG_KEYS = ['agent-runs.scoped-credentials', 'content-os.agent-review', 'content-os.veto-window', 'feature-lifecycle.agent-writes'] as const;
 
 const MAX_ENTRIES = 20;
 const key = z.string().max(100).regex(FEATURE_KEY_PATTERN).describe('Feature key from listFeatures.');

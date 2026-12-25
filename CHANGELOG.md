@@ -25,7 +25,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   - `PATCH /api/v1/flows/:id` also returns `meta.warnings`, keeps the earlier version and stores node positions.
   - Before you turn `flows.mail` on, call `GET /api/v1/flows/doctor`: steps without content start to fail with
     `FLOW_MAIL_BODY_REQUIRED`, and steps created through the API that already have a body or a template start sending.
-  - The agent skills `createFlow`, `deleteFlow` and `runFlow` need a site admin. A queued agent job that was enqueued without
+  - The agent skills `listFlows`, `createFlow`, `deleteFlow` and `runFlow` need a site admin, like `/api/v1/flows`. A queued agent job that was enqueued without
     a user or an API key can no longer run `deleteFlow` or `runFlow` by itself, whatever its autonomy level (`FORBIDDEN`).
     `runFlow` now follows the synchronous time limit of a manual run (`LUMIBASE_FLOW_SYNC_TIMEOUT`).
   - Flow skills return a webhook token as `***`.

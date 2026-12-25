@@ -1,13 +1,13 @@
 ---
-version: 15
-lastUpdated: 2026-12-25T01:10:36.695Z
+version: 16
+lastUpdated: 2026-12-25T01:25:27.108Z
 sourceLang: en
 contentHash: e6431db9d23a1c5c
-codeVerified: 2026-12-25T01:10:36.695Z
-codeVerifiedHash: d304ae79ce545200
+codeVerified: 2026-12-25T01:25:27.108Z
+codeVerifiedHash: 7edb11cdbe66822b
 codeVerifiedClaims: 28
 translatedFrom: en
-sourceHash: d304ae79ce545200
+sourceHash: 7edb11cdbe66822b
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -238,7 +238,7 @@ Một job bị giao lại không chạy flow lần thứ hai: run đã bắt đ�
 
 Agent làm việc với Flows qua `/api/v1/mcp`. Việc tạo hoặc sửa flow chờ một người đăng nhập LumiBase duyệt; API key và agent khác không duyệt được.
 
-`createFlow`, `deleteFlow` và `runFlow` chỉ dùng được cho site admin, giống các route REST. Khi một approval được thực thi, người đã yêu cầu được kiểm tra lại. Job trong hàng đợi được kiểm theo principal đã đưa nó vào; job không có principal không dùng trực tiếp được các skill này. Token webhook hiện là `***` trong kết quả của các skill flow.
+`listFlows`, `createFlow`, `deleteFlow` và `runFlow` chỉ dùng được cho site admin, giống các route REST. Khi một approval được thực thi, người đã yêu cầu được kiểm tra lại. Job trong hàng đợi được kiểm theo principal đã đưa nó vào; job không có principal không dùng trực tiếp được các skill này. Token webhook hiện là `***` trong kết quả của các skill flow.
 
 | Việc | Lệnh hoặc tool |
 |---|---|

@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-12-24T22:03:48.276Z
-contentHash: f3b035cbd95caff5
-codeVerified: 2026-12-24T22:03:48.276Z
-codeVerifiedHash: f3b035cbd95caff5
+version: 4
+lastUpdated: 2026-12-25T01:18:41.127Z
+contentHash: 17689e137f5e3ec7
+codeVerified: 2026-12-25T01:18:41.127Z
+codeVerifiedHash: 17689e137f5e3ec7
 codeVerifiedClaims: 12
 ---
 
@@ -91,6 +91,27 @@ retention sweep.
 12. **Copies are out of reach of erasure.** The Change Feed, flow runs, sent
     emails and recorded tool calls keep unclassified answers. This version
     documents that and does not change it.
+
+### Conditions before forms are released to real sites
+
+The security review accepted forms while they are off by default. Whoever
+releases the flag accepts these risks, or closes them first:
+
+1. **The limits need a shared counter.** On Cloudflare Workers without the
+   `PAGEVIEW_COUNTER` binding, each instance counts in its own memory and nothing
+   fails. The status check and the feature check report `RATE_LIMIT_NOT_SHARED`.
+2. **Storage is bounded, not small.** With the default limits, strangers can store
+   about 312 MiB of raw answers per site per day, and a distributed attack can use
+   up the daily limit of a form that has no challenge.
+3. **Copies outlive erasure.** See decision 12.
+4. **The Change Feed has its own right.** Whoever holds `cdc:subscribe` reads
+   `form:<key>` events without a right on submissions.
+5. **Switching off is not instant.** Another instance may use the old choice for up
+   to 60 seconds, and a shared cache may serve a form for up to 5 minutes.
+   Submissions are refused as soon as the instance sees the change.
+
+Forms have not been tried on real Workers, against a real challenge provider or
+with a real mail server.
 
 ## Out of scope
 

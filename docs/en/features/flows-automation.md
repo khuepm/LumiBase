@@ -1,15 +1,15 @@
 ---
-version: 15
-lastUpdated: 2026-12-25T01:10:36.695Z
+version: 16
+lastUpdated: 2026-12-25T01:25:27.108Z
 sourceLang: en
 translatedFrom: vi
 sourceHash: e6431db9d23a1c5c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:10:36.695Z
-codeVerifiedHash: d304ae79ce545200
+codeVerified: 2026-12-25T01:25:27.108Z
+codeVerifiedHash: 7edb11cdbe66822b
 codeVerifiedClaims: 28
-contentHash: d304ae79ce545200
+contentHash: 7edb11cdbe66822b
 ---
 
 # Flows / Operations Engine
@@ -238,7 +238,7 @@ A redelivered job does not run the flow a second time: a run that has started or
 
 Agents work with Flows through `/api/v1/mcp`. Creating or editing a flow waits for approval by a person signed in to LumiBase; an API key or another agent cannot approve it.
 
-`createFlow`, `deleteFlow` and `runFlow` work only for a site admin, like the REST routes. When an approval runs, the person who asked is checked again. A queued job is checked as the principal it was enqueued for; a job without one cannot use these skills directly. Webhook tokens appear as `***` in what the flow skills return.
+`listFlows`, `createFlow`, `deleteFlow` and `runFlow` work only for a site admin, like the REST routes. When an approval runs, the person who asked is checked again. A queued job is checked as the principal it was enqueued for; a job without one cannot use these skills directly. Webhook tokens appear as `***` in what the flow skills return.
 
 | Task | Command or tool |
 |---|---|

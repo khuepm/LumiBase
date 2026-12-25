@@ -1,10 +1,10 @@
 ---
-version: 13
-lastUpdated: 2026-12-24T22:14:30.969Z
+version: 14
+lastUpdated: 2026-12-25T01:12:55.828Z
 sourceLang: en
-contentHash: 5af00e73592d9025
-codeVerified: 2026-12-24T22:14:30.969Z
-codeVerifiedHash: 5af00e73592d9025
+contentHash: fc71c0bf6eb5c501
+codeVerified: 2026-12-25T01:12:55.828Z
+codeVerifiedHash: fc71c0bf6eb5c501
 codeVerifiedClaims: 45
 ---
 
@@ -227,7 +227,7 @@ external-action tool does.
 Changing the value affects approvals parked from then on. People change it in the Rollout panel of Mission Control or with
 `PUT /api/v1/agent/approvals/policy`; agents propose it with `setApprovalTtl`, which is human-only. The site setting
 behind it is `agentApprovals` (`{ "ttlHours": 168 }`); the settings API takes it from any
-administrator credential, an admin API key included, and refuses a value outside the range with `APPROVAL_TTL_INVALID`.
+administrator credential, an admin API key included, and refuses a value outside the range with `SETTING_INVALID`.
 
 #### Upgrade notes
 

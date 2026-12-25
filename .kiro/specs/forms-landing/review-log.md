@@ -359,8 +359,19 @@ Workers đưa `tenantGate` qua một biến nên guard của #1106 không thấy
   thân `404`/`401`, không lộ việc một form có tồn tại; (b) khoá `__proto__` trong `data` bị bỏ im lặng thay vì `422`,
   không gây pollution; (c) field đã lưu dạng rõ, sau đó phân loại `pii` rồi bị gỡ khỏi form, thì câu trả lời cũ hiện lại.
 
+### Bổ sung sau verdict: check `sharedLimits`
+
+Điều phối yêu cầu preflight chặn việc bật Forms khi bộ đếm không dùng chung. Descriptor có check `sharedLimits`
+(`preflight`, `verify`) trả `fail` / `RATE_LIMIT_NOT_SHARED`; tắt Forms không bao giờ bị chặn. Catalog không đưa rate
+limiter cho check, nên check đọc `rateLimiterFallbackStatus()` trong 60 giây gần nhất: mọi request `/api/v1` đi qua
+limiter trước khi tới route, nên chính request đang hỏi đã để lại dấu. Với `LUMIBASE_API_RATE_LIMIT=0` dấu này có thể
+không có; `GET /api/v1/forms/status` vẫn thử trực tiếp.
+
+Giới hạn: đọc code E01 tại `2e21bd864`, `fail` chặn ở feature API và đề xuất của agent, còn `PUT /release-flags/site`
+và `/settings` chủ ý không chạy preflight (B307). Chưa chạy hai nhánh gộp lại.
+
 ### Chưa làm, và để lại có chủ ý
 
-- B300 (hợp nhất captcha), B301 (đo usage email từ sweep), B302 (quyền `form:<key>` trên feed), B303 (bản sao ngoài tầm erasure, O4).
+- B300 (hợp nhất captcha), B301 (đo usage email từ sweep), B302 (quyền `form:<key>` trên feed), B303 (bản sao ngoài tầm erasure, O4), B304–B306 (ba điểm Low của reviewer), B307 (đường bật cờ không có preflight).
 - Chưa thử trên Workers thật, với Turnstile/hCaptcha thật hay mail server thật: chỉ fake.
 - P13, P14, P15 là điểm phát sinh sau vòng 1, reviewer chưa trả lời.

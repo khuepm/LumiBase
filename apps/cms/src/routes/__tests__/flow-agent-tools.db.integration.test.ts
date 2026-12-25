@@ -331,6 +331,13 @@ describe.skipIf(!hasDbIntegrationUrl)('flow agent tools — real chain, DB integ
       expect(run!.startedAt && run!.finishedAt).toBeInstanceOf(Date);
     });
 
+    it('listFlows needs a site admin, as GET /flows does', async () => {
+      const list = (isAdmin: boolean) => flowSkills({ db, siteId: SITE, access: access(isAdmin) }, () => null).listFlows!.handler({});
+      await expect(list(false)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(flowSkills({ db, siteId: SITE }, () => null).listFlows!.handler({})).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+      expect(((await list(true)) as Json).flows).toHaveLength(1);
+    });
+
     it('listFlows and createFlow show the flow without its token, and only flows of this site', async () => {
       await insertFlow(db, OTHER, { name: 'Foreign', triggerOptions: { token: 'whk_other' } });
       const skills = flowSkills({ db, siteId: SITE, access: access(true) }, () => null);

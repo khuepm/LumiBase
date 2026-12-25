@@ -135,8 +135,8 @@ export function flowSkills(
       requiredCapabilities: ['flows:read'],
       service: 'flows',
       handler: async () => {
-        const { db, siteId } = context;
-        if (!db || !siteId) return { flows: [] };
+        if (!context.db || !context.siteId) return { flows: [] };
+        const { db, siteId } = await admit();
         const rows = await db.select().from(flows).where(eq(flows.siteId, siteId));
         return { flows: rows.map(visible) };
       },

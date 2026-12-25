@@ -20,6 +20,7 @@ const WRITERS: Readonly<Record<string, string>> = {
   'routes/preview.ts': 'fixed key: preview configuration',
   'routes/settings.ts': 'POST and DELETE /settings, applies assertSettingWritable',
   'services/agent-receipts-service.ts': 'fixed key: agent receipt alerts',
+  'services/approval-policy-service.ts': 'fixed key: agentApprovals; reached only by a signed-in admin or an approved human-only skill',
   'services/auth/password-policy.ts': 'fixed key: password policy',
   'services/config-import-service.ts': 'config import, applies assertSettingWritable',
   'services/config-service.ts': 'agent skills; refuses catalog-managed keys',

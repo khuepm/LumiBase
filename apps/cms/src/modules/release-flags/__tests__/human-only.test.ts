@@ -11,6 +11,7 @@ const HUMAN_ONLY = [...RELEASE_FLAGS.values()].filter((def) => def.humanOnly);
 describe('humanOnly flags', () => {
   it('are the switches that loosen the agent approval gate', () => {
     expect(HUMAN_ONLY.map((def) => def.key).sort()).toEqual([
+      'agent-runs.scoped-credentials',
       'content-os.agent-review',
       'content-os.veto-window',
       'feature-lifecycle.agent-writes',

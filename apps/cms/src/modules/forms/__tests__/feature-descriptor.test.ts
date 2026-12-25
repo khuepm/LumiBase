@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Database } from '@lumibase/database';
+import { CacheBackedRateLimiter, resetRateLimiterFallbackStatus } from '@lumibase/runtime';
 import { defineFeature } from '../../feature-catalog/define';
 import type { FeatureCheckContext } from '../../feature-catalog/types';
 import { RELEASE_FLAGS } from '../../release-flags/registry';
@@ -11,6 +12,8 @@ import { featureDescriptor } from '../feature.descriptor';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 describe('forms feature descriptor', () => {
+  afterEach(() => resetRateLimiterFallbackStatus());
+
   it('is valid, and names a real flag, migration and docs page', () => {
     expect(() => defineFeature(featureDescriptor)).not.toThrow();
     expect(featureDescriptor).toMatchObject({ key: 'forms', flag: 'forms', owner: '#870', schemaVersion: 1, config: [], disable: { retainsData: true } });
@@ -43,6 +46,19 @@ describe('forms feature descriptor', () => {
     });
     expect((await run({ proposed: { forms: false } })).routing).toEqual({ status: 'pass' });
     const fine = await run({ hasEnv: () => true, hasProvider: async () => true, proposed: { forms: false } });
-    expect(Object.values(fine)).toEqual(Array(4).fill({ status: 'pass' }));
+    expect(Object.values(fine)).toEqual(Array(5).fill({ status: 'pass' }));
+  });
+
+  it('🔒 blocks switching on while limits are counted per instance, and never blocks switching off', async () => {
+    const check = featureDescriptor.checks.find((c) => c.id === 'sharedLimits')!;
+    expect(check.phases).toContain('preflight');
+    const run = (forms: boolean, now = new Date()) => check.run({ proposed: { forms }, now } as unknown as FeatureCheckContext);
+    expect(await run(true)).toEqual({ status: 'pass' });
+    // What a Worker without the counter binding does on every request.
+    await new CacheBackedRateLimiter({ increment: async () => { throw new Error('no counter'); } } as never).consume('k', 5, 60);
+    expect(await run(true)).toMatchObject({ status: 'fail', code: 'RATE_LIMIT_NOT_SHARED' });
+    expect(await run(false)).toEqual({ status: 'pass' });
+    // One hiccup long ago does not block for ever.
+    expect(await run(true, new Date(Date.now() + 120_000))).toEqual({ status: 'pass' });
   });
 });

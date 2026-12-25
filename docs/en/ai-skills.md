@@ -1,10 +1,10 @@
 ---
-version: 13
-lastUpdated: 2026-12-24T21:52:53.545Z
+version: 14
+lastUpdated: 2026-12-25T01:25:26.482Z
 sourceLang: en
-contentHash: 8c719541186686d0
-codeVerified: 2026-12-24T21:52:53.545Z
-codeVerifiedHash: 8c719541186686d0
+contentHash: 16650daa94998dd0
+codeVerified: 2026-12-25T01:25:26.482Z
+codeVerifiedHash: 16650daa94998dd0
 codeVerifiedClaims: 12
 ---
 
@@ -109,7 +109,7 @@ An approval that nobody decides [expires](features/agent-harness-layer.md#approv
 | `createRole` / `createPolicy` | `access:create` | dangerous |
 | `deleteRole` / `deletePolicy` | `access:delete` | dangerous · irreversible |
 | `listIntents` / `createIntent` / `deleteIntent` | `intents:read` / `intents:write` | safe / dangerous |
-| `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous (create, delete and run: site admin) |
+| `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous (site admin) |
 | `checkFlows` / `listFlowRevisions` | `flows:read` | safe (site admin) — see [Flows](./features/flows-automation.md#agent-runbook) |
 | `updateFlow` / `revertFlow` | `flows:write` | dangerous · human-only (site admin) |
 | `listApiKeys` / `createApiKey` / `rotateApiKey` / `revokeApiKey` | `api-keys:read`/`create`/`write`/`delete` | safe / dangerous (`revoke` irreversible) |

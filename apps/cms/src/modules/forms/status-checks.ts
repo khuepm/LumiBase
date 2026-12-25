@@ -1,5 +1,6 @@
 import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { formDefinitions, formSubmissions, type Database } from '@lumibase/database';
+import { rateLimiterFallbackStatus } from '@lumibase/runtime';
 import { dueWhere } from './due';
 
 /**
@@ -23,6 +24,23 @@ const BACKLOG_MS = 10 * 60_000;
 async function anyForm({ db, siteId }: SiteReads, setting: SQL): Promise<boolean> {
   const rows = await db.select({ id: formDefinitions.id }).from(formDefinitions).where(and(eq(formDefinitions.siteId, siteId), setting)).limit(1);
   return rows.length > 0;
+}
+
+export const LIMITS_NOT_SHARED = {
+  code: 'RATE_LIMIT_NOT_SHARED',
+  message: 'The rate limiter counts in the memory of each instance, so the limits of public forms do not hold. Configure the shared counter.',
+};
+const FALLBACK_RECENT_MS = 60_000;
+
+/**
+ * For the catalog, which is handed no rate limiter. Every `/api/v1` request
+ * passes the limiter before it reaches a route, so where the counter is not
+ * shared, the request that asks has just been counted in memory. A deployment
+ * with `LUMIBASE_API_RATE_LIMIT=0` may not show it; the status check does.
+ */
+export function sharedLimitsFinding(now: Date): Finding {
+  const { lastMemoryFallbackAt } = rateLimiterFallbackStatus();
+  return lastMemoryFallbackAt !== null && now.getTime() - lastMemoryFallbackAt < FALLBACK_RECENT_MS ? LIMITS_NOT_SHARED : null;
 }
 
 export function encryptionFinding(configured: boolean): Finding {

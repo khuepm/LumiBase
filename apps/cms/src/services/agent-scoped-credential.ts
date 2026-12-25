@@ -80,6 +80,8 @@ export const AGENT_SCOPE_DENIED_ROUTES: readonly string[] = [
   'PUT /tool-secrets/:name',
   'DELETE /tool-secrets/:name',
   'GET /approvals',
+  'GET /approvals/policy',
+  'PUT /approvals/policy',
   'GET /questions',
   'GET /questions/:id',
   'POST /questions/:id/answer',
