@@ -778,7 +778,12 @@ async function main() {
       3_300_000,
       async () => {
         await perDatabase('retention-sweep', (pass) =>
-          sweepRetention({ ...schedulerDeps, db: pass.db, scope: pass.scope }),
+          sweepRetention({
+            ...schedulerDeps,
+            search: process.env.MEILISEARCH_HOST ? runtime.search : undefined,
+            db: pass.db,
+            scope: pass.scope,
+          }),
         ).catch((err) => {
           console.error('[retention-sweep] failed', formatSafeError(err));
         });

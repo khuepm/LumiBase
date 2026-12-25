@@ -1,11 +1,12 @@
 import { and, asc, eq, gt, isNotNull, isNull, lte, ne, notInArray, or } from 'drizzle-orm';
 import { collections, items, settings, scopeSite, type Database } from '@lumibase/database';
-import type { QueueProvider } from '@lumibase/runtime';
+import type { QueueProvider, SearchProvider } from '@lumibase/runtime';
 import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import { nextItemVersion } from './item-etag';
 import { dispatchRevalidation, parseTargets } from './revalidation';
 import { AuditLogger } from '../modules/audit/logger';
 import { itemServiceForSystem } from './item-service-factory';
+import { auditSearchRemoval, newSearchRemovalReport } from './search-removal';
 import { sweepDueReleases } from './release-service';
 import { runDueScheduledFlows } from './flow-scheduler';
 import { publishStampsSql } from './publication-state';
@@ -32,6 +33,8 @@ export const SCHEDULER_QUEUE = 'content-scheduler';
 export interface SchedulerDeps {
   db: Database;
   queue?: QueueProvider;
+  /** Search engine, when one is configured: retention removes documents from it. */
+  search?: SearchProvider;
   /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
   tenantGate?: SiteWorkGate;
   /**
@@ -251,7 +254,10 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
     if (deps.tenantGate && !(await deps.tenantGate.allows(row.siteId, 'write'))) continue;
     // System context: retention sweep is a scheduled flow with no user
     // principal; it runs with system privileges over the whole site.
-    const svc = itemServiceForSystem({ db: deps.db, siteId: row.siteId }, 'scheduler');
+    const svc = itemServiceForSystem(
+      { db: deps.db, siteId: row.siteId, search: deps.search, queue: deps.queue },
+      'scheduler',
+    );
 
     for (const policy of policies) {
       const [coll] = await deps.db
@@ -278,6 +284,7 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
       if (due.length === 0) continue;
 
       let count = 0;
+      const searchRemoval = newSearchRemovalReport();
       for (const it of due) {
         if (policy.action === 'archive') {
           const r = await deps.db
@@ -287,9 +294,9 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
             .returning({ id: items.id });
           if (r.length > 0) count += 1;
         } else if (policy.action === 'crypto_shred') {
-          if (await svc.cryptoShred(policy.collection, it.id)) count += 1;
+          if (await svc.cryptoShred(policy.collection, it.id, searchRemoval)) count += 1;
         } else {
-          if (await svc.hardDelete(policy.collection, it.id)) count += 1;
+          if (await svc.hardDelete(policy.collection, it.id, searchRemoval)) count += 1;
         }
       }
 
@@ -297,7 +304,11 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
         await new AuditLogger({ db: deps.db, siteId: row.siteId }).write({
           event: 'retention_applied',
           requestId: null,
-          metadata: { siteId: row.siteId, collection: policy.collection, action: policy.action, recordCount: count },
+          metadata: {
+            siteId: row.siteId, collection: policy.collection, action: policy.action, recordCount: count,
+            // The rows are gone either way; ids the engine did not confirm are listed for the operator.
+            ...(policy.action === 'archive' ? {} : { search: auditSearchRemoval(searchRemoval) }),
+          },
         });
         applied += count;
       }

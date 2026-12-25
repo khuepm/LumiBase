@@ -9,9 +9,10 @@ import {
 } from '@lumibase/database';
 import { AuditLogger } from '../modules/audit/logger';
 import { FORM_SUBMISSIONS_SCOPE } from '@lumibase/contracts/schemas';
-import type { KeyProvider } from '@lumibase/runtime';
+import type { KeyProvider, QueueProvider, SearchProvider } from '@lumibase/runtime';
 import { eraseSubmissions, subjectEmail } from '../modules/forms/privacy';
 import { itemServiceForSystem } from './item-service-factory';
+import { auditSearchRemoval, newSearchRemovalReport, type SearchRemovalReport } from './search-removal';
 import { dispatchRevalidation, parseTargets } from './revalidation';
 
 /**
@@ -38,6 +39,15 @@ export interface ErasureScope {
   filter: Record<string, unknown>;
 }
 
+/**
+ * Kept in the request's `scope` while search documents are still to be removed:
+ * the rows are erased, so nothing else remembers the ids.
+ */
+interface PendingSearchRemoval {
+  action: ErasureAction;
+  ids: string[];
+}
+
 export interface ErasureServiceDeps {
   db: Database;
   siteId: string;
@@ -45,6 +55,9 @@ export interface ErasureServiceDeps {
   actorEmail?: string | null;
   /** Needed to find form submissions by email (#923). */
   keys?: KeyProvider;
+  /** Search engine, when one is configured, and the queue: erased items leave the index too. */
+  search?: SearchProvider;
+  queue?: QueueProvider;
 }
 
 /** Stable sha256 hex of the subject identifier — never store plaintext (Req 11.3). */
@@ -63,7 +76,13 @@ export class ErasureService {
     // dual-control at this service layer, so the ItemService runs with system
     // privileges to reach records the requesting admin may not own row-wise.
     return itemServiceForSystem(
-      { db: this.deps.db, siteId: this.deps.siteId, userId: this.deps.userId ?? null },
+      {
+        db: this.deps.db,
+        siteId: this.deps.siteId,
+        userId: this.deps.userId ?? null,
+        search: this.deps.search,
+        queue: this.deps.queue,
+      },
       'compliance-erasure',
     );
   }
@@ -136,9 +155,15 @@ export class ErasureService {
    * Execute a confirmed request: hard-delete (or crypto-shred) every item in
    * scope, record the count + tamper-evident audit, and revalidate (Req 11.2,
    * 11.3, 11.5).
+   *
+   * The items' documents leave the search engine as well. When a removal is not
+   * confirmed the rows are erased all the same, but the request ends `failed`
+   * and keeps the ids; executing it again retries only the search removal.
    */
   async execute(id: string, action: ErasureAction = 'hard_delete') {
     const req = await this.load(id);
+    const pending = (req.scope as { searchPending?: PendingSearchRemoval }).searchPending;
+    if (req.status === 'failed' && pending) return this.retrySearch(id, req.scope as ErasureScope, pending, req.subjectHash);
     if (req.status !== 'confirmed') {
       throw new ErasureError('INVALID_STATE', `Request must be confirmed before execution (is "${req.status}").`, 409);
     }
@@ -174,10 +199,11 @@ export class ErasureService {
 
       const svc = this.itemService();
       let count = 0;
+      const searchRemoval = newSearchRemovalReport();
       for (const m of matches) {
         const ok = action === 'crypto_shred'
-          ? await svc.cryptoShred(scope.collection, m.id)
-          : await svc.hardDelete(scope.collection, m.id);
+          ? await svc.cryptoShred(scope.collection, m.id, searchRemoval)
+          : await svc.hardDelete(scope.collection, m.id, searchRemoval);
         if (ok) count += 1;
       }
 
@@ -191,6 +217,7 @@ export class ErasureService {
           collection: scope.collection,
           action,
           recordCount: count,
+          search: auditSearchRemoval(searchRemoval),
           subjectHash: req.subjectHash,
           requestId: id,
         },
@@ -198,12 +225,7 @@ export class ErasureService {
 
       await this.revalidate(coll.name);
 
-      const [row] = await this.deps.db
-        .update(erasureRequests)
-        .set({ status: 'completed', recordCount: count, completedAt: new Date() })
-        .where(eq(erasureRequests.id, id))
-        .returning();
-      return row;
+      return await this.finish(id, scope, action, searchRemoval, count);
     } catch (err) {
       await this.deps.db
         .update(erasureRequests)
@@ -211,6 +233,48 @@ export class ErasureService {
         .where(eq(erasureRequests.id, id));
       throw err;
     }
+  }
+
+  /** Close the request, or keep it open for the documents still in the search engine. */
+  private async finish(
+    id: string,
+    scope: ErasureScope,
+    action: ErasureAction,
+    report: SearchRemovalReport,
+    recordCount?: number,
+  ) {
+    const { searchPending: _done, ...rest } = scope as ErasureScope & { searchPending?: PendingSearchRemoval };
+    const pending = report.failed.length > 0;
+    const [row] = await this.deps.db
+      .update(erasureRequests)
+      .set({
+        status: pending ? 'failed' : 'completed',
+        completedAt: new Date(),
+        scope: pending ? { ...rest, searchPending: { action, ids: report.failed } } : rest,
+        ...(recordCount === undefined ? {} : { recordCount }),
+      })
+      .where(and(scopeSite(erasureRequests.siteId, this.deps.siteId), eq(erasureRequests.id, id)))
+      .returning();
+    const { removed, queued, skipped, failed } = report;
+    return row ? { ...row, search: { removed, queued, skipped, failed: failed.length } } : row;
+  }
+
+  /** The rows are already erased: remove the documents the engine did not confirm. */
+  private async retrySearch(id: string, scope: ErasureScope, pending: PendingSearchRemoval, subjectHash: string | null) {
+    const report = await this.itemService().retrySearchRemoval(scope.collection, pending.ids, {
+      // A shredded item still has its row; an id in use after a hard delete is a new item.
+      keepLive: pending.action === 'hard_delete',
+    });
+    await new AuditLogger({ db: this.deps.db, siteId: this.deps.siteId }).write({
+      event: 'erasure_search_retried',
+      actorEmail: this.deps.actorEmail ?? null,
+      requestId: null,
+      metadata: {
+        siteId: this.deps.siteId, collection: scope.collection, action: pending.action,
+        search: auditSearchRemoval(report), subjectHash, requestId: id,
+      },
+    });
+    return this.finish(id, scope, pending.action, report);
   }
 
   /** Submissions carrying the address (#923). The address itself leaves the request with them. */

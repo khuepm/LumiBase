@@ -136,6 +136,7 @@ import {
 } from './content-invalidation';
 import { runSiteTransaction, type SiteTransaction } from './rls-transaction';
 import { queueAccepts } from './queue-routing';
+import { newSearchRemovalReport, removeFromSearch, type SearchRemovalReport } from './search-removal';
 import {
   CASTABLE_OPS,
   CastValueError,
@@ -1800,7 +1801,7 @@ export class ItemService {
     // Before any fan-out (search, realtime, sync, flows, CDC), so an item the
     // integrity policy sends back to draft is never announced as published.
     await this.contentIntegrityGate(collectionName, row, row.status === 'published');
-    await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData);
+    await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData, (row as { dekWrapped?: string | null }).dekWrapped);
     await this.publishRealtimeEvent(collectionName, 'create', row.id, { after: toRealtimeImage(row) });
     await this.dispatchFirebaseSync(collectionName, 'create', row.id, row.data as Record<string, unknown>);
     await this.dispatchFlowEvent(collectionName, 'create', row.id, row.data as Record<string, unknown>);
@@ -2073,7 +2074,7 @@ export class ItemService {
       row,
       rawRow.firstPublishedAt == null && row.firstPublishedAt != null,
     );
-    await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData);
+    await this.indexItem(collectionName, row.id, row.data as Record<string, unknown>, storedData, (row as { dekWrapped?: string | null }).dekWrapped);
     await this.publishRealtimeEvent(collectionName, 'update', row.id, {
       // The row rule reads the values as the write path saw them (decrypted).
       before: toRealtimeImage({ ...rawRow, data: currentData }),
@@ -2311,7 +2312,7 @@ export class ItemService {
       const decrypted = await this.processCrypto(collectionName, row.data as Record<string, unknown>, 'decrypt', row.id, false, false, undefined, {
         dekWrapped: (row as Record<string, unknown>).dekWrapped as string | null,
       });
-      await this.indexItem(collectionName, row.id, decrypted, storedData);
+      await this.indexItem(collectionName, row.id, decrypted, storedData, (row as { dekWrapped?: string | null }).dekWrapped);
     }
     return { indexed: rows.length, nextCursor: rows.length === limit ? rows[rows.length - 1]!.id : null };
   }
@@ -2894,31 +2895,62 @@ export class ItemService {
    * Permanently remove an item and (via FK cascade) its revisions (Req 11.2).
    * Used by erasure/retention — bypasses soft-delete. Audit trails in
    * `audit_log` / `field_access_log` are intentionally NOT cascaded (Req 11.3).
-   * Returns true when a row was removed.
+   * Returns true when a row was removed. With `searchRemoval` (erasure and
+   * retention) the outcome of removing the search document is recorded in it.
    */
-  async hardDelete(collectionName: string, id: string): Promise<boolean> {
+  async hardDelete(collectionName: string, id: string, searchRemoval?: SearchRemovalReport): Promise<boolean> {
     const coll = await this.resolveCollection(collectionName);
     const deleted = await this.deps.db
       .delete(items)
       .where(and(scopeSite(items.siteId, this.deps.siteId), eq(items.collectionId, coll.id), eq(items.id, id)))
       .returning({ id: items.id });
     if (deleted.length === 0) return false;
-    await this.deindexItem(collectionName, id);
+    if (searchRemoval) await removeFromSearch(this.deps, collectionName, id, searchRemoval);
+    else await this.deindexItem(collectionName, id);
     return true;
   }
 
   /**
    * Crypto-shred a record by destroying its wrapped DEK (Req 11.2, envelope
-   * mode). The row remains but its ciphertext becomes unrecoverable.
+   * mode). The row remains but its ciphertext becomes unrecoverable. The search
+   * document was built from the decrypted values, so it is removed too.
    */
-  async cryptoShred(collectionName: string, id: string): Promise<boolean> {
+  async cryptoShred(
+    collectionName: string,
+    id: string,
+    searchRemoval: SearchRemovalReport = newSearchRemovalReport(),
+  ): Promise<boolean> {
     const coll = await this.resolveCollection(collectionName);
     const updated = await this.deps.db
       .update(items)
       .set({ dekWrapped: null, updatedAt: new Date(), version: nextItemVersion() })
       .where(and(scopeSite(items.siteId, this.deps.siteId), eq(items.collectionId, coll.id), eq(items.id, id)))
       .returning({ id: items.id });
-    return updated.length > 0;
+    if (updated.length === 0) return false;
+    await removeFromSearch(this.deps, collectionName, id, searchRemoval);
+    return true;
+  }
+
+  /**
+   * Remove the search documents of `ids` again after a removal that was not
+   * confirmed. With `keepLive`, an id that names an item again is left alone:
+   * its document is the current one.
+   */
+  async retrySearchRemoval(
+    collectionName: string,
+    ids: readonly string[],
+    opts: { keepLive: boolean },
+  ): Promise<SearchRemovalReport> {
+    const report = newSearchRemovalReport();
+    const live = opts.keepLive && ids.length > 0
+      ? await this.deps.db
+          .select({ id: items.id })
+          .from(items)
+          .where(and(scopeSite(items.siteId, this.deps.siteId), inArray(items.id, [...ids]), isNull(items.deletedAt)))
+      : [];
+    const skip = new Set(live.map((row) => row.id));
+    for (const id of ids) if (!skip.has(id)) await removeFromSearch(this.deps, collectionName, id, report);
+    return report;
   }
 
   async bulk(
@@ -3108,7 +3140,7 @@ export class ItemService {
         false,
       );
       row.data = decrypted;
-      await this.indexItem(collectionName, row.id, decrypted, storedData);
+      await this.indexItem(collectionName, row.id, decrypted, storedData, (row as { dekWrapped?: string | null }).dekWrapped);
       await this.publishRealtimeEvent(collectionName, 'create', row.id, { after: toRealtimeImage(row) });
       await this.dispatchFirebaseSync(collectionName, 'create', row.id, decrypted);
       await this.dispatchFlowEvent(collectionName, 'create', row.id, decrypted);
@@ -3656,13 +3688,15 @@ export class ItemService {
    * index name (`{siteId}__{collection}`); the direct fallback scopes it here.
    * It also carries `dataHash`, the fingerprint of the row's stored `data`
    * (`storedData`, before decryption), so the worker can drop the snapshot when
-   * a retry arrives after the item was changed or deleted (#857).
+   * a retry arrives after the item was changed or deleted (#857), and says when
+   * the record has its own key, so a job that outlives that key is not applied.
    */
   private async indexItem(
     collectionName: string,
     id: string,
     data: Record<string, unknown>,
     storedData: unknown,
+    dekWrapped: string | null | undefined,
   ): Promise<void> {
     try {
       if (queueAccepts(this.deps.queue, 'content-indexing')) {
@@ -3673,6 +3707,7 @@ export class ItemService {
           data,
           dataHash: await searchSnapshotHash(storedData),
         };
+        if (dekWrapped) job.envelope = true;
         const l10n = await this.searchLocalization(collectionName);
         if (l10n) job.l10n = l10n;
         if (this.retrievalBatch) {

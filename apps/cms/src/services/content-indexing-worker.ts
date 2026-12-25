@@ -85,6 +85,11 @@ export interface SearchIndexJob {
    */
   dataHash?: string;
   /**
+   * The record was encrypted with its own key. When the row no longer has one it
+   * was crypto-shredded: the document is removed instead of written.
+   */
+  envelope?: boolean;
+  /**
    * The write was part of a bulk operation that also enqueued a
    * `retrieval:reconcile` job for it: the retrieval index is left to that job.
    */
@@ -122,6 +127,8 @@ export interface ContentIndexingWorkerDeps {
 export interface CurrentItemState {
   data: unknown;
   deletedAt: Date | null;
+  /** The record's wrapped key; `null` when it has none. */
+  dekWrapped?: string | null;
 }
 
 export type CurrentItemReader = (ref: SearchRemoveJob) => Promise<CurrentItemState | null>;
@@ -154,7 +161,7 @@ export async function searchSnapshotHash(storedData: unknown): Promise<string> {
 export function dbCurrentItemReader(db: Database): CurrentItemReader {
   return async ({ siteId, collection, id }) => {
     const [row] = await db
-      .select({ data: items.data, deletedAt: items.deletedAt })
+      .select({ data: items.data, deletedAt: items.deletedAt, dekWrapped: items.dekWrapped })
       .from(items)
       .innerJoin(collections, eq(collections.id, items.collectionId))
       .where(
@@ -213,7 +220,7 @@ export async function processSearchIndexJob(
 ): Promise<void> {
   if (readCurrent) {
     const current = await readCurrent({ siteId: payload.siteId, collection: payload.collection, id: payload.id });
-    if (!current || current.deletedAt) {
+    if (!current || current.deletedAt || (payload.envelope && current.dekWrapped === null)) {
       await processSearchRemoveJob(search, payload);
       return;
     }

@@ -87,6 +87,11 @@ describe('runWorkerSweeps passes the Docker providers (B131)', () => {
     });
   });
 
+  it('the retention sweep gets the search engine when a host is configured', async () => {
+    await runWorkerSweeps(HOURLY_SWEEPS, { ...deps, env: { MEILISEARCH_HOST: 'https://search.test' } as never });
+    expect(sweepRetention).toHaveBeenCalledWith({ db, queue: runtime.queue, search: runtime.search });
+  });
+
   it('veto and retention sweeps', async () => {
     await runWorkerSweeps({ ...FIVE_MINUTE_SWEEPS, ...HOURLY_SWEEPS }, deps);
     expect(sweepDueVetoCommits).toHaveBeenCalledWith({ db, cache: runtime.cache, search: runtime.search, queue: runtime.queue });

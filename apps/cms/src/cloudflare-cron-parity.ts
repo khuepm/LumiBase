@@ -165,9 +165,11 @@ const videoSweep: Sweep = async ({ db, env, scope }) => {
 };
 
 /** Retention policies (Req 12.2). Docker runs it hourly at :17. */
-const retention: Sweep = async ({ db, runtime, scope, tenantGate }) => {
+const retention: Sweep = async ({ db, runtime, env, scope, tenantGate }) => {
   const { sweepRetention } = await import('./services/scheduler-worker');
-  return sweepRetention({ db, queue: runtime.queue, scope, tenantGate });
+  // The provider exists even without a host; only use it when one is configured.
+  const search = env?.MEILISEARCH_HOST ? runtime.search : undefined;
+  return sweepRetention({ db, queue: runtime.queue, ...(search ? { search } : {}), scope, tenantGate });
 };
 
 /** Revision retention (#693). Docker runs it hourly at :23. */

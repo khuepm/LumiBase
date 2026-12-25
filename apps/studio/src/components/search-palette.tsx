@@ -135,9 +135,7 @@ export function SearchPalette({ open, onClose }: SearchPaletteProps) {
 
         {debounced.length > 0 && !isError && failed.length > 0 && (
           <p role="status" className="border-b px-4 py-2 text-sm text-muted-foreground">
-            {t('search_incomplete', 'Some collections could not be searched: {{collections}}. Try again.', {
-              collections: failed.join(', '),
-            })}
+            {t('search_incomplete', 'Some collections could not be searched. Try again.')} ({failed.join(', ')})
           </p>
         )}
 
