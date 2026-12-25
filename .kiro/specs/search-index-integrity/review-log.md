@@ -62,5 +62,8 @@ Scan trên `lumibase_items_pkey`.
 Đầu-cuối của route với provider trong bộ nhớ (trung vị 150 lần mỗi bên, xen kẽ, không có cache schema): 20 Hit 2,94 ms so với 0,70 ms khi
 bỏ Live check; 200 Hit 5,25 ms so với 1,47 ms. Phần thêm gồm cả việc đọc schema của collection.
 
-**Giới hạn đã biết:** chưa chạy với Meilisearch thật (provider trong bộ nhớ) và chưa đo trên Workers/Hyperdrive. `removed` nghĩa là engine
+**Meilisearch thật** (v1.7.6 cục bộ, cả hai adapter Docker và Workers): search qua nhiều collection, collection chưa từng index không bị
+báo lỗi, erasure xoá đúng một tài liệu; `search-locale` cũng xanh với engine này.
+
+**Giới hạn đã biết:** chưa đo trên Workers/Hyperdrive. `removed` nghĩa là engine
 đã nhận yêu cầu, vì Meilisearch áp dụng bất đồng bộ.

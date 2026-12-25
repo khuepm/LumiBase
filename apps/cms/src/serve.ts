@@ -753,7 +753,13 @@ async function main() {
   const { registerSchedulerWorker, runSchedulerTick, sweepRetention } = await import(
     './services/scheduler-worker'
   );
-  const schedulerDeps = { db: rotatorDb, queue: runtime.queue, tenantGate };
+  const schedulerDeps = {
+    db: rotatorDb,
+    queue: runtime.queue,
+    // Retention removes documents from the engine, when a host is configured.
+    search: process.env.MEILISEARCH_HOST ? runtime.search : undefined,
+    tenantGate,
+  };
   registerSchedulerWorker(schedulerDeps);
   schedulerTask = cron.schedule(
     '* * * * *',
@@ -778,12 +784,7 @@ async function main() {
       3_300_000,
       async () => {
         await perDatabase('retention-sweep', (pass) =>
-          sweepRetention({
-            ...schedulerDeps,
-            search: process.env.MEILISEARCH_HOST ? runtime.search : undefined,
-            db: pass.db,
-            scope: pass.scope,
-          }),
+          sweepRetention({ ...schedulerDeps, db: pass.db, scope: pass.scope }),
         ).catch((err) => {
           console.error('[retention-sweep] failed', formatSafeError(err));
         });
