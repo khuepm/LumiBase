@@ -82,11 +82,30 @@ const migrate = (cwd, env) => async () => {
   return { problem: code === 0 ? null : `exit code ${code}`, output };
 };
 
+/**
+ * Commit of a tag or branch on origin, fetched if this clone lacks it. Never
+ * shortens local history: `--depth` does that in a full clone, and in a shallow
+ * one for a commit that is already here.
+ */
+export async function fetchRef(ref, cwd = REPO_ROOT) {
+  const git = async (...args) => (await exec('git', args, { cwd })).stdout.trim();
+  const names = [`refs/tags/${ref}^{}`, `refs/tags/${ref}`, `refs/heads/${ref}`]; // ^{}: the commit of an annotated tag
+  const remote = new Map(
+    (await git('ls-remote', 'origin', ...names)).split('\n').map((line) => line.split('\t').reverse()),
+  );
+  const name = names.find((candidate) => remote.has(candidate));
+  if (!name) throw new Error(`origin has no tag or branch ${ref}`);
+  const commit = remote.get(name);
+  const present = await git('cat-file', '-e', `${commit}^{commit}`).then(() => true, () => false);
+  if (!present) {
+    const shallow = (await git('rev-parse', '--is-shallow-repository')) === 'true';
+    await git('fetch', '--no-tags', ...(shallow ? ['--depth', '1'] : []), 'origin', commit);
+  }
+  return commit;
+}
+
 async function checkoutBaseline(ref, dir) {
-  // --depth on a full clone would cut its history short.
-  const shallow = (await exec('git', ['rev-parse', '--is-shallow-repository'], { cwd: REPO_ROOT })).stdout.trim() === 'true';
-  await exec('git', ['fetch', '--no-tags', ...(shallow ? ['--depth', '1'] : []), 'origin', ref], { cwd: REPO_ROOT });
-  await exec('git', ['worktree', 'add', '--detach', dir, 'FETCH_HEAD'], { cwd: REPO_ROOT });
+  await exec('git', ['worktree', 'add', '--detach', dir, await fetchRef(ref)], { cwd: REPO_ROOT });
   const { code, output } = await run('pnpm', ['install', '--frozen-lockfile', '--ignore-scripts', '--prefer-offline'], { cwd: dir });
   return { problem: code === 0 ? null : `install failed (${code})`, output };
 }

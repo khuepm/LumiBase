@@ -50,8 +50,9 @@ chính, 1 unique. `lumibase_retrieval_chunks` hiện thành ba dòng "not create
 pgvector; ledger viết cho server như vậy, giống CI.
 **Research:**
 
-**C9 — `git fetch --depth` cắt cụt clone đầy đủ** (design §6.3). *Đã làm:* chỉ dùng `--depth 1` khi
-clone đã nông; clone đầy đủ thì fetch thường.
+**C9 — `git fetch --depth` cắt cụt lịch sử** (design §6.3), cả ở clone đầy đủ lẫn ở clone nông khi
+commit đã có sẵn (đã xảy ra với chính clone của implementer). *Đã làm:* chỉ fetch khi thiếu commit,
+và chỉ dùng `--depth 1` khi clone đã nông. Có test.
 **Research:**
 
 ### B. Chặt hơn spec
