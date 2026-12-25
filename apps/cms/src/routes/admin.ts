@@ -35,6 +35,8 @@ import { stream } from 'hono/streaming';
 import type { AppEnv } from '../env';
 import { lockFeatureChanges } from '../modules/feature-catalog/change-service';
 import { HUMAN_ONLY_SETTINGS_KEYS, isHumanPrincipal, withoutLoosenings } from '../modules/release-flags/human-only';
+import { isLocalHumanDecider } from '../services/external-action-audit';
+import { approvalDeciderFromAuth } from '../services/governed-capabilities';
 import { RELEASE_FLAGS } from '../modules/release-flags/registry';
 import { invalidateSiteReleaseValues } from '../modules/release-flags/service';
 import { resolveSiteAdminAccess } from '../services/site-admin-access';
@@ -195,6 +197,7 @@ adminRouter.post('/restore', async (c) => {
   let restored = 0;
   const keptKeys: string[] = [];
   const humanPrincipal = isHumanPrincipal(c.get('auth'));
+  const localHuman = isLocalHumanDecider(approvalDeciderFromAuth(c.get('auth')));
   const restoreLimits = environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined);
 
   try {
@@ -224,13 +227,14 @@ adminRouter.post('/restore', async (c) => {
               if (err instanceof SettingWriteError) continue;
               throw err;
             }
-            // Same rule as config import: only a person's restore may switch on a `humanOnly` flag.
+            // Same rules as config import: only a person's restore may switch on a
+            // `humanOnly` flag, and only one signed in to LumiBase writes these keys.
+            if (!localHuman && HUMAN_ONLY_SETTINGS_KEYS.has(String(row['key']))) {
+              keptKeys.push(String(row['key']));
+              continue;
+            }
             if (!humanPrincipal) {
               const key = String(row['key']);
-              if (HUMAN_ONLY_SETTINGS_KEYS.has(key)) {
-                keptKeys.push(key);
-                continue;
-              }
               await lockFeatureChanges(tx as unknown as Database, siteId);
               const [current] = await tx
                 .select({ value: settings.value })

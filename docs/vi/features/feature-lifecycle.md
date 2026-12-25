@@ -118,7 +118,9 @@ tính năng. Nó không bao giờ chặn việc tắt.
 
 Mỗi thay đổi thêm một dòng vào `lumibase_feature_changes`: cái gì đổi, giá trị
 trước và sau, ai làm, ai yêu cầu, lý do, và phiên bản CMS. Các dòng không bao giờ
-bị sửa hay xoá, trừ khi xoá cả site.
+bị sửa hay xoá, trừ khi xoá cả site. Giá trị được giữ nguyên như lúc đó, kể cả
+địa chỉ email trong `flowsMail.allowedRecipients`, và chưa có cách xoá riêng một
+dòng.
 
 Những đường ghi sau có vào lịch sử:
 

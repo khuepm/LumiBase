@@ -14,7 +14,7 @@ import type { CacheProvider } from '@lumibase/runtime';
 import { and, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import { SUSPENSION_SOURCE_MISMATCH, effectiveSuspensionSource } from './auth/suspension-source';
 import { writeApiKeyAudit, type ApiKeyAuditActor } from './api-key-audit';
-import { apiKeyExpiry, createPlaintextToken } from './api-key-token';
+import { API_KEY_REVOKED_MESSAGE, apiKeyExpiry, createPlaintextToken } from './api-key-token';
 import { isPublishablePrefix } from './api-key-publishable';
 import { PermissionService } from './permission-service';
 import { removeSiteMembership } from './site-membership-removal';
@@ -175,11 +175,12 @@ export class AccessService {
 
   async rotateApiKey(id: string, expiresAt?: string | null) {
     const [before] = await this.deps.db
-      .select({ prefix: apiKeys.prefix })
+      .select({ prefix: apiKeys.prefix, revokedAt: apiKeys.revokedAt })
       .from(apiKeys)
       .where(and(scopeSite(apiKeys.siteId, this.deps.siteId), eq(apiKeys.id, id)))
       .limit(1);
     if (!before) throw new Error('API_KEY_NOT_FOUND');
+    if (before.revokedAt) throw new Error(`API_KEY_REVOKED: ${API_KEY_REVOKED_MESSAGE}`);
     // The prefix is what marks a key as publishable, so the new token keeps the
     // kind of the old one, like the REST route.
     const token = await createPlaintextToken({ publishable: isPublishablePrefix(before.prefix) });
@@ -190,11 +191,9 @@ export class AccessService {
         tokenHash: token.tokenHash,
         rotatedAt: new Date(),
         rotatedBy: this.deps.userId ?? null,
-        revokedAt: null,
-        revokedBy: null,
         ...(expiresAt !== undefined ? { expiresAt: expiresAt ? new Date(expiresAt) : null } : {}),
       })
-      .where(and(scopeSite(apiKeys.siteId, this.deps.siteId), eq(apiKeys.id, id)))
+      .where(and(scopeSite(apiKeys.siteId, this.deps.siteId), eq(apiKeys.id, id), isNull(apiKeys.revokedAt)))
       .returning();
     if (!row) throw new Error('API_KEY_NOT_FOUND');
     await this.auditApiKey('api_key_rotated', row, { previousPrefix: before.prefix, newPrefix: row.prefix });

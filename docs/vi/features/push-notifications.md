@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-11-12T18:29:49.521Z
+version: 4
+lastUpdated: 2026-12-25T07:19:02.732Z
 sourceLang: en
 translatedFrom: en
-sourceHash: d2b8d013b525ed73
+sourceHash: 459662d7eacf39d6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-12T18:29:49.521Z
-codeVerifiedHash: d2b8d013b525ed73
+codeVerified: 2026-12-25T07:19:02.732Z
+codeVerifiedHash: 459662d7eacf39d6
 codeVerifiedClaims: 28
 ---
 
@@ -70,17 +70,19 @@ Mỗi notification mang `{ id, kind, severity, title, body, deepLink, entityId, 
 
 ## API
 
-Tất cả nằm dưới `/api/v1` đã xác thực và scope theo tenant:
+Tất cả nằm dưới `/api/v1` đã xác thực và scope theo tenant, cho người dùng có
+quyền vào Studio:
 
 - `GET /api/v1/push/vapid-public-key` — trả `{ data: { publicKey } }`, hoặc
   `404 PUSH_NOT_CONFIGURED` khi chưa đặt VAPID key.
 - `GET /api/v1/push/status` — `{ data: { vapidConfigured, realtimeAvailable,
   subscriptions } }` cho site đang hoạt động (nuôi panel check trong Settings).
 - `POST /api/v1/push/test` — gửi một notification `test` một lần tới site đang
-  hoạt động qua cả hai transport; trả về một bản tóm tắt việc gửi. Scope chặt theo
-  site.
+  hoạt động qua cả hai transport; trả về một bản tóm tắt việc gửi. Chỉ site admin,
+  scope chặt theo site.
 - `POST /api/v1/push/subscriptions` — body `{ endpoint, keys: { p256dh, auth } }`;
-  upsert subscription của caller cho site đang hoạt động.
+  upsert subscription của caller cho site đang hoạt động. Mỗi notification chỉ gửi
+  tới subscription mà người dùng của nó có quyền vào Studio của site vào lúc đó.
 - `DELETE /api/v1/push/subscriptions` — body `{ endpoint }`; xoá nó đi.
 
 ## Multi-tenancy

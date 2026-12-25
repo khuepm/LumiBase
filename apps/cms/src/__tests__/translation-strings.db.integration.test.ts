@@ -19,6 +19,8 @@ describe.skipIf(!hasDbIntegrationUrl)('translation strings (real PostgreSQL)', (
     a.use('*', async (c, next) => {
       c.set('db', db as never);
       c.set('siteId', siteId);
+      // Who may write is covered by platform-routes-access.db.integration.test.ts.
+      c.set('auth', { type: 'user', roles: ['admin'], raw: { dev: true } } as never);
       await next();
     });
     a.route('/api/v1/translations', translationsRouter);

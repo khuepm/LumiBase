@@ -23,6 +23,8 @@
 import { pushSubscriptions, type Database } from '@lumibase/database';
 import { and, eq } from 'drizzle-orm';
 import { readVapidKeys, sendWebPush, type VapidKeys } from './web-push';
+import { EffectiveCapabilityService } from '../../services/effective-capability-service';
+import { itemServiceForPrincipal } from '../../services/item-service-factory';
 import { environmentNotificationsAllowed } from '../../services/environments/isolation';
 
 /** The operational event classes that produce a notification. */
@@ -118,6 +120,23 @@ async function publishInApp(deps: EmitNotificationDeps, notification: AgentNotif
   }
 }
 
+/**
+ * The subscriptions of people who may use Studio on this site now. Access can
+ * end after a browser subscribed, so it is asked at every send.
+ */
+async function staffSubscriptions<T extends { userId: string | null }>(deps: EmitNotificationDeps, subs: T[]): Promise<T[]> {
+  const people = [...new Set(subs.flatMap(({ userId }) => (userId ? [userId] : [])))];
+  const capabilities = new EffectiveCapabilityService({ db: deps.db, siteId: deps.siteId });
+  const staff = new Set<string>();
+  for (const userId of people) {
+    const grant = await capabilities.resolve({ type: 'user', userId, siteId: deps.siteId });
+    if (!grant.allowed) continue;
+    const access = await itemServiceForPrincipal({ db: deps.db, siteId: deps.siteId, userId }, grant.permissionContext).principalAccess();
+    if (access.unlimited || access.appAccess) staff.add(userId);
+  }
+  return subs.filter(({ userId }) => userId !== null && staff.has(userId));
+}
+
 async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNotification): Promise<void> {
   const vapid = deps.vapid ?? readVapidKeys(deps.env ?? {});
   if (!vapid) return;
@@ -125,17 +144,19 @@ async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNot
   // its admin turns `environments.sideEffects.notifications` on.
   if (!(await environmentNotificationsAllowed(deps.db, deps.siteId))) return;
 
-  let subs: Array<{ id: string; endpoint: string; p256dh: string; auth: string }>;
+  let subs: Array<{ id: string; userId: string | null; endpoint: string; p256dh: string; auth: string }>;
   try {
     subs = await deps.db
       .select({
         id: pushSubscriptions.id,
+        userId: pushSubscriptions.userId,
         endpoint: pushSubscriptions.endpoint,
         p256dh: pushSubscriptions.p256dh,
         auth: pushSubscriptions.auth,
       })
       .from(pushSubscriptions)
       .where(eq(pushSubscriptions.siteId, deps.siteId));
+    subs = await staffSubscriptions(deps, subs);
   } catch (err) {
     console.error('[agent-notifications] subscription lookup failed', {
       siteId: deps.siteId,

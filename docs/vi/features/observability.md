@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-19T11:22:57.886Z
+version: 5
+lastUpdated: 2026-12-25T07:19:02.453Z
 sourceLang: vi
-contentHash: f2af2d27b616c540
-codeVerified: 2026-12-19T11:22:57.886Z
-codeVerifiedHash: f2af2d27b616c540
+contentHash: 70110a91f059fb2d
+codeVerified: 2026-12-25T07:19:02.453Z
+codeVerifiedHash: 70110a91f059fb2d
 codeVerifiedClaims: 12
 ---
 
@@ -183,7 +183,7 @@ Config: `docker/prometheus/prometheus.yml`, `docker/grafana/provisioning/`, `doc
 
 `GET /health/live` trả `200` mà không probe dependency nào, nên dùng nó cho liveness (HEALTHCHECK của image Docker và probe liveness/startup của Helm chart). `GET /health` luôn trả `200` nhưng chờ probe dependency: khi database, queue hoặc search down, nó mất tới 3 giây, nên chỉ dùng để chẩn đoán. `GET /health/ready` trả `503` khi một probe dependency unhealthy, để orchestrator dùng cho readiness.
 
-Probe timeout: 3000ms cho database, queue và search (dịch vụ có thể nằm sau một chặng mạng — Meilisearch qua internet hoặc Cloudflare Tunnel thường mất 0,5–1,7 giây khi vẫn khỏe); 750ms cho storage và cache. Các probe chạy song song, nên `/health/ready` chờ tối đa khoảng 3 giây.
+Probe timeout: 3000ms cho database, queue và search (dịch vụ có thể nằm sau một chặng mạng — Meilisearch qua internet hoặc Cloudflare Tunnel thường mất 0,5–1,7 giây khi vẫn khỏe); 750ms cho storage và cache. Probe queue hỏi queue có trả lời không và không thêm job nào vào đó. Các probe chạy song song, nên `/health/ready` chờ tối đa khoảng 3 giây.
 
 ## Alerting
 

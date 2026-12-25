@@ -1,10 +1,10 @@
 ---
-version: 6
+version: 7
 sourceLang: en
-lastUpdated: 2026-12-25T01:03:25.687Z
-contentHash: 7ca647ab53606e42
-codeVerified: 2026-12-25T01:48:49.017Z
-codeVerifiedHash: 7ca647ab53606e42
+lastUpdated: 2026-12-25T07:19:00.763Z
+contentHash: 000d9fff166f5172
+codeVerified: 2026-12-25T07:19:00.763Z
+codeVerifiedHash: 000d9fff166f5172
 codeVerifiedClaims: 22
 ---
 
@@ -215,8 +215,9 @@ expect `404`.
 
 Turning the flag off refuses scoped keys on the agent routes from the next
 request, or within 60 seconds on a deployment without a shared cache. It does not
-stop runs that were already submitted: cancel those, or revoke the key, which the
-worker checks again before it executes a queued run. Outside the agent routes, over
+stop runs that were already submitted, or approvals that are waiting: revoke the
+key, which is checked again before a queued run or an approved call executes, or
+cancel the runs and reject the approvals. Outside the agent routes, over
 MCP or the content API, the key keeps working as an ordinary site key; revoking it
 is the only way to stop every path.
 

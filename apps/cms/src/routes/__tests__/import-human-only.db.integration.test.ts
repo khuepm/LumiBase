@@ -81,6 +81,23 @@ describe.skipIf(!hasDbIntegrationUrl)('import and restore of flags only a person
       expect(await stored('agentApprovals')).toEqual({ ttlHours: 24 });
     });
 
+    it('by a person of an external issuer keeps the approval deadline and applies the rest', async () => {
+      const external: AuthPrincipal = { ...person, externalIssuer: 'https://idp.example' } as AuthPrincipal;
+      await db.insert(settings).values({ siteId: SITE, key: 'agentApprovals', value: { ttlHours: 24 } });
+      const codes = await load(external, { agentApprovals: { ttlHours: null }, contentOs: { agentReview: true }, theme: { a: 1 } });
+      expect(codes).toEqual([WARNING]);
+      expect(await stored('agentApprovals')).toEqual({ ttlHours: 24 });
+      // These two only ask for a person, as before.
+      expect(await stored('contentOs')).toEqual({ agentReview: true });
+      expect(await stored('theme')).toEqual({ a: 1 });
+    });
+
+    it('by somebody impersonating a person keeps the approval deadline', async () => {
+      const impersonated: AuthPrincipal = { ...person, raw: { ...person.raw, act: { sub: 'usr_operator' } } } as AuthPrincipal;
+      expect(await load(impersonated, { agentApprovals: { ttlHours: null } })).toEqual([WARNING]);
+      expect(await stored('agentApprovals')).toBeUndefined();
+    });
+
     it('by an API key may switch them off', async () => {
       expect(await load(apiKey, { contentOs: { agentReview: false, vetoWindow: false } })).toEqual([]);
       expect(await stored('contentOs')).toEqual({ agentReview: false, vetoWindow: false });

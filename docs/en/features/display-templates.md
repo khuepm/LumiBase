@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-07-25T08:16:45.923Z
+version: 2
+lastUpdated: 2026-12-25T07:19:01.616Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 966520420fa8b01d
-mtEngine: claude
-syncStatus: machine-translated
-codeVerified: 2026-07-25T08:16:45.923Z
-codeVerifiedHash: 966520420fa8b01d
+sourceHash: 534cbff2ffaec2f7
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-25T07:19:01.616Z
+codeVerifiedHash: 534cbff2ffaec2f7
 codeVerifiedClaims: 2
 ---
 
@@ -59,7 +59,7 @@ codeVerifiedClaims: 2
 
 ## 4. Server-side rendering
 
-- `POST /utils/render-template` with body `{ template, items }` → returns an array of `__display` values.
+- `POST /api/v1/utils/render-template` with body `{ template, data }` → returns `{ data: { rendered } }`. Needs a signed-in user or an API key.
 - Cached by `(siteId, collectionId, templateHash, itemId, updatedAt)`.
 
 ## 5. Security

@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-25T01:28:13.390Z
+version: 5
+lastUpdated: 2026-12-25T07:19:02.169Z
 sourceLang: en
-contentHash: e40236be479f66c8
-codeVerified: 2026-12-25T01:48:43.516Z
-codeVerifiedHash: e40236be479f66c8
+contentHash: 37996ca113ff2981
+codeVerified: 2026-12-25T07:19:02.169Z
+codeVerifiedHash: 37996ca113ff2981
 codeVerifiedClaims: 44
 ---
 
@@ -144,9 +144,11 @@ The visitor gets their response first. After that, once per answer that is not s
   hour for one form; the answers above that reach the inbox with the email status `suppressed`. A failed
   email is tried five times. The inbox shows that it failed, and shows a site admin the error.
 - **Flows** with the trigger *Form submission* run. The run sees `event.form.key` and `event.data`, with
-  personal data as `[masked]`. A flow may start twice for one answer after a fault; `event.submissionId`
-  tells them apart. See [Flows](./flows-automation.md).
-- The **Change Feed** gets one `form.submission.created` event. A webhook or pull consumer receives it only
+  personal data as `[masked]`. Each flow runs once for one answer, also when the routing is retried after a
+  fault. See [Flows](./flows-automation.md).
+- The **Change Feed** gets one `form.submission.created` event. When the routing is retried after a fault, a second
+  event for the same answer can follow, with another `event.id`: a consumer that must act once keeps the submission
+  ids it has handled. A webhook or pull consumer receives it only
   by listing `form:<key>` in its collections. Whoever may subscribe to the feed can read the answers that are
   not marked personal or health this way, without the right on form answers. See [Change Feed](./cdc-change-feed.md).
 

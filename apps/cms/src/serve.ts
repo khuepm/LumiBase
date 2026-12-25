@@ -400,6 +400,11 @@ async function main() {
     loadGuardTimer.unref();
   }
 
+  // Up to 2.6 every health check left a job on this queue, which nothing reads.
+  void (runtime.queue as { removeQueue?(name: string): Promise<void> }).removeQueue?.('_health').catch((err: unknown) => {
+    console.warn('[lumibase-cms] could not remove old health-check jobs:', err instanceof Error ? err.message : err);
+  });
+
   // ── Async agent runs (content-os task 3; Req 3.2) ────────────────────────
   //
   // Long-lived Node process consumes the `agent-runs` queue so goals created

@@ -197,7 +197,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
   // An approved extension tool (#715) is released here, so this harness must
   // know the site's extension tools exactly as the one that parked it did.
   const externalTools = await siteExternalToolRegistry({
-    db, siteId, env: c.env, dataAccess: itemService.extensionDataAccess(),
+    db, siteId, env: c.env,
   });
 
   return new AISecureHarness({

@@ -71,6 +71,12 @@ export interface ConfigImportServiceDeps {
    * may switch on keeps the value the site has.
    */
   humanPrincipal?: boolean;
+  /**
+   * That person signed in to LumiBase itself, not through an external issuer.
+   * Otherwise the settings of `HUMAN_ONLY_SETTINGS_KEYS` keep their values, as
+   * on the settings routes.
+   */
+  localHuman?: boolean;
 }
 
 export interface ConfigImportError {
@@ -216,7 +222,7 @@ export class ConfigImportService {
     scope: ImportScope,
   ): Promise<void> {
     // The values that decide whether an import loosens a gate must not change under it.
-    if (!this.deps.humanPrincipal && incoming.settings.some((s) => HUMAN_ONLY_SETTINGS.has(s.key))) {
+    if (!(this.deps.humanPrincipal && this.deps.localHuman) && incoming.settings.some((s) => HUMAN_ONLY_SETTINGS.has(s.key))) {
       await lockFeatureChanges(tx, this.deps.siteId);
     }
     const schema = new SchemaService({ db: tx, siteId: this.deps.siteId });
@@ -432,16 +438,19 @@ export class ConfigImportService {
     return { manifest: settings.length === manifest.settings.length ? allowed : { ...allowed, settings }, warnings };
   }
 
-  /** Unless a person imports, a flag only a person may switch on keeps the value the site has. */
+  /** What only a person may switch on, or only a person signed in to LumiBase may write, keeps the value the site has. */
   private withoutLoosenings(
     manifest: ConfigManifest,
     current: ReadonlyArray<{ key: string; value?: unknown; scope?: string | null }>,
     scope: ImportScope | undefined,
   ): { manifest: ConfigManifest; warnings: ConfigImportWarning[] } {
-    if (this.deps.humanPrincipal || scope === 'schema') return { manifest, warnings: [] };
+    const { humanPrincipal = false, localHuman = false } = this.deps;
+    if ((humanPrincipal && localHuman) || scope === 'schema') return { manifest, warnings: [] };
+    const isKept = (key: string) => !localHuman && HUMAN_ONLY_SETTINGS_KEYS.has(key);
     const stored = new Map(current.map((s) => [s.key, s.value]));
     const warnings: ConfigImportWarning[] = [];
-    const settings = manifest.settings.filter((s) => !HUMAN_ONLY_SETTINGS_KEYS.has(s.key)).map((setting) => {
+    const settings = manifest.settings.filter((s) => !isKept(s.key)).map((setting) => {
+      if (humanPrincipal) return setting;
       const { value, kept } = withoutLoosenings(setting.key, stored.get(setting.key), setting.value, RELEASE_FLAGS);
       if (kept.length === 0) return setting;
       warnings.push({
@@ -453,11 +462,11 @@ export class ConfigImportService {
     });
     // Carried over as stored, so that `replace-all` does not delete them either.
     for (const { key, value, scope: storedScope } of current) {
-      if (HUMAN_ONLY_SETTINGS_KEYS.has(key)) settings.push({ key, value, scope: storedScope === 'module' ? 'module' : 'site' });
+      if (isKept(key)) settings.push({ key, value, scope: storedScope === 'module' ? 'module' : 'site' });
     }
     for (const { key, value } of manifest.settings) {
-      if (HUMAN_ONLY_SETTINGS_KEYS.has(key) && stableStringify(value) !== stableStringify(stored.get(key))) {
-        warnings.push({ code: 'SETTING_HUMAN_ONLY_FIELD', key, message: `Only a signed-in person may change ${key}. The site keeps its value.` });
+      if (isKept(key) && stableStringify(value) !== stableStringify(stored.get(key))) {
+        warnings.push({ code: 'SETTING_HUMAN_ONLY_FIELD', key, message: `Only a person signed in to LumiBase may change ${key}. The site keeps its value.` });
       }
     }
     return { manifest: { ...manifest, settings }, warnings };

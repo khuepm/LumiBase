@@ -23,17 +23,22 @@ describe('isHumanOnlySkill', () => {
     }
   });
 
+  it.each(['runFlow', 'promoteExperimentWinner', 'applyThemeOverrides'])('%s stays outside it', (name) => {
+    expect(isHumanOnlySkill(undefined, name)).toBe(false);
+  });
+
   it.each(NAMES)('%s is a real core skill', (name) => {
     expect(Object.hasOwn(CORE_SKILLS, name), name).toBe(true);
   });
 
   it('the name sets change only on purpose', () => {
     expect([...IRREVERSIBLE_SKILLS].sort()).toEqual([
-      'deleteCollection', 'deleteField', 'deletePolicy', 'deleteRelation', 'deleteRole', 'removeUser', 'revokeApiKey',
+      'deleteCollection', 'deleteField', 'deleteFlow', 'deletePolicy', 'deleteRelation', 'deleteRole', 'deleteWebhook',
+      'removeUser', 'revokeApiKey',
     ]);
     expect([...NEVER_AUTONOMOUS_SKILLS].sort()).toEqual([
       'createApiKey', 'createFlow', 'createPolicy', 'createRole', 'createWebhook', 'deleteSetting', 'installExtension',
-      'inviteUser', 'rotateApiKey', 'uninstallExtension', 'updateExtension', 'updateUser', 'updateWebhook', 'upsertSetting',
+      'inviteUser', 'rotateApiKey', 'triggerDeployment', 'uninstallExtension', 'updateExtension', 'updateUser', 'updateWebhook', 'upsertSetting',
     ]);
   });
 });

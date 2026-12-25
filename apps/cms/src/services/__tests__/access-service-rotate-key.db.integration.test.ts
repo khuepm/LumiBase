@@ -48,6 +48,21 @@ describe.skipIf(!hasDbIntegrationUrl)('AccessService.rotateApiKey', () => {
     expect(after.tokenHash).not.toBe(before.tokenHash);
   });
 
+  it.each([true, false])('publishable: %s refuses a revoked key and leaves it as it was', async (publishable) => {
+    const { id } = await key(publishable);
+    await db.update(apiKeys).set({ revokedAt: new Date() }).where(eq(apiKeys.id, id));
+    const before = await stored(id);
+    await expect(new AccessService({ db, siteId: SITE }).rotateApiKey(id)).rejects.toThrow('API_KEY_REVOKED');
+    expect(await stored(id)).toEqual(before);
+  });
+
+  it('rotates an expired key', async () => {
+    const { id } = await key(false);
+    await db.update(apiKeys).set({ expiresAt: new Date(0) }).where(eq(apiKeys.id, id));
+    const result = await new AccessService({ db, siteId: SITE }).rotateApiKey(id, null);
+    expect(result.expiresAt).toBeNull();
+  });
+
   it('refuses a key of another site and leaves it as it was', async () => {
     const before = await key(true);
     await expect(new AccessService({ db, siteId: OTHER }).rotateApiKey(before.id)).rejects.toThrow('API_KEY_NOT_FOUND');

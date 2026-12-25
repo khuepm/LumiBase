@@ -92,12 +92,6 @@ export interface SiteExtensionMcpDeps {
   db: Database;
   siteId: string;
   env?: Bindings | Record<string, unknown>;
-  /**
-   * Item access for a call the harness bound none to. A harness with an
-   * ItemService binds that of the principal the call runs for, which for an
-   * approved call is the requester and not the request that approves it.
-   */
-  dataAccess?: ExtensionActorDataAccess;
   loadModule?: ExtensionModuleLoader;
   timeoutMs?: number;
 }
@@ -164,8 +158,10 @@ function withAbortingTimeout<T>(work: () => Promise<T>, ms: number, label: strin
 function sandboxLoader(deps: SiteExtensionMcpDeps): ExtensionModuleLoader {
   const env = (deps.env ?? {}) as Record<string, unknown>;
   // One sandbox per call: a loaded module keeps the item access it was given.
+  // The harness binds that of the principal the call runs for; a call without
+  // one has no item access, and nothing here stands in for it.
   return (row, itemAccess) =>
-    new ExtensionSandbox(env, deps.db, itemAccess ?? deps.dataAccess).load({
+    new ExtensionSandbox(env, deps.db, itemAccess).load({
       name: row.name,
       bundleUrl: row.bundleUrl,
       siteId: row.siteId,

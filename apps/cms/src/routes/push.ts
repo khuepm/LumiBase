@@ -6,6 +6,9 @@
  *   POST   /api/v1/push/subscriptions     — upsert the caller's PushSubscription.
  *   DELETE /api/v1/push/subscriptions     — remove a subscription by endpoint.
  *
+ * Studio access only (`STUDIO_ACCESS_PATH_PREFIXES`): the notifications are for
+ * staff. Sending a test needs a site admin.
+ *
  * Mounted under the authenticated + tenant-scoped `/api/v1` sub-app, so
  * `c.get('siteId')` and `c.get('auth')` are always populated. Subscriptions are
  * per (site, endpoint); a re-subscribe from the same browser upserts in place.
@@ -16,6 +19,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
+import { requireSiteAdmin } from '../middleware/site-admin';
 import { emitAgentNotification } from '../modules/notifications/agent-notifications';
 
 export const pushRouter = new Hono<AppEnv>();
@@ -77,7 +81,7 @@ pushRouter.get('/status', async (c) => {
  * browsers). The operator sees it land; the response reports what was attempted.
  * Strictly site-scoped — never touches another tenant's subscriptions.
  */
-pushRouter.post('/test', async (c) => {
+pushRouter.post('/test', requireSiteAdmin(), async (c) => {
   const siteId = c.get('siteId');
   const db = c.get('db');
   const envBag = (c.env ?? {}) as unknown as Record<string, unknown>;

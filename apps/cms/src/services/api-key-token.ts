@@ -78,3 +78,6 @@ export function apiKeyExpiry(
   if (days === 0) return null;
   return new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
 }
+
+/** `API_KEY_REVOKED`: a new token would bring a revoked key back to life. */
+export const API_KEY_REVOKED_MESSAGE = 'This API key was revoked and cannot be rotated. Create a new key.';

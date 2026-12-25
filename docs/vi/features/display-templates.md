@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-07-25T08:16:45.923Z
+version: 2
+lastUpdated: 2026-12-25T07:19:01.616Z
 sourceLang: vi
-contentHash: 966520420fa8b01d
-codeVerified: 2026-07-25T08:16:45.923Z
-codeVerifiedHash: 966520420fa8b01d
+contentHash: 534cbff2ffaec2f7
+codeVerified: 2026-12-25T07:19:01.616Z
+codeVerifiedHash: 534cbff2ffaec2f7
 codeVerifiedClaims: 2
 ---
 
@@ -56,7 +56,7 @@ codeVerifiedClaims: 2
 
 ## 4. Server-side render
 
-- Endpoint `POST /utils/render-template` body `{ template, items }` → trả mảng `__display`.
+- Endpoint `POST /api/v1/utils/render-template` body `{ template, data }` → trả `{ data: { rendered } }`. Cần người dùng đã đăng nhập hoặc API key.
 - Cache theo `(siteId, collectionId, templateHash, itemId, updatedAt)`.
 
 ## 5. Bảo mật
