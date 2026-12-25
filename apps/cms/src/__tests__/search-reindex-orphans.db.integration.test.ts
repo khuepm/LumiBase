@@ -243,6 +243,19 @@ describe.skipIf(!hasDbIntegrationUrl)('reindex and documents without a live item
     expect(held()).toEqual(['mine']);
   });
 
+  it.each(['nope', 'b__posts'])('the scan needs a collection of the site (%s)', async (collection) => {
+    const index = searchIndexName(A, collection);
+    seedDocs(['one', 'two'], index);
+    for (const cursor of [null, 'orphans:0:0:0:0', 'orphans:1:1:0:2']) {
+      const { status, body } = await call({ collection, cursor });
+      expect(status).toBe(404);
+      expect(body.errors![0]!.code).toBe('NOT_FOUND');
+    }
+    expect(held(index)).toEqual(['one', 'two']);
+    expect(search.listings).toEqual([]);
+    expect(search.deleted).toEqual([]);
+  });
+
   it('a removal the engine refuses is not a success, and the same call finishes it', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await insert(['mine']);

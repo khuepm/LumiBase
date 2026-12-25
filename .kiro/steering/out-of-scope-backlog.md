@@ -334,3 +334,4 @@
 | B416 | 2026-12-25 · v2.7.0 E16 | task | `apps/cms/src/routes/search.ts` | Nội dung hit là bản chụp trong index, có thể chậm hơn row (Req 9.1). | low | `open` | v2.8.0, E16 nhóm 2 |
 | B417 | 2026-12-25 · v2.7.0 E16 | task | `apps/cms/src/cloudflare-content-queue.ts` | Consumer trên Workers có vẻ không chuyển tiếp `l10n` của job index [chỉ đọc code]. | low | `open` | v2.8.0, E16 nhóm 2 |
 | B418 | 2026-12-25 · v2.7.0 E16 | task | `apps/cms/scripts/reindex.ts` | Phân trang OFFSET không ORDER BY, và không xoá tài liệu mồ côi. | low | `done` | v2.7.0, E16 slice 1.8: phân trang theo id và quét tài liệu mồ côi |
+| B419 | 2026-12-25 · v2.7.0 E16 | task | `packages/runtime/src/interfaces/search.ts` `searchIndexName` | Làm tên index search không nhập nhằng: `{siteId}__{collection}` trong khi cả hai phần đều có thể chứa `__`. Đổi tên cần reindex. | medium | `open` | v2.8.0, E16 nhóm 2 |

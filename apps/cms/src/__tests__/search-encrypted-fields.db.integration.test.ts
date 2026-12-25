@@ -9,6 +9,7 @@ import { searchRouter } from '../routes/search';
 import { itemServiceForPrincipal, itemServiceForSystem } from '../services/item-service-factory';
 import type { MagicContext } from '../services/permission-dsl';
 import { PermissionService, type CompiledPermission } from '../services/permission-service';
+import { SchemaService } from '../services/schema-service';
 import { dbCurrentItemReader, processSearchIndexJob, searchSnapshotHash, type SearchIndexJob } from '../services/content-indexing-worker';
 
 /** Encrypted fields are not part of the search document, and search never returns them (E16 slice 1.7). */
@@ -233,6 +234,17 @@ describe.skipIf(!hasDbIntegrationUrl)('search and encrypted fields (real Postgre
       }
       expect(search.calls).toHaveLength(0);
     });
+  });
+
+  it('an item is not indexed while the schema of its collection is unavailable', async () => {
+    const { id } = (await system().create('patients', { data: DATA })) as { id: string };
+    search.docs.clear();
+    // There when the call starts, gone when the item is indexed.
+    const compiled = await new SchemaService({ db, siteId: SITE }).getCompiled('patients');
+    vi.spyOn(SchemaService.prototype, 'getCompiled').mockResolvedValue(null).mockResolvedValueOnce(compiled);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await system().reindexSearch('patients')).toMatchObject({ indexed: 0, failed: 1 });
+    expect(document(id)).toBeUndefined();
   });
 
   it('a collection without encrypted fields keeps its documents and hits', async () => {

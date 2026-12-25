@@ -585,6 +585,13 @@ searchRouter.post('/reindex', requireSiteAdmin(), async (c) => {
     const db = c.get('db');
     const siteId = c.get('siteId');
     const { search } = runtime;
+    // On every call, the document scan included: the index name is built from it.
+    const [coll] = await db
+      .select({ id: collections.id })
+      .from(collections)
+      .where(and(scopeSite(collections.siteId, siteId), eq(collections.name, collection)))
+      .limit(1);
+    if (!coll) return c.json({ errors: [{ code: 'NOT_FOUND', message: `Collection "${collection}" not found.` }] }, 404);
     const scanning = isOrphanCursor(parsed.data.cursor);
     const page: { indexed: number; failed?: number; nextCursor: string | null } = scanning
       ? { indexed: 0, nextCursor: null }

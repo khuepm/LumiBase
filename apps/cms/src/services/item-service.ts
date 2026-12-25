@@ -3696,7 +3696,9 @@ export class ItemService {
   ): Promise<boolean> {
     try {
       const compiled = await this.schemaService.getCompiled(collectionName);
-      const indexed = withoutFields(data, encryptedFieldNames(compiled?.fields ?? []));
+      // Without the schema nobody can tell which fields are encrypted: do not index.
+      if (!compiled) throw new Error('The schema of the collection is not available.');
+      const indexed = withoutFields(data, encryptedFieldNames(compiled.fields));
       if (queueAccepts(this.deps.queue, 'content-indexing')) {
         const job: SearchIndexJob = {
           siteId: this.deps.siteId,

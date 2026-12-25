@@ -59,6 +59,15 @@ Reindex không còn giải mã gì, nên không dừng ở item đã mất khoá
 
 O6 và O10 được research chấp nhận.
 
+## Verdict 2 của research (diff tới `f6f08ea`): changes required
+
+| # | Phát hiện | Xử lý |
+|---|---|---|
+| F7 | Pha quét của reindex phải xác nhận collection thuộc site như pha ghi | Route kiểm ở mọi lời gọi, `404` như pha ghi. Ca "the scan needs a collection of the site" |
+| F8 | `indexItem` khi không có schema | Không index, tính là `failed`; `scripts/reindex.ts` cũng vậy. Ca "an item is not indexed while the schema…" |
+
+O6 tới O10 được chấp nhận. Tên index: B419.
+
 ## Kết quả thực hiện
 
 **Kiểm đột biến** (mỗi dòng: bỏ phép kiểm ⇒ số test đỏ; đã hoàn nguyên)
@@ -98,4 +107,6 @@ báo lỗi, erasure xoá đúng một tài liệu; `search-locale` cũng xanh v�
 database); `packages/runtime` 344 và `packages/sdk` 329 xanh; `pnpm typecheck` 26/26 và `pnpm lint` 6/6 thành công.
 
 **Giới hạn đã biết:** chưa đo trên Workers/Hyperdrive. `removed` nghĩa là engine
-đã nhận yêu cầu, vì Meilisearch áp dụng bất đồng bộ.
+đã nhận yêu cầu, vì Meilisearch áp dụng bất đồng bộ. Trước khi reindex, một truy vấn vẫn có thể khớp trên field mã hoá của tài liệu
+cũ. Một lần ghi đưa job index vào queue khi transaction của người gọi còn mở có thể mất tài liệu vì lượt dọn chạy cùng lúc, cho tới lần
+ghi kế (nhóm 2).

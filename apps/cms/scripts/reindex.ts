@@ -98,7 +98,8 @@ async function reindexCollection(
     : null;
 
   // Encrypted fields are not part of the search document.
-  const encrypted = encryptedFieldNames(compiled?.fields ?? []);
+  if (!compiled) throw new Error('the schema of the collection is not available.');
+  const encrypted = encryptedFieldNames(compiled.fields);
 
   let after = '';
   let total = 0;
