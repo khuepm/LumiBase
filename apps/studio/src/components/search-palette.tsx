@@ -67,6 +67,9 @@ export function SearchPalette({ open, onClose }: SearchPaletteProps) {
 
   const hits: SearchHit[] = useMemo(() => data?.data ?? [], [data]);
 
+  /** Collections this search could not reach: the list below is incomplete. */
+  const failed = data?.meta?.failedCollections ?? [];
+
   // Keep the active row in range as results change.
   useEffect(() => {
     setActiveIndex((i) => (hits.length === 0 ? 0 : Math.min(i, hits.length - 1)));
@@ -129,6 +132,14 @@ export function SearchPalette({ open, onClose }: SearchPaletteProps) {
             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
           )}
         </div>
+
+        {debounced.length > 0 && !isError && failed.length > 0 && (
+          <p role="status" className="border-b px-4 py-2 text-sm text-muted-foreground">
+            {t('search_incomplete', 'Some collections could not be searched: {{collections}}. Try again.', {
+              collections: failed.join(', '),
+            })}
+          </p>
+        )}
 
         <div className="max-h-[50vh] overflow-auto py-1" role="listbox">
           {debounced.length === 0 ? (

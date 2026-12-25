@@ -1920,6 +1920,74 @@ paths:
       summary: Delete a field
       responses:
         '204': { description: Deleted }
+  /search:
+    get:
+      summary: Full-text search in one collection, or in every readable collection of the site
+      description: >-
+        Every hit is checked against the current item with the read conditions of the items API
+        before it is returned. A page can hold fewer hits than `limit`; keep paging by `limit`.
+      parameters:
+        - $ref: '#/components/parameters/SiteHeader'
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: collection, in: query, schema: { type: string } }
+        - { name: locale, in: query, schema: { type: string, maxLength: 64 } }
+        - { name: filter, in: query, schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 20 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { type: object, additionalProperties: true }
+                  meta:
+                    type: object
+                    required: [totalHits, query, limit, offset, liveChecked]
+                    properties:
+                      totalHits:
+                        type: integer
+                        description: For a caller with a row rule or a field whitelist, the number of hits returned.
+                      processingTimeMs: { type: integer }
+                      query: { type: string }
+                      collection: { type: string }
+                      collections: { type: array, items: { type: string } }
+                      truncated: { type: boolean }
+                      locale: { type: string }
+                      reindexRequired: { type: array, items: { type: string } }
+                      failedCollections:
+                        type: array
+                        items: { type: string }
+                        description: Readable collections that could not be searched; the result is incomplete.
+                      liveChecked: { type: boolean, const: true }
+                      limit: { type: integer }
+                      offset: { type: integer }
+        '400':
+          description: Invalid query or unsupported language
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: The caller may not read the collection, or an attribute used in `filter` or `sort`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Collection not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: The search engine or the check of the hits is unavailable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /collections/diff:
     post:
       summary: Diff a proposed schema against the current collection

@@ -718,6 +718,13 @@ export interface SearchResponse {
     locale?: string;
     /** Collections whose index has no text for that language yet: reindex them. */
     reindexRequired?: string[];
+    /**
+     * Cross-collection search: collections you may read that could not be
+     * searched this time. The result is incomplete; try again.
+     */
+    failedCollections?: string[];
+    /** Every hit was checked against the current item before it was returned. */
+    liveChecked?: boolean;
   };
 }
 
