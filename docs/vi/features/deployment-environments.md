@@ -1,13 +1,13 @@
 ---
-version: 2
+version: 3
 sourceLang: en
-lastUpdated: 2026-11-15T08:36:24.853Z
+lastUpdated: 2026-12-25T07:19:01.047Z
 translatedFrom: en
-sourceHash: cc561dbc1dc254c4
+sourceHash: 4e876d4188c4b2cf
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-15T08:36:24.853Z
-codeVerifiedHash: cc561dbc1dc254c4
+codeVerified: 2026-12-25T07:19:01.047Z
+codeVerifiedHash: 4e876d4188c4b2cf
 codeVerifiedClaims: 30
 ---
 
@@ -109,5 +109,5 @@ Mỗi bước ghi một audit event: `deployment.trigger.denied`, `deployment.ap
 
 ## 7. Ghi chú phạm vi
 
-- Cổng áp dụng cho các deploy mà một người hoặc API caller yêu cầu qua deployments API. Agent tool `triggerDeployment` giữ cổng HITL riêng của nó (`deployments:write`, phê duyệt dưới mức autopilot), và các operation Flow `deploy:trigger` chạy theo cấu hình của site admin.
+- Cổng áp dụng cho các deploy mà một người hoặc API caller yêu cầu qua deployments API. Agent tool `triggerDeployment` giữ cổng HITL riêng của nó (`deployments:write`, và một người đã đăng nhập duyệt từng lời gọi), và các operation Flow `deploy:trigger` chạy theo cấu hình của site admin.
 - Một row `deciding` bị bỏ lại do process crash không được dọn tự động; nó nằm ngoài danh sách đang chờ và yêu cầu phải được gửi lại.

@@ -1,6 +1,6 @@
 import { elevationOfRoles, managedPolicyRefusal, managedRoleOf, policyBindingsOfRoles } from '../services/role-flag-policy';
 import { apiKeyPolicies, apiKeyRoles, apiKeys, policies, rolePolicies, roles, scopeSite } from '@lumibase/database';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, AuthPrincipal } from '../env';
@@ -14,7 +14,7 @@ import {
 } from '../services/api-key-publishable';
 import { AgentScopeInputError, agentScopesEnabled, screenAgentScope } from '../services/agent-scoped-credential';
 import { writeApiKeyAudit } from '../services/api-key-audit';
-import { apiKeyExpiry, createPlaintextToken } from '../services/api-key-token';
+import { API_KEY_REVOKED_MESSAGE, apiKeyExpiry, createPlaintextToken } from '../services/api-key-token';
 import { buildAccessConflictReport } from '../services/access-conflict-report';
 import { bumpPermissionVersion } from '../services/permission-invalidation';
 
@@ -506,6 +506,8 @@ apiKeysRouter.post('/:id/rotate', async (c) => {
     .where(and(scopeSite(apiKeys.siteId, c.get('siteId')), eq(apiKeys.id, c.req.param('id'))))
     .limit(1);
   if (!before) return c.json({ errors: [{ code: 'NOT_FOUND', message: 'API key not found.' }] }, 404);
+  const revoked = () => c.json({ errors: [{ code: 'API_KEY_REVOKED', message: API_KEY_REVOKED_MESSAGE }] }, 409);
+  if (before.revokedAt) return revoked();
 
   // Rotation mints a fresh token, and the prefix is what marks a key as
   // publishable — so it must be carried across or a rotated publishable key
@@ -524,14 +526,13 @@ apiKeysRouter.post('/:id/rotate', async (c) => {
       tokenHash: token.tokenHash,
       rotatedAt: new Date(),
       rotatedBy: auth.userId ?? null,
-      revokedAt: null,
-      revokedBy: null,
       expiresAt: nextExpiresAt,
     })
-    .where(and(scopeSite(apiKeys.siteId, c.get('siteId')), eq(apiKeys.id, c.req.param('id'))))
+    .where(and(scopeSite(apiKeys.siteId, c.get('siteId')), eq(apiKeys.id, c.req.param('id')), isNull(apiKeys.revokedAt)))
     .returning();
 
-  if (!row) return c.json({ errors: [{ code: 'NOT_FOUND', message: 'API key not found.' }] }, 404);
+  // Revoked (or deleted) since it was read.
+  if (!row) return revoked();
   await auditApiKeyChange(c, 'api_key_rotated', auth, row, {
     previousPrefix: before.prefix,
     newPrefix: row.prefix,

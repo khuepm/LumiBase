@@ -661,7 +661,7 @@ CRUD quản trị cho các nhà phát hành tin tưởng (chỉ admin):
 }
 ```
 
-> Cho việc truy cập server-to-server dài hạn, hãy tạo một API key (`POST /api/v1/api-keys`, tiền tố token `lbk_`) thay vì dùng token đăng nhập. Key tạo mà không có `expiresAt` sẽ hết hạn sau `API_KEY_DEFAULT_TTL_DAYS` (mặc định 90); gửi `"expiresAt": null` để có key không bao giờ hết hạn (#994). `GET /api/v1/api-keys/unused?days=90` liệt kê các key còn hiệu lực nhưng không được dùng trong số ngày đó, hoặc chưa từng được dùng — đó là những key cần xem lại và thu hồi.
+> Cho việc truy cập server-to-server dài hạn, hãy tạo một API key (`POST /api/v1/api-keys`, tiền tố token `lbk_`) thay vì dùng token đăng nhập. Key tạo mà không có `expiresAt` sẽ hết hạn sau `API_KEY_DEFAULT_TTL_DAYS` (mặc định 90); gửi `"expiresAt": null` để có key không bao giờ hết hạn (#994). `POST /api/v1/api-keys/:id/rotate` thay token của một key còn dùng hoặc đã hết hạn; key đã thu hồi thì vẫn bị thu hồi (`409 API_KEY_REVOKED`), hãy tạo key mới. `GET /api/v1/api-keys/unused?days=90` liệt kê các key còn hiệu lực nhưng không được dùng trong số ngày đó, hoặc chưa từng được dùng — đó là những key cần xem lại và thu hồi.
 > `agentScope` gắn key mới với một agent bên ngoài, chỉ gửi được agent goal và đọc run
 > của chính nó, khi `agent-runs.scoped-credentials` đang bật (nếu không thì `400
 > VALIDATION`). Xem [hợp đồng agent run](../features/agent-run-contract.md).
@@ -1707,13 +1707,13 @@ Xem [features/websockets-realtime.md](../features/websockets-realtime.md) để 
 
 ## 9b. Push notifications
 
-Web Push (VAPID) + realtime trong ứng dụng cho các sự kiện agent. Giới hạn theo tenant; VAPID key là tài nguyên triển khai dùng chung. Xem [features/push-notifications.md](../features/push-notifications.md).
+Web Push (VAPID) + realtime trong ứng dụng cho các sự kiện agent. Giới hạn theo tenant; VAPID key là tài nguyên triển khai dùng chung. Cần quyền vào Studio. Xem [features/push-notifications.md](../features/push-notifications.md).
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `GET` | `/api/v1/push/vapid-public-key` | Public key của Application-server (`404 PUSH_NOT_CONFIGURED` khi chưa đặt). Cùng một key cho mọi tenant. |
 | `GET` | `/api/v1/push/status` | `{ vapidConfigured, realtimeAvailable, subscriptions }` cho site đang hoạt động. |
-| `POST` | `/api/v1/push/test` | Gửi một thông báo `test` tới site đang hoạt động (cả hai phương thức truyền tải). |
+| `POST` | `/api/v1/push/test` | Gửi một thông báo `test` tới site đang hoạt động (cả hai phương thức truyền tải). Chỉ site admin. |
 | `POST` | `/api/v1/push/subscriptions` | Upsert một đăng ký trình duyệt: `{ endpoint, keys: { p256dh, auth } }`. |
 | `DELETE` | `/api/v1/push/subscriptions` | Xóa đăng ký theo `{ endpoint }`. |
 
@@ -2320,7 +2320,8 @@ chúng, khách nhận `control` và không được liệt kê. `Vary` thêm
 |--------|------|-------------|
 | `GET` | `/api/v1/utils/health` | Kiểm tra sức khỏe (DB, cache, storage, search, queue) |
 | `GET` | `/api/v1/utils/version` | Thông tin phiên bản API |
-| `POST` | `/api/v1/utils/render-template` | Render một display template phía server |
+| `POST` | `/api/v1/utils/render-template` | Render một display template phía server. Cần người dùng đã đăng nhập hoặc API key |
+| `POST` | `/api/v1/utils/revalidate` | Gửi các cache tag `{ tags }` tới những đích revalidation của site. Chỉ site admin |
 | `POST` | `/api/v1/utils/jsonata/test` | Đánh giá biểu thức JSONata |
 | `GET` | `/api/v1/metrics` | Prometheus metrics (chỉ ở chế độ Docker) |
 | `GET` | `/api/v1/openapi.json` | Tài liệu OpenAPI 3.1 trực tiếp theo site và quyền của người gọi — `404` cho tới khi được bật |

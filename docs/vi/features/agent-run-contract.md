@@ -1,13 +1,13 @@
 ---
-version: 6
+version: 7
 sourceLang: en
 translatedFrom: en
-lastUpdated: 2026-12-25T01:03:25.687Z
-sourceHash: 7ca647ab53606e42
+lastUpdated: 2026-12-25T07:19:00.763Z
+sourceHash: 000d9fff166f5172
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:48:49.017Z
-codeVerifiedHash: 7ca647ab53606e42
+codeVerified: 2026-12-25T07:19:00.763Z
+codeVerifiedHash: 000d9fff166f5172
 codeVerifiedClaims: 22
 ---
 
@@ -213,8 +213,9 @@ và chờ `404`.
 
 Tắt flag thì key theo agent bị từ chối trên các route agent ngay từ request tiếp
 theo, hoặc trong vòng 60 giây với bản triển khai không có cache dùng chung. Việc
-đó không dừng các run đã gửi: hãy huỷ chúng, hoặc thu hồi key, vì worker kiểm tra
-lại key trước khi thực thi một run đang xếp hàng. Ngoài các route agent, qua MCP
+đó không dừng các run đã gửi hay các approval đang chờ: hãy thu hồi key, vì key
+được kiểm tra lại trước khi một run đang xếp hàng hay một lời gọi đã duyệt được
+thực thi, hoặc huỷ các run và từ chối các approval. Ngoài các route agent, qua MCP
 hoặc content API, key vẫn dùng được như một site key bình thường; thu hồi nó là
 cách duy nhất để chặn mọi đường.
 

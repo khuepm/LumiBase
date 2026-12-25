@@ -1,10 +1,10 @@
 ---
-version: 16
-lastUpdated: 2026-12-20T08:38:47.562Z
+version: 17
+lastUpdated: 2026-12-25T07:19:03.010Z
 sourceLang: vi
-contentHash: c48d37c15304ac49
-codeVerified: 2026-12-20T08:38:47.562Z
-codeVerifiedHash: c48d37c15304ac49
+contentHash: 1eaca8cd313164eb
+codeVerified: 2026-12-25T07:19:03.010Z
+codeVerifiedHash: 1eaca8cd313164eb
 codeVerifiedClaims: 50
 ---
 
@@ -202,6 +202,8 @@ Có ba cách dịch nội dung:
 | `POST` | `/api/v1/translations` | Tạo một chuỗi. |
 | `PATCH` | `/api/v1/translations/:id` | Sửa một chuỗi. |
 | `DELETE` | `/api/v1/translations/:id` | Xóa một chuỗi. |
+
+Đọc và export cần quyền vào Studio. Ghi còn cần quyền `lumibase_translation_memory` trong policy cho đúng hành động: `create` cho `POST`, `update` cho `PATCH`, `delete` cho `DELETE`, và cả `create` lẫn `update` cho bulk và import. Site admin có sẵn quyền này.
 
 Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missing`, `machine`, `draft`, `review` hoặc `approved`.
 

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import {
+  agentRoles,
   apiKeyPolicies,
   apiKeys,
   collections,
@@ -137,7 +138,6 @@ describe.skipIf(!hasDbIntegrationUrl)('approved extension tools run with the req
         db,
         siteId: SITE,
         env: { EXTENSION_BUNDLE_ORIGINS: ORIGIN, LUMIBASE_EXT_SIGNATURE_POLICY: 'warn', EXTENSION_RUNTIME: runtime },
-        dataAccess: itemService.extensionDataAccess(),
         base: new ExternalActionToolRegistry(),
         ...(timeoutMs ? { timeoutMs } : {}),
       }),
@@ -147,11 +147,11 @@ describe.skipIf(!hasDbIntegrationUrl)('approved extension tools run with the req
   }
 
   /** The key asks, the admin approves. */
-  async function askAndApprove(name: string, args: Record<string, unknown>, runtime: string, timeoutMs?: number) {
+  async function askAndApprove(name: string, args: Record<string, unknown>, runtime: string, timeoutMs?: number, requestedBy: unknown = { kind: 'principal', ref: keyRef }) {
     const requester = await harnessOf(keyRef, runtime);
     const parked = await requester.harness.execute(`ext_editor__${name}`, { id: itemId, ...args }, requester.capabilities, 'fixture', {
       autonomyCap: 1,
-      requestedByPrincipal: { kind: 'principal', ref: keyRef } as never,
+      requestedByPrincipal: requestedBy as never,
     });
     expect(parked.status, parked.message ?? '').toBe('pending_approval');
     const admin = await harnessOf(adminRef, runtime, timeoutMs);
@@ -189,6 +189,19 @@ describe.skipIf(!hasDbIntegrationUrl)('approved extension tools run with the req
       expect(await stored()).toEqual({ title: 'original-title', body: 'original-body' });
     });
   });
+
+  // A job that no user and no API key started: it acts under an agent role.
+  it.each([['peek', {}], ['retitle', { field: 'body', value: 'changed' }]] as const)(
+    'without a requesting principal %s runs without item access, not with the approver’s',
+    async (name, args) => {
+      await db.insert(agentRoles).values({ siteId: SITE, name: 'editor-bot', capabilities: ['items:update'], enabled: true });
+      const result = await askAndApprove(name, args, 'in-process', undefined, { kind: 'agentRole', role: 'editor-bot' });
+      expect(result.status).not.toBe('executed');
+      expect(result.message).toContain('Actor data access is not available');
+      expect(JSON.stringify(result)).not.toContain('original-');
+      expect(await stored()).toEqual({ title: 'original-title', body: 'original-body' });
+    },
+  );
 
   it('a call that needs no approval uses the caller’s own access', async () => {
     const admin = await harnessOf(adminRef, 'in-process');

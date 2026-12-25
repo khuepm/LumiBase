@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
+import { FORM_SUBMISSION_EVENT } from '@lumibase/contracts/schemas';
 import { flowRuns, flows, type Database } from '@lumibase/database';
 import { MemoryCacheProvider, type QueueProvider } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { dropSites, insertFlow, resetSites } from '../../__tests__/helpers/flows-db';
-import { dispatchedRunId, dispatchItemEvent, processFlowEventJob, type FlowEventJob } from '../flow-dispatch';
+import { dispatchedRunId, dispatchFormEvent, dispatchItemEvent, processFlowEventJob, type FlowEventJob } from '../flow-dispatch';
 import { flowRunLeaseMs, sweepInterruptedFlowRuns } from '../flow-run-service';
 import { runDueScheduledFlows } from '../flow-scheduler';
 import { registerHandler } from '../flow-service';
@@ -106,6 +107,39 @@ describe.skipIf(!hasDbIntegrationUrl)('dispatched flow runs — DB integration',
     await processFlowEventJob(db, jobs[0]!.data, undefined, extras());
     await processFlowEventJob(db, jobs[0]!.data, undefined, extras());
     expect(calls).toBe(2);
+  });
+
+  describe('form answers', () => {
+    const answer = (submissionId: string) => ({
+      type: FORM_SUBMISSION_EVENT as typeof FORM_SUBMISSION_EVENT, submissionId, submittedAt: '2026-12-25T00:00:00.000Z', form: { id: 'f', key: 'contact', name: 'Contact' }, data: {},
+    });
+    const listener = () => insertFlow(db, A, { graph: GRAPH, triggerType: 'event', triggerOptions: { formSubmission: ['contact'] } });
+
+    it('a redelivered job runs its flow once; another answer is another run', async () => {
+      const flow = await listener();
+      const { queue, jobs } = fakeQueue();
+      await dispatchFormEvent({ db, siteId: A, queue }, answer('s1'));
+      for (let i = 0; i < 2; i++) await processFlowEventJob(db, jobs[0]!.data, undefined, extras());
+      expect(calls).toBe(1);
+      expect(await runsOf(flow.id)).toHaveLength(1);
+      await dispatchFormEvent({ db, siteId: A, queue }, answer('s2'));
+      await processFlowEventJob(db, jobs[1]!.data, undefined, extras());
+      expect(calls).toBe(2);
+    });
+
+    it('routing an answer again after one enqueue failed runs each flow once', async () => {
+      await listener();
+      await listener();
+      const { queue, jobs, enqueue } = fakeQueue();
+      enqueue.mockImplementationOnce(async () => {
+        throw new Error('queue down');
+      });
+      await expect(dispatchFormEvent({ db, siteId: A, queue }, answer('s1'))).rejects.toThrow('queue down');
+      await dispatchFormEvent({ db, siteId: A, queue }, answer('s1'));
+      expect(jobs).toHaveLength(3);
+      for (const job of jobs) await processFlowEventJob(db, job.data, undefined, extras());
+      expect(calls).toBe(2);
+    });
   });
 
   it('the run id is separate per site, flow and dispatch', async () => {

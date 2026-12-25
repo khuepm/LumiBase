@@ -1,11 +1,11 @@
 ---
-version: 7
-lastUpdated: 2026-12-01T01:39:09.827Z
+version: 8
+lastUpdated: 2026-12-25T07:19:01.362Z
 sourceLang: en
 syncStatus: source
-contentHash: 60fc717c0845e228
-codeVerified: 2026-12-01T01:39:09.827Z
-codeVerifiedHash: 60fc717c0845e228
+contentHash: 7f28100bf9ea6c3f
+codeVerified: 2026-12-25T07:19:01.362Z
+codeVerifiedHash: 7f28100bf9ea6c3f
 codeVerifiedClaims: 40
 ---
 
@@ -99,9 +99,9 @@ Four governed skills let the AI Copilot operate deployments (`packages/ai-skills
 | Skill | Capability | Risk |
 |---|---|---|
 | `listDeploymentTargets` / `listDeployments` / `getDeploymentStatus` | `deployments:read` | safe |
-| `triggerDeployment` | `deployments:write` | **dangerous** → HITL `before_execute` below autopilot |
+| `triggerDeployment` | `deployments:write` | **dangerous** → waits for a signed-in person at every autonomy level |
 
-`triggerDeployment` triggers an outward-facing side effect (a build on an external host), so it is classified dangerous: below autopilot autonomy it is routed through human approval (`ai_approvals`) instead of executing directly.
+`triggerDeployment` triggers an outward-facing side effect (a build on an external host), so it is a [human-only skill](../ai-skills.md): at every autonomy level the call waits as an approval, and only a user signed in to LumiBase can approve it.
 
 Like the flow operations above, all four skills are runtime-bound: their handler builds a site-scoped `DeploymentService` from `db`, `siteId` and the **KeyProvider** (`keys`), so every harness construction that can execute skills must pass `keys` — the request paths (`routes/ai.ts` chat + approval execution, `routes/mcp.ts`) take it from `c.get('runtime').keys`, and the queued `agent-runs` worker (`execution: 'async'`) takes it from its worker deps. Without it the skill fails closed with `DEPLOYMENTS_NOT_CONFIGURED` before any provider call. A source-scan tripwire (`apps/cms/src/__tests__/ai-harness-keys-context.test.ts`) fails CI if a new construction site omits it.
 

@@ -4,20 +4,25 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
+import { requireSiteAdmin } from '../middleware/site-admin';
 import { PermissionService } from '../services/permission-service';
 import { renderTemplate } from '../services/template';
 import { dispatchRevalidation, parseTargets } from '../services/revalidation';
 
+/** Public: liveness and version. */
+export const publicUtilsRouter = new Hono<AppEnv>();
+
+/** Mounted on the authenticated `api` sub-app. */
 export const utilsRouter = new Hono<AppEnv>();
 
 /** Authenticated cache purge surface — mounted on the `api` sub-app. */
 export const cacheUtilsRouter = new Hono<AppEnv>();
 
-utilsRouter.get('/health', (c) =>
+publicUtilsRouter.get('/health', (c) =>
   c.json({ status: 'ok', env: c.env.LUMIBASE_ENV, ts: new Date().toISOString() }),
 );
 
-utilsRouter.get('/version', (c) =>
+publicUtilsRouter.get('/version', (c) =>
   c.json({
     name: 'lumibase-cms',
     version: '0.1.0',
@@ -45,7 +50,7 @@ utilsRouter.post('/render-template', async (c) => {
 // ---------------------------------------------------------------------------
 // POST /api/v1/utils/revalidate
 // Tag-based cache invalidation for Next.js ISR (or any ISR-capable frontend).
-// Requires auth (withTenant + withAuth applied at api-router level).
+// Site admin: it calls the site's configured revalidation targets.
 // Body: { tags: string[] }
 // Reads revalidation targets from settings key `revalidation.targets`.
 // ---------------------------------------------------------------------------
@@ -53,7 +58,7 @@ const revalidateSchema = z.object({
   tags: z.array(z.string().min(1)).min(1),
 });
 
-utilsRouter.post('/revalidate', async (c) => {
+utilsRouter.post('/revalidate', requireSiteAdmin(), async (c) => {
   const siteId = c.get('siteId');
   const db = c.get('db');
 

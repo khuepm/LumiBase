@@ -12,7 +12,7 @@
 
 /**
  * Skills whose effects cannot be reverted from revisions (dropped schema
- * loses data). The autonomy resolver hard-caps them at L2 — they never
+ * loses data, a deleted flow or webhook its configuration). The autonomy resolver hard-caps them at L2 — they never
  * stage into the veto window or run on autopilot (Req 12.7).
  */
 export const IRREVERSIBLE_SKILLS: ReadonlySet<string> = new Set([
@@ -23,13 +23,15 @@ export const IRREVERSIBLE_SKILLS: ReadonlySet<string> = new Set([
   'deleteRelation',
   'revokeApiKey',
   'removeUser',
+  'deleteFlow',
+  'deleteWebhook',
 ]);
 
 /**
  * Skills an agent may never run without a human, at any autonomy level (#991).
  * They extend the system's own privileges or code — new code (extensions), new
  * credentials (API keys), new outbound channels (webhooks, flows), access
- * rules (roles, policies), accounts, and site settings — so a poisoned input
+ * rules (roles, policies), accounts, site settings, and deployments — so a poisoned input
  * that reached an L4 agent could otherwise turn it into the persistence
  * channel. They are always treated as dangerous and share the irreversible
  * skills' L2 ceiling, so they always park for approval (or are refused at L0).
@@ -50,6 +52,7 @@ export const NEVER_AUTONOMOUS_SKILLS: ReadonlySet<string> = new Set([
   'createPolicy',
   'inviteUser',
   'updateUser',
+  'triggerDeployment',
 ]);
 
 /** Human-only by name alone, for callers that have no declaration at hand. */

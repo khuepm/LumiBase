@@ -302,8 +302,15 @@ describe.skipIf(!hasDbIntegrationUrl)('flow agent tools — real chain, DB integ
       expect(await state()).not.toEqual(before);
     });
 
-    it.each(['deleteFlow', 'runFlow'] as const)('an L4 grant does not replace the admin check of %s', async (name) => {
-      const capability = name === 'runFlow' ? 'flows:run' : 'flows:write';
+    it('deleteFlow waits for approval whatever the autonomy level', async () => {
+      await new AutonomyService({ db, siteId: SITE }).setGrant('lumibase-copilot', 'flows:write', 4);
+      const before = await state();
+      expect(await harness(true).execute('deleteFlow', oldArgs('deleteFlow'), ['flows:write'], 'test')).toMatchObject({ status: 'pending_approval' });
+      expect(await state()).toEqual(before);
+    });
+
+    it('an L4 grant does not replace the admin check of runFlow', async () => {
+      const [name, capability] = ['runFlow', 'flows:run'] as const;
       await new AutonomyService({ db, siteId: SITE }).setGrant('lumibase-copilot', capability, 4);
       const before = await state();
       expect(await harness(false).execute(name, oldArgs(name), [capability], 'test')).toMatchObject({ status: 'denied', code: 'FORBIDDEN' });

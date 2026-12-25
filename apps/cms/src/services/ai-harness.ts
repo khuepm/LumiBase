@@ -3034,6 +3034,8 @@ export class AISecureHarness {
    * install) reads it. Null outside `executeApproved`.
    */
   private activeRequester: MagicContext | null = null;
+  /** An approved call runs and its requester is no principal of this site (a job without user or key). */
+  private approvedWithoutPrincipal = false;
   private activeApproval: { id: string; agentName: string | null } | null = null;
   /** Set when a skill handler reaches a service; drives retry safety (#453). */
   private readonly serviceTouch = new ServiceTouchTracker();
@@ -4465,6 +4467,7 @@ export class AISecureHarness {
       requesterGrant.permissionContext && requesterGrant.permissionContext.siteId === this.siteId
         ? requesterGrant.permissionContext
         : null;
+    this.approvedWithoutPrincipal = !this.activeRequester;
     this.activeApproval = agentApproval ? { id: agentApproval.id, agentName: agentApproval.requestedByAgent } : null;
     try {
       return await this.executeApprovedUnderScope(record, userId);
@@ -4472,6 +4475,7 @@ export class AISecureHarness {
       this.activeDecider = null;
       this.activeApprovalId = null;
       this.activeRequester = null;
+      this.approvedWithoutPrincipal = false;
       this.activeApproval = null;
       restoreScope();
     }
@@ -5291,8 +5295,10 @@ export class AISecureHarness {
       };
       // Taken from the service bound now (the requester's while an approval
       // executes) and fixed for this call, so a handler that outlives its
-      // deadline does not pick up whatever is bound afterwards.
-      const itemAccess = this.itemServiceRef?.proxy.extensionDataAccess?.();
+      // deadline does not pick up whatever is bound afterwards. An approved call
+      // whose requester is no principal gets none: the service bound then is the
+      // approver's, who agreed to the call and did not lend it their rights.
+      const itemAccess = this.approvedWithoutPrincipal ? undefined : this.itemServiceRef?.proxy.extensionDataAccess?.();
       if (itemAccess) bindCallItemAccess(context, itemAccess);
       return scrubSecrets(await tool.handler(args, context), secrets);
     } catch (err) {

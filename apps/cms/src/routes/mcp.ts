@@ -165,7 +165,7 @@ async function handleMcp(c: Context<AppEnv>) {
   // external-action tools (same governance as every non-core tool); prompts
   // and resources are static manifest text, offered by capability.
   const extensionMcp = await loadSiteExtensionMcp({
-    db, siteId, env: c.env, dataAccess: itemService.extensionDataAccess(),
+    db, siteId, env: c.env,
   }).catch((err: unknown) => {
     console.error('[mcp] extension MCP surface unavailable', err instanceof Error ? err.message : String(err));
     return null;
@@ -438,7 +438,6 @@ function listFingerprintSources(
 ) {
   const db = c.get('db');
   const auth = c.get('auth');
-  const dataAccess = itemServiceForRequest(c).extensionDataAccess();
   const capabilities = auth?.oauth
     ? narrowCapabilitiesByScopes(grant.capabilities, auth.oauth.scopes, CORE_CAPABILITY_UNIVERSE)
     : grant.capabilities;
@@ -449,7 +448,7 @@ function listFingerprintSources(
     if (!extensions || Date.now() - extensions.at > 1_000) {
       extensions = {
         at: Date.now(),
-        value: loadSiteExtensionMcp({ db, siteId, env: c.env, dataAccess }).catch(() => null),
+        value: loadSiteExtensionMcp({ db, siteId, env: c.env }).catch(() => null),
       };
     }
     return extensions.value;
@@ -457,7 +456,7 @@ function listFingerprintSources(
   return {
     toolsFingerprint: async () => {
       const preloaded = await loadExtensions();
-      const externalTools = await siteExternalToolRegistry({ db, siteId, env: c.env, dataAccess, ...(preloaded ? { preloaded } : {}) });
+      const externalTools = await siteExternalToolRegistry({ db, siteId, env: c.env, ...(preloaded ? { preloaded } : {}) });
       return toolRegistryFingerprint(await new ToolRegistryService(db, siteId, skillCatalog(externalTools)).listTools());
     },
     promptsFingerprint: async () => {

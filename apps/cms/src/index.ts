@@ -132,7 +132,7 @@ import { environmentsRouter } from './routes/environments';
 import { typegenRouter } from './routes/typegen';
 import { openApiRouter } from './routes/openapi';
 import { usersRouter } from './routes/users';
-import { utilsRouter, cacheUtilsRouter } from './routes/utils';
+import { publicUtilsRouter, utilsRouter, cacheUtilsRouter } from './routes/utils';
 import { pagesRouter } from './routes/pages';
 import { webhooksRouter } from './routes/webhooks';
 import { chatAgentPublicRouter, chatAgentRouter } from './modules/chat-agent';
@@ -251,7 +251,7 @@ app.use('*', withAuditContext());
 app.use('*', adminPathGuard());
 
 // Public utility endpoints (no tenant, no auth).
-app.route('/api/v1/utils', utilsRouter);
+app.route('/api/v1/utils', publicUtilsRouter);
 app.route('/api/v1/system', systemRouter);
 // Prometheus metrics endpoint (public, no auth).
 app.route('/metrics', metricsRouter);
@@ -575,6 +575,7 @@ api.route('/flows', flowsRouter);
 api.route('/marketplace', marketplaceRouter);
 api.route('/materialize', materializeRouter);
 api.route('/utils/cache', cacheUtilsRouter);
+api.route('/utils', utilsRouter);
 api.route('/dashboards', insightsRouter);
 api.route('/activation', activationRouter);
 api.route('/scim-tokens', scimAdminRouter);

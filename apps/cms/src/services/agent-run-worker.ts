@@ -364,7 +364,6 @@ async function executeAgentRunJob(
     db: deps.db,
     siteId: payload.siteId,
     env: deps.env as Record<string, unknown> | undefined,
-    dataAccess: itemService.extensionDataAccess(),
   });
   // Generation skills in a queued run are charged to the site, and to the
   // principal when one enqueued it; reconciler runs (no principal) to the

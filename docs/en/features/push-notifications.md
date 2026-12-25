@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-11-12T18:29:49.521Z
+version: 4
+lastUpdated: 2026-12-25T07:19:02.732Z
 sourceLang: en
-contentHash: d2b8d013b525ed73
-codeVerified: 2026-11-12T18:29:49.521Z
-codeVerifiedHash: d2b8d013b525ed73
+contentHash: 459662d7eacf39d6
+codeVerified: 2026-12-25T07:19:02.732Z
+codeVerifiedHash: 459662d7eacf39d6
 codeVerifiedClaims: 28
 ---
 
@@ -66,17 +66,19 @@ Each notification carries `{ id, kind, severity, title, body, deepLink, entityId
 
 ## API
 
-All under the authenticated, tenant-scoped `/api/v1`:
+All under the authenticated, tenant-scoped `/api/v1`, for users with Studio
+access:
 
 - `GET /api/v1/push/vapid-public-key` — returns `{ data: { publicKey } }`, or
   `404 PUSH_NOT_CONFIGURED` when VAPID keys are unset.
 - `GET /api/v1/push/status` — `{ data: { vapidConfigured, realtimeAvailable,
   subscriptions } }` for the active site (drives the Settings check panel).
 - `POST /api/v1/push/test` — dispatches a one-off `test` notification to the
-  active site over both transports; returns a dispatch summary. Strictly
-  site-scoped.
+  active site over both transports; returns a dispatch summary. Site admins
+  only, strictly site-scoped.
 - `POST /api/v1/push/subscriptions` — body `{ endpoint, keys: { p256dh, auth } }`;
-  upserts the caller's subscription for the active site.
+  upserts the caller's subscription for the active site. Each notification goes
+  only to subscriptions whose user has Studio access to the site at that moment.
 - `DELETE /api/v1/push/subscriptions` — body `{ endpoint }`; removes it.
 
 ## Multi-tenancy

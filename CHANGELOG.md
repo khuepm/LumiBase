@@ -70,6 +70,21 @@ _No unreleased changes yet._
     `SELECT site_id, collection_id, id, publish_at, editorial_state FROM lumibase_items WHERE publish_at IS NOT NULL AND status <> 'published' AND deleted_at IS NULL ORDER BY publish_at;`
   - *Rolling upgrade.* A server on the older version keeps the older behaviour. Finish the rollout everywhere, workers
     included, before you rely on these rules.
+- **Other routes that now ask for more** (see Security):
+  - *Translation strings.* Creating, changing, importing and deleting them needs `lumibase_translation_memory` for that
+    action in a policy. Migration `0093` gave it to the policies that could update content then (`delete` to those that
+    could delete content). Grant it to other roles that maintain interface strings.
+  - *Push notifications.* `/api/v1/push` needs Studio access, and `POST /api/v1/push/test` a site admin. A subscription
+    of someone without Studio access stays stored but gets nothing until access is given back.
+  - *Utilities.* `POST /api/v1/utils/render-template` needs a signed-in user or an API key, and
+    `POST /api/v1/utils/revalidate` a site admin: a build hook that calls it needs a key with admin rights.
+  - *Revoked API keys stay revoked.* Rotating one answers `409 API_KEY_REVOKED`. Create a new key instead. If you revoked
+    a key in the past and rotated it since, check on the API Keys page that it should be active.
+  - *Agents.* `deleteFlow`, `deleteWebhook` and `triggerDeployment` wait for a signed-in person at every autonomy level. An
+    agent that deployed by itself with an L3 or L4 grant now needs an approval per deploy; a flow with `deploy:trigger` or
+    the deployments API does not.
+  - *Extension tools.* A tool call approved for a job that no user or API key started runs without item access. Start
+    such jobs as a user or an API key.
 - **Flows.** These change as soon as you upgrade; details and the migration steps are in
   `docs/en/features/flows-automation.md#upgrade`:
   - Stored Condition steps run exactly as before. Ones drawn with the old NO handle, where a false condition continues like
@@ -219,15 +234,30 @@ _No unreleased changes yet._
   signed-in bootstrap admin what `/api/v1/system/upgrade` answers. No agent tool starts an upgrade.
 
 ### Security
+- **This release contains security fixes that apply to every earlier version.** Earlier versions get no backport: upgrade to
+  2.7.0. The upgrade notes say who needs which permission afterwards.
 - **Editorial review, content releases and publish times require the caller's item permissions.** Submitting a review
   needs `update` on the item; a decision needs a signed-in person, and any transition that changes `status` needs the
   right to write it. A release needs `update` including `status` on every item in it, and lists only what the caller may
   read. Setting, changing or clearing `publishAt` / `unpublishAt` needs the right to write `status`. Users without Studio
-  access and end-user sessions are refused. We advise all sites to upgrade.
+  access and end-user sessions are refused.
 - **Scheduled publishing checks rights and approval when it runs.** A scheduled release publishes with the current rights
   of whoever scheduled it, and an item with a due `publishAt` in an editorial-workflow collection publishes only once
   approved. What was not published carries its reason (`statusReason`, `publishBlockedReason`), also in Studio.
 - **Pageview statistics are for site admins**, for at most 366 days per request.
+- **Writing translation strings needs a permission** (`lumibase_translation_memory`), over REST as for the translation
+  memory.
+- **Push notifications go to staff.** The push routes need Studio access, the test notification a site admin, and every
+  notification is sent only to subscriptions whose user has Studio access at that moment.
+- **`/api/v1/utils/render-template` and `/api/v1/utils/revalidate` run behind the normal sign-in chain**; the second is
+  for site admins.
+- **A revoked API key cannot be rotated** (`409 API_KEY_REVOKED`), over REST and by the `rotateApiKey` skill.
+- **`deleteFlow`, `deleteWebhook` and `triggerDeployment` are human-only skills.** Only a user signed in to LumiBase
+  approves them.
+- **Config import and restore write the approval policy only for a person signed in to LumiBase**, like the settings
+  routes. For anybody else the site keeps its value, and the answer says so.
+- **An approved extension tool never uses the approver's item permissions.** Without a requesting user or API key it has
+  no item access.
 
 ### Changed
 - **Security:** the item returned by create, update, replace, bulk writes, revision revert and restore, and by the skills
@@ -282,6 +312,9 @@ _No unreleased changes yet._
 - **Reindexing** a collection removes every document whose item is not live, in every collection and for an index of any
   size, and reports `removed` and `orphanScan`. It no longer stops at an item whose key was destroyed, and `failed` counts
   the items the engine did not accept. Search providers can implement the new optional `documentIds`.
+- The health checks no longer add a job to the queue: `/health` and `/health/ready` ask the queue whether it answers. The
+  worker removes the leftover `_health` queue once when it starts.
+- A flow with the trigger *Form submission* runs once for one answer, also when the routing is retried after a fault.
 - **Security:** flow agent skills apply the same site-admin check as the REST routes, to the caller and again to the
   requester when an approval runs, and hide webhook tokens in their results (B340, B342).
 - **Security:** the email renderer fills the layout around the finished body and reads every placeholder once.

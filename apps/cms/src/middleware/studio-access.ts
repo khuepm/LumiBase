@@ -63,6 +63,8 @@ export const STUDIO_ACCESS_PATH_PREFIXES = [
   '/api/v1/permissions',
   '/api/v1/policies',
   '/api/v1/presets',
+  // Staff notifications: approvals, incidents, runs.
+  '/api/v1/push',
   '/api/v1/realtime',
   '/api/v1/relations',
   '/api/v1/roles',

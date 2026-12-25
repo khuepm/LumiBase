@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-25T01:28:13.390Z
+version: 5
+lastUpdated: 2026-12-25T07:19:02.169Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e40236be479f66c8
+sourceHash: 37996ca113ff2981
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:48:43.516Z
-codeVerifiedHash: e40236be479f66c8
+codeVerified: 2026-12-25T07:19:02.169Z
+codeVerifiedHash: 37996ca113ff2981
 codeVerifiedClaims: 44
 ---
 
@@ -147,9 +147,11 @@ Khách truy cập nhận phản hồi trước. Sau đó, một lần cho mỗi 
   mỗi giờ cho một biểu mẫu; câu trả lời vượt mức đó vẫn vào hộp thư với trạng thái email `suppressed`. Email
   lỗi được thử năm lần. Hộp thư cho biết việc gửi thất bại, và chỉ hiện nội dung lỗi cho site admin.
 - **Flow** có trigger *Form submission* sẽ chạy. Lần chạy thấy `event.form.key` và `event.data`, với dữ
-  liệu cá nhân là `[masked]`. Sau sự cố, một flow có thể chạy hai lần cho cùng một câu trả lời; dùng
-  `event.submissionId` để nhận ra. Xem [Flows](./flows-automation.md).
-- **Change Feed** nhận một event `form.submission.created`. Webhook hoặc pull consumer chỉ nhận được khi
+  liệu cá nhân là `[masked]`. Mỗi flow chạy một lần cho một câu trả lời, kể cả khi việc định tuyến được thử
+  lại sau sự cố. Xem [Flows](./flows-automation.md).
+- **Change Feed** nhận một event `form.submission.created`. Khi việc định tuyến được thử lại sau sự cố, có thể có
+  event thứ hai cho cùng câu trả lời, với `event.id` khác: consumer chỉ được xử lý một lần thì giữ lại các id câu
+  trả lời đã xử lý. Webhook hoặc pull consumer chỉ nhận được khi
   ghi `form:<key>` trong danh sách collection của mình. Ai được phép đăng ký feed đều đọc được theo cách này những
   câu trả lời không đánh dấu cá nhân hay sức khoẻ, mà không cần quyền trên câu trả lời. Xem [Change Feed](./cdc-change-feed.md).
 

@@ -4152,7 +4152,6 @@ paths:
   /utils/render-template:
     post:
       summary: Render a mustache-style display template against a data object
-      security: []
       requestBody:
         required: true
         content:
@@ -4692,6 +4691,11 @@ paths:
                 type: object
                 properties:
                   data: { $ref: '#/components/schemas/ApiKeySecretResult' }
+        '409':
+          description: The key is revoked (`API_KEY_REVOKED`); create a new one
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api-keys/{id}/revoke:
     parameters:
       - $ref: '#/components/parameters/SiteHeader'

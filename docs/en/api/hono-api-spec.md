@@ -731,6 +731,8 @@ HS*/`none` algorithm), `ISSUER_ALREADY_EXISTS` (409), `NOT_FOUND` (404).
 > (`POST /api/v1/api-keys`, token prefix `lbk_`) instead of using a login token.
 > A key created without `expiresAt` expires after `API_KEY_DEFAULT_TTL_DAYS`
 > (default 90); send `"expiresAt": null` for a key that never expires (#994).
+> `POST /api/v1/api-keys/:id/rotate` replaces the token of a live or expired key; a
+> revoked key stays revoked (`409 API_KEY_REVOKED`), so create a new one instead.
 > `GET /api/v1/api-keys/unused?days=90` lists live keys not used for that many
 > days, or never — the ones to review and revoke.
 > `agentScope` binds a new key to one external agent, which can submit agent goals
@@ -1900,14 +1902,14 @@ See [features/websockets-realtime.md](../features/websockets-realtime.md) for fu
 ## 9b. Push notifications
 
 Web Push (VAPID) + in-app realtime for agent events. Tenant-scoped; the VAPID
-key is a shared deployment resource. See
+key is a shared deployment resource. Needs Studio access. See
 [features/push-notifications.md](../features/push-notifications.md).
 
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/push/vapid-public-key` | Application-server public key (`404 PUSH_NOT_CONFIGURED` when unset). Same key for every tenant. |
 | `GET` | `/api/v1/push/status` | `{ vapidConfigured, realtimeAvailable, subscriptions }` for the active site. |
-| `POST` | `/api/v1/push/test` | Dispatch a one-off `test` notification to the active site (both transports). |
+| `POST` | `/api/v1/push/test` | Dispatch a one-off `test` notification to the active site (both transports). Site admins only. |
 | `POST` | `/api/v1/push/subscriptions` | Upsert a browser subscription: `{ endpoint, keys: { p256dh, auth } }`. |
 | `DELETE` | `/api/v1/push/subscriptions` | Remove a subscription by `{ endpoint }`. |
 
@@ -2596,7 +2598,8 @@ the assigned arms, never the visitor id. See
 |--------|------|-------------|
 | `GET` | `/api/v1/utils/health` | Health check (DB, cache, storage, search, queue) |
 | `GET` | `/api/v1/utils/version` | API version info |
-| `POST` | `/api/v1/utils/render-template` | Render a display template server-side |
+| `POST` | `/api/v1/utils/render-template` | Render a display template server-side. Needs a signed-in user or an API key |
+| `POST` | `/api/v1/utils/revalidate` | Send cache tags `{ tags }` to the revalidation targets of the site. Site admins only |
 | `POST` | `/api/v1/utils/jsonata/test` | Evaluate JSONata expression |
 | `GET` | `/api/v1/metrics` | Prometheus metrics (Docker mode only) |
 | `GET` | `/api/v1/openapi.json` | Live OpenAPI 3.1 document for the caller's site and permissions — `404` until enabled |

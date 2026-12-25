@@ -193,7 +193,7 @@ export interface FormSubmissionEvent {
 /**
  * Enqueue one `flow:event` job per flow that listens for this form. Throws when
  * a job could not be enqueued: the caller keeps the submission and tries again,
- * so a flow may start twice for one `submissionId`, but never not at all.
+ * and the jobs that were enqueued twice run their flow once (`dispatchId`).
  */
 export async function dispatchFormEvent(deps: FlowDispatchDeps, event: FormSubmissionEvent): Promise<void> {
   const queue = deps.queue;
@@ -208,7 +208,13 @@ export async function dispatchFormEvent(deps: FlowDispatchDeps, event: FormSubmi
     return forms.some((ref) => ref === '*' || ref === event.form.key || ref === event.form.id);
   });
   await Promise.all(
-    matched.map((flow) => queue.enqueue<FlowEventJob>(FLOW_EVENTS_QUEUE, 'flow:event', { siteId: deps.siteId, flowId: flow.id, input: { event } })),
+    matched.map((flow) => queue.enqueue<FlowEventJob>(FLOW_EVENTS_QUEUE, 'flow:event', {
+        siteId: deps.siteId,
+        flowId: flow.id,
+        input: { event },
+        dispatchId: `form:${event.submissionId}`,
+      }),
+    ),
   );
 }
 

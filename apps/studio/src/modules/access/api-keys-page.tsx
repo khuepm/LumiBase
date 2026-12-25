@@ -281,10 +281,12 @@ export function ApiKeysPage() {
                         <button
                           type="button"
                           aria-label={`Rotate API key ${key.name}`}
+                          disabled={!!key.revokedAt}
+                          title={key.revokedAt ? 'A revoked key cannot be rotated. Create a new key.' : undefined}
                           onClick={() => {
                             if (confirm(`Rotate API key "${key.name}"?`)) rotateKey.mutate(key.id);
                           }}
-                          className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                          className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
                         >
                           <RefreshCcw className="h-3.5 w-3.5" />
                         </button>

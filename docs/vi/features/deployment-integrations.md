@@ -1,13 +1,13 @@
 ---
-version: 6
-lastUpdated: 2026-12-01T01:39:09.827Z
+version: 7
+lastUpdated: 2026-12-25T07:19:01.362Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 60fc717c0845e228
+sourceHash: 7f28100bf9ea6c3f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-01T01:39:09.827Z
-codeVerifiedHash: 60fc717c0845e228
+codeVerified: 2026-12-25T07:19:01.362Z
+codeVerifiedHash: 7f28100bf9ea6c3f
 codeVerifiedClaims: 40
 ---
 
@@ -101,9 +101,9 @@ Bốn governed skill cho phép AI Copilot vận hành deployment (`packages/ai-s
 | Skill | Capability | Risk |
 |---|---|---|
 | `listDeploymentTargets` / `listDeployments` / `getDeploymentStatus` | `deployments:read` | safe |
-| `triggerDeployment` | `deployments:write` | **dangerous** → HITL `before_execute` khi dưới mức autopilot |
+| `triggerDeployment` | `deployments:write` | **dangerous** → chờ một người đã đăng nhập ở mọi mức autonomy |
 
-`triggerDeployment` gây ra side-effect hướng ra ngoài (một lần build trên host bên ngoài), nên nó được phân loại dangerous: dưới mức autonomy autopilot, nó được đưa qua phê duyệt của con người (`ai_approvals`) thay vì thực thi trực tiếp.
+`triggerDeployment` gây ra side-effect hướng ra ngoài (một lần build trên host bên ngoài), nên nó là một [skill chỉ người duyệt](../ai-skills.md): ở mọi mức autonomy, lời gọi chờ dưới dạng approval, và chỉ một người dùng đăng nhập LumiBase duyệt được.
 
 Giống các flow operation ở trên, cả bốn skill đều bind vào runtime: handler của chúng dựng một `DeploymentService` scope theo site từ `db`, `siteId` và **KeyProvider** (`keys`), nên mọi nơi khởi tạo harness có thể thực thi skill đều phải truyền `keys` — các đường request (`routes/ai.ts` chat + thực thi approval, `routes/mcp.ts`) lấy nó từ `c.get('runtime').keys`, còn worker `agent-runs` dạng queue (`execution: 'async'`) lấy từ deps của worker. Không có nó, skill fail closed với `DEPLOYMENTS_NOT_CONFIGURED` trước bất kỳ lệnh gọi provider nào. Một tripwire quét source (`apps/cms/src/__tests__/ai-harness-keys-context.test.ts`) làm fail CI nếu một nơi khởi tạo mới bỏ sót nó.
 

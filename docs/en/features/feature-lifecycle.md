@@ -115,7 +115,9 @@ A missing dependency, migration, provider or variable blocks switching a feature
 
 Every change adds a row to `lumibase_feature_changes`: what changed, the values
 before and after, who did it, who asked for it, the reason, and the CMS version.
-Rows are never updated or deleted, except with the site.
+Rows are never updated or deleted, except with the site. The values are kept as
+they were, the email addresses in `flowsMail.allowedRecipients` included, and
+there is no way yet to delete a single row.
 
 These writers add to the history:
 
