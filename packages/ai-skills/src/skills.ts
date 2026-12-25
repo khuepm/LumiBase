@@ -1579,4 +1579,98 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
     },
     requiredCapabilities: ['items:read'],
   },
+  // Feature catalog. Site admins only; config values are data from the site.
+  listFeatures: {
+    name: 'listFeatures',
+    description: 'List the features of this CMS with their state on this site.',
+    parameters: { type: 'object', properties: {}, required: [] },
+    requiredCapabilities: ['config:read'],
+  },
+  getFeature: {
+    name: 'getFeature',
+    description: 'Read one feature with its config schemas, requirements and checks.',
+    parameters: {
+      type: 'object',
+      properties: { key: { type: 'string', description: 'Feature key from listFeatures.' } },
+      required: ['key'],
+    },
+    requiredCapabilities: ['config:read'],
+  },
+  getUpgradeStatus: {
+    name: 'getUpgradeStatus',
+    description: 'Read the latest upgrade request of this deployment. Bootstrap admin only.',
+    parameters: { type: 'object', properties: {}, required: [] },
+    requiredCapabilities: ['config:write'],
+  },
+  preflightUpgrade: {
+    name: 'preflightUpgrade',
+    description: 'Check whether this deployment can be upgraded; it never starts an upgrade. Bootstrap admin only.',
+    parameters: { type: 'object', properties: {}, required: [] },
+    requiredCapabilities: ['config:write'],
+  },
+  preflightFeature: {
+    name: 'preflightFeature',
+    description: 'Check a change to a feature without making it; returns findings and a fingerprint.',
+    parameters: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: 'Feature key from listFeatures.' },
+        change: { type: 'object', description: '{ flags?, config?, unset? }. Leave out to check the feature as it is.' },
+      },
+      required: ['key'],
+    },
+    requiredCapabilities: ['config:read'],
+  },
+  verifyFeature: {
+    name: 'verifyFeature',
+    description: 'Check that a feature works as it is set up now.',
+    parameters: {
+      type: 'object',
+      properties: { key: { type: 'string', description: 'Feature key from listFeatures.' } },
+      required: ['key'],
+    },
+    requiredCapabilities: ['config:read'],
+  },
+  listFeatureChanges: {
+    name: 'listFeatureChanges',
+    description: 'Read the history of feature changes on this site, newest first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        feature: { type: 'string', description: 'Only changes of this feature.' },
+        limit: { type: 'integer', description: 'Page size (1-100, default 25).' },
+        cursor: { type: 'string', description: 'Id of the last change you have: continues after it.' },
+      },
+      required: [],
+    },
+    requiredCapabilities: ['config:read'],
+  },
+  proposeFeatureChange: {
+    name: 'proposeFeatureChange',
+    description: 'Propose a change to a feature. A signed-in person has to approve it. Call preflightFeature first.',
+    parameters: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', description: 'Feature key from listFeatures.' },
+        change: { type: 'object', description: '{ flags?, config?, unset? }, the same as in the preflight.' },
+        reason: { type: 'string', description: 'Why, for the person who decides.' },
+        fingerprint: { type: 'string', description: 'The fingerprint from preflightFeature for this same change.' },
+      },
+      required: ['key', 'change', 'reason', 'fingerprint'],
+    },
+    requiredCapabilities: ['config:write'],
+  },
+  rollbackFeatureChange: {
+    name: 'rollbackFeatureChange',
+    description: 'Propose to undo a feature change. A signed-in person has to approve it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        changeId: { type: 'string', description: 'Id of the change to undo, from listFeatureChanges.' },
+        reason: { type: 'string', description: 'Why, for the person who decides.' },
+      },
+      required: ['changeId', 'reason'],
+    },
+    requiredCapabilities: ['config:write'],
+  },
 };

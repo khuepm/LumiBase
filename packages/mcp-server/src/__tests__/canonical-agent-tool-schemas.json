@@ -548,6 +548,14 @@
       "deploymentId"
     ]
   },
+  "getFeature": {
+    "properties": [
+      "key"
+    ],
+    "required": [
+      "key"
+    ]
+  },
   "getItem": {
     "properties": [
       "collection",
@@ -557,6 +565,10 @@
       "collection",
       "id"
     ]
+  },
+  "getUpgradeStatus": {
+    "properties": [],
+    "required": []
   },
   "getUserAnswer": {
     "properties": [
@@ -645,6 +657,18 @@
     "required": []
   },
   "listExtensions": {
+    "properties": [],
+    "required": []
+  },
+  "listFeatureChanges": {
+    "properties": [
+      "cursor",
+      "feature",
+      "limit"
+    ],
+    "required": []
+  },
+  "listFeatures": {
     "properties": [],
     "required": []
   },
@@ -770,6 +794,19 @@
       "source"
     ]
   },
+  "preflightFeature": {
+    "properties": [
+      "change",
+      "key"
+    ],
+    "required": [
+      "key"
+    ]
+  },
+  "preflightUpgrade": {
+    "properties": [],
+    "required": []
+  },
   "promoteExperimentWinner": {
     "properties": [
       "arm",
@@ -791,6 +828,20 @@
       "collection",
       "itemId",
       "key"
+    ]
+  },
+  "proposeFeatureChange": {
+    "properties": [
+      "change",
+      "fingerprint",
+      "key",
+      "reason"
+    ],
+    "required": [
+      "change",
+      "fingerprint",
+      "key",
+      "reason"
     ]
   },
   "proposeSiteSkill": {
@@ -884,6 +935,16 @@
     ],
     "required": [
       "id"
+    ]
+  },
+  "rollbackFeatureChange": {
+    "properties": [
+      "changeId",
+      "reason"
+    ],
+    "required": [
+      "changeId",
+      "reason"
     ]
   },
   "rotateApiKey": {
@@ -1067,6 +1128,14 @@
     ],
     "required": [
       "document"
+    ]
+  },
+  "verifyFeature": {
+    "properties": [
+      "key"
+    ],
+    "required": [
+      "key"
     ]
   }
 }

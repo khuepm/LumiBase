@@ -25,10 +25,18 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
 - **Change**: một lần ghi nguyên tử vào một hay nhiều Switch/Config_Field của **một** Feature.
 - **Feature_Change**: dòng lịch sử bất biến của một Change (`lumibase_feature_changes`).
 - **Finding**: kết quả máy đọc được của một phép kiểm, có `code` ổn định.
+- **Unset**: xoá hẳn một Config_Field khỏi settings object. Khác với đặt `null`: `null` là một
+  giá trị thật khi schema cho phép (review C1).
+- **Giá trị lưu / giá trị đọc**: cái nằm trong `lumibase_settings` so với cái reader của tính
+  năng diễn giải ra. Lịch sử, Fingerprint và rollback dùng giá trị lưu; `enabled` và phép kiểm
+  nới Gate_Switch dùng giá trị đọc (review C10).
 - **Fingerprint**: băm trạng thái hiện tại của các đích mà một Change chạm tới; gắn đề xuất với
   trạng thái lúc preflight.
-- **Human_Principal**: phiên đăng nhập của một người — có `userId`, không `apiKeyId`, không
-  `type: 'api_key' | 'anonymous'` (cùng định nghĩa với `modules/release-flags/routes.ts:84-93`).
+- **Human_Principal**: `approvalDeciderFromAuth(auth).kind === 'human'`
+  (`apps/cms/src/services/governed-capabilities.ts:231-243`): nhân viên đã đăng nhập; không
+  phải API key, OAuth token của connector, phiên end-user hay principal ẩn danh. E01 không tự
+  định nghĩa lại (review C8). Principal Cloudflare Access không có `userId` nội bộ không phải
+  Human_Principal.
 - **Governed_Path**: mọi lời gọi đi qua `AISecureHarness` (Copilot, `/api/v1/mcp`, agent run,
   MCP stdio ở chế độ governed).
 
@@ -82,25 +90,30 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
 2. `verifyFeature(key)` SHALL chạy các check pha `verify` và trả `{ ok, findings[], checkedAt }`.
 3. Cả hai SHALL **chỉ đọc**: không ghi DB, không gọi mạng ra ngoài, không đổi cache ngoài cache
    đọc sẵn có. Check tuỳ biến SHALL chạy trong transaction `READ ONLY`.
-4. Engine SHALL tự sinh các Finding sau từ descriptor, không cần epic viết tay:
+4. Engine SHALL tự sinh các Finding sau từ descriptor, không cần epic viết tay. "Bật lên" =
+   Change làm Feature hoặc một công tắc phụ chuyển sang bật. Một Change chỉ tắt, xoá lựa chọn
+   hoặc sửa cấu hình SHALL không bao giờ bị các dòng có đánh dấu † chặn (review C4):
 
    | code | severity | khi nào |
    |---|---|---|
-   | `FLAG_NOT_RELEASED` | blocker | Change bật một Switch mà Release_Gate đang tắt; `data.releasedBy`, `remediation.actor = 'operator'` |
-   | `FLAG_NOT_SITE_TOGGLE` | blocker | Switch không `siteToggle` |
+   | `FLAG_NOT_RELEASED` | blocker | Change đặt `true` cho Switch mà Release_Gate đang tắt; `data.releasedBy`, `remediation.actor = 'operator'` |
+   | `FLAG_NOT_SITE_TOGGLE` | blocker | Change chạm Switch không `siteToggle` |
    | `HUMAN_ONLY_SWITCH` | blocker (đường agent) | Change chạm Gate_Switch |
-   | `DEPENDENCY_DISABLED` | blocker | Feature trong `dependsOn` đang tắt ở site |
+   | `DEPENDENCY_DISABLED` † | blocker khi bật lên; warning khi đang bật sẵn | Feature trong `dependsOn` đang tắt ở site |
    | `DEPENDENT_ENABLED` | warning | tắt một Feature mà Feature khác đang bật phụ thuộc vào |
-   | `MIGRATION_PENDING` | blocker | tag trong `requires.migrations` chưa áp |
-   | `ENV_MISSING` | blocker | biến trong `requires.env` vắng (chỉ nêu **tên**, không bao giờ giá trị) |
-   | `PROVIDER_MISSING` | blocker | provider runtime trong `requires.providers` vắng |
-   | `CONFIG_INVALID` | blocker | giá trị Config_Field (hiện tại hoặc đề xuất) không qua schema; `data.path` |
+   | `MIGRATION_PENDING` † | blocker khi bật lên; warning khi đang bật sẵn | tag trong `requires.migrations` chưa áp |
+   | `ENV_MISSING` † | blocker khi bật lên; warning khi đang bật sẵn | biến trong `requires.env` vắng (chỉ nêu **tên**) |
+   | `PROVIDER_MISSING` † | blocker khi bật lên; warning khi đang bật sẵn | provider trong `requires.providers` chưa cấu hình |
+   | `CONFIG_INVALID` | blocker cho field mà Change **đặt**; field khác đang sai: warning (preflight), blocker (verify) | giá trị không qua schema; `data.path` |
    | `UNKNOWN_TARGET` | blocker | Change nêu flag/field không thuộc Feature |
-   | `NO_CHANGE` | blocker | Change không đổi giá trị nào |
+   | `NO_CHANGE` | blocker | Change không đổi giá trị lưu nào |
    | `CHECK_ERROR` | warning (preflight) / blocker (verify) | một check ném lỗi hoặc quá hạn; không lộ chi tiết lỗi |
 
+   Ở `verify` (không có Change), các dòng † là blocker khi Feature đang bật.
 5. Mỗi check SHALL có hạn 2 giây; cả lượt SHALL có hạn 10 giây; quá hạn → `CHECK_ERROR` cho
-   check đó, các check còn lại vẫn chạy.
+   check đó, các check còn lại vẫn chạy. Mỗi check tuỳ biến SHALL chạy trong transaction
+   `READ ONLY` **riêng** có `statement_timeout`, để một check hỏng không làm hỏng check sau
+   (review C6).
 6. `code` của Finding là hợp đồng ổn định: đổi tên một code là breaking change, phải ghi
    CHANGELOG.
 7. Một check của Feature SHALL không đọc dữ liệu của site khác; test hai site SHALL chứng minh.
@@ -109,10 +122,12 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
 
 1. Mọi Change được áp SHALL ghi đúng một Feature_Change trong **cùng transaction** với việc
    ghi giá trị; ghi lịch sử thất bại SHALL làm cả Change thất bại (`HISTORY_UNAVAILABLE`).
-2. Ngoại lệ duy nhất: `PUT /api/v1/release-flags/site` gặp lỗi "bảng chưa tồn tại" (code N trên
-   schema N−1) SHALL vẫn ghi lựa chọn như trước v2.7.0 và log cảnh báo.
-3. Feature_Change SHALL lưu cho từng đích: giá trị **trước** và **sau** (`null` = chưa từng
-   chọn / field vắng), cùng `source`, actor, agent đề xuất, `approvalId`, `reason`,
+2. Ngoại lệ: hai đường ghi có từ trước v2.7.0 — `PUT /api/v1/release-flags/site` và
+   `POST`/`DELETE /api/v1/settings` — gặp lỗi "bảng chưa tồn tại" (code N trên schema N−1) SHALL
+   vẫn ghi giá trị như trước và log cảnh báo. Mọi đường mới fail closed (review C14).
+3. Feature_Change SHALL lưu cho từng đích: **giá trị lưu** trước và sau. Với flag, `null` = site chưa
+   chọn. Với Config_Field, field vắng được ghi là **vắng** (không có `before`/`after`), không
+   phải `null`, cùng `source`, actor, agent đề xuất, `approvalId`, `reason`,
    `schemaVersion` của descriptor, phiên bản CMS.
 4. Bảng SHALL chỉ thêm (append-only): không route, skill hay service nào sửa hoặc xoá dòng.
 5. `PUT /api/v1/release-flags/site` SHALL ghi Feature_Change (`source: 'rest_flags'`), mỗi
@@ -120,21 +135,25 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
 6. `POST /api/v1/settings` và `DELETE /api/v1/settings/:key` trên một settings key do catalog
    quản lý SHALL ghi Feature_Change (`source: 'settings_api'`) cho các đích thực sự đổi giá trị.
 7. `GET /api/v1/system/feature-catalog/changes` và skill `listFeatureChanges` SHALL liệt kê theo
-   thời gian giảm dần, lọc `feature`, phân trang cursor (`limit` ≤ 100), chỉ site admin.
+   `id` (uuidv7) giảm dần, lọc `feature`, phân trang cursor là `id` (`limit` ≤ 100; review C12), chỉ site admin.
 8. Bảng SHALL có `site_id`, có trong `rls-policies.sql`, id `uuidv7`, và có test cô lập hai site.
 
 ## Requirement 5 — Áp Change (Enable / Disable / Modify)
 
 1. Mọi đường ghi (REST, skill, `PUT /release-flags/site`) SHALL gọi chung
    `FeatureChangeService.apply`; skill không được có ít phép kiểm hơn REST.
-2. `apply` SHALL: khoá theo site, đọc giá trị hiện tại, kiểm Fingerprint (khi có), chạy
-   preflight, từ chối khi có `blocker`, ghi **merge theo field** (không thay cả object), ghi
-   Feature_Change, rồi làm mới cache sau commit.
+2. `apply` SHALL: chạy check tuỳ biến và đọc đầu vào mức instance **trước** khi lấy khoá; rồi
+   trong một transaction: khoá theo site, đọc giá trị lưu hiện tại (`FOR UPDATE`), kiểm
+   Fingerprint (khi có), chạy check `core.*`, từ chối khi có `blocker`, ghi **merge theo field**
+   (không thay cả object), ghi Feature_Change; rồi làm mới cache sau commit. Không query nào
+   ngoài transaction đó được chạy trong lúc giữ khoá (review C7, C18).
+   `PUT /release-flags/site` SHALL không chạy preflight: chỉ phép kiểm Gate_Switch; gửi lại
+   cùng giá trị SHALL trả 200 và không ghi lịch sử (review C5).
 3. Ghi một Config_Field SHALL không làm mất field anh em trong cùng settings object; ghi một
    Switch SHALL không làm mất Switch khác. Test SHALL chứng minh bằng hai Change đồng thời vào
    hai field của cùng object.
 4. `POST /api/v1/system/feature-catalog/features/:key/changes` SHALL chỉ cho site admin; body
-   `{ flags?, config?, reason, expectedFingerprint? }`.
+   `{ flags?, config?, unset?, reason, expectedFingerprint? }`.
 5. Lỗi có mã:
 
    | code | HTTP | nghĩa |
@@ -159,7 +178,7 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
    `agent_approvals`; không bao giờ chạy trực tiếp, ở mọi mức autonomy. Chúng thuộc
    `NEVER_AUTONOMOUS_SKILLS` và khai `humanOnly: true` (E02 slice 1).
 2. Trước khi park, harness SHALL chạy `precheck` của skill; `precheck` thất bại → `denied` kèm
-   mã, **không** tạo approval. `precheck` kiểm: flag `feature-lifecycle.agent-writes` đang bật
+   mã, **không** tạo approval — ở cả `execute` lẫn nhánh legacy (review C16). `precheck` kiểm: flag `feature-lifecycle.agent-writes` đang bật
    cho site (`FEATURE_DISABLED`), requester là site admin (`FORBIDDEN`), Feature tồn tại,
    không chạm Gate_Switch (`HUMAN_ONLY_SWITCH`), preflight không có `blocker`
    (`PREFLIGHT_FAILED`), Fingerprint khớp (`STALE_PROPOSAL`).
@@ -190,7 +209,9 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
    SHALL bị từ chối `403 HUMAN_REQUIRED` ở: `PUT /release-flags/site`,
    `POST /system/feature-catalog/features/:key/changes`,
    `POST /system/feature-catalog/changes/:id/rollback`, `POST /settings`. Siết (đặt `false`,
-   `null`, hoặc xoá key) vẫn cho mọi admin principal.
+   `null`, hoặc xoá key) vẫn cho mọi admin principal. Trên hai route **mới** của catalog, mọi
+   thay đổi (bất kể hướng) vào Config_Field `agentProposable: false` SHALL đòi Human_Principal
+   (review C17).
 4. Flag `humanOnly` SHALL không đặt được mặc định cấp organization
    (`organizationDefaultable` trả `false`).
 5. Config import (`POST /config/import`, GitOps) và `POST /admin/restore` do principal không
@@ -203,7 +224,8 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
 
 1. `ConfigService.upsertSetting` / `deleteSetting` SHALL từ chối mọi settings key do catalog
    quản lý với `SETTING_MANAGED` (403), thông điệp trỏ sang `proposeFeatureChange`. Tập key
-   gồm ít nhất `release.flags`, `contentOs`, `aiDecisions` — sinh từ registry, không chép tay.
+   gồm ít nhất `release.flags`, `contentOs`, `aiDecisions` — sinh từ registry, không chép tay. Skill `upsertSetting` /
+   `deleteSetting` SHALL khai `precheck` từ chối các key này trước khi park (review C15).
 2. Phép từ chối SHALL mặc định bật (fail closed): một call site mới dựng `ConfigService` mà
    không truyền gì vẫn bị từ chối ba key trên.
 3. `assertSettingWritable` SHALL **không** từ chối các key này: `POST /settings` (Studio:
@@ -238,7 +260,9 @@ Không có code sản phẩm trong spec này. Điều chưa kiểm trong code đ
    chạy trên schema N.
 2. Descriptor SHALL mang `schemaVersion`; mỗi Feature_Change lưu version lúc ghi. v2.7.0
    **không** có normaliser/migrator cấu hình (ngoài phạm vi, xem design §12).
-3. Skill `getUpgradeStatus` và `preflightUpgrade` SHALL chỉ đọc, gọi cùng service với
+3. Skill `getUpgradeStatus` và `preflightUpgrade` SHALL không yêu cầu upgrade; mô tả của chúng
+   SHALL nói rõ chúng có thể chốt một yêu cầu đã xong và có đọc release manifest qua mạng
+   (review C13). Chúng gọi cùng service với
    `GET /system/upgrade` và `/preflight`, và chỉ cho requester là bootstrap admin dạng người
    (`FORBIDDEN` với mọi principal khác, kể cả API key) — giống `modules/upgrade/routes.ts:44-52`.
 4. Không skill nào SHALL yêu cầu upgrade (`POST /system/upgrade` vẫn chỉ dành cho người).

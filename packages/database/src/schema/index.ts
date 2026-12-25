@@ -39,3 +39,4 @@ export * from './upgrades';
 export * from './coedit';
 export * from './realtime';
 export * from './forms';
+export * from './feature-catalog';

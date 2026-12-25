@@ -90,6 +90,7 @@ const UpdatesPage = lazy(() => import('./modules/settings/updates-page').then((m
 const ReleaseFlagsPage = lazy(() =>
   import('./modules/settings/release-flags-page').then((m) => ({ default: m.ReleaseFlagsPage })),
 );
+const FeaturesPage = lazy(() => import('./modules/settings/features-page').then((m) => ({ default: m.FeaturesPage })));
 const AgentHarnessPage = lazy(() => import('./modules/settings/agent-harness-page').then((m) => ({ default: m.AgentHarnessPage })));
 const MissionControlPage = lazy(() => import('./modules/mission-control/index-page').then((m) => ({ default: m.MissionControlPage })));
 const MissionControlInboxPage = lazy(() => import('./modules/mission-control/inbox-page').then((m) => ({ default: m.InboxPage })));
@@ -955,6 +956,12 @@ const releaseFlagsRoute = createRoute({
   component: withSuspense(ReleaseFlagsPage),
 });
 
+const featuresRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'features',
+  component: withSuspense(FeaturesPage),
+});
+
 const agentHarnessRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'agent-harness',
@@ -1177,6 +1184,12 @@ const adminPathReleaseFlagsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'release-flags',
   component: withSuspense(ReleaseFlagsPage),
+});
+
+const adminPathFeaturesRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'features',
+  component: withSuspense(FeaturesPage),
 });
 
 const adminPathAgentHarnessRoute = createRoute({
@@ -1669,6 +1682,7 @@ const routeTree = rootRoute.addChildren([
       marketplaceRoute,
       updatesRoute,
       releaseFlagsRoute,
+      featuresRoute,
       agentHarnessRoute,
     ]),
     automationFlowsRoute,
@@ -1766,6 +1780,7 @@ const routeTree = rootRoute.addChildren([
       adminPathMarketplaceRoute,
       adminPathUpdatesRoute,
       adminPathReleaseFlagsRoute,
+      adminPathFeaturesRoute,
       adminPathAgentHarnessRoute,
     ]),
     adminPathAutomationFlowsRoute,

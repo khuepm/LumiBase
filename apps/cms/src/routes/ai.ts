@@ -9,8 +9,11 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { buildAgentNotifier } from '../modules/notifications/notify-context';
+import { managedSettingsKeys } from '../modules/feature-catalog/catalog';
+import { FEATURE_CATALOG } from '../modules/feature-catalog/registry';
 import { backendTemplateToolsFor } from './backend-templates';
 import { formToolsFor } from '../modules/forms/routes';
+import { featureLifecycleToolsFor } from '../modules/feature-catalog/tool-context';
 import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { AISecureHarness } from '../services/ai-harness';
 import { systemDbFor } from '../middleware/db';
@@ -219,6 +222,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
       siteId,
       environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
       env: c.env as unknown as Record<string, unknown>,
+      managedKeys: managedSettingsKeys(FEATURE_CATALOG),
       onSettingChange: (change) => emitSettingEvent(c, change, siteId, 'agent'),
     }),
     extensionsService: new ExtensionsService({
@@ -239,6 +243,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     backendTemplates: backendTemplateToolsFor(c),
     // Approved `createForm` / `updateForm` (#870) execute here.
     forms: formToolsFor(c),
+    featureLifecycle: featureLifecycleToolsFor(c),
   });
 }
 

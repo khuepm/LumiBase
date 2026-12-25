@@ -64,6 +64,10 @@ export const featureDescriptor = defineFeature({
 });
 ```
 
+A feature without a `flag` has no single "on". If a config field is what switches it on (like
+`enabled` of `ai-decisions`), an unmet `requires` is only a warning; return a `fail` from a check of
+your own where it must block.
+
 `defineFeature` throws on a malformed descriptor, so importing the file in a unit test is enough
 to validate it. Then run:
 

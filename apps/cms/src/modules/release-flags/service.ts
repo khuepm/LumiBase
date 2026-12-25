@@ -27,7 +27,7 @@ import {
 } from './state';
 import { asRecord, composeSiteValues, groupSiteChanges } from './storage';
 import { loadSiteOrganizationReleaseValues, resetOrganizationReleaseStateForTests } from './organization';
-import { parseReleaseFlagOverrides, resolveReleaseFlag, type ReleaseFlagState } from './resolver';
+import { parseReleaseFlagOverrides, resolveReleaseFlag, type ReleaseFlagState, type ReleaseInputs } from './resolver';
 
 export { loadAcceptedManifest, trustedAcceptedManifest, type ReleaseEnv, type StoredManifest } from './state';
 
@@ -406,18 +406,19 @@ export async function invalidateSiteReleaseValues(
  * every other field of the object stays. One SQL statement per object, so
  * concurrent writers to different fields never lose each other's value. Takes
  * a transaction and touches no cache: call {@link refreshSiteReleaseCache}
- * once the write is committed.
+ * once the write is committed. Returns each object as it is now stored.
  */
 export async function writeSiteSettingsFields(
   db: Database,
   siteId: string,
   changes: ReadonlyMap<string, { readonly set: Readonly<Record<string, unknown>>; readonly cleared: readonly string[] }>,
-): Promise<void> {
+): Promise<Map<string, unknown>> {
+  const stored = new Map<string, unknown>();
   for (const [settingsKey, { set, cleared }] of changes) {
     const clearedArray = cleared.length
       ? sql`ARRAY[${sql.join(cleared.map((k) => sql`${k}`), sql`, `)}]::text[]`
       : sql`'{}'::text[]`;
-    await db
+    const [row] = await db
       .insert(settings)
       .values({ siteId, key: settingsKey, value: set, scope: 'site' })
       .onConflictDoUpdate({
@@ -426,8 +427,11 @@ export async function writeSiteSettingsFields(
           value: sql`(CASE WHEN jsonb_typeof(${settings.value}) = 'object' THEN ${settings.value} ELSE '{}'::jsonb END - ${clearedArray}) || ${JSON.stringify(set)}::jsonb`,
           updatedAt: new Date(),
         },
-      });
+      })
+      .returning({ value: settings.value });
+    stored.set(settingsKey, row?.value);
   }
+  return stored;
 }
 
 /**
@@ -477,6 +481,41 @@ export async function saveSiteReleaseValues(
 
 const warnedOverrides = new Set<string>();
 
+/** Everything a decision depends on except the site's own choices. */
+export type InstanceReleaseInputs = Omit<ReleaseInputs, 'siteValues'>;
+
+/** Load the operator's overrides, the accepted manifest and the defaults of the site's organization. */
+export async function loadInstanceReleaseInputs(args: {
+  systemDb: Database;
+  cache: CacheProvider | null | undefined;
+  siteId: string | null;
+  env: ReleaseEnv;
+  registry?: ReadonlyMap<string, ReleaseFlagDefinition>;
+}): Promise<InstanceReleaseInputs> {
+  const registry = args.registry ?? RELEASE_FLAGS;
+  const { overrides, ignored } = parseReleaseFlagOverrides(args.env.LUMIBASE_RELEASE_FLAGS, registry);
+  for (const entry of ignored) {
+    if (warnedOverrides.has(entry)) continue;
+    warnedOverrides.add(entry);
+    console.warn('[release-flags] ignoring LUMIBASE_RELEASE_FLAGS entry', { entry });
+  }
+  const [manifest, organizationValues] = await Promise.all([
+    loadAcceptedManifest(args.systemDb).then((stored) => trustedAcceptedManifest(stored, args.env)),
+    args.siteId
+      ? loadSiteOrganizationReleaseValues(args.systemDb, args.cache, args.siteId, registry)
+      : Promise.resolve({}),
+  ]);
+  return { envOverrides: overrides, manifestFlags: manifest?.flags ?? null, organizationValues };
+}
+
+/** Resolve every declared flag. */
+export function resolveReleaseFlags(
+  inputs: ReleaseInputs,
+  registry: ReadonlyMap<string, ReleaseFlagDefinition> = RELEASE_FLAGS,
+): Map<string, ReleaseFlagState> {
+  return new Map([...registry.values()].map((def) => [def.key, resolveReleaseFlag(def, inputs)]));
+}
+
 /** Evaluate every declared flag for one site. */
 export async function evaluateReleaseFlags(args: {
   systemDb: Database;
@@ -487,23 +526,11 @@ export async function evaluateReleaseFlags(args: {
   registry?: ReadonlyMap<string, ReleaseFlagDefinition>;
 }): Promise<Map<string, ReleaseFlagState>> {
   const registry = args.registry ?? RELEASE_FLAGS;
-  const { overrides, ignored } = parseReleaseFlagOverrides(args.env.LUMIBASE_RELEASE_FLAGS, registry);
-  for (const entry of ignored) {
-    if (warnedOverrides.has(entry)) continue;
-    warnedOverrides.add(entry);
-    console.warn('[release-flags] ignoring LUMIBASE_RELEASE_FLAGS entry', { entry });
-  }
-  const [manifest, siteValues, organizationValues] = await Promise.all([
-    loadAcceptedManifest(args.systemDb).then((stored) => trustedAcceptedManifest(stored, args.env)),
+  const [instance, siteValues] = await Promise.all([
+    loadInstanceReleaseInputs(args),
     args.siteId ? loadSiteReleaseValues(args.db, args.cache, args.siteId, registry) : Promise.resolve({}),
-    args.siteId
-      ? loadSiteOrganizationReleaseValues(args.systemDb, args.cache, args.siteId, registry)
-      : Promise.resolve({}),
   ]);
-  const inputs = { envOverrides: overrides, manifestFlags: manifest?.flags ?? null, siteValues, organizationValues };
-  const states = new Map<string, ReleaseFlagState>();
-  for (const def of registry.values()) states.set(def.key, resolveReleaseFlag(def, inputs));
-  return states;
+  return resolveReleaseFlags({ ...instance, siteValues }, registry);
 }
 
 /** Test hook: forget process-level state. */

@@ -27,11 +27,16 @@ import {
   settings,
   translations,
   webhooks,
+  type Database,
 } from '@lumibase/database';
 import { and, eq } from 'drizzle-orm';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { stream } from 'hono/streaming';
 import type { AppEnv } from '../env';
+import { lockFeatureChanges } from '../modules/feature-catalog/change-service';
+import { HUMAN_ONLY_SETTINGS_KEYS, isHumanPrincipal, withoutLoosenings } from '../modules/release-flags/human-only';
+import { RELEASE_FLAGS } from '../modules/release-flags/registry';
+import { invalidateSiteReleaseValues } from '../modules/release-flags/service';
 import { resolveSiteAdminAccess } from '../services/site-admin-access';
 import { assertSettingWritable, SettingWriteError } from '../services/settings-write-guard';
 import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
@@ -188,6 +193,8 @@ adminRouter.post('/restore', async (c) => {
   }
 
   let restored = 0;
+  const keptKeys: string[] = [];
+  const humanPrincipal = isHumanPrincipal(c.get('auth'));
   const restoreLimits = environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined);
 
   try {
@@ -216,6 +223,22 @@ adminRouter.post('/restore', async (c) => {
             } catch (err) {
               if (err instanceof SettingWriteError) continue;
               throw err;
+            }
+            // Same rule as config import: only a person's restore may switch on a `humanOnly` flag.
+            if (!humanPrincipal) {
+              const key = String(row['key']);
+              if (HUMAN_ONLY_SETTINGS_KEYS.has(key)) {
+                keptKeys.push(key);
+                continue;
+              }
+              await lockFeatureChanges(tx as unknown as Database, siteId);
+              const [current] = await tx
+                .select({ value: settings.value })
+                .from(settings)
+                .where(and(eq(settings.siteId, siteId), eq(settings.key, key)));
+              const { value, kept } = withoutLoosenings(key, current?.value, row['value'], RELEASE_FLAGS);
+              row['value'] = value;
+              keptKeys.push(...kept);
             }
             await tx
               .insert(settings)
@@ -302,8 +325,17 @@ adminRouter.post('/restore', async (c) => {
     throw err;
   }
 
+  await invalidateSiteReleaseValues(c.get('runtime')?.cache, siteId);
+
   return c.json({
-    data: { restored, siteId, restoredAt: new Date().toISOString() },
+    data: {
+      restored,
+      siteId,
+      restoredAt: new Date().toISOString(),
+      ...(keptKeys.length > 0
+        ? { warnings: [{ code: 'SETTING_HUMAN_ONLY_FIELD', message: `Only a signed-in person may switch on or change ${keptKeys.join(', ')}. The site keeps its value.` }] }
+        : {}),
+    },
   });
 });
 

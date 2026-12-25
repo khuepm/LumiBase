@@ -102,6 +102,8 @@ export const ADMIN_CHANGE_AUDIT_EXCLUSIONS: Readonly<Record<string, string>> = {
   '/api/v1/dashboard':
     'Per-user Studio home layouts are personal preferences; the site-default layout routes audit themselves (`dashboard_default_set` / `dashboard_default_cleared`).',
   '/api/v1/realtime': 'Mints short-lived subscription tickets; stores no configuration.',
+  '/api/v1/system/feature-catalog':
+    'Every change and rollback audits itself (`feature.change_applied` / `feature.change_rolled_back`) and has a history row; preflight is a POST that changes nothing.',
   '/api/v1/system/upgrade':
     'Instance-wide, not site-scoped; the upgrade routes audit each request themselves at instance scope (`system.upgrade_requested` / `system.upgrade_request_failed`).',
   '/api/v1/typegen': 'Read-only type generation; has no mutating route.',

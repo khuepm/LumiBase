@@ -51,6 +51,7 @@ Các file schema được chia theo domain:
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
 | `instance.ts` | `lumibase_instance_provisionings` |
+| `feature-catalog.ts` | `lumibase_feature_changes` |
 
 Trong `lumibase_form_submissions`, `notify_status` là `none`, `pending`, `sent`, `failed` hoặc `suppressed` (vượt giới hạn email mỗi giờ của biểu mẫu). Xem [Biểu mẫu](./features/forms.md).
 
@@ -105,6 +106,8 @@ Unique index: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, 
 **Chính sách định danh email (migration `0027`).** Tầng instance nằm ở `system_state.email_identity_mode` (`exact` | `root`, mặc định `exact`; instance hiện có được backfill thành `exact`, nên nâng cấp không đổi hành vi). Mọi writer — route, SCIM, setup, seed, bản app cũ — đều có cùng giá trị cột dẫn xuất vì trigger tính chúng: `lumibase_users_email_identity()` trên `users` (đọc singleton `FOR SHARE`), `lumibase_user_sites_identity_key()` trên `user_sites` (đọc site `FOR SHARE`) và `lumibase_users_rekey_memberships()` sau khi đổi email. Endpoint đổi policy giữ `FOR UPDATE` trên cùng các hàng đó, nên không hàng nào bị gán khoá theo policy cũ. Xem [Quản lý người dùng](./security/user-management.md) và `/api/v1/admin/email-identity` trong API spec.
 
 **Release manifest (migration `0043`).** `release_manifests` là bảng một dòng (`id = 'current'`, ép bằng CHECK) với `issued_at_ms` (bigint) và `manifest` (jsonb: envelope như khi nhận, `flags` đã xác minh, `issuedAt`, `acceptedAt`, `source` `push` | `pull`, `acceptedBy`). Bảng giữ manifest phát hành có chữ ký gần nhất mà deployment đã chấp nhận, chỉ được ghi sau khi xác minh Ed25519 bằng một câu upsert chỉ cập nhật khi `issued_at_ms` lớn hơn hẳn. Bảng không có `site_id`: cổng phát hành thuộc về deployment. Đây là bảng riêng chứ không phải một cột của `system_state` vì Drizzle liệt kê mọi cột đã khai báo trong câu INSERT, nên thêm cột vào `system_state` sẽ làm hỏng câu INSERT lúc khởi động của image chạy trên schema trước đó. Lựa chọn theo site nằm trong `settings` với key `release.flags`. Xem [Release flags](./features/release-flags.md).
+
+**Thay đổi tính năng (migration `0095`).** `lumibase_feature_changes` là lịch sử chỉ thêm của feature catalog, mỗi dòng là một thay đổi của một tính năng: `id` (uuidv7), `site_id`, `feature_key`, `kind` (`change` | `rollback`), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`), `targets` (jsonb: từng công tắc hoặc trường cấu hình với giá trị trước và sau; vắng key nghĩa là không có gì được lưu), `reason`, `actor_type` (`user` | `api_key`) cùng `actor_user_id` / `actor_api_key_id`, `requested_by_agent` / `requested_by_user_id` / `approval_id` cho thay đổi do agent đề xuất, `reverts_change_id`, `descriptor_schema_version`, `cms_version` và `created_at`. Unique index một phần trên `(site_id, reverts_change_id)` chỉ cho một lần hoàn tác mỗi thay đổi. Id của người thực hiện không có khoá ngoại, nên lịch sử còn lại sau khi tài khoản bị xoá. Bảng có trong `rls-policies.sql`. Xem [Vòng đời tính năng](./features/feature-lifecycle.md).
 
 ### `teams` / `team_members`
 - `teams`: `id`, `siteId`, `name`, `description`.
@@ -771,6 +774,17 @@ organization của origin). Ba bảng ghép nó với origin. Xem
 
 Cả ba bảng nằm trong danh sách RLS `site_isolation`. Site con còn mang setting
 dành riêng `environment.origin` (`{ originSiteId, key }`).
+
+## 11h. Lịch sử thay đổi tính năng (`feature-catalog.ts`, migration `0095`)
+
+### `lumibase_feature_changes`
+- `id` (uuidv7, nên cũng là thứ tự thời gian và con trỏ phân trang), `siteId` (FK cascade), `featureKey`, `kind` (`change` | `rollback`, CHECK), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`, CHECK).
+- `targets` (jsonb): từng công tắc hoặc trường config mà thay đổi chạm tới, kèm giá trị trước và sau. Với flag, `null` nghĩa là site chưa từng chọn. Với trường config, `null` là một giá trị; trường chưa được đặt thì không có thuộc tính `before` / `after`.
+- `actorType` (`user` | `api_key`, CHECK), `actorUserId`, `actorApiKeyId`: principal có thẩm quyền đã ghi thay đổi. `requestedByAgent`, `requestedByUserId`, `approvalId`: ai đã yêu cầu, khi bên yêu cầu là agent. Không có khoá ngoại, nên xoá một user không xoá bằng chứng.
+- `reason`, `revertsChangeId` (có giá trị đúng khi `kind = 'rollback'`, CHECK), `descriptorSchemaVersion`, `cmsVersion`, `createdAt`.
+- Unique `(siteId, revertsChangeId)` khi có giá trị: một thay đổi chỉ được rollback nhiều nhất một lần. Index `(siteId, id)` và `(siteId, featureKey, id)`.
+
+Chỉ ghi thêm: không code nào sửa hay xoá một dòng, và rollback là một dòng mới. Lịch sử bắt đầu từ thay đổi đầu tiên trên phiên bản này; không backfill gì. Bảng nằm trong danh sách RLS `site_isolation`, nên hãy áp lại `rls-policies.sql` sau khi migrate nếu bạn dùng file đó.
 
 ## 12. Indexing & RLS
 

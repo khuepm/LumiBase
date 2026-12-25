@@ -26,6 +26,7 @@ import {
   type AgentNotificationKind,
 } from '../modules/notifications/agent-notifications';
 import { jobDbFor } from '../platform/database';
+import { featureLifecycleToolsForJob } from '../modules/feature-catalog/tool-context';
 
 /**
  * Async agent run execution (Content OS task 3 / Req 3.2).
@@ -91,6 +92,8 @@ export interface AgentRunJobPayload {
 
 export interface AgentRunWorkerDeps {
   db: Database;
+  /** The instance's own database when `db` is a site's; set by `processAgentRunJob`. */
+  systemDb?: Database;
   /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
   tenantGate?: SiteWorkGate;
   cache?: CacheProvider;
@@ -250,7 +253,7 @@ export async function processAgentRunJob(
   // Before anything reads or claims the run: the site's own database, or a
   // rejection the queue retries. Never the default database by fallback.
   const db = await jobDbFor(deps.db, payload.siteId);
-  if (db !== deps.db) deps = { ...deps, db };
+  if (db !== deps.db) deps = { ...deps, db, systemDb: deps.db };
   if (!deps.runtime) return executeAgentRunJob(deps, payload);
   const source = backgroundUsageSource({ runtime: deps.runtime, db: deps.db, siteId: payload.siteId });
   return runWithUsageScope(source, () => executeAgentRunJob(deps, payload));
@@ -405,6 +408,14 @@ async function executeAgentRunJob(
     // Platform write ceilings (AGENT_MAX_WRITES_PER_MINUTE …): on Workers the
     // bindings are not in `process.env`, so the worker's env is passed through.
     env: deps.env,
+    featureLifecycle: featureLifecycleToolsForJob({
+      db: deps.db,
+      systemDb: deps.systemDb ?? deps.db,
+      siteId: payload.siteId,
+      runtime: deps.runtime,
+      env: deps.env,
+      principal: payload.principal?.type === 'dev' ? 'dev-admin' : payload.principal ? (capabilities.permissionContext ?? null) : null,
+    }),
     // A queued run that parks (an approval, or an `askUser` question, #710)
     // must reach a person the same way a request-path run does. No Durable
     // Object namespace here, so delivery is Web Push only; the inbox poll

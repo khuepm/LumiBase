@@ -16,6 +16,8 @@ import type { AppEnv } from '../env';
 import { isAdminPrincipal } from '../middleware/control-plane-access-guard';
 import { auditSecurityGuardDenied } from '../middleware/security-audit';
 import { buildAgentNotifier } from '../modules/notifications/notify-context';
+import { managedSettingsKeys } from '../modules/feature-catalog/catalog';
+import { FEATURE_CATALOG } from '../modules/feature-catalog/registry';
 import { AccessService } from '../services/access-service';
 import { lazyAttachmentReader } from '../services/ai-attachments';
 import { AISecureHarness, CORE_SKILLS, isControlPlaneSkill, skillCatalog } from '../services/ai-harness';
@@ -38,7 +40,9 @@ import { mcpResourceContext } from '../middleware/mcp-oauth';
 import { backendTemplateToolsFor } from './backend-templates';
 import { formToolsFor } from '../modules/forms/routes';
 import { FORM_TOOL_NAMES } from '@lumibase/contracts';
+import { featureLifecycleToolsFor } from '../modules/feature-catalog/tool-context';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
+import { FEATURE_LIFECYCLE_TOOL_NAMES } from '@lumibase/contracts/feature-catalog';
 import { DECISION_CAPABILITY, principalRefFromAuth, satisfiesCapability } from '../services/effective-capability-service';
 import { governedResources, isLumibaseResourceUri, resolveResourceRead } from '../services/mcp-resources';
 import {
@@ -169,7 +173,7 @@ async function handleMcp(c: Context<AppEnv>) {
   const externalTools = await siteExternalToolRegistry({ db, siteId, ...(extensionMcp ? { preloaded: extensionMcp } : {}) });
   const registry = new ToolRegistryService(db, siteId, skillCatalog(externalTools));
   const backendTemplates = backendTemplateToolsFor(c);
-  const adminToolNames = new Set<string>([...BACKEND_TEMPLATE_TOOL_NAMES, ...FORM_TOOL_NAMES]);
+  const adminToolNames = new Set<string>([...BACKEND_TEMPLATE_TOOL_NAMES, ...FORM_TOOL_NAMES, ...FEATURE_LIFECYCLE_TOOL_NAMES]);
   const runToolNames = new Set<string>(AGENT_RUN_TOOL_NAMES);
   const harness = new AISecureHarness({
     retrieval: retrievalServiceForRequest(c),
@@ -197,6 +201,7 @@ async function handleMcp(c: Context<AppEnv>) {
       siteId,
       environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
       env: c.env as unknown as Record<string, unknown>,
+      managedKeys: managedSettingsKeys(FEATURE_CATALOG),
       onSettingChange: (change) => emitSettingEvent(c, change, siteId, 'agent'),
     }),
     extensionsService: new ExtensionsService({
@@ -219,6 +224,7 @@ async function handleMcp(c: Context<AppEnv>) {
     agentRuns: { access: () => runAccessForTransport(c), read: new AgentRunReadService(db, siteId) },
     // Forms (#870): same services, admin gate and release flag as REST.
     forms: formToolsFor(c),
+    featureLifecycle: featureLifecycleToolsFor(c),
   });
 
   // Capabilities come from the live RBAC bundle, not from `auth.roles` (#472).
@@ -292,8 +298,9 @@ async function handleMcp(c: Context<AppEnv>) {
         // every call), but a tool that reaches a third party should not be
         // discoverable by a token that could never use it.
         .filter((tool) => !tool.external || (grant.allowed && satisfiesCapability(grant.capabilities, tool.external.capability)))
-        // Backend template (#906) and forms (#870) tools are for site admins, as
-        // their REST routes are: hidden from anyone else, and refused if called anyway.
+        // Backend template (#906), forms (#870) and feature catalog tools are for site
+        // admins, as their REST routes are: hidden from anyone else, and refused if
+        // called anyway.
         .filter((tool) => !adminToolNames.has(tool.name) || showAdminTools)
         .filter((tool) => showRunTools || !runToolNames.has(tool.name))
         .map((tool) => ({

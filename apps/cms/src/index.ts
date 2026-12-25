@@ -162,6 +162,7 @@ import { auditRouter } from './modules/audit/routes';
 import { contentIntegrityRouter } from './modules/content-integrity/routes';
 import { cdcRouter } from './modules/cdc';
 import { releaseFlagsRouter } from './modules/release-flags';
+import { featureCatalogRouter } from './modules/feature-catalog';
 import { upgradeRouter } from './modules/upgrade';
 import { cdcFeedRouter } from './modules/cdc/change-feed/routes';
 import { lumibaseFirebaseSyncRouter } from './modules/lumibase-firebase-sync';
@@ -608,6 +609,10 @@ api.route('/system', systemFeaturesRouter);
 // the bootstrap admin as a person (never an API key): the request asks the
 // operator's deploy hook to replace the code for every site.
 api.route('/system/upgrade', upgradeRouter);
+// Feature catalog (feature-lifecycle): what features the CMS has, their state on
+// this site, and changing them with checks, history and rollback. Control-plane
+// and site-admin only. Unrelated to `/system/features` above.
+api.route('/system/feature-catalog', featureCatalogRouter);
 
 // ClickHouse CDC control-plane surface (`/api/v1/cdc/*`) — clickhouse-cdc
 // task 12.2; Req 1.1; design "CDC API Routes" §7. Mounted on the

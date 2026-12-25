@@ -61,6 +61,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   index over the whole of `lumibase_agent_runs`, and API key requests and agent runs wait until it commits: with millions of
   runs, use a maintenance window. Do not drop the columns when rolling back.
 - `GET /api/v1/agent/runs` now answers `400` for an invalid query parameter and returns pages (`meta.nextCursor`).
+- Agents can no longer change `contentOs`, `aiDecisions` or `release.flags` through the `upsertSetting` and
+  `deleteSetting` skills, even with an approval (`SETTING_MANAGED`).
+- An API key, an OAuth connector token or a Cloudflare Access session without a LumiBase user can no longer switch on
+  `content-os.agent-review` or `content-os.veto-window`, through `PUT /api/v1/release-flags/site` or through
+  `POST /api/v1/settings` (`403 HUMAN_REQUIRED`). A signed-in admin can, and anyone who could before can still switch
+  them off.
+- Migration `0095` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
 
 ### Added
 - **Flows send real mail (`flows.mail`, off by default).** The Send Mail step takes a template or its own subject and text,
@@ -121,6 +128,21 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Human-only skills.** A skill or external-action tool can declare `humanOnly: true`: it never runs without an
   approval, at any autonomy level, and only a signed-in user can give that approval. `GET /api/v1/agent/tools` and the
   SDK's `AgentToolDefinition` carry `humanOnly`.
+- **Switches only a person can loosen** (epic feature-lifecycle). A release flag can be declared `humanOnly`:
+  `content-os.agent-review`, `content-os.veto-window` and the new `feature-lifecycle.agent-writes` are. An organization
+  cannot set a default for them. `GET /api/v1/release-flags` returns `humanOnly` to site admins.
+- **Feature catalog API** (epic feature-lifecycle), for site admins at `/api/v1/system/feature-catalog`: list features
+  with their state, preflight a change, make it, verify, read the history and roll back. The same reads
+  are agent tools: `listFeatures`, `getFeature`, `preflightFeature`, `verifyFeature`, `listFeatureChanges` (stdio:
+  `list_features`, `get_feature`, `preflight_feature`, `verify_feature`, `list_feature_changes`).
+- **Studio: Settings → System → Features** (epic feature-lifecycle): every feature with its switches, a check, and the
+  history with undo. Site admins only.
+- **Agents can propose feature changes** (epic feature-lifecycle): `proposeFeatureChange` and `rollbackFeatureChange`
+  (stdio: `propose_feature_change`, `rollback_feature_change`). Each one waits for a signed-in site admin, and is refused
+  before anybody is asked when its preflight fails or it names a switch only a person may change. Off by default: the
+  deployment has to release `feature-lifecycle.agent-writes` and a site admin has to switch it on.
+- **Agents can look at upgrades** (epic feature-lifecycle): `getUpgradeStatus` and `preflightUpgrade` answer the
+  signed-in bootstrap admin what `/api/v1/system/upgrade` answers. No agent tool starts an upgrade.
 
 ### Changed
 - **Security:** the item returned by create, update, replace, bulk writes, revision revert and restore, and by the skills
@@ -151,6 +173,17 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - `POST /api/v1/agent/approvals/:id/decide` answers `403 HUMAN_APPROVAL_REQUIRED` for such a refusal instead of
   `409 EXECUTION_FAILED`. `POST /api/v1/ai/approvals/:id/decide` still answers `403`, now with the specific code (for
   example `HUMAN_APPROVAL_REQUIRED` or `APPROVAL_PROVENANCE_MISSING`) instead of always `FORBIDDEN`.
+- `PUT /api/v1/release-flags/site` records each change in the feature history and publishes a `settings.update` event.
+  An API key or a connector token can no longer switch on a flag that is `humanOnly` (`403 HUMAN_REQUIRED`); switching
+  one off still works.
+- `POST` and `DELETE /api/v1/settings` record what they change about a feature in the feature history, and follow the
+  same rule for `humanOnly` flags. They accept the approval deadline (`agentApprovals`) only from an admin signed in to
+  LumiBase (`403 HUMAN_REQUIRED`).
+- Config import and `POST /api/v1/admin/restore`, unless a signed-in person runs them, keep the site's value of a
+  `humanOnly` flag they would switch on and of `agentApprovals`, apply everything else and answer with the warning
+  `SETTING_HUMAN_ONLY_FIELD`. Imported release-flag choices now take effect at once.
+- The agent skills `upsertSetting` and `deleteSetting` refuse settings keys managed by the feature catalog
+  (epic feature-lifecycle). The refusal comes before an approval is created.
 
 ### Fixed
 - **Security:** flow agent skills apply the same site-admin check as the REST routes, to the caller and again to the

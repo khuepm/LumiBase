@@ -14,6 +14,13 @@
 >
 > Ký hiệu: `cms/` = `apps/cms/src/`. Req = `requirements.md`. § = `design.md`.
 
+> **Sau review vòng 1:** `design.md` §17 và `review-log.md` thắng mọi dòng trái trong file này.
+> Khác biệt chính so với bản đầu: `unset` tách khỏi `null` (slice 6, 7, 8); mỗi check một
+> transaction, chạy trước khoá, kèm bước B4 (slice 5, 6); `PUT /release-flags/site` không chạy
+> preflight (slice 7); phân trang theo `id` (slice 3, 6); `precheck` ở cả nhánh legacy và trên
+> `upsertSetting`/`deleteSetting` (slice 9); miễn `42P01` cho cả `settings_api` (slice 10);
+> "người" = `approvalDeciderFromAuth` (slice 1).
+
 ## Thứ tự và phụ thuộc
 
 - 0 → 4 → 5 → 6 → 7 → 8 → 9 → 11 là đường chính.
@@ -106,11 +113,11 @@ CHANGELOG có dòng "agent skill `upsertSetting`/`deleteSetting` refuse feature-
 
 ## Slice 3 — Migration `0095` + schema + RLS (Req 4.3, 4.4, 4.8, 10.1; §4)
 
-- [ ] `packages/database/src/schema/feature-catalog.ts` (mới) + export ở `schema/index.ts`.
-- [ ] `packages/database/drizzle/0095_feature_changes.sql` (viết tay: snapshot meta chỉ có
+- [x] `packages/database/src/schema/feature-catalog.ts` (mới) + export ở `schema/index.ts`.
+- [x] `packages/database/drizzle/0095_feature_changes.sql` (viết tay: snapshot meta chỉ có
       `0000`, portfolio E11) + entry journal `idx: 95`.
-- [ ] `packages/database/migrations/rls-policies.sql`: thêm bảng vào mảng `tables`.
-- [ ] `docs/{en,vi}/data-model.md`: một mục bảng mới (stamp ở slice 11).
+- [x] `packages/database/migrations/rls-policies.sql`: thêm bảng vào mảng `tables`.
+- [x] `docs/{en,vi}/data-model.md`: một mục bảng mới (stamp ở slice 11).
 
 **Test**
 - `migration-journal.test.ts` hiện có xanh.
@@ -128,13 +135,13 @@ CHANGELOG có dòng "agent skill `upsertSetting`/`deleteSetting` refuse feature-
 
 ## Slice 4 — Catalog: registry, descriptor dựng sẵn, đọc (Req 1.3–1.7, 2.3, 2.6; §2.3, §2.4, §5.1)
 
-- [ ] `cms/modules/feature-catalog/catalog.ts`: `defineFeatureCatalog` (kiểm liên-descriptor,
+- [x] `cms/modules/feature-catalog/catalog.ts`: `defineFeatureCatalog` (kiểm liên-descriptor,
       ném khi import), `managedSettingsKeys`, `featureOwningFlag`.
-- [ ] `cms/modules/feature-catalog/builtin/*.descriptor.ts`: 8 descriptor của §2.4.
-- [ ] `cms/modules/feature-catalog/registry.ts`: import builtin + mọi
+- [x] `cms/modules/feature-catalog/builtin/*.descriptor.ts`: 8 descriptor của §2.4.
+- [x] `cms/modules/feature-catalog/registry.ts`: import builtin + mọi
       `feature.descriptor.ts` đang có trên nhánh (của E02/E03/E06/E07 nếu đã merge).
-- [ ] `cms/modules/feature-catalog/service.ts`: `FeatureCatalogService.list/get`.
-- [ ] Nối `managedSettingsKeys(FEATURE_CATALOG)` vào `routes/ai.ts`, `routes/mcp.ts` (slice 2).
+- [x] `cms/modules/feature-catalog/service.ts`: `FeatureCatalogService.list/get`.
+- [x] Nối `managedSettingsKeys(FEATURE_CATALOG)` vào `routes/ai.ts`, `routes/mcp.ts` (slice 2).
 
 **Test**
 - `catalog.test.ts`: từng lỗi liên-descriptor ở Req 1.4 ném đúng thông điệp.
@@ -144,8 +151,7 @@ CHANGELOG có dòng "agent skill `upsertSetting`/`deleteSetting` refuse feature-
 - `registry-complete.test.ts`: quét `apps/cms/src/**/feature.descriptor.ts` và
   `builtin/*.descriptor.ts`; file nào không được `registry.ts` import → đỏ.
 - `service.db.integration.test.ts`: `list()` cho site mới (mọi thứ mặc định); sau khi đặt
-  `contentOs.mcp = true` thì Feature `content-os-mcp` `enabled`; đúng **hai** query (đếm bằng
-  spy); hai site không thấy giá trị của nhau.
+  `contentOs.mcp = true` thì Feature `content-os-mcp` `enabled`; đúng **một** query `settings` (đếm bằng spy); hai site không thấy giá trị của nhau.
 - `feature-gate.architecture.test.ts` xanh không sửa (Req 2.6).
 
 **Đột biến**
@@ -156,12 +162,16 @@ CHANGELOG có dòng "agent skill `upsertSetting`/`deleteSetting` refuse feature-
 **Xong khi:** `FEATURE_CATALOG` import được ở mọi entry (Workers + Node) không vòng import
 (`pnpm -F @lumibase/cms build` hoặc lệnh bundle của repo — ghi lệnh đã chạy).
 
+**Đã chạy:** `pnpm --filter @lumibase/cms build` (Workers, dry-run) và `build:node`, đều xanh.
+`registry-sync` và `registry-complete` gộp thành `registry.test.ts`. `list()` đọc `settings` đúng
+một lần (review-log C11), không phải hai. Descriptor của E02/E03/E06/E07 thêm lúc tích hợp.
+
 ## Slice 5 — Engine check + fingerprint (Req 3; §5.2, §5.4)
 
-- [ ] `cms/modules/feature-catalog/checks.ts`: check `core.*`, chạy check tuỳ biến trong
+- [x] `cms/modules/feature-catalog/checks.ts`: check `core.*`, chạy check tuỳ biến trong
       transaction `READ ONLY`, hạn 2 s/10 s.
-- [ ] `cms/modules/feature-catalog/fingerprint.ts`.
-- [ ] `FeatureCatalogService.preflight/verify`.
+- [x] `cms/modules/feature-catalog/fingerprint.ts`.
+- [x] `FeatureCatalogService.preflight/verify`.
 
 **Việc đầu tiên của slice:** test DB xác nhận **[Giả định]** `db.transaction(fn, { accessMode: 'read only' })`
 chạy qua wrapper RLS. Không được → dùng `SET TRANSACTION READ ONLY` và ghi vào review-log.
@@ -186,9 +196,9 @@ chạy qua wrapper RLS. Không được → dùng `SET TRANSACTION READ ONLY` v�
 
 ## Slice 6 — `FeatureChangeService`: apply, lịch sử, rollback (Req 4.1, 4.3, 5, 9; §5.3, §5.5)
 
-- [ ] `cms/modules/feature-catalog/changes.ts`: `apply`, `applyMany` (nội bộ, một transaction),
+- [x] `cms/modules/feature-catalog/changes.ts`: `apply`, `applyMany` (nội bộ, một transaction),
       `rollback`, `list` (cursor), `recordChange(tx, …)`.
-- [ ] Sau commit: `refreshSiteReleaseCache`, `cacheKeys`, `onSettingChange`, audit.
+- [x] Sau commit: `refreshSiteReleaseCache`, `cacheKeys`, `onSettingChange`, audit.
 
 **Test** `changes.db.integration.test.ts`
 - bật/tắt/xoá một flag legacy (`content-os.mcp`) và một flag `release.flags`: giá trị ở đúng
@@ -225,14 +235,14 @@ chạy qua wrapper RLS. Không được → dùng `SET TRANSACTION READ ONLY` v�
 
 ## Slice 7 — REST catalog + chuyển `PUT /release-flags/site` (Req 2.1, 2.2, 2.4, 4.5, 4.7, 5.4, 7.3, 9; §9)
 
-- [ ] `cms/modules/feature-catalog/routes.ts` (router §9), `index.ts` của module.
-- [ ] `cms/index.ts`: một dòng mount cạnh `:606`.
-- [ ] `cms/middleware/control-plane-access-guard.ts`: thêm prefix.
-- [ ] `cms/__tests__/security-guards.wiring.test.ts`: assertion cho prefix mới (file do E03 sở
+- [x] `cms/modules/feature-catalog/routes.ts` (router §9), `index.ts` của module.
+- [x] `cms/index.ts`: một dòng mount cạnh `:606`.
+- [x] `cms/middleware/control-plane-access-guard.ts`: thêm prefix.
+- [x] `cms/__tests__/security-guards.wiring.test.ts`: assertion cho prefix mới (file do E03 sở
       hữu — chỉ thêm).
-- [ ] `cms/modules/release-flags/routes.ts` `PUT /site`: gọi `applyMany`
+- [x] `cms/modules/release-flags/routes.ts` `PUT /site`: gọi `applyMany`
       (`source: 'rest_flags'`, `skipCustomChecks`), giữ nguyên validation, response, audit.
-- [ ] `packages/contracts/src/feature-catalog/api.ts`: Zod cho body/response REST (Studio và
+- [x] `packages/contracts/src/feature-catalog/api.ts`: Zod cho body/response REST (Studio và
       SDK dùng chung).
 - [ ] OpenAPI/`hono-api-spec.md` (cả hai locale; stamp ở slice 11).
 
@@ -260,17 +270,17 @@ rollback (dán lệnh và output vào báo cáo).
 
 ## Slice 8 — Skill đọc + nối dây harness/worker (Req 2.5, 2.7, 4.7, 12.2; §6.1, §6.5)
 
-- [ ] `packages/contracts/src/feature-catalog/tools.ts`: `FeatureLifecycleToolSchemas`,
+- [x] `packages/contracts/src/feature-catalog/tools.ts`: `FeatureLifecycleToolSchemas`,
       `HUMAN_ONLY_FLAG_KEYS`; spread vào `AgentToolSchemas` (`schemas.ts:602`).
-- [ ] `cms/modules/feature-catalog/agent-tools.ts`: `featureLifecycleSkills(context, requester, touched)`
+- [x] `cms/modules/feature-catalog/agent-tools.ts`: `featureLifecycleSkills(context, requester, touched)`
       — 5 skill đọc; cổng admin; `SkillError` cùng mã với REST; output có `note` untrusted.
-- [ ] `cms/modules/feature-catalog/tool-context.ts`: `featureLifecycleToolsFor(c)`,
+- [x] `cms/modules/feature-catalog/tool-context.ts`: `featureLifecycleToolsFor(c)`,
       `featureLifecycleToolsForJob(deps)`.
-- [ ] `cms/services/ai-harness.ts`: field + chuyển tiếp + `Object.assign` (ba chỗ, §1.2 mục 3).
-- [ ] `cms/routes/ai.ts`, `cms/routes/mcp.ts`, `cms/services/agent-run-worker.ts`: truyền context.
-- [ ] `packages/ai-skills/src/skills.ts`: metadata 5 skill.
-- [ ] `packages/mcp-server/src/tools/features.ts` + `tools/index.ts`: tool đọc gọi REST.
-- [ ] Golden: `http-tools-list.json`, `canonical-agent-tool-schemas.json` cập nhật bằng `-u`;
+- [x] `cms/services/ai-harness.ts`: field + chuyển tiếp + `Object.assign` (ba chỗ, §1.2 mục 3).
+- [x] `cms/routes/ai.ts`, `cms/routes/mcp.ts`, `cms/services/agent-run-worker.ts`: truyền context.
+- [x] `packages/ai-skills/src/skills.ts`: metadata 5 skill.
+- [x] `packages/mcp-server/src/tools/features.ts` + `tools/index.ts`: tool đọc gọi REST.
+- [x] Golden: `http-tools-list.json`, `canonical-agent-tool-schemas.json` cập nhật bằng `-u`;
       dán diff tóm tắt vào báo cáo.
 
 **Test**
@@ -293,13 +303,13 @@ rollback (dán lệnh và output vào báo cáo).
 
 Cần `humanOnly` (E02 slice 1) trên nhánh và quyết định OD-1.
 
-- [ ] `cms/services/ai-harness.ts`: `SkillDefinition.precheck` + điểm gọi (nếu E02 chưa thêm);
+- [x] `cms/services/ai-harness.ts`: `SkillDefinition.precheck` + điểm gọi (nếu E02 chưa thêm);
       hai tên vào `NEVER_AUTONOMOUS_SKILLS`.
-- [ ] `cms/modules/feature-catalog/agent-tools.ts`: `proposeFeatureChange`,
+- [x] `cms/modules/feature-catalog/agent-tools.ts`: `proposeFeatureChange`,
       `rollbackFeatureChange` (`dangerous`, `humanOnly`, `precheck`, handler §6.4).
-- [ ] `packages/ai-skills/src/skills.ts`: metadata 2 skill.
-- [ ] `packages/mcp-server/src/governed.ts`: hai binding; tool stdio **không** có REST fallback.
-- [ ] Golden cập nhật.
+- [x] `packages/ai-skills/src/skills.ts`: metadata 2 skill.
+- [x] `packages/mcp-server/src/governed.ts`: hai binding; tool stdio **không** có REST fallback.
+- [x] Golden cập nhật.
 
 **Test** `agent-writes.db.integration.test.ts` — dựng harness thật + DB, đi qua
 `execute` → `executeApproved`:
@@ -342,9 +352,13 @@ Cần `humanOnly` (E02 slice 1) trên nhánh và quyết định OD-1.
 
 **Xong khi:** bảng đột biến có đủ kết quả; `tools/list` có 7 tool feature (9 nếu slice 13 làm).
 
+**Khác thiết kế:** hai skill là human-only bằng khai báo `humanOnly: true`, không thêm tên vào
+`NEVER_AUTONOMOUS_SKILLS`. Cùng mức ép buộc (`isHumanOnlySkill`), không đụng danh sách của E02.
+Lỗi từ chối của handler không tính là "đã chạm dịch vụ", nên approval quay về `pending`.
+
 ## Slice 10 — `POST /settings` trên key do catalog quản lý (Req 4.6, 7.3; §7, §9)
 
-- [ ] `cms/routes/settings.ts`: đọc `value` cũ; `humanOnlyLoosenings` → `403 HUMAN_REQUIRED`
+- [x] `cms/routes/settings.ts`: đọc `value` cũ; `humanOnlyLoosenings` → `403 HUMAN_REQUIRED`
       cho principal không phải người; lấy khoá advisory của `apply` khi key do catalog quản lý;
       `recordChange` cùng transaction (`source: 'settings_api'`); `DELETE` ghi lịch sử.
 
@@ -360,22 +374,26 @@ Cần `humanOnly` (E02 slice 1) trên nhánh và quyết định OD-1.
 
 ## Slice 11 — Docs, runbook, vòng đời đầu-cuối (Req 9.5, 10.5; hợp đồng §1, §4)
 
-- [ ] `docs/{en,vi}/features/feature-lifecycle.md`: tổng quan, bảng Finding code, **Agent
+- [x] `docs/{en,vi}/features/feature-lifecycle.md`: tổng quan, bảng Finding code, **Agent
       runbook** (7 dòng: Discover, Preflight, Enable/disable, Modify, Upgrade, Verify, Roll back —
       mỗi dòng có skill/lệnh cụ thể), mục **Upgrade**, mục **Security** (Gate_Switch, phần hở).
-- [ ] Cập nhật `docs/{en,vi}/features/release-flags.md` (`humanOnly`), `api/hono-api-spec.md`,
+- [x] Cập nhật `docs/{en,vi}/features/release-flags.md` (`humanOnly`), `api/hono-api-spec.md`,
       `data-model.md`, `ai-skills.md`.
-- [ ] i18n: `parity` → `verify` → `stamp-pair --verified` → `detect` → bỏ artifact (`CLAUDE.md`).
-- [ ] `CHANGELOG.md`: tính năng; ba thay đổi hành vi (skill settings từ chối key managed; API
+- [x] i18n: `parity` → `verify` → `stamp-pair --verified` → `detect` → bỏ artifact (`CLAUDE.md`).
+- [x] `CHANGELOG.md`: tính năng; ba thay đổi hành vi (skill settings từ chối key managed; API
       key không nới được Gate_Switch; `PUT /release-flags/site` phát event) + upgrade note.
-- [ ] `.kiro/specs/admin-setup-wizard/setup-impact.md`: dòng 570 (kể cả kết quả `n/a`).
-- [ ] `.kiro/steering/out-of-scope-backlog.md`: B310 (import/restore không xoá cache flag),
+- [x] `.kiro/specs/admin-setup-wizard/setup-impact.md`: dòng 570 (kể cả kết quả `n/a`).
+- [x] `.kiro/steering/out-of-scope-backlog.md`: B310 (import/restore không xoá cache flag),
       B311 (`minConfidence` qua API key), và mọi phát hiện khác trong lúc làm.
-- [ ] `cms/modules/feature-catalog/__tests__/lifecycle.db.integration.test.ts` — bảy năng lực
+- [x] `cms/modules/feature-catalog/__tests__/lifecycle.db.integration.test.ts` — bảy năng lực
       của hợp đồng trên **chính** Feature `feature-lifecycle` và trên một Feature có dữ liệu:
       discover → preflight → enable → modify → verify → disable → enable lại, **dữ liệu ghi lúc
       bật còn nguyên** (Roll back); chạy cả với flag ON và OFF.
-- [ ] DoD: §2 Setup impact, §2b, §2c, §2d (nếu làm slice 14), §4a, §7.
+- [x] DoD: §2 Setup impact, §2b, §2c, §2d (nếu làm slice 14), §4a, §7.
+
+**Khác thiết kế:** `feature-lifecycle` và `content-environments` không có trường cấu hình, nên
+bước *modify* của test vòng đời chạy trên `ai-decisions`; dữ liệu còn nguyên được kiểm trên
+`content-environments` (một environment thật, đọc qua route thật).
 
 **Xong khi:** `pnpm docs:i18n:detect` báo cặp up-to-date; toàn bộ `pnpm test` + `pnpm typecheck`
 xanh; báo cáo cuối liệt kê lệnh và kết quả thật.
@@ -400,24 +418,30 @@ biến, docs song ngữ.
 
 ## Slice 12 — Import / restore giữ Gate_Switch (Req 7.5; §7, §8.1)
 
-- [ ] `cms/services/config-import-service.ts`: dep `humanPrincipal?: boolean` (mặc định
+- [x] `cms/services/config-import-service.ts`: dep `humanPrincipal?: boolean` (mặc định
       `false`); trong `importable`, với principal không phải người, thay giá trị Gate_Switch
       trong settings nhập bằng giá trị hiện tại nếu nhập sẽ nới; cảnh báo
       `SETTING_HUMAN_ONLY_FIELD`.
-- [ ] `cms/routes/config.ts:53`, `git-integration/gitops-schema.ts:204`: truyền `humanPrincipal`.
-- [ ] `cms/routes/admin.ts:205-225`: cùng bộ lọc cho restore.
-- [ ] Xoá cache flag theo site sau import/restore (đóng B310 nếu làm ở đây).
+- [x] `cms/routes/config.ts:53`, `git-integration/gitops-schema.ts:204`: truyền `humanPrincipal`.
+- [x] `cms/routes/admin.ts:205-225`: cùng bộ lọc cho restore.
+- [x] Xoá cache flag theo site sau import/restore (đóng B310 nếu làm ở đây).
 
 **Test:** API key import manifest có `contentOs.agentReview: true` khi site đang `false` → import
 thành công, `agentReview` vẫn `false`, có cảnh báo, các field khác được áp; phiên người → được
 nới; xác nhận **[Giả định]** GitOps chế độ `schema` không ghi settings.
 **Đột biến:** bỏ bộ lọc → ca API key đỏ.
 
+**Kết quả:** GitOps không cần truyền gì: mặc định là không phải người, và chế độ `schema` bỏ hết
+settings (test sẵn có "schema scope never touches webhooks or settings"). Thêm key chỉ người ghi
+`agentApprovals` (B334 của E02) cho `POST`/`DELETE /settings`, import và restore. Giá trị `true` đã
+lưu nhưng đang bị đọc là tắt (object sai dạng) được ghi lại thành `false`, để import không làm nó
+sống dậy.
+
 ## Slice 13 — Skill upgrade chỉ đọc (Req 10.3, 10.4; §6.1)
 
-- [ ] `getUpgradeStatus`, `preflightUpgrade` trong `agent-tools.ts`; `context.upgrade` chỉ ở
+- [x] `getUpgradeStatus`, `preflightUpgrade` trong `agent-tools.ts`; `context.upgrade` chỉ ở
       request path; metadata, schema, golden.
-- [ ] Kiểm `reconcile` (`upgrade/service.ts:99,164`) có ghi DB khi preflight không; nếu có, ghi
+- [x] Kiểm `reconcile` (`upgrade/service.ts:99,164`) có ghi DB khi preflight không; nếu có, ghi
       rõ trong mô tả skill ("may settle a finished request") — **[Giả định]** chưa đọc thân hàm.
 
 **Test:** bootstrap admin (người) → cùng dữ liệu với REST; site admin thường → `FORBIDDEN`; API
@@ -425,15 +449,25 @@ key của bootstrap admin → `FORBIDDEN`; worker → `NOT_CONFIGURED`; không c
 `requestUpgrade` (test kiến trúc: `requestUpgrade` chỉ được import bởi `modules/upgrade/routes.ts`).
 **Đột biến:** bỏ kiểm bootstrap → ca site admin đỏ.
 
+**Kết quả:** `reconcile` có ghi khi preflight (đóng yêu cầu đã xong), nên hai skill khai
+`config:write`, không mang `readOnlyHint`, và mô tả nói rõ. Không có tool stdio: server đó dùng API
+key, luôn bị từ chối.
+
 ## Slice 14 — Studio: trang Features (Req 11; §14)
 
-- [ ] `apps/studio/src/modules/settings/features-page.tsx`, `features-api.ts`.
-- [ ] `apps/studio/src/router.tsx`: route ở **cả hai** cây (`:936`, `:1154`).
-- [ ] `apps/studio/src/modules/settings/layout.tsx:85`: mục nav.
-- [ ] `apps/studio/src/locales/*`: mọi locale.
-- [ ] Test component: danh mục rỗng/đủ; Gate_Switch có nhãn; flag chưa phát hành bị khoá kèm lý
+- [x] `apps/studio/src/modules/settings/features-page.tsx`, `features-api.ts`.
+- [x] `apps/studio/src/router.tsx`: route ở **cả hai** cây (`:936`, `:1154`).
+- [x] `apps/studio/src/modules/settings/layout.tsx:85`: mục nav.
+- [x] `apps/studio/src/locales/*`: mọi locale.
+- [x] Test component: danh mục rỗng/đủ; Gate_Switch có nhãn; flag chưa phát hành bị khoá kèm lý
       do; rollback đòi `reason`; không select nào rỗng; route tồn tại ở cả hai cây.
-- [ ] DoD §2d: đối chiếu bảng "Contracts future work must not break".
+- [x] DoD §2d: đối chiếu bảng "Contracts future work must not break".
+
+**Kết quả:** chạy CMS thật (PostgreSQL, Redis) và Studio qua Vite bằng Chromium: bật
+`content-os.agent-review`, hoàn tác, kiểm tra, trang ở `/settings/features` và ở đường dẫn admin
+riêng (tiếng Việt). Trường cấu hình chỉ hiện, không sửa ở trang này (Req 11 không yêu cầu). DoD
+§2d: gọi qua `getApiClient()`, không API trình duyệt mới, không đổi auth, cổng hay `base`.
+Ngân sách gói: `check-studio-bundle-budget` đạt.
 
 **Xong khi:** chạy app (`pnpm dev`), chụp màn hình trang ở cả hai đường dẫn, đính vào báo cáo.
 
@@ -467,3 +501,58 @@ Mỗi dòng: bỏ đúng một phép kiểm trên một worktree riêng → ch�
 | 1 | bỏ `!def.humanOnly` trong `organizationDefaultable` | đỏ: 4 ca (`human-only.test.ts`, `organization-defaults.db`) |
 | 1 | `humanOnlyLoosenings` luôn rỗng | đỏ: 2 ca, gồm property test |
 | 1 | `isHumanPrincipal` luôn đúng | đỏ: 5 ca |
+| 2 | bỏ phép từ chối trong `upsertSetting` | đỏ: 5 ca, gồm ca qua harness có người duyệt |
+| 2 | bỏ phép từ chối trong `deleteSetting` | đỏ: 4 ca, gồm ca qua harness |
+| 2 | bỏ danh sách key dựng sẵn (fail open) | đỏ: 5 ca |
+| 2 | thêm một writer settings mới | đỏ: `settings-writers.architecture` |
+| 3 | bỏ bảng khỏi danh sách RLS | đỏ: 2 ca (đọc và ghi chéo site) |
+| 3 | index `reverts` không còn unique | đỏ: 1 ca |
+| 3 | thêm một câu `update(featureChanges)` trong src | đỏ: `feature-changes.append-only.architecture` |
+| 4 | bỏ lọc `site_id` trong `snapshot()` | đỏ: ca hai site |
+| 4 | một file descriptor không được import | đỏ: 2 ca |
+| 4 | import nhưng không đưa vào catalog | đỏ: 3 ca |
+| 4 | `routes/mcp.ts` không truyền `managedKeys` | đỏ: 1 ca |
+| 5 | check chạy trong transaction `read write` | đỏ: ca `INSERT` |
+| 5 | bỏ `site` khỏi fingerprint | đỏ: 1 ca |
+| 5 | bỏ `FLAG_NOT_RELEASED` | đỏ: 1 ca |
+| 5 | dòng † luôn chặn / không bao giờ chặn | đỏ: 1 ca / 2 ca |
+| 5 | bỏ `HUMAN_ONLY_SWITCH` | đỏ: 1 ca |
+| 5 | bỏ giới hạn thời gian bên trong transaction | đỏ: ca trả lại kết nối |
+| 5 | `CHECK_ERROR` mang chi tiết lỗi | đỏ: 1 ca |
+| 5 | fingerprint coi vắng như `null` | đỏ: 1 ca |
+| 5 | `CONFIG_INVALID` mang giá trị của site | đỏ: 1 ca |
+| 6 | bỏ khoá advisory | đỏ: ca chờ khoá (tất định, giữ khoá bằng tay) |
+| 6 | bỏ `FOR UPDATE` | đỏ: ca writer chỉ giữ khoá dòng |
+| 6 | bỏ `ROLLBACK_CONFLICT` | đỏ: 1 ca |
+| 6 | đọc Change gốc không lọc site | đỏ: 1 ca |
+| 6 | đọc lịch sử không lọc site | đỏ: 1 ca |
+| 6 | bỏ phép kiểm người | đỏ: 3 ca |
+| 6 | bỏ phép kiểm agent | đỏ: 2 ca |
+| 6 | mở field `agentProposable: false` cho API key | đỏ: 1 ca |
+| 6 | ghi lịch sử bằng kết nối khác | **xanh** lần đầu → thêm ca "hỏng lúc commit" → đỏ |
+| 6 | nuốt lỗi ghi lịch sử | đỏ: 3 ca |
+| 6 | miễn bảng thiếu cho mọi đường | đỏ: 1 ca |
+| 6 | bỏ so S0 với giá trị trong khoá | đỏ: 3 ca |
+| 6 | bỏ fingerprint | đỏ: 1 ca |
+| 6 | không tìm rollback đã có | đỏ: 1 ca |
+| 6 | làm mới cache trước commit | đỏ: 1 ca |
+| 7 | bỏ `requireSiteAdmin()` khỏi router | đỏ: 7 ca route (router dựng không có control-plane guard) |
+| 7 | bỏ prefix khỏi `CONTROL_PLANE_PATHS` | đỏ: ca mount + wiring |
+| 7 | `actor.human` luôn đúng | đỏ: 3 ca, cả hai đường REST |
+| 7 | `PUT /release-flags/site` ghi thẳng như cũ | đỏ: 3 ca |
+| 8 | bỏ cổng admin của skill | đỏ: 2 ca |
+| 8 | thêm key lạ vào `HUMAN_ONLY_FLAG_KEYS`; bớt một key | đỏ: sync test, cả hai chiều |
+| 8 | run xếp hàng không có principal được coi là admin | đỏ |
+| 8 | tool hiện với member | đỏ |
+| 9 | bỏ hook `precheck` ở `execute` và nhánh legacy | đỏ: 9 ca (mọi ca "0 approval") |
+| 9 | `precheck` không xem `agent-writes` / handler không xem | đỏ: 2 ca / 1 ca |
+| 9 | handler không kiểm người duyệt; không cần đăng nhập tại chỗ; không cần là admin | đỏ, cả ba (gọi với `decider` giả là người, nên lớp của E02 không che) |
+| 9 | bỏ `humanOnly`; bỏ cả `dangerous` | đỏ: 3 ca; 8 ca |
+| 9 | requester không được kiểm lại là admin | lần đầu **xanh** (harness chặn trước); thêm ca gọi thẳng handler → đỏ |
+| 9 | schema cho qua flag human-only; bỏ thêm luật trong service | đỏ: 3 ca (mã đổi thành `HUMAN_ONLY_SWITCH`: lớp sau chặn); 4 ca |
+| 9 | bỏ kiểm `agentProposable` trong service | đỏ: ca `minConfidence` |
+| 9 | chạy được không cần approval | đỏ |
+| 9 | nhánh legacy không `precheck`; skill settings không `precheck` | đỏ: 1 ca; 2 ca |
+| 9 | lời từ chối tính là side effect | đỏ: approval không về `pending` |
+| 10 | bỏ `humanOnlyLoosenings` ở `POST /settings` | đỏ |
+| 10 | bỏ ghi lịch sử; `POST` không đi qua service | đỏ: 2 ca; 3 ca |

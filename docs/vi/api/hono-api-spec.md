@@ -396,7 +396,7 @@ bằng một manifest có chữ ký, và được chọn bật theo từng site.
 | Method | Path | Auth | Mô tả |
 |--------|------|------|-------------|
 | `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` chỉ gồm flag đã phát hành của site đang chọn; admin của site nhận mọi flag cùng stage, `releasedBy`, `enabledBy` (`release` / `site` / `organization` / `site-default`), `siteValue`, `organizationValue`, owner và `removeBy` |
-| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá lựa chọn. Các công tắc có trước registry (`content-os.*`, `ai-decisions.flows`/`drift`) được ghi vào object settings gốc (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
+| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá lựa chọn. Các công tắc có trước registry (`content-os.*`, `ai-decisions.flows`/`drift`) được ghi vào object settings gốc (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE`; `403 HUMAN_REQUIRED` khi API key hoặc token của connector bật một flag `humanOnly`. Được ghi vào lịch sử tính năng |
 | `GET` | `/api/v1/orgs/{orgId}/release-flags` | thành viên org (`org:read`) | Các flag mà organization đặt mặc định được: trạng thái phát hành, `siteDefault`, `organizationValue`. Vai trò không có `org:settings:write` chỉ thấy flag đã phát hành |
 | `PUT` | `/api/v1/orgs/{orgId}/release-flags` | owner/admin của org (`org:settings:write`), chỉ người | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá mặc định. Lựa chọn riêng của site vẫn thắng. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` / `NOT_ORGANIZATION_DEFAULT`; `403` với key organization |
 | `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Manifest đã chấp nhận, các key id được tin cậy, cấu hình pull, kết quả lần pull gần nhất trong process này (`lastPull`) và lịch sử pull chung của deployment (`pullHistory`) |
@@ -417,6 +417,23 @@ bỏ qua UI của các module chưa được cài. Hướng dẫn:
 | `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — tên các tính năng, đã sắp xếp, không trùng lặp. Luôn là `{ "features": [] }` trừ khi deployment đăng ký một feature gate. `Cache-Control: private, no-store` |
 
 Danh sách chỉ mô tả phần bổ sung. Không endpoint có sẵn nào được bật tắt theo nó.
+
+### Feature catalog
+
+Trạng thái, phép kiểm, thay đổi và lịch sử của từng tính năng trên site. Chỉ
+admin của site. API key không bật được flag `humanOnly` và không đổi được trường
+cấu hình chỉ con người được đổi (`403 HUMAN_REQUIRED`). Hướng dẫn:
+[Vòng đời tính năng](../features/feature-lifecycle.md).
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/feature-catalog` | site-admin | Mọi tính năng kèm trạng thái trên site: công tắc, giá trị cấu hình, phụ thuộc, tắt nó thì gây ra điều gì |
+| `GET` | `/api/v1/system/feature-catalog/features/:key` | site-admin | Một tính năng, thêm JSON Schema của từng trường cấu hình, `requires` và `checks`. `404 FEATURE_NOT_FOUND` |
+| `POST` | `/api/v1/system/feature-catalog/features/:key/preflight` | site-admin | Body `{ change?: { flags?, config?, unset? } }` → `{ ok, findings, fingerprint, effective }`. Không đổi gì |
+| `GET` | `/api/v1/system/feature-catalog/features/:key/verify` | site-admin | `{ ok, findings, checkedAt }` cho tính năng ở trạng thái hiện tại |
+| `POST` | `/api/v1/system/feature-catalog/features/:key/changes` | site-admin | Body `{ flags?, config?, unset?, reason, expectedFingerprint? }` → `{ change, feature }`. `409 PREFLIGHT_FAILED` (`meta.findings`) / `STALE_PROPOSAL` / `NO_CHANGE`, `403 HUMAN_REQUIRED`, `503 HISTORY_UNAVAILABLE` |
+| `GET` | `/api/v1/system/feature-catalog/changes` | site-admin | Lịch sử, mới nhất trước. `?feature=`, `?limit=` 1–100 (mặc định 25), `?cursor=` với `meta.nextCursor` của trang trước |
+| `POST` | `/api/v1/system/feature-catalog/changes/:id/rollback` | site-admin | Body `{ reason }`. Trả lại các giá trị trước thay đổi. `404 CHANGE_NOT_FOUND`, `409 ROLLBACK_CONFLICT` (`meta.targets`) / `ALREADY_ROLLED_BACK`, `403 HUMAN_REQUIRED` |
 
 ### Nâng cấp trong ứng dụng
 
@@ -821,7 +838,7 @@ Xuất / diff / áp dụng **cấu hình schema** của một site — collectio
 |--------|------|-------------|
 | `GET` | `/api/v1/config/export?scope=all\|schema\|settings\|webhooks` | Xuất config manifest |
 | `POST` | `/api/v1/config/import?dryRun=true&mode=<mode>` | Xác thực + diff manifest (không ghi) |
-| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Áp dụng manifest trong một transaction. Setting do nền tảng sở hữu (`environment.*`) hoặc sẽ nâng giới hạn của nền tảng không bao giờ được ghi hay xoá, ở mọi mode; chúng được liệt kê trong `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` hoặc `SETTING_LIMIT_EXCEEDS_PLATFORM`), cả khi dry run |
+| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Áp dụng manifest trong một transaction. Setting do nền tảng sở hữu (`environment.*`) hoặc sẽ nâng giới hạn của nền tảng không bao giờ được ghi hay xoá, ở mọi mode; chúng được liệt kê trong `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` hoặc `SETTING_LIMIT_EXCEEDS_PLATFORM`), cả khi dry run. Trừ khi người import là con người đã đăng nhập, một release flag `humanOnly` mà manifest sẽ bật được giữ nguyên giá trị của site, kèm cảnh báo `SETTING_HUMAN_ONLY_FIELD`; phần còn lại của setting đó vẫn được áp dụng |
 
 `mode` ∈ `merge` (chỉ tạo/cập nhật — không bao giờ xóa), `replace-managed` (xóa cả tài nguyên nằm trong `managedScopes` của manifest), `replace-all` (đồng bộ hoàn toàn — xóa bất kỳ thứ gì không có trong manifest). Các thay đổi phá hủy rủi ro cao (xóa collection/field đang có dữ liệu, đổi kiểu dữ liệu trường, mở rộng `onDelete` của quan hệ sang `cascade`) bị từ chối trừ khi `allowDestructive=true`.
 
@@ -1722,6 +1739,12 @@ Frame realtime trên socket studio: client `doc.join` (`{ doc, grant }`),
 | `PUT` | `/api/v1/settings/:key` | Đặt một cài đặt |
 | `POST` | `/api/v1/settings/export` | Xuất cài đặt dạng gói JSON |
 | `POST` | `/api/v1/settings/apply` | Áp dụng gói cài đặt |
+
+Ghi một key settings của [feature catalog](../features/feature-lifecycle.md)
+(`contentOs`, `aiDecisions`, `release.flags`) bằng `POST /api/v1/settings` hoặc
+`DELETE /api/v1/settings/:key` thì được thêm vào lịch sử tính năng. Route trả
+`403 HUMAN_REQUIRED` khi API key hoặc token của connector định bật một flag
+`humanOnly` bằng đường đó.
 
 ### Cấu hình Site
 

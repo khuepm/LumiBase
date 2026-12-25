@@ -5,6 +5,7 @@ import { CONDITION_UPGRADE_ACTIONS } from '../schemas/flow-upgrade';
 import { DeploymentStatusSchema } from '../schemas/deployment';
 import { BackendTemplateToolSchemas } from '../backend-templates/tools';
 import { FormToolSchemas } from './forms';
+import { FeatureLifecycleToolSchemas } from '../feature-catalog/tools';
 import { ThemeOverridesSchema } from '../schemas/site-config';
 
 /**
@@ -668,6 +669,8 @@ export const AgentToolSchemas = {
   ...AgentRunToolSchemas,
   // ── forms (#870) ─────────────────────────────────────────────────────────
   ...FormToolSchemas,
+  // ── feature catalog ──────────────────────────────────────────────────────
+  ...FeatureLifecycleToolSchemas,
 } as const satisfies Record<string, z.ZodType>;
 
 export type AgentToolName = keyof typeof AgentToolSchemas;

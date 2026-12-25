@@ -36,6 +36,8 @@ export const CONTROL_PLANE_PATHS = [
   '/api/v1/policies',
   '/api/v1/roles',
   '/api/v1/settings',
+  // Feature catalog: switches and config of every feature; the router also requires a site admin.
+  '/api/v1/system/feature-catalog',
   // In-app upgrade (#898); the router also requires the bootstrap admin.
   '/api/v1/system/upgrade',
   '/api/v1/teams',

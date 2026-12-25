@@ -43,7 +43,12 @@ export function isReservedSettingKey(key: string): boolean {
   return key === 'environment' || key.startsWith('environment.');
 }
 
-export type SettingWriteErrorCode = 'SETTING_RESERVED' | 'SETTING_LIMIT_EXCEEDS_PLATFORM' | 'SETTING_INVALID';
+export type SettingWriteErrorCode =
+  | 'SETTING_RESERVED'
+  | 'SETTING_LIMIT_EXCEEDS_PLATFORM'
+  | 'SETTING_INVALID'
+  /** Agent writers only (`ConfigService`): the feature catalog owns the key. */
+  | 'SETTING_MANAGED';
 
 export class SettingWriteError extends Error {
   constructor(
