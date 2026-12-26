@@ -204,6 +204,12 @@ _No unreleased changes yet._
   An answer that is not spam reaches staff without custom code: an email to the people on the form (retried, with
   the error shown), Flows with a form trigger, and a `form.submission.created` Change Feed event that a consumer gets
   only by naming the form. Personal data is masked in all three (#922).
+  The email goes only to active users of the site or to addresses in `flowsMail.allowedRecipients`; another address is
+  refused with `422 NOTIFY_RECIPIENT_NOT_ALLOWED` when the form is saved. Each recipient gets a message of their own,
+  so a retry skips those already reached. The emails of a site reach at most 500 recipients a day
+  (`FORMS_NOTIFY_MAILS_PER_DAY`; the site setting `formsMail` can lower it), and none while they cannot be counted. The
+  event and the flows are tried five times; then the answer is marked `dispatch_failed`. Without a known client
+  address the limits per IP address are skipped instead of putting every visitor in one bucket.
   Studio gets **Settings → Forms**: a builder with live preview, and an inbox with filters and CSV or JSON export.
   Building forms, reading answers and seeing personal data are separate rights (#924).
   Put a form on a website with `@lumibase/sdk` (`mountForm`, or `readForm` and `submitForm`), `<LumiForm>` for Vue,
@@ -260,6 +266,8 @@ _No unreleased changes yet._
   memory.
 - **Push notifications go to staff.** The push routes need Studio access, the test notification a site admin, and every
   notification is sent only to subscriptions whose user has Studio access at that moment.
+  A push endpoint must be a public `https` URL (`400 PUSH_ENDPOINT_NOT_ALLOWED`); one person keeps 10 subscriptions per
+  site and a site 500 (`409 PUSH_SUBSCRIPTION_LIMIT`).
 - **`/api/v1/utils/render-template` and `/api/v1/utils/revalidate` run behind the normal sign-in chain**; the second is
   for site admins.
 - **A revoked API key cannot be rotated** (`409 API_KEY_REVOKED`), over REST and by the `rotateApiKey` skill.

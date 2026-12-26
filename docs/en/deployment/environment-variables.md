@@ -1,10 +1,10 @@
 ---
-version: 62
-lastUpdated: 2026-12-25T07:26:38.992Z
+version: 63
+lastUpdated: 2026-12-26T18:04:17.690Z
 sourceLang: en
-contentHash: f99b2b2685d2ac50
-codeVerified: 2026-12-25T08:02:20.235Z
-codeVerifiedHash: f99b2b2685d2ac50
+contentHash: 0af611c03cc3cbf1
+codeVerified: 2026-12-26T18:04:17.690Z
+codeVerifiedHash: 0af611c03cc3cbf1
 codeVerifiedClaims: 202
 ---
 
@@ -401,6 +401,7 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_FORMS_MAX_BODY_BYTES` | ✗ | `65536` | Largest submission body. Kept between `1024` and `262144`. Over it → `413 PAYLOAD_TOO_LARGE`. |
 | `LUMIBASE_FORMS_READ_RATE_LIMIT` | ✗ | `120` | Max reads of a public form per minute per client IP (`GET /api/v1/forms/:formId/public`). `0` disables. |
 | `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | ✗ | `60` | Max notification emails per form and hour. Answers above it still reach the inbox. `0` disables. |
+| `FORMS_NOTIFY_MAILS_PER_DAY` | ✗ | `500` | Max recipients the form notification emails of one site reach per UTC day (`0`–`1000000`). `0` sends none. Nothing is sent when the count is unavailable. A site can lower it with the setting `formsMail` (`{ "recipientsPerDay": n }`), never raise it. |
 | `LUMIBASE_FORMS_CHALLENGE_PROVIDER` | ✗ | (unset) | Human check for forms that ask for it: `turnstile` or `hcaptcha`. Needs the two variables below; without them such a form cannot be opened. |
 | `LUMIBASE_FORMS_CHALLENGE_SITE_KEY` | ✗ | (unset) | Public site key of the provider, sent to the browser. |
 | `LUMIBASE_FORMS_CHALLENGE_SECRET` | ✗ | (unset) | Secret key of the provider. Keep it out of the repository. |

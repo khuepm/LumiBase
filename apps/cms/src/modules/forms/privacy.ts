@@ -17,13 +17,25 @@ import { activeSubjectHashes, formCryptoCollection, maskAnswers, openAnswers, se
 /** Spam is kept for at most this long, whatever the form's own retention is. */
 export const SPAM_RETENTION_DAYS = 30;
 const SWEEP_BATCH = 1_000;
+const SWEEP_BUDGET_MS = 20_000;
+const SWEEP_MAX_BATCHES = 50;
 
-/** Delete submissions older than their form's retention. Returns how many. */
-export async function sweepFormRetention(deps: { db: Database; scope?: SiteScope }, now = new Date()): Promise<number> {
+/**
+ * Delete submissions older than their form's retention. Returns how many. One
+ * pass stops after `budgetMs` or `maxBatches`; the next pass of the scheduler
+ * goes on, so a large backlog cannot keep the other retention work waiting.
+ */
+export async function sweepFormRetention(
+  deps: { db: Database; scope?: SiteScope },
+  now = new Date(),
+  opts: { budgetMs?: number; maxBatches?: number } = {},
+): Promise<number> {
+  const started = Date.now();
   const days = sql`coalesce((${formDefinitions.settings}->>'retentionDays')::int, 365)`;
   const cutoff = sql`${now.toISOString()}::timestamptz - make_interval(days => case when ${formSubmissions.status} = 'spam' then least(${SPAM_RETENTION_DAYS}, ${days}) else ${days} end)`;
   let total = 0;
-  for (;;) {
+  for (let batch = 0; ; batch += 1) {
+    if (batch >= (opts.maxBatches ?? SWEEP_MAX_BATCHES) || Date.now() - started > (opts.budgetMs ?? SWEEP_BUDGET_MS)) return total;
     const due = deps.db
       .select({ id: formSubmissions.id })
       .from(formSubmissions)

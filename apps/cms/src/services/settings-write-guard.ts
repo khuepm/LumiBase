@@ -19,6 +19,7 @@ import { MT_SETTINGS_KEY, validateMtSettings } from './mt-quota';
 import { EMBEDDING_SETTINGS_KEY, validateEmbeddingSettings } from './embedding-quota';
 import { GENERATION_SETTINGS_KEY, validateGenerationSettings } from './generation-quota';
 import { flowMailSettingAboveCeiling, FLOWS_MAIL_SETTING_KEY, validateFlowMailSetting } from './flow-mail-policy';
+import { FORMS_MAIL_SETTING_KEY, validateFormsMailSetting } from '../modules/forms/notify-policy';
 import { RERANK_SETTINGS_KEY, validateRerankSettings } from './rerank-quota';
 import { APPROVAL_SETTINGS_KEY, validateApprovalSettings } from './approval-policy-service';
 
@@ -125,6 +126,11 @@ export function assertSettingWritable(
     // The writers' instance env arrives with the captcha binding.
     const above = flowMailSettingAboveCeiling(value, opts.captchaBinding?.env);
     if (above) throw new SettingWriteError('SETTING_LIMIT_EXCEEDS_PLATFORM', above, 400);
+  }
+  // Form notification mail: a site may lower the platform's daily number, never raise it.
+  if (key === FORMS_MAIL_SETTING_KEY) {
+    const problem = validateFormsMailSetting(value, opts.captchaBinding?.env);
+    if (problem) throw new SettingWriteError('SETTING_INVALID', problem, 400);
   }
   const invalid = Object.hasOwn(SETTING_VALIDATORS, key) ? SETTING_VALIDATORS[key]!(value) : null;
   if (invalid) throw new SettingWriteError('SETTING_INVALID', invalid, 400);

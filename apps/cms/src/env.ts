@@ -259,6 +259,8 @@ export interface Bindings {
   LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT?: string;
   /** Reads of a public form definition per minute and client IP. Default 120; `0` = off. */
   LUMIBASE_FORMS_READ_RATE_LIMIT?: string;
+  /** Recipients the form notifications of one site may reach per UTC day (0–1000000, default 500; `0` sends none). */
+  FORMS_NOTIFY_MAILS_PER_DAY?: string;
   /** Human check for forms that require it: `turnstile` or `hcaptcha`, with its site key and secret. */
   LUMIBASE_FORMS_CHALLENGE_PROVIDER?: string;
   LUMIBASE_FORMS_CHALLENGE_SITE_KEY?: string;

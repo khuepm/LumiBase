@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 62
-lastUpdated: 2026-12-25T07:26:38.992Z
+version: 63
+lastUpdated: 2026-12-26T18:04:17.690Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f99b2b2685d2ac50
+sourceHash: 0af611c03cc3cbf1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T08:02:20.235Z
-codeVerifiedHash: f99b2b2685d2ac50
+codeVerified: 2026-12-26T18:04:17.690Z
+codeVerifiedHash: 0af611c03cc3cbf1
 codeVerifiedClaims: 202
 ---
 
@@ -411,6 +411,7 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_FORMS_MAX_BODY_BYTES` | ✗ | `65536` | Kích thước body lớn nhất của một lần gửi. Luôn nằm giữa `1024` và `262144`. Vượt quá → `413 PAYLOAD_TOO_LARGE`. |
 | `LUMIBASE_FORMS_READ_RATE_LIMIT` | ✗ | `120` | Số lần đọc biểu mẫu công khai tối đa mỗi phút cho mỗi IP (`GET /api/v1/forms/:formId/public`). `0` là tắt. |
 | `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | ✗ | `60` | Số email thông báo tối đa mỗi giờ cho một biểu mẫu. Câu trả lời vượt mức vẫn vào hộp thư. `0` là tắt. |
+| `FORMS_NOTIFY_MAILS_PER_DAY` | ✗ | `500` | Số người nhận tối đa mà email thông báo biểu mẫu của một site tới được mỗi ngày UTC (`0`–`1000000`). `0` là không gửi. Không gửi gì khi không đếm được. Site có thể hạ mức này bằng setting `formsMail` (`{ "recipientsPerDay": n }`), không nâng được. |
 | `LUMIBASE_FORMS_CHALLENGE_PROVIDER` | ✗ | (chưa đặt) | Bước xác minh là người cho biểu mẫu có yêu cầu: `turnstile` hoặc `hcaptcha`. Cần hai biến bên dưới; thiếu chúng thì không mở được biểu mẫu như vậy. |
 | `LUMIBASE_FORMS_CHALLENGE_SITE_KEY` | ✗ | (chưa đặt) | Site key công khai của nhà cung cấp, được gửi cho trình duyệt. |
 | `LUMIBASE_FORMS_CHALLENGE_SECRET` | ✗ | (chưa đặt) | Khoá bí mật của nhà cung cấp. Không đưa vào repository. |

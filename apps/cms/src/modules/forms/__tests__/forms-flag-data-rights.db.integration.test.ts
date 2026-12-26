@@ -10,8 +10,10 @@ import { ErasureService } from '../../../services/erasure-service';
 import { runRewrap } from '../../../services/rewrap-worker';
 import { sweepRetention } from '../../../services/scheduler-worker';
 import { rememberReleaseEnv } from '../../release-flags/gate';
+import { siteReleaseCacheKey } from '../../release-flags/service';
 import { formsRoutingEnabled } from '../flag';
 import { sweepFormRouting, type RoutingDeps } from '../routing';
+import { MemoryCacheProvider } from '@lumibase/runtime';
 import { A, ADMIN, B, cleanForms, CONTACT, publicApp, RELEASED, seedForms, setFormsFlag, staffApp, testKeys } from './forms-harness';
 
 /** Switching forms off stops what it sends, never what a person is owed (E07 R3, R4). */
@@ -156,6 +158,8 @@ describe.skipIf(!hasDbIntegrationUrl)('forms switched off — DB integration', (
           .values({ id: `${siteId}_form`, siteId, key: 'contact', name: 'Contact', status: 'active', fields: [], settings: { notifyEmails: ['off@example.com'] } } as unknown as typeof formDefinitions.$inferInsert)
           .returning({ id: formDefinitions.id });
         await db.insert(settings).values({ siteId, key: 'cdc_feed', value: { enabled: true, retentionDays: 7 }, scope: 'site' });
+        // The address these forms write to is on the site's allow-list, as an admin would put it there.
+        await db.insert(settings).values({ siteId, key: 'flowsMail', value: { allowedRecipients: ['off@example.com'] }, scope: 'site' });
         await db.insert(flows).values({ siteId, name: 'all', triggerType: 'event', status: 'active', triggerOptions: { formSubmission: '*' }, graph: { nodes: [], edges: [] } } as typeof flows.$inferInsert);
         await waiting(siteId, form!.id, PER_SITE, 60);
       }
@@ -170,6 +174,7 @@ describe.skipIf(!hasDbIntegrationUrl)('forms switched off — DB integration', (
         db,
         emailService: { send: async (m: { to: string[] }) => (mails.push(...m.to), { ok: true }) } as unknown as EmailService,
         queue: { enqueue, process: () => undefined } as never,
+        cache: new MemoryCacheProvider(),
         scope: { include: [B, ...OFF_SITES] },
       };
       const before = await untouched(OFF_SITES);
@@ -184,6 +189,8 @@ describe.skipIf(!hasDbIntegrationUrl)('forms switched off — DB integration', (
 
       // On again: the next pass picks its rows up, and only its rows.
       await setFormsFlag(db, OFF_SITES[2]!, true);
+      // The route that stores the choice drops this entry; the test writes the row itself.
+      await deps.cache!.delete(siteReleaseCacheKey(OFF_SITES[2]!));
       expect(await sweepFormRouting(deps, { limit: 10 })).toBe(10);
       expect(mails.slice(5)).toEqual(Array(10).fill('off@example.com'));
       expect(await untouched(OFF_SITES.filter((_, i) => i !== 2))).toEqual(before.filter((r) => !r.id.startsWith(`${OFF_SITES[2]}_`)));

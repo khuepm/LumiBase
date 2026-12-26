@@ -217,16 +217,16 @@ describe.skipIf(!hasDbIntegrationUrl)('form data rights — DB integration', () 
     const patch = (app: Awaited<ReturnType<typeof as>>, settings: Record<string, unknown>) => app('PATCH', `/${form.id}`, { settings }).then((r) => r.status);
 
     const manager = await as();
-    expect(await patch(manager, { notifyEmails: ['ops@example.com', 'me@example.com'] })).toBe(403);
+    expect(await patch(manager, { notifyEmails: ['ops@example.com', 'editor@forms.test'] })).toBe(403);
     expect(await patch(manager, { retentionDays: 1 })).toBe(403);
-    expect((await manager('POST', '/', { ...CONTACT, key: 'mine', settings: { notifyEmails: ['me@example.com'] } })).status).toBe(403);
+    expect((await manager('POST', '/', { ...CONTACT, key: 'mine', settings: { notifyEmails: ['editor@forms.test'] } })).status).toBe(403);
     // What Studio sends on an ordinary save: the same recipients, a longer retention.
     expect(await patch(manager, { notifyEmails: ['OPS@example.com'], retentionDays: 400, successMessage: 'Thanks' })).toBe(200);
     await send('ada@example.com');
     expect((await manager('DELETE', `/${form.id}`)).status).toBe(403);
     expect(await rows()).toHaveLength(1);
 
-    expect(await patch(await as('read'), { notifyEmails: ['me@example.com'] })).toBe(200);
+    expect(await patch(await as('read'), { notifyEmails: ['editor@forms.test'] })).toBe(200);
     const deleter = await as('delete');
     expect(await patch(deleter, { retentionDays: 1 })).toBe(200);
     expect((await deleter('DELETE', `/${form.id}`)).status).toBe(200);

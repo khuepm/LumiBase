@@ -36,6 +36,8 @@ export interface FormToolContext {
   status(): Promise<FormsStatus>;
   audit(event: string, metadata: Record<string, unknown>): Promise<void>;
   purgeCache(): Promise<void>;
+  /** Throws when a form of this site may not write to one of these addresses. */
+  checkRecipients(emails: readonly string[] | undefined): Promise<void>;
 }
 
 /** The skill shape `buildCoreSkills` registers (structural, to avoid an import cycle). */
@@ -171,7 +173,9 @@ export function formSkills(
         humanOnly: true,
       },
       async (args, ctx, userId) => {
-        const form = await (await ctx.forms(userId)).create(FormCreateSchema.parse(args));
+        const input = FormCreateSchema.parse(args);
+        await ctx.checkRecipients(input.settings.notifyEmails);
+        const form = await (await ctx.forms(userId)).create(input);
         await ctx.audit('form_created', { formId: form.id, key: form.key, requestedBy: userId });
         return summary(form);
       },
@@ -189,6 +193,7 @@ export function formSkills(
         const patch = FormPatchSchema.parse(args['patch']);
         if (Object.keys(patch).length === 0) throw new SkillError('VALIDATION', 'The patch is empty.');
         if (typeof args['expectedUpdatedAt'] !== 'string') throw new SkillError('MISSING_INPUT', 'expectedUpdatedAt is required.');
+        await ctx.checkRecipients(patch.settings?.notifyEmails);
         const service = await ctx.forms(userId);
         const { id } = await find(service, args['form']);
         const form = await service.update(id, patch, { expectedUpdatedAt: args['expectedUpdatedAt'] });

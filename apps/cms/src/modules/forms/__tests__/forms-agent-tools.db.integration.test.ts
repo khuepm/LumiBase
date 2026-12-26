@@ -165,7 +165,7 @@ describe.skipIf(!hasDbIntegrationUrl)('forms tools — DB integration', () => {
   });
 
   it('listForms gives counts and settings in short, without the addresses it notifies', async () => {
-    await make({ settings: { notifyEmails: ['boss@example.com'] } });
+    await make({ settings: { notifyEmails: ['ops@example.com'] } });
     await send({});
     const res = await call('listForms', {});
     expect(res.data).toMatchObject({
@@ -173,7 +173,7 @@ describe.skipIf(!hasDbIntegrationUrl)('forms tools — DB integration', () => {
       status: { enabled: true },
       forms: [{ key: 'contact', status: 'active', fieldCount: 3, sensitiveFieldCount: 1, notifyRecipientCount: 1, counts: { received: 1 } }],
     });
-    expect(JSON.stringify(res)).not.toContain('boss@example.com');
+    expect(JSON.stringify(res)).not.toContain('ops@example.com');
   });
 
   it.each(['createForm', 'updateForm'])('%s waits for a person at any autonomy, and no agent can decide it', async (name) => {
@@ -236,7 +236,7 @@ describe.skipIf(!hasDbIntegrationUrl)('forms tools — DB integration', () => {
   });
 
   it('updateForm changes the version it names, and nothing when the form moved on', async () => {
-    const form = await make({ settings: { notifyEmails: ['boss@example.com'], retentionDays: 30 } });
+    const form = await make({ settings: { notifyEmails: ['ops@example.com'], retentionDays: 30 } });
     expect(await call('updateForm', { form: 'contact', patch: { name: 'x' } })).toMatchObject({ status: 'denied', code: 'VALIDATION' });
     const stored = new Map<string, Response>();
     const edge = {
@@ -253,7 +253,7 @@ describe.skipIf(!hasDbIntegrationUrl)('forms tools — DB integration', () => {
     const second = await call('updateForm', { form: 'contact', expectedUpdatedAt: form.updatedAt, patch: { name: 'Too late' } });
     expect([first.status, second.status]).toEqual(['pending_approval', 'pending_approval']);
     expect((await approve(first, cached)).status).toBe(200);
-    expect((await definitions())[0]).toMatchObject({ name: 'New name', settings: { notifyEmails: ['boss@example.com'], retentionDays: 60 } });
+    expect((await definitions())[0]).toMatchObject({ name: 'New name', settings: { notifyEmails: ['ops@example.com'], retentionDays: 60 } });
     expect(await shown()).toBe('New name');
 
     expect((await approve(second)).json.errors[0].message).toContain('changed in the meantime');

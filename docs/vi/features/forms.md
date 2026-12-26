@@ -1,13 +1,13 @@
 ---
-version: 6
-lastUpdated: 2026-12-26T17:14:52.837Z
+version: 7
+lastUpdated: 2026-12-26T18:04:13.166Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e7572f1deb7b2134
+sourceHash: 0332ac3f9775cef2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:14:52.837Z
-codeVerifiedHash: e7572f1deb7b2134
+codeVerified: 2026-12-26T18:04:13.166Z
+codeVerifiedHash: 0332ac3f9775cef2
 codeVerifiedClaims: 44
 ---
 
@@ -118,7 +118,7 @@ bằng một trong các thành phần ở trên.
 Mỗi câu trả lời đi qua các bước kiểm tra sau, theo thứ tự:
 
 1. Giới hạn theo địa chỉ IP, 20 mỗi phút, và giới hạn kích thước, 64 KiB.
-2. Origin, khi trình duyệt có gửi, rồi giới hạn theo biểu mẫu, 300 mỗi phút.
+2. Origin, khi trình duyệt có gửi.
 3. Bước xác minh là người, khi biểu mẫu yêu cầu. Cấu hình Cloudflare Turnstile hoặc hCaptcha bằng
    `LUMIBASE_FORMS_CHALLENGE_PROVIDER`, `LUMIBASE_FORMS_CHALLENGE_SITE_KEY` và
    `LUMIBASE_FORMS_CHALLENGE_SECRET`. Thiếu chúng thì không mở được biểu mẫu có yêu cầu bước này. Khi biểu
@@ -126,8 +126,10 @@ Mỗi câu trả lời đi qua các bước kiểm tra sau, theo thứ tự:
    từ website khác bị từ chối.
 4. Một ô ẩn chỉ có script mới điền, và thời gian điền biểu mẫu. Câu trả lời bị bắt vẫn nhận `201`, nên bot
    không biết gì. Nó được giữ trong mục **Spam** hoặc bỏ đi, tuỳ biểu mẫu.
-5. Giới hạn theo site và ngày, 5.000 câu trả lời được lưu, trong đó một địa chỉ IP dùng được một phần mười.
-   Gửi lại cùng câu trả lời với `idempotencyKey` của nó không lưu thêm gì và không bị tính.
+5. Với câu trả lời sắp được lưu: giới hạn theo biểu mẫu, 300 mỗi phút, rồi giới hạn theo site và ngày,
+   5.000 câu trả lời được lưu, trong đó một địa chỉ IP dùng được một phần mười. Câu trả lời trượt một bước
+   kiểm tra ở trên không lấy gì từ các giới hạn này. Gửi lại cùng câu trả lời với `idempotencyKey` của nó
+   không lưu thêm gì và không bị tính.
 
 Vượt giới hạn thì trả `429` kèm `Retry-After`. Khi không truy cập được bộ đếm của các giới hạn, câu trả lời
 bị từ chối với `503 RATE_LIMIT_UNAVAILABLE`: không có giới hạn thì ai cũng làm đầy được database.
@@ -143,9 +145,14 @@ Client không báo thời gian điền thì không bị đánh dấu spam vì l�
 Khách truy cập nhận phản hồi trước. Sau đó, một lần cho mỗi câu trả lời không phải spam:
 
 - **Email** tới những người ghi trên biểu mẫu. Chỉ nhân viên sửa được danh sách đó, dữ liệu cá nhân bị ẩn
-  trong thư, và địa chỉ đã từ chối nhận thư được bỏ qua. Mỗi câu trả lời gửi một email riêng, tối đa 60 email
-  mỗi giờ cho một biểu mẫu; câu trả lời vượt mức đó vẫn vào hộp thư với trạng thái email `suppressed`. Email
-  lỗi được thử năm lần. Hộp thư cho biết việc gửi thất bại, và chỉ hiện nội dung lỗi cho site admin.
+  trong thư, và địa chỉ đã từ chối nhận thư được bỏ qua. Người nhận phải là người dùng đang hoạt động của
+  site, hoặc là địa chỉ site admin đã ghi trong `flowsMail.allowedRecipients` (xem
+  [Flows](./flows-automation.md)): lưu địa chỉ khác sẽ nhận `422 NOTIFY_RECIPIENT_NOT_ALLOWED`, và
+  người đã rời site bị bỏ ra khi email được gửi. Mỗi câu trả lời gửi một email cho từng người nhận.
+  Tối đa 60 câu trả lời mỗi giờ được gửi email cho một biểu mẫu, và email của một site tới tối đa 500 người nhận
+  mỗi ngày; câu trả lời vượt mức đó vẫn vào hộp thư với trạng thái email `suppressed`. Khi không đếm được
+  số người nhận thì không email nào được gửi. Email lỗi được thử năm lần, chỉ cho những người nhận nó chưa
+  tới được. Hộp thư cho biết việc gửi thất bại, và chỉ hiện nội dung lỗi cho site admin.
 - **Flow** có trigger *Form submission* sẽ chạy. Lần chạy thấy `event.form.key` và `event.data`, với dữ
   liệu cá nhân là `[masked]`. Mỗi flow chạy một lần cho một câu trả lời, kể cả khi việc định tuyến được thử
   lại sau sự cố. Xem [Flows](./flows-automation.md).
@@ -154,6 +161,10 @@ Khách truy cập nhận phản hồi trước. Sau đó, một lần cho mỗi 
   trả lời đã xử lý. Webhook hoặc pull consumer chỉ nhận được khi
   ghi `form:<key>` trong danh sách collection của mình. Ai được phép đăng ký feed đều đọc được theo cách này những
   câu trả lời không đánh dấu cá nhân hay sức khoẻ, mà không cần quyền trên câu trả lời. Xem [Change Feed](./cdc-change-feed.md).
+
+Flow và event được thử năm lần, cách nhau năm phút. Sau đó câu trả lời được đánh dấu
+`dispatch_failed` trong hộp thư, audit log nhận `form_submission_dispatch_failed`, và email vẫn
+được gửi.
 
 Spam không kích hoạt gì trong số này. Chọn **Không phải spam** trong hộp thư sẽ chạy bù. Câu trả lời trong
 một [môi trường nội dung](./content-environments.md) không khởi động flow hay event nào, và chỉ gửi email
@@ -205,11 +216,15 @@ Các biến môi trường của bản triển khai. `0` là tắt giới hạn,
 | Biến | Mặc định | Giới hạn điều gì | Khi không truy cập được bộ đếm |
 |------|----------|------------------|--------------------------------|
 | `LUMIBASE_FORMS_RATE_LIMIT` | 20 | Số lần gửi mỗi phút từ một địa chỉ IP, tính chung mọi site | từ chối, `503` |
-| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | 300 | Số lần gửi mỗi phút tới một biểu mẫu | từ chối, `503` |
+| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | 300 | Số câu trả lời được lưu mỗi phút cho một biểu mẫu | từ chối, `503` |
 | `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | 5000 | Số câu trả lời được lưu mỗi ngày cho một site; một địa chỉ IP dùng được một phần mười | từ chối, `503` |
 | `LUMIBASE_FORMS_MAX_BODY_BYTES` | 65536 | Kích thước một lần gửi; vượt quá thì `413` | không áp dụng |
 | `LUMIBASE_FORMS_READ_RATE_LIMIT` | 120 | Số lần đọc biểu mẫu công khai mỗi phút từ một địa chỉ IP | cho qua |
-| `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | 60 | Số email mỗi giờ cho một biểu mẫu | vẫn gửi |
+| `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | 60 | Số câu trả lời mỗi giờ được gửi email cho một biểu mẫu | vẫn gửi |
+| `FORMS_NOTIFY_MAILS_PER_DAY` | 500 | Số người nhận mỗi ngày mà email của một site tới được; `0` là không gửi | không gửi |
+
+Site admin có thể hạ con số cuối cho site của mình bằng setting `formsMail`, ví dụ
+`{ "recipientsPerDay": 100 }`. Con số cao hơn mức của bản triển khai bị từ chối, và `0` là không gửi.
 
 Những điều các giới hạn không làm được:
 
@@ -217,8 +232,12 @@ Những điều các giới hạn không làm được:
   hoặc kích thước nếu mức đó là quá nhiều.
 - Kẻ tấn công có nhiều địa chỉ vẫn dùng hết được giới hạn của một biểu mẫu không có bước xác minh là người, và
   khách thật khi đó nhận `429` cho tới khi giới hạn được đặt lại. Hãy bật bước xác minh cho biểu mẫu quan trọng.
-- Khi không biết địa chỉ của khách, mọi người dùng chung một địa chỉ: 20 mỗi phút, và một phần mười của ngày.
-  Hãy đặt `LUMIBASE_TRUSTED_PROXIES` thành các proxy đứng trước CMS.
+- Khi bản triển khai không xác định được địa chỉ IP của khách (proxy không nằm trong
+  `LUMIBASE_TRUSTED_PROXIES`), các giới hạn theo địa chỉ IP không áp dụng và không có bucket dùng chung
+  nào thay thế. Khi đó giới hạn theo biểu mẫu được lấy trước bước xác minh là người, nên request rác có
+  thể giữ biểu mẫu đó ở `429`. Hãy khai báo proxy của bạn để tránh điều này.
+- Người gửi nhiều câu trả lời có thể dùng hết số email của ngày, và nhân viên khi đó không nhận email cho các
+  câu trả lời sau cho tới ngày hôm sau. Các câu trả lời vẫn nằm trong hộp thư.
 
 ## 9. Agent runbook
 

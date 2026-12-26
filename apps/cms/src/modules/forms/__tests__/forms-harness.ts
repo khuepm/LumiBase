@@ -15,10 +15,13 @@ export const A = 'site_forms_a';
 export const B = 'site_forms_b';
 export const ADMIN = 'usr_forms_admin';
 export const EDITOR = 'usr_forms_editor';
+/** An active member of both sites that forms may write to. */
+export const OPS = 'usr_forms_ops';
+export const OPS_EMAIL = 'ops@example.com';
 
 export async function cleanForms(db: Database): Promise<void> {
   for (const id of [A, B]) await db.delete(sites).where(eq(sites.id, id));
-  for (const id of [ADMIN, EDITOR]) await db.delete(users).where(eq(users.id, id));
+  for (const id of [ADMIN, EDITOR, OPS]) await db.delete(users).where(eq(users.id, id));
 }
 
 export async function seedForms(db: Database): Promise<void> {
@@ -27,11 +30,13 @@ export async function seedForms(db: Database): Promise<void> {
   await db.insert(users).values([
     { id: ADMIN, email: 'admin@forms.test', status: 'active' },
     { id: EDITOR, email: 'editor@forms.test', status: 'active' },
+    { id: OPS, email: OPS_EMAIL, status: 'active' },
   ]);
   for (const siteId of [A, B]) {
     await db.insert(sites).values({ organizationId: org, id: siteId, name: siteId });
     const [role] = await db.insert(roles).values({ siteId, name: 'Admin', adminAccess: true, appAccess: true }).returning({ id: roles.id });
     await db.insert(userSites).values({ siteId, userId: ADMIN, roleId: role!.id });
+    await db.insert(userSites).values({ siteId, userId: OPS });
   }
   await db.insert(userSites).values({ siteId: A, userId: EDITOR });
   // For the sweeps, which read the stored choice. Site B stays without a settings

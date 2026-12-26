@@ -1,10 +1,10 @@
 ---
-version: 6
-lastUpdated: 2026-12-26T17:14:52.837Z
+version: 7
+lastUpdated: 2026-12-26T18:04:13.166Z
 sourceLang: en
-contentHash: e7572f1deb7b2134
-codeVerified: 2026-12-26T17:14:52.837Z
-codeVerifiedHash: e7572f1deb7b2134
+contentHash: 0332ac3f9775cef2
+codeVerified: 2026-12-26T18:04:13.166Z
+codeVerifiedHash: 0332ac3f9775cef2
 codeVerifiedClaims: 44
 ---
 
@@ -115,7 +115,7 @@ of the components above.
 Each answer passes these checks, in this order:
 
 1. A limit per IP address, 20 a minute, and a size limit, 64 KiB.
-2. The origin, when a browser sends one, then a limit per form, 300 a minute.
+2. The origin, when a browser sends one.
 3. The human check, when the form asks for it. Configure Cloudflare Turnstile or hCaptcha with
    `LUMIBASE_FORMS_CHALLENGE_PROVIDER`, `LUMIBASE_FORMS_CHALLENGE_SITE_KEY` and
    `LUMIBASE_FORMS_CHALLENGE_SECRET`. A form that asks for it cannot be opened without them. When the form
@@ -123,8 +123,10 @@ Each answer passes these checks, in this order:
    website is refused.
 4. A hidden field that only scripts fill in, and the time it took to fill in the form. A caught answer
    still gets `201`, so a bot learns nothing. It is kept under **Spam** or discarded, as the form says.
-5. A limit per site and day, 5,000 stored answers, of which one IP address can use a tenth. Sending the same
-   answer again with its `idempotencyKey` stores nothing and does not count.
+5. For an answer that is about to be stored: a limit per form, 300 a minute, then a limit per site and day,
+   5,000 stored answers, of which one IP address can use a tenth. An answer that fails a check above takes
+   nothing from these. Sending the same answer again with its `idempotencyKey` stores nothing and does not
+   count.
 
 Over a limit the answer is `429` with `Retry-After`. When the counter behind the limits cannot be reached,
 an answer is refused with `503 RATE_LIMIT_UNAVAILABLE`: without limits anyone could fill the database.
@@ -140,9 +142,14 @@ A client that does not report the time is not marked as spam for it.
 The visitor gets their response first. After that, once per answer that is not spam:
 
 - **Email** goes to the people listed on the form. Only staff can change that list, personal data is
-  hidden in the message, and suppressed addresses are skipped. Each answer sends its own email, at most 60 an
-  hour for one form; the answers above that reach the inbox with the email status `suppressed`. A failed
-  email is tried five times. The inbox shows that it failed, and shows a site admin the error.
+  hidden in the message, and suppressed addresses are skipped. A recipient must be an active user of the
+  site, or an address the site admin put in `flowsMail.allowedRecipients` (see
+  [Flows](./flows-automation.md)): saving another address answers `422 NOTIFY_RECIPIENT_NOT_ALLOWED`, and
+  someone who left the site is left out when the email goes. Each answer sends one email to each recipient.
+  At most 60 answers an hour send email for one form, and the emails of a site reach at most 500 recipients
+  a day; the answers above that reach the inbox with the email status `suppressed`. When the recipients
+  cannot be counted, no email leaves. A failed email is tried five times, only for the recipients it did
+  not reach. The inbox shows that it failed, and shows a site admin the error.
 - **Flows** with the trigger *Form submission* run. The run sees `event.form.key` and `event.data`, with
   personal data as `[masked]`. Each flow runs once for one answer, also when the routing is retried after a
   fault. See [Flows](./flows-automation.md).
@@ -151,6 +158,10 @@ The visitor gets their response first. After that, once per answer that is not s
   ids it has handled. A webhook or pull consumer receives it only
   by listing `form:<key>` in its collections. Whoever may subscribe to the feed can read the answers that are
   not marked personal or health this way, without the right on form answers. See [Change Feed](./cdc-change-feed.md).
+
+The flows and the event are tried five times, five minutes apart. After that the answer is marked
+`dispatch_failed` in the inbox, the audit log gets `form_submission_dispatch_failed`, and the email still
+goes out.
 
 Spam triggers none of this. Choosing **Not spam** in the inbox makes up for it. A submission in a
 [content environment](./content-environments.md) starts no flow and no feed event, and sends email only
@@ -202,11 +213,15 @@ Environment variables of the deployment. `0` turns a limit off, except the size,
 | Variable | Default | What it limits | Counter unreachable |
 |----------|---------|----------------|---------------------|
 | `LUMIBASE_FORMS_RATE_LIMIT` | 20 | Submissions a minute from one IP address, all sites together | refused, `503` |
-| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | 300 | Submissions a minute to one form | refused, `503` |
+| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | 300 | Submissions stored a minute for one form | refused, `503` |
 | `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | 5000 | Submissions stored a day for one site; one IP address can use a tenth | refused, `503` |
 | `LUMIBASE_FORMS_MAX_BODY_BYTES` | 65536 | Size of one submission; above it `413` | does not apply |
 | `LUMIBASE_FORMS_READ_RATE_LIMIT` | 120 | Reads of a public form a minute from one IP address | allowed |
-| `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | 60 | Emails an hour for one form | sent |
+| `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | 60 | Answers an hour that send email for one form | sent |
+| `FORMS_NOTIFY_MAILS_PER_DAY` | 500 | Recipients a day the emails of one site reach; `0` sends none | not sent |
+
+A site admin can lower the last number for their site with the setting `formsMail`, for example
+`{ "recipientsPerDay": 100 }`. A number above the deployment's is refused, and `0` sends none.
 
 What the limits do not do:
 
@@ -214,8 +229,12 @@ What the limits do not do:
   size when that is too much.
 - An attacker with many addresses can use up the limit of a form without a human check, and real visitors
   then get `429` until it resets. Turn on the human check for a form that matters.
-- When the address of visitors is unknown, they all share one address: 20 a minute, and a tenth of the day.
-  Set `LUMIBASE_TRUSTED_PROXIES` to the proxies in front of the CMS.
+- When the deployment cannot tell the visitor's IP address (a proxy that is not in
+  `LUMIBASE_TRUSTED_PROXIES`), the limits per IP address do not apply and no shared bucket takes their
+  place. The limit per form is then taken before the human check, so that form can be held at `429` by
+  junk requests. List your proxy to avoid that.
+- Someone who sends many answers can use up the emails of the day, and staff then get no email for later
+  answers until the next day. The answers are still in the inbox.
 
 ## 9. Agent runbook
 

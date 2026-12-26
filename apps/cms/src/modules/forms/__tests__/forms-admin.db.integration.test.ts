@@ -21,14 +21,14 @@ describe.skipIf(!hasDbIntegrationUrl)('forms admin — DB integration', () => {
 
   it('creates, reads, patches and deletes a form, and records each change', async () => {
     const app = admin();
-    const made = await app('POST', '/', { ...CONTACT, settings: { successMessage: 'Thanks', notifyEmails: ['a@example.com'] } });
+    const made = await app('POST', '/', { ...CONTACT, settings: { successMessage: 'Thanks', notifyEmails: ['admin@forms.test'] } });
     expect(made.status).toBe(201);
     const id = made.json.data.id as string;
     expect(made.json.data.settings).toMatchObject({ successMessage: 'Thanks', retentionDays: 365, spamAction: 'store' });
     expect((await app('POST', '/', CONTACT)).json.errors?.[0]?.code).toBe('KEY_TAKEN');
 
     const patched = await app('PATCH', `/${id}`, { settings: { retentionDays: 30 } });
-    expect(patched.json.data).toMatchObject({ name: 'Contact us', status: 'active', settings: { retentionDays: 30, successMessage: 'Thanks', notifyEmails: ['a@example.com'] } });
+    expect(patched.json.data).toMatchObject({ name: 'Contact us', status: 'active', settings: { retentionDays: 30, successMessage: 'Thanks', notifyEmails: ['admin@forms.test'] } });
     expect(patched.json.data.fields).toHaveLength(3);
     expect((await app('GET', '/')).json.data).toHaveLength(1);
 
@@ -100,9 +100,9 @@ describe.skipIf(!hasDbIntegrationUrl)('forms admin — DB integration', () => {
     const caps = { encryption: true, challenge: false };
 
     it('round-trips a form to another site without its recipients', async () => {
-      await admin()('POST', '/', { ...CONTACT, consent: { text: 'I agree' }, settings: { notifyEmails: ['secret@example.com'] } });
+      await admin()('POST', '/', { ...CONTACT, consent: { text: 'I agree' }, settings: { notifyEmails: ['editor@forms.test'] } });
       const manifest = await new ConfigExportService({ db, siteId: A, forms: true }).export({ scope: 'forms' });
-      expect(JSON.stringify(manifest)).not.toContain('secret@example.com');
+      expect(JSON.stringify(manifest)).not.toContain('editor@forms.test');
       const target = new ConfigImportService({ db, siteId: B, forms: true, formCapabilities: caps });
       expect((await target.apply(manifest)).applied).toEqual({ created: 1, updated: 0, deleted: 0 });
       expect((await target.dryRun(manifest, 'replace-all')).diff?.clean).toBe(true);

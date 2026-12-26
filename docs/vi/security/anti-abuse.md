@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 14
-lastUpdated: 2026-12-26T17:02:04.420Z
+version: 15
+lastUpdated: 2026-12-26T18:04:15.155Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e055278eabd08bd2
+sourceHash: f1e3e9e73092df66
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:02:04.420Z
-codeVerifiedHash: e055278eabd08bd2
+codeVerified: 2026-12-26T18:04:15.155Z
+codeVerifiedHash: f1e3e9e73092df66
 codeVerifiedClaims: 96
 ---
 
@@ -131,16 +131,22 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
 - **Biểu mẫu công khai** (#870) — `apps/cms/src/modules/forms/public-routes.ts` là
   đường ghi ẩn danh duy nhất lưu một dòng mà nhân viên sẽ đọc. Thứ tự kiểm tra:
   content type (chỉ JSON, nên trang lạ phải qua CORS preflight), giới hạn theo IP
-  (theo dải /64 với IPv6, `LUMIBASE_FORMS_RATE_LIMIT`), giới hạn body khi đọc
-  stream (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, tối đa 256 KiB), trạng thái biểu mẫu, origin, giới hạn theo biểu mẫu
-  (`LUMIBASE_FORMS_FORM_RATE_LIMIT`), bước xác minh là người tuỳ chọn
+  (theo dải /64 với IPv6, `LUMIBASE_FORMS_RATE_LIMIT`; bỏ qua khi không biết địa
+  chỉ client, không bao giờ là một bucket dùng chung), giới hạn body khi đọc
+  stream (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, tối đa 256 KiB), trạng thái biểu mẫu, origin,
+  bước xác minh là người tuỳ chọn
   (`apps/cms/src/modules/forms/challenge.ts`, Turnstile hoặc hCaptcha, fail
-  closed, gắn với website của biểu mẫu và action của widget chúng ta), rồi tới câu
-  trả lời, và trước khi lưu là giới hạn ngày theo site
+  closed, gắn với website của biểu mẫu và action của widget chúng ta), câu trả
+  lời, rồi với câu trả lời sắp được lưu là giới hạn theo biểu mẫu
+  (`LUMIBASE_FORMS_FORM_RATE_LIMIT`) và giới hạn ngày theo site
   (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, một IP dùng được một phần mười). Các giới hạn
   này **fail closed**: trả `503 RATE_LIMIT_UNAVAILABLE` khi limiter không truy cập
-  được. Lượt đọc biểu mẫu bị giới hạn theo IP và fail open; email thông báo bị giới
-  hạn theo biểu mẫu và giờ. Các route trả `404` cho tới khi release flag `forms`
+  được. Lượt đọc biểu mẫu bị giới hạn theo IP và fail open. Email thông báo chỉ tới
+  người dùng đang hoạt động của site hoặc allow-list flow mail của site, bị giới
+  hạn theo biểu mẫu và giờ, và theo site và ngày tính bằng số người nhận
+  (`FORMS_NOTIFY_MAILS_PER_DAY`, fail closed; setting `formsMail` của site chỉ hạ
+  được mức này). Event và flow của một câu trả lời được thử năm lần, và lượt quét
+  định tuyến chia batch xoay vòng giữa các site. Các route trả `404` cho tới khi release flag `forms`
   được bật. Honeypot và thời gian điền tối thiểu đánh dấu
   spam trong khi bên gọi vẫn nhận `201`. Mẫu kiểm tra do nhân viên đặt có ngân
   sách chi phí (`formPatternCost`), nên một biểu thức chính quy chậm không thể

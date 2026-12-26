@@ -150,16 +150,19 @@ describe.skipIf(!hasDbIntegrationUrl)('form submissions — DB integration', () 
         return { allowed: !key.startsWith(blocked), remaining: max, resetAt: Math.ceil(Date.now() / 1000) + 30 };
       },
     });
-    const ip = await send('contact', { data: DATA }, { rateLimiter: limiter('rl:forms:ip:') });
+    const from = { 'cf-connecting-ip': '198.51.100.7' };
+    const post = (o: Parameters<typeof publicApp>[1]) => publicApp(db, { keys: testKeys(), ...o })('POST', '/contact/submissions', { data: DATA }, from);
+    const ip = await post({ rateLimiter: limiter('rl:forms:ip:') });
     expect(ip.status).toBe(429);
     expect(Number(ip.headers.get('retry-after'))).toBeGreaterThan(0);
     expect(seen).toHaveLength(1);
-    expect((await send('contact', { data: DATA }, { rateLimiter: limiter('rl:forms:form:') })).status).toBe(429);
+    expect((await post({ rateLimiter: limiter('rl:forms:form:') })).status).toBe(429);
     expect(seen.at(-1)).toContain(A);
+    // The limits are the control of an anonymous write: without them nothing is stored.
     const broken = { consume: async () => { throw new Error('down'); } };
     // Refused with and without the deployment-wide setting (E07 R5.3).
-    expect((await send('contact', { data: DATA }, { rateLimiter: broken })).status).toBe(503);
-    expect((await send('contact', { data: DATA }, { rateLimiter: broken, env: { LUMIBASE_RATE_LIMIT_FAIL_CLOSED: 'true' } })).status).toBe(503);
+    expect((await post({ rateLimiter: broken })).status).toBe(503);
+    expect((await post({ rateLimiter: broken, env: { LUMIBASE_RATE_LIMIT_FAIL_CLOSED: 'true' } })).status).toBe(503);
   });
 
   it('accepts nothing when personal data cannot be encrypted', async () => {

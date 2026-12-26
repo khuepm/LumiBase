@@ -7,9 +7,15 @@
  *   POST /api/v1/forms/:formId/submissions  send one submission
  *
  * `:formId` is the form id or its key. Order of the checks on a write: content
- * type, per-IP limit, size, shape, form state, origin, per-form limit,
- * challenge, answers, daily limits. The session cookie and `Authorization` are
- * never read.
+ * type, per-IP limit, size, shape, form state, origin, challenge, answers, then
+ * for a submission about to be stored the per-form limit and the daily limits.
+ * The session cookie and `Authorization` are never read.
+ *
+ * The per-form limit counts what is stored, so requests that fail the human
+ * check or the validation cannot hold a form at `429`. When the client address
+ * is not known (a proxy the deployment does not trust) there is no per-IP
+ * limit to bound such requests, and no bucket is shared in its place: the
+ * per-form limit is then taken before the human check instead.
  *
  * Both handlers carry the `forms` release flag themselves, so they cannot be
  * mounted without it. The flag is checked first: before the shared cache and
@@ -52,6 +58,9 @@ function released(fn: (c: C) => Promise<Response>): Handler<AppEnv> {
 
 const WINDOW_S = 60;
 
+/** `extractClientIp` when no trusted source names the client. */
+const UNKNOWN_IP = 'unknown';
+
 /**
  * Take one unit from a limit. A write is refused when the limiter cannot
  * answer: on an anonymous write the limits are the control, so losing them must
@@ -69,6 +78,16 @@ async function enforceLimit(c: C, key: string, max: number, o: { windowS?: numbe
     c.header('Retry-After', String(verdict.retryAfterSeconds));
     throw new FormError('RATE_LIMITED', 429, o.message ?? 'Too many submissions. Please try again in a moment.');
   }
+}
+
+/**
+ * A limit per client address. An address nobody could resolve is not a client:
+ * counting it would put every visitor of every site in one bucket, so it is
+ * left to the per-form and per-site limits.
+ */
+async function enforceIpLimit(c: C, prefix: string, ip: string, max: number, o: Parameters<typeof enforceLimit>[3] = {}): Promise<void> {
+  if (ip === UNKNOWN_IP) return;
+  await enforceLimit(c, `${prefix}${ipBucket(ip)}`, max, o);
 }
 
 /** A browser names its origin on every cross-site write; a server-side client sends none. */
@@ -94,7 +113,7 @@ async function openForm(c: C): Promise<FormDefinition> {
 export const getPublicForm: Handler<AppEnv> = released(async (c) => {
   const siteId = c.get('siteId');
   const runtime = c.get('runtime');
-  await enforceLimit(c, `rl:forms:read:${ipBucket(extractClientIp(c))}`, readIpLimit(c.env), { failOpen: true, message: 'Too many requests. Please try again in a moment.' });
+  await enforceIpLimit(c, 'rl:forms:read:', extractClientIp(c), readIpLimit(c.env), { failOpen: true, message: 'Too many requests. Please try again in a moment.' });
   const cacheUrl = publicFormCacheUrl(c.req.url, siteId);
   const hit = cacheUrl ? await readCachedForm(runtime, cacheUrl) : null;
   if (hit) return hit;
@@ -118,7 +137,7 @@ export const postSubmission: Handler<AppEnv> = released(async (c) => {
   }
   const siteId = c.get('siteId');
   const ip = extractClientIp(c);
-  await enforceLimit(c, `rl:forms:ip:${ipBucket(ip)}`, submitIpLimit(c.env));
+  await enforceIpLimit(c, 'rl:forms:ip:', ip, submitIpLimit(c.env));
 
   const body = await readCappedJson(c.req.raw, bodyLimit(c.env));
   if (body.tooLarge) throw new FormError('PAYLOAD_TOO_LARGE', 413, 'The submission is too large.');
@@ -127,7 +146,9 @@ export const postSubmission: Handler<AppEnv> = released(async (c) => {
 
   const form = await openForm(c);
   if (!originAllowed(c, form)) throw new FormError('ORIGIN_NOT_ALLOWED', 403, 'This form does not accept answers from this website.');
-  await enforceLimit(c, `rl:forms:form:${siteId}:${form.id}`, submitFormLimit(c.env));
+  const formLimit = () => enforceLimit(c, `rl:forms:form:${siteId}:${form.id}`, submitFormLimit(c.env));
+  const early = ip === UNKNOWN_IP;
+  if (early) await formLimit();
   if (form.settings.requireChallenge) {
     await verifyChallenge(challengeConfig(c.env), input.data.challengeToken, undefined, form.settings.allowedOrigins);
   }
@@ -138,14 +159,15 @@ export const postSubmission: Handler<AppEnv> = released(async (c) => {
     {
       db: c.get('db'),
       siteId,
-      // One address cannot use up the site's day alone: its share comes first.
       admit: async () => {
+        if (!early) await formLimit();
+        // One address cannot use up the site's day alone: its share comes first.
         const message = 'This website has received too many submissions today. Please try again later.';
-        await enforceLimit(c, `rl:forms:site-day-ip:${siteId}:${ipBucket(ip)}`, siteDailyIpLimit(c.env), { windowS: DAY_S, message });
+        await enforceIpLimit(c, `rl:forms:site-day-ip:${siteId}:`, ip, siteDailyIpLimit(c.env), { windowS: DAY_S, message });
         await enforceLimit(c, `rl:forms:site-day:${siteId}`, siteDailyLimit(c.env), { windowS: DAY_S, message });
       },
       keys: c.get('runtime')?.keys,
-      ipHash: ip === 'unknown' ? null : await hashClientIdentifier(siteId, `form-ip|${ip}`, secret),
+      ipHash: ip === UNKNOWN_IP ? null : await hashClientIdentifier(siteId, `form-ip|${ip}`, secret),
       userAgentHash: userAgent ? await hashClientIdentifier(siteId, `form-ua|${userAgent}`, secret) : null,
     },
     form,

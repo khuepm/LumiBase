@@ -1,10 +1,10 @@
 ---
-version: 14
-lastUpdated: 2026-12-26T17:02:04.420Z
+version: 15
+lastUpdated: 2026-12-26T18:04:15.155Z
 sourceLang: en
-contentHash: e055278eabd08bd2
-codeVerified: 2026-12-26T17:02:04.420Z
-codeVerifiedHash: e055278eabd08bd2
+contentHash: f1e3e9e73092df66
+codeVerified: 2026-12-26T18:04:15.155Z
+codeVerifiedHash: f1e3e9e73092df66
 codeVerifiedClaims: 96
 ---
 
@@ -125,16 +125,22 @@ with `Retry-After`, and never let a denied request extend the window.
 - **Public forms** (#870) — `apps/cms/src/modules/forms/public-routes.ts` is the
   only anonymous write that stores a row staff read. Its order: content type
   (JSON only, so a foreign page needs a CORS preflight), a limit per IP (per /64
-  for IPv6, `LUMIBASE_FORMS_RATE_LIMIT`), a streamed body cap
+  for IPv6, `LUMIBASE_FORMS_RATE_LIMIT`; skipped when the client address is
+  not known, never one shared bucket), a streamed body cap
   (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, at most 256 KiB), form
-  status, origin, a limit per form (`LUMIBASE_FORMS_FORM_RATE_LIMIT`), an
+  status, origin, an
   optional human check (`apps/cms/src/modules/forms/challenge.ts`, Turnstile or
   hCaptcha, fails closed, bound to the form's websites and to our widget's
-  action), then the answers, and before storing them a daily limit per site
+  action), the answers, then for an answer about to be stored a limit per form
+  (`LUMIBASE_FORMS_FORM_RATE_LIMIT`) and a daily limit per site
   (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, one IP may use a tenth). These limits
   **fail closed**: `503 RATE_LIMIT_UNAVAILABLE` when the limiter is unreachable.
-  Reading a form is limited per IP and fails open; notification emails are
-  capped per form and hour. The routes answer `404` until the release flag
+  Reading a form is limited per IP and fails open. Notification emails go only
+  to active users of the site or its flow mail allow-list, are capped per form
+  and hour, and per site and day in recipients (`FORMS_NOTIFY_MAILS_PER_DAY`,
+  fails closed; the site setting `formsMail` can only lower it). The event and
+  the flows of an answer are tried five times, and the routing sweep deals its
+  batch round robin over sites. The routes answer `404` until the release flag
   `forms` is on. A honeypot and a minimum fill time
   mark spam while the caller still gets `201`. Staff-defined patterns have a cost
   budget (`formPatternCost`), so a slow regular expression cannot block the

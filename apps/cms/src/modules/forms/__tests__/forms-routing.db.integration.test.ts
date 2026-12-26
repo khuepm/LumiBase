@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { eq, sql } from 'drizzle-orm';
 import { cdcChangeEvents, emailSuppressions, flows, formSubmissions, settings, type Database } from '@lumibase/database';
 import { cdcEventType, EventEnvelopeSchema, encodeCdcCursor } from '@lumibase/contracts/schemas';
+import { MemoryCacheProvider } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import type { EmailService } from '../../../services/email/email-service';
 import { forgetEnvironmentSite } from '../../../services/environments/isolation';
@@ -53,7 +54,8 @@ describe.skipIf(!hasDbIntegrationUrl)('form routing — DB integration', () => {
   };
   const row = async (id: string) => (await db.select().from(formSubmissions).where(eq(formSubmissions.id, id)))[0]!;
   const mailer = (send: (m: { to: readonly string[] }) => Promise<unknown>) => ({ send }) as unknown as EmailService;
-  const deps = (over: Partial<RoutingDeps> = {}): RoutingDeps => ({ db, emailService: mailer(async () => ({ ok: true })), ...over });
+  /** A cache of its own for each call, unless the test keeps one across tries. */
+  const deps = (over: Partial<RoutingDeps> = {}): RoutingDeps => ({ db, emailService: mailer(async () => ({ ok: true })), cache: new MemoryCacheProvider(), ...over });
   const feed = () => db.insert(settings).values({ siteId: A, key: 'cdc_feed', value: { enabled: true, retentionDays: 7 }, scope: 'site' });
 
   it('writes one masked feed event that only a consumer naming the form receives', async () => {
@@ -103,8 +105,8 @@ describe.skipIf(!hasDbIntegrationUrl)('form routing — DB integration', () => {
   });
 
   it('emails the recipients staff chose, without the suppressed ones, once', async () => {
-    await make({ settings: { notifyEmails: ['ops@example.com', 'gone@example.com'] } });
-    await db.insert(emailSuppressions).values({ siteId: A, emailLower: 'gone@example.com' } as typeof emailSuppressions.$inferInsert);
+    await make({ settings: { notifyEmails: ['ops@example.com', 'editor@forms.test'] } });
+    await db.insert(emailSuppressions).values({ siteId: A, emailLower: 'editor@forms.test' } as typeof emailSuppressions.$inferInsert);
     const send = vi.fn(async (_m: { to: readonly string[] }) => ({ ok: true }));
     const id = await store();
     const results = await Promise.all([1, 2, 3].map(() => routeSubmission(deps({ emailService: mailer(send) }), A, id)));

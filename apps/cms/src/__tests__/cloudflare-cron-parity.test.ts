@@ -84,6 +84,7 @@ describe('runWorkerSweeps passes the Docker providers (B131)', () => {
       cache: runtime.cache,
       rateLimiter: runtime.rateLimiter,
       notifyHourlyLimit: 60,
+      notifyMailsPerDay: 500,
     });
   });
 

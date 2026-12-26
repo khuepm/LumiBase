@@ -1089,7 +1089,9 @@ async function main() {
   const { EmailService: FormEmailService } = await import('./services/email/email-service');
   const { notifyHourlyLimit } = await import('./modules/forms/limits');
   const formEmail = FormEmailService.fromEnv(process.env as unknown as Bindings);
+  const { notifyMailsPerDay } = await import('./modules/forms/notify-policy');
   const formNotifyLimit = notifyHourlyLimit(process.env as unknown as Bindings);
+  const formNotifyBudget = notifyMailsPerDay(process.env);
   formRoutingTask = cron.schedule(
     '* * * * *',
     leaderLockedCallback(
@@ -1097,7 +1099,7 @@ async function main() {
       55_000,
       async () => {
         await perDatabase('form-routing', (pass) =>
-          sweepFormRouting({ tenantGate, db: pass.db, systemDb: rotatorDb, emailService: formEmail, queue: runtime.queue, cache: runtime.cache, rateLimiter: runtime.rateLimiter, notifyHourlyLimit: formNotifyLimit, scope: pass.scope }, { budgetMs: 50_000 }),
+          sweepFormRouting({ tenantGate, db: pass.db, systemDb: rotatorDb, emailService: formEmail, queue: runtime.queue, cache: runtime.cache, rateLimiter: runtime.rateLimiter, notifyHourlyLimit: formNotifyLimit, notifyMailsPerDay: formNotifyBudget, scope: pass.scope }, { budgetMs: 50_000 }),
         ).catch((err) => {
           console.error('[forms] routing tick failed', formatSafeError(err));
         });

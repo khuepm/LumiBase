@@ -188,9 +188,11 @@ const formRouting: Sweep = async ({ db, systemDb, runtime, env, scope, tenantGat
   const { EmailService } = await import('./services/email/email-service');
   const emailService = EmailService.fromEnv((env ?? {}) as unknown as Bindings);
   const { notifyHourlyLimit } = await import('./modules/forms/limits');
+  const { notifyMailsPerDay } = await import('./modules/forms/notify-policy');
   return sweepFormRouting({
     tenantGate, db, systemDb, emailService, queue: runtime.queue, cache: runtime.cache, scope,
     rateLimiter: runtime.rateLimiter, notifyHourlyLimit: notifyHourlyLimit((env ?? {}) as unknown as Bindings),
+    notifyMailsPerDay: notifyMailsPerDay(env),
   });
 };
 
