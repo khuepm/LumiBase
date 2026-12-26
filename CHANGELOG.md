@@ -98,6 +98,8 @@ _No unreleased changes yet._
     to `{ sent: false, queued: false, skipped: true, code }`, so check graphs that read `steps.<mail>.queued`, `.to` or
     `.subject`. To find the flows with such a step:
     `SELECT id, site_id, name FROM lumibase_flows WHERE jsonb_path_exists(graph, '$.nodes[*] ? (@.key == "mail")');`
+  - A flow mail has limits: 10,000 characters per variable, 1,000 placeholders, and 512 KiB for the finished mail. Over a
+    limit the step fails with `FLOW_MAIL_VARIABLE_TOO_LONG`, `FLOW_MAIL_TOO_MANY_PLACEHOLDERS` or `FLOW_MAIL_TOO_LARGE`.
   - A redelivered job no longer runs its flow again. A run whose process stopped part-way is not retried.
   - Runs stuck in `running` for more than about 3.5 hours become `error` with `FLOW_RUN_INTERRUPTED`.
   - `PATCH /api/v1/flows/:id` also returns `meta.warnings`, keeps the earlier version and stores node positions.
@@ -112,6 +114,10 @@ _No unreleased changes yet._
 - Approvals parked after the upgrade expire after 168 hours, and their run fails with `approval_expired`. Set another
   value, or `null` for no deadline, in Mission Control or with `PUT /api/v1/agent/approvals/policy`. Approvals that were
   already pending never expire; `pendingWithoutExpiry` counts them.
+- One agent may have 500 approvals with a deadline waiting on a site. At the limit its next run is deferred with
+  `APPROVAL_BACKLOG_FULL` until some are decided or expire, so split a job that asks for more. Approvals from before the
+  upgrade do not count.
+- Cancelling a run now closes the approvals it was waiting on as `cancelled`.
 - If `LLM_PROVIDER` names an unknown provider or one without its credentials, the Copilot now answers
   `503 LLM_NOT_CONFIGURED` instead of the keyword stub. Fix the variable, or set `LLM_PROVIDER=echo` to keep the stub.
 - With an active constitution that has an `llm_judge` evaluator, publishing an artifact now calls the site's model and is

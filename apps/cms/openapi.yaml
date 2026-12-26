@@ -6338,7 +6338,7 @@ paths:
         - name: status
           in: query
           required: false
-          schema: { type: string, enum: [pending, deciding, approved, rejected, expired, failed, all], default: pending }
+          schema: { type: string, enum: [pending, deciding, approved, rejected, expired, cancelled, failed, all], default: pending }
       responses:
         '200':
           description: OK

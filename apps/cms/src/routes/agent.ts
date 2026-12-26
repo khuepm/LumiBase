@@ -1154,7 +1154,7 @@ agentRouter.delete('/tool-secrets/:name', async (c) => {
 });
 
 /** Values `GET /approvals?status=` accepts (B209); `all` lifts the filter. */
-export const APPROVAL_LIST_STATUSES = ['pending', 'deciding', 'approved', 'rejected', 'expired', 'failed', 'all'] as const;
+export const APPROVAL_LIST_STATUSES = ['pending', 'deciding', 'approved', 'rejected', 'expired', 'cancelled', 'failed', 'all'] as const;
 
 agentRouter.get('/approvals', async (c) => {
   const db = c.get('db');

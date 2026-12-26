@@ -1,10 +1,10 @@
 ---
-version: 119
-lastUpdated: 2026-12-26T17:37:05.690Z
+version: 120
+lastUpdated: 2026-12-26T17:45:16.716Z
 sourceLang: en
-contentHash: 6d2724cea51e474f
-codeVerified: 2026-12-26T17:37:05.690Z
-codeVerifiedHash: 6d2724cea51e474f
+contentHash: ffcfcda7f30254ba
+codeVerified: 2026-12-26T17:45:16.716Z
+codeVerifiedHash: ffcfcda7f30254ba
 codeVerifiedClaims: 1008
 ---
 
@@ -1841,7 +1841,7 @@ All routes mount under the authenticated chain; the token's roles are the capabi
 | `POST` | `/api/v1/locale-generation/suggestions/:id/decide` | `{ decision: 'approve', text? }` \| `{ decision: 'reject' }`. Approval writes through the reviewer's item service (RBAC, validation, revision); `{ status: 'stale' }` when the source changed or the locale was already written; `409 ALREADY_DECIDED`; `422` when the write is refused (the suggestion stays pending) |
 | `POST` | `/api/v1/locale-generation/suggestions/decide-bulk` | `{ decision, locale, ids?, jobId?, collection?, limit? ≤ 200 }` → `{ approved, rejected, stale, failed, processed, failures }` |
 | `GET/POST` | `/api/v1/agent/staged[...]` | Veto window: pending stagings enriched with `approvalId/collection/itemId/patch/agentRole` from the staging revision (null fields when the staging is gone); `POST :id/veto` discards a staging |
-| `GET` | `/api/v1/agent/approvals` | Approval inbox, newest first, at most 100 rows. `?status=pending` (default) \| `deciding` \| `approved` \| `rejected` \| `expired` \| `failed` \| `all`; any other value → `400 VALIDATION`. `askUser` questions are never listed (see `/questions`) |
+| `GET` | `/api/v1/agent/approvals` | Approval inbox, newest first, at most 100 rows. `?status=pending` (default) \| `deciding` \| `approved` \| `rejected` \| `expired` \| `cancelled` \| `failed` \| `all`; any other value → `400 VALIDATION`. `askUser` questions are never listed (see `/questions`) |
 | `GET/PUT` | `/api/v1/agent/approvals/policy` | Approval policy: `{ ttlHours, source, bounds, counts: { pending, pendingWithoutExpiry, expiringWithin24h, expiredLast30d }, nextExpiryAt, humanOnlySkills, findings }`. `PUT` body `{ ttlHours }` (1–2160 or `null`) sets how long approvals parked from then on wait; only an admin signed in to LumiBase (`403 HUMAN_APPROVAL_REQUIRED` for a key, a token or an agent), `400 APPROVAL_TTL_INVALID` outside the range. See [expiry](../features/agent-harness-layer.md#approvals-human-only-and-expiry) |
 | `POST` | `/api/v1/agent/approvals/:id/decide` | Human decision on a parked action. Body `{ decision: 'approved' \| 'rejected', reason? }`; needs `approvals:decide` (403 otherwise), `404` for an unknown or other-tenant id, `409` when the approval already left `pending`, `409 EXPIRED` past its `expiresAt`. A caller without a user id (any API key) gets `403 HUMAN_APPROVAL_REQUIRED` for either decision. On `approved` the harness owns the state transition, so execution and the status write happen once. Execution re-resolves **the requester's** current rights and runs with `requester ∩ decider`: an approval whose requester was since revoked, demoted or removed is denied, and one with no recorded requester (parked before provenance existed) is denied with `APPROVAL_PROVENANCE_MISSING`. An approval stored with `approvalPolicy: human_required` (every [external-action tool](../features/external-action-tools.md) and every [human-only skill](../ai-skills.md)) is released only by a signed-in user: an API key, a connector token or an agent gets `403 HUMAN_APPROVAL_REQUIRED`, and the approval stays `pending`. A human-only skill also refuses a session from a trusted external issuer's JWT |
 | `POST` | `/api/v1/agent/approvals/:id/reopen` | Return a `failed` approval to `pending` so it can be decided again. Body `{ reason }` is **required** and audited; needs `approvals:decide`. A skill that reached a service and then failed is parked rather than re-offered, because retrying could repeat a non-idempotent write — this is the deliberate way back. The approval gets a new deadline; an `expired` one cannot be reopened. A `veto` approval whose staged patch is already live (a commit that died after applying it) answers `409 VETO_ALREADY_APPLIED` instead, since reopening would apply it twice |

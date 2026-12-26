@@ -1,13 +1,13 @@
 ---
-version: 18
-lastUpdated: 2026-12-26T17:20:23.266Z
+version: 19
+lastUpdated: 2026-12-26T17:33:31.660Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5979a496713b17c4
+sourceHash: a136ca9694b25df3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:20:23.266Z
-codeVerifiedHash: 5979a496713b17c4
+codeVerified: 2026-12-26T17:33:31.660Z
+codeVerifiedHash: a136ca9694b25df3
 codeVerifiedClaims: 45
 ---
 
@@ -372,8 +372,10 @@ cách này.
   nhiều approval quá hạn không làm chậm các site khác.
 - Huỷ một run sẽ đóng các approval mà run đó đang chờ với trạng thái `cancelled` (activity `approval.cancelled`). Chúng
   rời inbox ngay và không quyết định được nữa.
-- Một site giữ tối đa 500 approval chưa quyết định. Giữ thêm một approval nữa sẽ làm tool call và run thất bại với
-  `APPROVAL_BACKLOG_FULL`; hãy duyệt, từ chối hoặc để một số hết hạn trước.
+- Một agent có tối đa 500 approval có hạn đang chờ quyết định trên một site. Run của agent đó cần hỏi thêm sẽ được hoãn,
+  không bị coi là thất bại: tool call bị từ chối với `APPROVAL_BACKLOG_FULL` và run kết thúc ở `cancelled` với
+  `stopReason: deferred`. Việc của reconciler tự được thử lại với khoảng chờ tăng dần; bên gọi khác thử lại sau khi một
+  số approval đã được duyệt, từ chối hoặc hết hạn. Agent khác không bị ảnh hưởng, và approval không có hạn thì không tính.
 - `expired` là trạng thái cuối: không reopen được. Reopen một approval `failed` thì nó nhận hạn mới.
 - Approval hết hạn làm đứt chuỗi run thành công của agent, như câu hỏi hết hạn. Nó không bị tính là một lần từ chối.
 - Trước hạn (24 giờ, hoặc nửa thời hạn nếu ngắn hơn) site nhận một thông báo `approval` kèm link tới inbox. Inbox hiện
@@ -394,7 +396,8 @@ chat trả `503 LLM_NOT_CONFIGURED` khi `LLM_PROVIDER` là tên lạ hoặc thi�
 #### Lưu ý khi nâng cấp
 
 - Migration `0100_agent_approvals_expiry_idx` thêm một partial index cho sweep; dữ liệu không đổi. Approval đang chờ từ trước khi nâng cấp không có hạn và không bao giờ hết hạn;
-  `pendingWithoutExpiry` trong policy đếm chúng. Hãy tự duyệt hoặc từ chối.
+  `pendingWithoutExpiry` trong policy đếm chúng. Hãy tự duyệt hoặc từ chối. Chúng không tính vào mức 500 approval mà một agent được để chờ.
+- Một công việc hỏi quá 500 approval dưới tên một agent sẽ bị hoãn khi tới mức này. Hãy chia nhỏ nó, hoặc duyệt dần.
 - Approval mới hết hạn sau 168 giờ. Đặt `ttlHours` thành `null` để giữ cách làm cũ.
 - Trong lúc nâng cấp cuốn chiếu, instance bản cũ vẫn giữ approval không hạn và vẫn cho agent reviewer quyết định kỹ năng
   chỉ người duyệt, cho tới khi instance cuối cùng được thay.

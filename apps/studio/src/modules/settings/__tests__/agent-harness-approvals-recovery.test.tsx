@@ -110,6 +110,16 @@ describe('Approvals tab — quarantined recovery', () => {
     expect(screen.queryByRole('button', { name: /reopen/i })).not.toBeInTheDocument();
   });
 
+  it('shows why an approval was closed with its cancelled run', async () => {
+    const cancelled = { ...PENDING, id: 'apr_cancelled', status: 'cancelled', decisionReason: 'run cancelled: cancelled_by_user' };
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      Promise.resolve(jsonResponse(String(input).endsWith('/approvals?status=all') ? [cancelled] : String(input).endsWith('/memory') ? { memories: [], recentRuns: [], approvedArtifacts: [] } : [])),
+    );
+    await openApprovalsTab();
+    expect(await screen.findByText('run cancelled: cancelled_by_user')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reopen/i })).not.toBeInTheDocument();
+  });
+
   it('offers Reopen only for a quarantined approval', async () => {
     await openApprovalsTab();
     // Two approvals are listed, but a pending one is ordinary work and must

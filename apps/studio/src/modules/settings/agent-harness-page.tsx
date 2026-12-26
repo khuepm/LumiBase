@@ -316,7 +316,7 @@ function ApprovalsTable({ approvals, onChanged }: { approvals: AgentApproval[]; 
                     )}
                   </td>
                 </tr>
-                {(approval.status === 'failed' || approval.status === 'expired') && approval.decisionReason && (
+                {['failed', 'expired', 'cancelled'].includes(approval.status) && approval.decisionReason && (
                   <tr className="border-b last:border-0 bg-muted/30">
                     <td colSpan={7} className="px-3 py-2 text-xs text-muted-foreground">{approval.decisionReason}</td>
                   </tr>

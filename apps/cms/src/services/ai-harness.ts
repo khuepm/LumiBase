@@ -92,7 +92,12 @@ import {
 } from './external-action-audit';
 import { isHumanOnlySkill } from './approval-human-only';
 import { ApprovalPolicyService, approvalDeadline, approvalNotExpired } from './approval-policy-service';
-import { MAX_PENDING_APPROVALS_PER_SITE, approvalBacklogHasRoom, closeOpenApprovalsForRun } from './approval-claim-sweeper';
+import {
+  APPROVAL_BACKLOG_MARKER,
+  MAX_PENDING_APPROVALS_PER_AGENT,
+  approvalBacklogHasRoom,
+  closeOpenApprovalsForRun,
+} from './approval-claim-sweeper';
 import { approvalPolicySkills, type ApprovedBy } from '../modules/approvals/skills';
 import { evaluateExternalActionPolicy, type ExternalActionPolicyVerdict } from './external-action-policy';
 import { ToolSecretError, ToolSecretService } from './tool-secret-service';
@@ -3927,15 +3932,17 @@ export class AISecureHarness {
     const ttl = await new ApprovalPolicyService({ db: this.db, siteId: this.siteId }).getTtl();
     const expiresAt = approvalDeadline(ttl, this.now());
 
-    // A site holds a bounded number of undecided approvals. Read outside the
-    // transaction, so two runs parking at once can pass it together; the bound
-    // is about the size of the backlog, not an exact count.
-    if (!(await approvalBacklogHasRoom(this.db, this.siteId))) {
+    // An agent holds a bounded number of approvals with a deadline. Read
+    // outside the transaction, so two runs parking at once can pass it
+    // together; the bound is about the size of the backlog, not an exact count.
+    // The run is deferred like one over its write budget, not failed: people
+    // deciding, or the deadlines passing, make room without anyone retrying it.
+    if (expiresAt && !(await approvalBacklogHasRoom(this.db, this.siteId, run.agentName))) {
       const message =
-        `This site already has ${MAX_PENDING_APPROVALS_PER_SITE} approvals waiting for a decision. ` +
-        'Decide or reject some in Mission Control, or let them expire, before an agent asks for another.';
+        `${APPROVAL_BACKLOG_MARKER}: this agent already has ${MAX_PENDING_APPROVALS_PER_AGENT} approvals waiting for a decision. ` +
+        'Decide or reject some in Mission Control, or let them expire, before it asks for another.';
       await this.runService.finishToolCall(toolCallId, { status: 'denied', error: message, latencyMs: Date.now() - startedAt });
-      await this.runService.failRun(run.runId, message, { toolCalls: 1 });
+      await this.runService.cancelRun(run.runId, DEFERRED_STOP_REASON_VALUE);
       return { status: 'denied', code: 'APPROVAL_BACKLOG_FULL', message, ...run, toolCallId };
     }
 
