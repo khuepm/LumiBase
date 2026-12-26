@@ -1,14 +1,14 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-11-16T15:44:59.118Z
+version: 4
+lastUpdated: 2026-12-26T20:37:21.538Z
 translatedFrom: en
-sourceHash: 2c7b37b7c7e92681
+sourceHash: cc4a263b1f2d6db8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-16T15:44:59.118Z
-codeVerifiedHash: 2c7b37b7c7e92681
-codeVerifiedClaims: 6
+codeVerified: 2026-12-26T20:37:21.538Z
+codeVerifiedHash: cc4a263b1f2d6db8
+codeVerifiedClaims: 8
 ---
 
 # Data export
@@ -28,7 +28,10 @@ GET /api/v1/items/{collection}/export
 |-------|---------|----------|---------|
 | `format` | `csv`, `json` | `csv` | |
 | `fields` | tên trường, phân cách bằng dấu phẩy | mọi trường có lưu giá trị | `id`, `status`, `sort`, `created_at`, `updated_at` luôn được ghi. Trường không tồn tại trả về `400 UNKNOWN_FIELD`. |
-| `locales` | các locale, phân cách bằng dấu phẩy | CSV: setting `locales` của site · JSON: mọi locale | Áp dụng cho trường dịch được (interface `translatable-text`). |
+| `locales` | các locale, phân cách bằng dấu phẩy | CSV: setting `locales` của site · JSON: mọi locale | Áp dụng cho trường có cờ `translatable`. |
+| `locale` | một ngôn ngữ của site | không có | Ghi mỗi trường dịch được thành một giá trị, xem [Một ngôn ngữ](#một-ngôn-ngữ). Không dùng chung với `locales`. |
+| `fallback` | `true`, `false`, hoặc các ngôn ngữ phân cách bằng dấu phẩy | `true` | Chỉ đi cùng `locale`, như khi đọc danh sách. |
+| `translations` | `approved` | không có | Chỉ đi cùng `locale`: chỉ ghi bản dịch đã duyệt, các bản khác lấy theo fallback. |
 | `relations` | `id`, `slug`, `embed` | `id` | Xem [Quan hệ](#quan-hệ). |
 | `filter` | JSON hoặc `filter[field][_op]=value` | không có | Cùng cú pháp với endpoint danh sách. |
 | `sort` | phân cách bằng dấu phẩy, `-` để giảm dần | `id` | |
@@ -103,6 +106,27 @@ const doc = await res.json(); // or pipe res.body to a file
 
 `locales` là `null` khi giữ mọi locale. JSON giữ chính xác kiểu giá trị; CSV khôi
 phục số, boolean và JSON dựa theo kiểu trường của collection.
+
+## Một ngôn ngữ
+
+`locale=vi` ghi mỗi trường dịch được thành một giá trị, được giải giống như
+`GET /api/v1/items/:collection?locale=vi`: giá trị tiếng Việt, nếu không có thì
+ngôn ngữ đầu tiên trong chuỗi fallback có giá trị, nếu không có nữa thì `null`.
+`fallback` và `translations=approved` hoạt động như khi đọc danh sách. Ngôn ngữ
+phải là ngôn ngữ đang bật của site, nếu không câu trả lời là
+`400 LOCALE_NOT_SUPPORTED`.
+
+- CSV ghi mỗi trường dịch được thành một cột, mang tên trường
+  (`title`, không phải `title.vi`).
+- JSON ghi `"locales": null` và thêm
+  `"locale": { "locale": "vi", "fallback": ["en"] }`. File không cho biết giá
+  trị nào đến từ fallback; muốn biết, đọc endpoint danh sách với `locale`.
+- Tên file có thêm ngôn ngữ: `products-vi-2026-12-26.csv`.
+- Mục audit ghi lại ngôn ngữ.
+
+File như vậy không import lại được: import từ chối file JSON export với
+`locale`, còn CSV của nó không có cột theo từng ngôn ngữ. Muốn đi vòng bản dịch,
+export với `locales`.
 
 ## Quan hệ
 

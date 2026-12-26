@@ -1,14 +1,14 @@
 ---
-version: 16
-lastUpdated: 2026-12-20T08:38:47.562Z
+version: 17
+lastUpdated: 2026-12-26T20:37:21.799Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: c48d37c15304ac49
+sourceHash: c24ed1a3fa434520
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T08:38:47.562Z
-codeVerifiedHash: c48d37c15304ac49
-codeVerifiedClaims: 50
+codeVerified: 2026-12-26T20:37:21.799Z
+codeVerifiedHash: c24ed1a3fa434520
+codeVerifiedClaims: 52
 ---
 
 # Translations & i18n
@@ -150,6 +150,7 @@ What to know:
 - **REST.** `GET /api/v1/items/:collection` and `GET /api/v1/items/:collection/:id` accept `locale` and `fallback`. With `locale`, `GET /items/:collection/:id` sends no `ETag`, because a flattened copy is not the basis of an `If-Match` write.
 - **GraphQL.** `<collection>` and `<collection>_by_id` accept two arguments, `locale: String` and `fallback: String`. They apply to the nested relations below as well. A `translatable` field has the type `JSON`: the map without `locale`, one value with it. The `_locale` field of each item returns `{ locale, fallbacks }`, or `null` when the query has no `locale`.
 - **Delivery.** `GET /api/v1/deliver/page/:site_id/:slug` accepts `locale` and `fallback`. The payload gains a `locale` key with the same structure as `meta.locale`. The cache key and the `ETag` use the resolved language chain, so `fr-ca` and `fr-CA` share one copy, and `fallback=false` is a different copy. An invalid language returns `400` with `Cache-Control: no-store` before every cache tier, so it does not create a new cache variant. The error message on this public endpoint does not list the site's languages.
+- **Export.** `GET /api/v1/items/:collection/export` accepts `locale`, `fallback` and `translations`: each `translatable` field is written as one value, as on list reads. Such a file cannot be imported back, see [Data export](./data-export.md#one-language).
 - **SDK.** `items(name).list({ locale, fallback })`, `items(name).detail(id, fields, { locale, fallback })`, `readItems` and `readItem` send both parameters. `fallback` accepts `false` or an array of language codes.
 - **Search.** `GET /api/v1/search?locale=vi` searches and returns `translatable` fields in one language, see [Search](./search.md).
 - **Typegen.** For each collection with a `translatable` field, `lumibase types` also generates a `<Collection>Localized` type, in which a `translatable` field is one value. Pass that type on a read with `locale`: `list<PostsLocalized>({ locale: "vi" })`. A `translatable` field inside a block keeps its map type in the generated type.
@@ -237,7 +238,6 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 These parts are outside epic #1164 and have not been built:
 
 - Translation mode and translation memory work only with fields whose value is a string. The percentage inside Translation mode counts only those fields too.
-- `locale` on export. That API still returns the whole per-language map. Preview has a language switcher and a `{locale}` variable in the URL template, see [Visual editing](./visual-editing.md).
 - Import and export of translation strings as XLIFF.
 - The completion badge in a collection's list view. The matrix in the Translations module shows the same figures.
 - Dedicated MCP tools for the language registry. Agents manage the registry through REST `/api/v1/languages`.
