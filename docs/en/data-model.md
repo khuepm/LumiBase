@@ -534,11 +534,12 @@ See [features/firebase-sync.md](./features/firebase-sync.md). Migration: `0000_l
 
 | Table | Purpose |
 |---|---|
-| `lumibase_cdc_change_events` | Append-only transactional outbox: one row per committed mutation (`resource` `item`/`collection`/`field`/`setting` — default `item`, migration `0008`; `collection`, `item_id`, `operation`, masked `payload`, `changed_fields`, actor/source, `occurred_at` — millisecond precision, the same unit as the feed cursor, migration `0092`). The envelope `type` is `<plural-resource>.<operation>`. Feed order = keyset `(occurred_at, id)` — nanoid PKs carry no order. Indexes `(site_id, occurred_at, id)` and `(site_id, collection, occurred_at, id)`. |
+| `lumibase_cdc_change_events` | Append-only transactional outbox: one row per committed mutation (`resource` `item`/`collection`/`field`/`setting` — default `item`, migration `0008`; `collection`, `item_id`, `operation`, masked `payload`, `changed_fields`, actor/source, `occurred_at` — millisecond precision, the same unit as the feed cursor, migration `0092`; default `lumibase_cdc_event_time()`, UTC time of the write, migration `0094`). The envelope `type` is `<plural-resource>.<operation>`. Feed order = keyset `(occurred_at, id)`; `id` has `COLLATE "C"`. Indexes `(site_id, occurred_at, id)` and `(site_id, collection, occurred_at, id)`. |
 | `lumibase_cdc_subscriptions` | Consumer registry + checkpoint (`cursor_occurred_at` + `cursor_id`), kind `pull`/`webhook`/`extension`, status `active`/`paused`/`dead`/`stale`, filters, `consecutive_failures`. Unique `(site_id, name)`. |
 | `lumibase_cdc_deliveries` | Append-only delivery-attempt log per batch (attempt, status, http status, bounded error message, duration). Pruned on the same retention window as the outbox. |
+| `lumibase_cdc_pruned` | Newest event retention has deleted, one row per site (`site_id` PK, `occurred_at`, `event_id`). Decides whether an old cursor missed something (410). Migration `0094`. |
 
-All three are `site_id`-scoped with `site_isolation` RLS. See `docs/en/features/cdc-change-feed.md`.
+All four are `site_id`-scoped with `site_isolation` RLS. See `docs/en/features/cdc-change-feed.md`.
 
 ## 11c. External JWT auth (`external-auth.ts`)
 

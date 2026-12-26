@@ -16,10 +16,12 @@
  * ports so P6/P7 run in-memory.
  */
 
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import {
+  cdcChangeEvents,
   cdcDeliveries,
   cdcSubscriptions,
+  sites,
   webhooks,
   type Database,
 } from '@lumibase/database';
@@ -41,6 +43,7 @@ import {
   type CdcEventStore,
   type StoredChangeEvent,
 } from './feed-reader';
+import { compareKeyset } from './subscription-state';
 import { WebhookSender, type WebhookSendOutcome } from './webhook-sender';
 import type { SiteWorkGate } from '../../../platform/tenant-state';
 import { isEnvironmentSite } from '../../../services/environments/isolation';
@@ -53,6 +56,8 @@ export const MAX_DELIVERY_ATTEMPTS = 5;
 export const RETRY_BASE_DELAY_MS = 30_000;
 export const DEAD_FAILURE_THRESHOLD = 10;
 export const SWEEP_INTERVAL_MS = 30_000;
+/** Sites one sweep serves side by side. */
+export const SWEEP_CONCURRENCY = 20;
 
 /** Delay before retry attempt `attempt` (attempt 2 → 30s, 3 → 60s, …). Pure — P7. */
 export function retryDelayMs(attempt: number, baseMs = RETRY_BASE_DELAY_MS): number {
@@ -77,13 +82,20 @@ export interface DispatchableSubscription {
 export interface SubscriptionDispatchStore {
   listDispatchable(siteId: string): Promise<DispatchableSubscription[]>;
   getDispatchable(siteId: string, id: string): Promise<DispatchableSubscription | null>;
-  /** Success path: checkpoint forward, failures reset (Req 4.4). */
-  advanceCursor(siteId: string, id: string, keyset: CdcCursor): Promise<void>;
+  /**
+   * Success path: checkpoint forward, failures reset (Req 4.4). Moves it only
+   * from `from`, the cursor this lane read after: a replay or another lane may
+   * have moved it during the delivery, and their value stands. Returns whether
+   * the lane may go on (checkpoint moved and subscription still active).
+   */
+  advanceCursor(siteId: string, id: string, keyset: CdcCursor, from: CdcCursor | null): Promise<boolean>;
   /** Failure path: returns the NEW consecutive-failure count. */
   recordFailure(siteId: string, id: string): Promise<number>;
   markDead(siteId: string, id: string): Promise<void>;
   /** Sites with at least one active webhook/extension subscription (sweep). */
   listActiveSiteIds(): Promise<string[]>;
+  /** Sites with stored events or delivery logs, whatever consumes them (retention). */
+  listStoredSiteIds(): Promise<string[]>;
 }
 
 export interface DeliveryLogEntry {
@@ -172,14 +184,14 @@ export class CdcDispatcher {
 
   async dispatchSite(siteId: string): Promise<void> {
     const subs = await this.deps.subscriptions.listDispatchable(siteId);
-    for (const sub of subs) {
-      await this.dispatchSubscription(sub);
-    }
+    // One lane per subscription, side by side: a consumer that is down backs
+    // off for minutes and must not hold up the others (Req 5.4).
+    await Promise.all(subs.map((sub) => this.dispatchSubscription(sub)));
   }
 
   async dispatchSubscriptionById(siteId: string, id: string): Promise<boolean> {
     const sub = await this.deps.subscriptions.getDispatchable(siteId, id);
-    if (!sub) return false;
+    if (!sub || !this.deps.senders[sub.kind]) return false;
     await this.dispatchSubscription(sub);
     return true;
   }
@@ -229,7 +241,7 @@ export class CdcDispatcher {
 
         const last = events[events.length - 1]!;
         const keyset = eventKeyset(last);
-        await this.deps.subscriptions.advanceCursor(sub.siteId, sub.id, keyset);
+        if (!(await this.deps.subscriptions.advanceCursor(sub.siteId, sub.id, keyset, cursor))) return;
         cursor = keyset;
       }
     } finally {
@@ -316,12 +328,22 @@ export class InMemorySubscriptionDispatchStore implements SubscriptionDispatchSt
   async getDispatchable(siteId: string, id: string) {
     return this.subs.find((s) => s.siteId === siteId && s.id === id) ?? null;
   }
-  async advanceCursor(siteId: string, id: string, keyset: CdcCursor): Promise<void> {
+  async advanceCursor(
+    siteId: string,
+    id: string,
+    keyset: CdcCursor,
+    from: CdcCursor | null,
+  ): Promise<boolean> {
     const sub = this.subs.find((s) => s.siteId === siteId && s.id === id);
-    if (sub) {
-      sub.cursor = keyset;
-      sub.consecutiveFailures = 0;
-    }
+    if (!sub) return false;
+    const unmoved =
+      sub.cursor === null || from === null
+        ? sub.cursor === from
+        : compareKeyset(sub.cursor, from) === 0;
+    if (!unmoved) return false;
+    sub.cursor = keyset;
+    sub.consecutiveFailures = 0;
+    return true;
   }
   async recordFailure(siteId: string, id: string): Promise<number> {
     const sub = this.subs.find((s) => s.siteId === siteId && s.id === id);
@@ -335,6 +357,9 @@ export class InMemorySubscriptionDispatchStore implements SubscriptionDispatchSt
   }
   async listActiveSiteIds(): Promise<string[]> {
     return [...new Set(this.subs.map((s) => s.siteId))];
+  }
+  async listStoredSiteIds(): Promise<string[]> {
+    return this.listActiveSiteIds();
   }
 }
 
@@ -401,8 +426,13 @@ export class DrizzleSubscriptionDispatchStore implements SubscriptionDispatchSto
     return row ? this.toDispatchable(row) : null;
   }
 
-  async advanceCursor(siteId: string, id: string, keyset: CdcCursor): Promise<void> {
-    await this.db
+  async advanceCursor(
+    siteId: string,
+    id: string,
+    keyset: CdcCursor,
+    from: CdcCursor | null,
+  ): Promise<boolean> {
+    const [row] = await this.db
       .update(cdcSubscriptions)
       .set({
         cursorOccurredAt: new Date(keyset.occurredAtMs),
@@ -411,7 +441,20 @@ export class DrizzleSubscriptionDispatchStore implements SubscriptionDispatchSto
         lastDeliveredAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(and(eq(cdcSubscriptions.siteId, siteId), eq(cdcSubscriptions.id, id)));
+      .where(
+        and(
+          eq(cdcSubscriptions.siteId, siteId),
+          eq(cdcSubscriptions.id, id),
+          from
+            ? and(
+                eq(cdcSubscriptions.cursorOccurredAt, new Date(from.occurredAtMs)),
+                eq(cdcSubscriptions.cursorId, from.eventId),
+              )
+            : or(isNull(cdcSubscriptions.cursorOccurredAt), isNull(cdcSubscriptions.cursorId)),
+        ),
+      )
+      .returning({ status: cdcSubscriptions.status });
+    return row?.status === 'active';
   }
 
   async recordFailure(siteId: string, id: string): Promise<number> {
@@ -431,6 +474,20 @@ export class DrizzleSubscriptionDispatchStore implements SubscriptionDispatchSto
       .update(cdcSubscriptions)
       .set({ status: 'dead', updatedAt: new Date() })
       .where(and(eq(cdcSubscriptions.siteId, siteId), eq(cdcSubscriptions.id, id)));
+  }
+
+  async listStoredSiteIds(): Promise<string[]> {
+    // One index probe per site instead of a scan of the outbox.
+    const rows = await this.db
+      .select({ id: sites.id })
+      .from(sites)
+      .where(
+        or(
+          exists(this.db.select({ one: sql`1` }).from(cdcChangeEvents).where(eq(cdcChangeEvents.siteId, sites.id))),
+          exists(this.db.select({ one: sql`1` }).from(cdcDeliveries).where(eq(cdcDeliveries.siteId, sites.id))),
+        ),
+      );
+    return rows.map((r) => r.id);
   }
 
   async listActiveSiteIds(): Promise<string[]> {
@@ -528,8 +585,10 @@ export interface CdcDispatchWorkerDeps {
 export type CdcSweepDeps = Pick<CdcDispatchWorkerDeps, 'buildDispatcher' | 'subscriptions' | 'prune'>;
 
 /**
- * One correctness-backstop pass: dispatch, then prune, every site with an
- * active subscription. Never throws. Docker runs it every 30s from
+ * One correctness-backstop pass: dispatch every site with an active
+ * subscription, then prune every site that stores feed data, pull-only sites
+ * included (Req 6.1). Sites run side by side, so one site whose consumer is
+ * down or whose pass fails does not hold up the others. Never throws. Docker runs it every 30s from
  * {@link registerCdcDispatchWorker}; Cloudflare Workers runs it from the
  * Cron Trigger (B131). Lanes take a best-effort cache lock and delivery is
  * at-least-once, so overlapping passes are safe.
@@ -543,14 +602,25 @@ export async function runCdcDispatchSweep(
   },
 ): Promise<void> {
   try {
-    const sites = await deps.subscriptions.listActiveSiteIds();
+    const active = new Set(await deps.subscriptions.listActiveSiteIds());
+    const stored = deps.prune ? await deps.subscriptions.listStoredSiteIds() : [];
+    const queue = [...new Set([...active, ...stored])].filter((siteId) => inSiteScope(siteId, deps.scope));
     const dispatcher = deps.buildDispatcher();
-    for (const siteId of sites) {
-      if (!inSiteScope(siteId, deps.scope)) continue;
-      if (deps.tenantGate && !(await deps.tenantGate.allows(siteId, 'maintain'))) continue;
-      await dispatcher.dispatchSite(siteId);
-      await deps.prune?.(siteId);
-    }
+    const runSite = async (siteId: string) => {
+      try {
+        if (deps.tenantGate && !(await deps.tenantGate.allows(siteId, 'maintain'))) return;
+        if (active.has(siteId)) await dispatcher.dispatchSite(siteId);
+        await deps.prune?.(siteId);
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error(`[cdc-dispatch] sweep failed for site ${siteId}:`, err instanceof Error ? err.message : err);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(SWEEP_CONCURRENCY, queue.length) }, async () => {
+        for (let siteId = queue.shift(); siteId !== undefined; siteId = queue.shift()) await runSite(siteId);
+      }),
+    );
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error('[cdc-dispatch] sweep failed:', err instanceof Error ? err.message : err);

@@ -537,11 +537,12 @@ Xem [features/firebase-sync.md](./features/firebase-sync.md). Migration: `0000_l
 
 | Bảng | Mục đích |
 |---|---|
-| `lumibase_cdc_change_events` | Outbox transactional chỉ-ghi-thêm: một row cho mỗi mutation đã commit (`resource` `item`/`collection`/`field`/`setting` — mặc định `item`, migration `0008`; `collection`, `item_id`, `operation`, `payload` đã mask, `changed_fields`, actor/source, `occurred_at` — độ chính xác mili giây, cùng đơn vị với cursor của feed, migration `0092`). `type` của envelope là `<plural-resource>.<operation>`. Thứ tự feed = keyset `(occurred_at, id)` — PK nanoid không mang thứ tự. Index `(site_id, occurred_at, id)` và `(site_id, collection, occurred_at, id)`. |
+| `lumibase_cdc_change_events` | Outbox transactional chỉ-ghi-thêm: một row cho mỗi mutation đã commit (`resource` `item`/`collection`/`field`/`setting` — mặc định `item`, migration `0008`; `collection`, `item_id`, `operation`, `payload` đã mask, `changed_fields`, actor/source, `occurred_at` — độ chính xác mili giây, cùng đơn vị với cursor của feed, migration `0092`; mặc định `lumibase_cdc_event_time()`, giờ UTC lúc ghi, migration `0094`). `type` của envelope là `<plural-resource>.<operation>`. Thứ tự feed = keyset `(occurred_at, id)`; `id` có `COLLATE "C"`. Index `(site_id, occurred_at, id)` và `(site_id, collection, occurred_at, id)`. |
 | `lumibase_cdc_subscriptions` | Registry consumer + checkpoint (`cursor_occurred_at` + `cursor_id`), kind `pull`/`webhook`/`extension`, status `active`/`paused`/`dead`/`stale`, filters, `consecutive_failures`. Unique `(site_id, name)`. |
 | `lumibase_cdc_deliveries` | Log chỉ-ghi-thêm cho từng lần thử gửi theo batch (attempt, status, http status, error message có giới hạn độ dài, duration). Được prune theo cùng cửa sổ retention với outbox. |
+| `lumibase_cdc_pruned` | Event mới nhất mà retention đã xoá, một row cho mỗi site (`site_id` PK, `occurred_at`, `event_id`). Quyết định một cursor cũ có bỏ lỡ gì không (410). Migration `0094`. |
 
-Cả ba đều scope theo `site_id` với RLS `site_isolation`. Xem `docs/vi/features/cdc-change-feed.md`.
+Cả bốn đều scope theo `site_id` với RLS `site_isolation`. Xem `docs/vi/features/cdc-change-feed.md`.
 
 ## 11c. External JWT auth (`external-auth.ts`)
 

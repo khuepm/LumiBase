@@ -7,6 +7,7 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { sites } from './core';
 import { webhooks } from './platform';
@@ -114,8 +115,10 @@ export const cdcDeployments = pgTable(
  * regulated/audit-grade table — see the note in `regulated.ts`; the codebase
  * deliberately carries no uuidv7 dependency). Feed ordering therefore comes
  * from the composite keyset `(occurred_at, id)` — `occurred_at` is stamped by
- * Postgres `now()` (one clock), with `id` as a deterministic tie-breaker —
- * not from the id itself. Cursors are opaque tokens encoding that pair
+ * `lumibase_cdc_event_time()` (one clock, UTC, the time of the write), with
+ * `id` as the tie-breaker. `OutboxWriter` hands out ids that increase, and
+ * migration 0094 gives `id` and `cursor_id` COLLATE "C" (Drizzle cannot
+ * express a collation), so SQL and `compareKeyset` agree on their order. Cursors are opaque tokens encoding that pair
  * (`encodeCdcCursor` in `@lumibase/contracts/schemas`).
  */
 
@@ -157,8 +160,13 @@ export const cdcChangeEvents = pgTable(
     /**
      * Keyset major key — DB clock, not app clock. Millisecond precision so the
      * stored value equals the cursor's `occurredAtMs` (migration 0092).
+     *
+     * Leave it to the default (migration 0094): the function also takes the
+     * advisory lock that keeps the reader behind uncommitted events.
      */
-    occurredAt: timestamp('occurred_at', { precision: 3 }).defaultNow().notNull(),
+    occurredAt: timestamp('occurred_at', { precision: 3 })
+      .default(sql`lumibase_cdc_event_time()`)
+      .notNull(),
   },
   (t) => ({
     siteCursorIdx: index('cdc_change_events_site_cursor_idx').on(
@@ -259,3 +267,15 @@ export const cdcDeliveries = pgTable(
     ),
   }),
 );
+
+/**
+ * `lumibase_cdc_pruned` — newest event retention has deleted, one row per site.
+ * A cursor at or after it has missed nothing, however old the cursor is.
+ */
+export const cdcPruned = pgTable('lumibase_cdc_pruned', {
+  siteId: text('site_id')
+    .primaryKey()
+    .references(() => sites.id, { onDelete: 'cascade' }),
+  occurredAt: timestamp('occurred_at', { precision: 3 }).notNull(),
+  eventId: text('event_id').notNull(),
+});

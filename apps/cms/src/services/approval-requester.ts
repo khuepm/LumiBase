@@ -2,6 +2,7 @@ import type { Database } from '@lumibase/database';
 import type { CacheProvider } from '@lumibase/runtime';
 import {
   EffectiveCapabilityService,
+  satisfiesCapability,
   type AuthenticatedPrincipalRef,
 } from './effective-capability-service';
 import type { MagicContext } from './permission-dsl';
@@ -236,6 +237,13 @@ export function effectiveApprovalCapabilities(
   if (requesterUnlimited) return [...new Set(deciderCapabilities)];
   if (deciderUnlimited) return [...new Set(requesterCapabilities)];
 
-  const decider = new Set(deciderCapabilities);
-  return [...new Set(requesterCapabilities.filter((c) => decider.has(c)))];
+  // `satisfiesCapability` rather than plain membership: a site API key with an
+  // admin role holds one marker that stands for the whole data plane, and the
+  // intersection must keep what the other side names out of it.
+  return [
+    ...new Set([
+      ...requesterCapabilities.filter((c) => satisfiesCapability(deciderCapabilities, c)),
+      ...deciderCapabilities.filter((c) => satisfiesCapability(requesterCapabilities, c)),
+    ]),
+  ];
 }
