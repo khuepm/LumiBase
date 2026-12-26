@@ -1,13 +1,13 @@
 ---
-version: 16
-lastUpdated: 2026-12-20T08:38:47.562Z
+version: 17
+lastUpdated: 2026-12-26T21:49:35.792Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: c48d37c15304ac49
+sourceHash: d316bd90e8186622
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T08:38:47.562Z
-codeVerifiedHash: c48d37c15304ac49
+codeVerified: 2026-12-26T21:49:35.792Z
+codeVerifiedHash: d316bd90e8186622
 codeVerifiedClaims: 50
 ---
 
@@ -227,6 +227,7 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 - **Language of the item**: a language switcher for the whole item sits above the form. Picking a language there, or on the tab of any field, moves every `translatable` field to that language. Each language shows the percentage of `translatable` fields that have a value, counted over every field type. A field's input area uses the text direction (`ltr` or `rtl`) the registry gives the selected language.
 - **Opening language**: an item opens in the site's default language. The "Open items in my language" option opens items in the person's Studio interface language when that language is in the site's registry. A link with `?locale=` always wins. This choice, and the choice to open a collection on Translation mode, are stored in the browser, not on the server.
 - The **Translations** module: the list of translation strings by namespace and language, with a "Missing only" filter that shows just the strings the selected language lacks and lets each be translated, buttons to export JSON and CSV, and a button to import a file; the Translation memory page and the Locale generator page. The **Content** tab is the item × language matrix of one collection: each cell is the percentage of the item's `translatable` fields that have a value in that language, and opens the item editor on that language when selected.
+- A collection's list view has a **translations** column when the collection has a `translatable` field the person can read and the site enables more than one language. The column is shown by default and can be hidden like any other. Each row has one badge per enabled language with the percentage of the item's readable `translatable` fields that have a value in that language. A badge opens the item editor on that language. Languages past the fourth collapse into "+N".
 - The item editor: Translation mode shows the source and the target language side by side, with suggestions from translation memory and a completion percentage.
 - The item editor shows the status of the language being edited and lets someone who may write it move it to `review` or `approved`. A language that may not be written is shown read-only. Values that "Translate with AI" filled in and that are saved unchanged get the status `machine`.
 - Every language list in Studio is read from the site's registry. Studio has no built-in list of languages.
@@ -239,7 +240,6 @@ These parts are outside epic #1164 and have not been built:
 - Translation mode and translation memory work only with fields whose value is a string. The percentage inside Translation mode counts only those fields too.
 - `locale` on export. That API still returns the whole per-language map. Preview has a language switcher and a `{locale}` variable in the URL template, see [Visual editing](./visual-editing.md).
 - Import and export of translation strings as XLIFF.
-- The completion badge in a collection's list view. The matrix in the Translations module shows the same figures.
 - Dedicated MCP tools for the language registry. Agents manage the registry through REST `/api/v1/languages`.
 - Translation status for values inside blocks. Status is tracked for top-level `translatable` fields only.
 - Studio screens whose copy is still written in English in the component. See [Studio RTL layout](./studio-rtl-layout.md) for interface languages.
