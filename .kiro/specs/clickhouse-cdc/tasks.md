@@ -270,6 +270,25 @@ This plan implements the ClickHouse CDC system for LumiBase, providing real-time
     - **Property 22: Replication slot cleanup on deletion** — for any replication-slot-based pipeline (Debezium+Kafka or Materialized Engine) that is deleted, no PostgreSQL replication slot associated with it remains on the Source_Database
     - **Validates: Requirements 1.8**
 
+- [ ] 18. Rà soát 2026-12-25: nối control plane với hạ tầng thật
+
+  > Task 1–17 tick theo unit test với client in-memory. Trong production chưa có chỗ nào gọi
+  > `connector.provision()`, nên một pipeline mới lưu không start được. Danh sách này là phần còn lại.
+
+  - [ ] 18.1 `start` provision pipeline chưa có hạ tầng, rồi mới start. _Req 1.1, 3.1 · TC28_
+  - [ ] 18.2 Client thật cho ClickHouse, Debezium/Kafka và Airbyte thay cho bản in-memory. _Req 2.1–2.6, 3.1–3.6, 4.1–4.6_
+  - [ ] 18.3 Lưu trạng thái provision (slot, connector, topic) vào DB; `destroy` dùng trạng thái đó. _Req 1.8 · TC29_
+  - [ ] 18.4 Xoá site hoặc environment gọi `destroy` trước khi cascade. _Req 1.8_
+  - [ ] 18.5 Một khoá cấu hình lịch duy nhất giữa Studio, contracts và connector; server chặn dưới 300 giây. _Req 4.3, 4.7 · TC27_
+  - [ ] 18.6 Dòng không giải mã được không làm hỏng danh sách, và xoá được. _Req 1.3 · TC30_
+  - [ ] 18.7 PATCH kết nối hoặc bảng được áp vào connector đang chạy. _Req 1.3_
+  - [ ] 18.8 Gọi health monitor theo lịch ở cả Docker lẫn Workers; `replicationLagMs` là thời gian thật. _Req 8.1–8.4, 8.6_
+  - [ ] 18.9 `/deploy` không báo `completed` khi chưa triển khai gì. _Req 7.2, 7.3, 7.6_
+  - [ ] 18.10 Audit log cho tạo, sửa, xoá, start và stop.
+  - [ ] 18.11 Bỏ Req 5 (Cache Invalidator) khỏi requirements, tasks 8.x và docs, theo ADR-012.
+  - [ ] 18.12 Sửa Req 2.2 (tên topic Debezium), 2.4 (buffer) và 3.4 (resume LSN) cho khớp hành vi thật của engine.
+  - [ ] 18.13 Chạy đầu cuối với ClickHouse thật: chép dữ liệu, khởi động lại, xoá, kiểm slot trên `pg_replication_slots`.
+
 ## Notes
 
 - Tasks marked with `*` are optional and can be skipped for faster MVP

@@ -12,7 +12,7 @@ If `$ARGUMENTS` is empty, ask the user which track they want — **implement** (
 
 > This repo has **two distinct CDC surfaces** — do not conflate them:
 > 1. **ClickHouse CDC control plane** (shipped) — `.kiro/specs/clickhouse-cdc/`, `apps/cms/src/modules/cdc/{routes.ts,connectors/,registry/,health-monitor.ts}`. Provisions **external** Postgres→ClickHouse replication (Debezium/Kafka, MaterializedPostgreSQL, Airbyte). Not a first-party content-event feed.
-> 2. **CDC Extension Integration / Change Feed** (spec, not yet implemented) — `.kiro/specs/cdc-extension-integration/`. A first-party **transactional outbox + relay** over LumiBase content mutations (pull cursor API, HMAC webhooks, sandboxed extension subscribers).
+> 2. **CDC Extension Integration / Change Feed** (shipped; open work in Phase I of tasks.md) — `.kiro/specs/cdc-extension-integration/`. A first-party **transactional outbox + relay** over LumiBase content mutations (pull cursor API, HMAC webhooks, sandboxed extension subscribers).
 
 ## Step 0 — Orient (ALWAYS run first)
 

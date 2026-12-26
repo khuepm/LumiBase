@@ -6,6 +6,7 @@ import type { ApprovalDecider } from './external-action-audit';
 import {
   EffectiveCapabilityService,
   callerClassFromAuth,
+  limitToDataPlane,
   principalRefFromAuth,
   type AuthenticatedPrincipalRef,
   type PrincipalCallerClass,
@@ -127,7 +128,18 @@ export async function resolveRequestCapabilities(
   const principal = principalRefFromAuth(auth, c.get('siteId'));
   if (!principal) return authClass === 'standard' ? UNRESOLVED : { ...UNRESOLVED, callerClass: authClass };
   const resolution = await resolvePrincipalCapabilities(effectiveCapabilityServiceForRequest(c), principal);
-  return authClass === 'standard' ? resolution : { ...resolution, callerClass: authClass };
+  if (authClass === 'standard') return resolution;
+  // A subscriber login never reaches administration over REST, whatever role
+  // the account holds. The audience is known only here, not on the stored ref.
+  if (authClass === 'frontend_session') {
+    return {
+      ...resolution,
+      callerClass: authClass,
+      controlPlaneAdmin: false,
+      capabilities: limitToDataPlane(resolution.capabilities),
+    };
+  }
+  return { ...resolution, callerClass: authClass };
 }
 
 /**
@@ -196,6 +208,17 @@ export async function resolvePrincipalCapabilities(
 export function standardCallerCapabilities(resolution: GovernedCapabilityResolution): string[] | null {
   if (!resolution.allowed || resolution.callerClass !== 'standard') return null;
   return resolution.capabilities;
+}
+
+/**
+ * Whether the caller may run a control-plane skill (dangerous, schema-mutating
+ * or `delete*`). `adminPrincipal` is the route's own `isAdminPrincipal(auth)`:
+ * it matches a role *name*, which says nothing about the session's audience, so
+ * a frontend session never qualifies through it.
+ */
+export function mayActOnControlPlane(resolution: GovernedCapabilityResolution, adminPrincipal: boolean): boolean {
+  if (resolution.callerClass === 'frontend_session') return false;
+  return resolution.controlPlaneAdmin || adminPrincipal;
 }
 
 /** Re-exported so call sites need one import to persist a principal. */

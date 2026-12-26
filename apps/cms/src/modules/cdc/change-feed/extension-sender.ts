@@ -21,6 +21,7 @@ import { ExtensionSandbox } from '../../../extensions/sandbox';
 import { buildSandboxVerifyOptions } from '../../../services/extension-verifier';
 import type { Bindings } from '../../../env';
 import type { DispatchableSubscription, EnvelopeSender } from './dispatcher';
+import { DrizzleCdcEventStore } from './feed-reader';
 import type { WebhookSendOutcome } from './webhook-sender';
 import { invalidateFeedFlagCache } from './outbox-writer';
 
@@ -211,6 +212,8 @@ export async function syncExtensionCdcSubscription(
         .set({ status: 'active', collections, updatedAt: new Date() })
         .where(and(eq(cdcSubscriptions.siteId, siteId), eq(cdcSubscriptions.id, existing.id)));
     } else {
+      // Like every pushed subscription, it starts at the head of the feed.
+      const head = await new DrizzleCdcEventStore(db).latest(siteId);
       await db.insert(cdcSubscriptions).values({
         siteId,
         name,
@@ -218,6 +221,7 @@ export async function syncExtensionCdcSubscription(
         collections,
         operations: [],
         extensionName: extension.name,
+        ...(head ? { cursorOccurredAt: head.occurredAt, cursorId: head.id } : {}),
       });
     }
     await invalidateFeedFlagCache(cache, siteId);
