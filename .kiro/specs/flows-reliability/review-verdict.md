@@ -41,3 +41,25 @@ I1–I10, I12: chấp nhận. I11: xem N2.
 - `packages/database` test (implementer báo 1 fail có chủ đích ở số journal).
 - Docs `parity` / `verify`: tôi chỉ chạy `detect` (2 cặp `planned` có sẵn từ `main`).
 - Typecheck, bộ contracts / studio / mcp-server và 29 đột biến đầu chưa chạy lại ở `c8d54c63`.
+
+## Review bổ sung — commit `2617b335` (giới hạn kích thước một thư flow), tại head `db23997b`
+
+**Verdict: `accepted`**, không có điểm chặn. Chỉ đọc; không đẩy gì lên nhánh PR.
+
+| Câu hỏi | Kết quả |
+|---|---|
+| Giới hạn đứng trước claim và ngân sách? | Có: `render` chạy trước `insert(flowMailSends)` và `takeQuotaCounters` (`flow-mail.ts:326,330,354`); test của họ khẳng định không có dòng ledger, không trừ gì |
+| Caller khác của `renderTemplate` có đổi không? | Không. Chỉ có ba caller (`modules/email/service.ts:177`, `modules/members/mailer.ts:189`, `flow-mail.ts:240`); hai caller đầu không truyền `limits`. Tôi so engine mới với engine ở commit cha trên 20 000 template ngẫu nhiên (có layout, slot lặp, giá trị chứa placeholder, tên prototype): output và `htmlToText` giống hệt |
+| Đếm kích thước với layout lặp slot và giá trị chứa placeholder? | Đúng tới từng ký tự ở biên (`maxChars = n` qua, `n − 1` ném); phần escape nở ra (`&` → `&amp;`) được tính; giá trị không bị quét lại |
+| Text do `htmlToText` sinh có bị chặn? | Có: không bao giờ dài hơn HTML đầu vào (5 000 ca ngẫu nhiên), và HTML đã bị chặn. Các input xấu (30 000 khối `<script>`, 500 000 dấu `<`) xong trong chưa tới 0,1 giây |
+| Flow hoặc template đang chạy có đụng giới hạn mà doctor không báo? | Không có hồi quy với bản đã phát hành: gửi thư từ flow mới có ở 2.7.0. Nhưng doctor và warning lúc lưu **không** kiểm ba giới hạn mới; xem F1 |
+
+Đã chạy tại `db23997b` (Postgres 16 + Redis): các bộ `services/email`, `modules/email`, `modules/members`, `flow-mail`: 17 file, 268 pass. Đột biến: 7/9 bị bắt.
+
+| # | Điểm không chặn |
+|---|---|
+| F1 | Template email hợp lệ ở module email (tới 200 000 ký tự mỗi phần) có thể vượt 512 KiB khi tính bằng byte nếu nội dung không phải ASCII (tiếng Việt, CJK); node báo `FLOW_MAIL_TOO_LARGE` lúc chạy, doctor và warning lúc lưu không báo trước. Đề nghị thêm một check tĩnh hoặc ghi rõ trong docs |
+| F2 | Hai đột biến sống: bỏ `maxChars` khi `flow-mail` gọi `renderTemplate`, và bỏ phép kiểm kích thước nguồn. Kết quả trả về không đổi vì phép kiểm byte phía sau vẫn chặn; hai giới hạn kia (1 000 placeholder × 10 000 ký tự) đã chặn mức nở ở khoảng 10 MB mỗi phần. Phép kiểm kích thước nguồn không với tới được với giới hạn schema hiện tại |
+| F3 | Biến hằng dài quá 10 000 ký tự bị từ chối bằng `FLOW_MAIL_OPTIONS_INVALID`, không phải `FLOW_MAIL_VARIABLE_TOO_LONG` như commit message viết ("typed or read") |
+
+Chưa kiểm: toàn bộ suite tại `db23997b`, typecheck, docs parity/verify của hai trang đã sửa.
