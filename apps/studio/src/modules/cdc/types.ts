@@ -4,7 +4,7 @@
  *
  * These mirror the API-safe shapes returned by the CMS CDC routes
  * (`apps/cms/src/modules/cdc/routes.ts` — `serializePipeline`,
- * `PipelineMetrics`, `HealthCheckResult`). Connection strings are
+ * `PipelineMetrics`). Connection strings are
  * deliberately ABSENT here: the control plane treats them as write-only
  * secrets and never echoes them back over the API, so the read models the
  * panel consumes never carry plaintext credentials.
@@ -54,20 +54,6 @@ export interface PipelineMetrics {
   readonly eventsPerSecond: number;
   readonly errorCount: number;
   readonly collectedAt: string;
-}
-
-/** Connectivity status of a single service in a pipeline (Req 8.5). */
-export interface ServiceHealthStatus {
-  readonly service: string;
-  readonly reachable: boolean;
-  readonly reason?: string;
-}
-
-/** Result of a pipeline health check, `GET /pipelines/:id/health` (Req 8.5). */
-export interface HealthCheckResult {
-  readonly healthy: boolean;
-  readonly services: ServiceHealthStatus[];
-  readonly checkedAt: string;
 }
 
 /**

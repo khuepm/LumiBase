@@ -1,140 +1,233 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
-import { AlertTriangle, RefreshCw, Trash2 } from 'lucide-react';
-import { useState } from 'react';
-import { deletePipeline, getPipeline, getPipelineMetrics } from './api';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { AlertTriangle, ExternalLink, Pause, Play, Trash2 } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { getActiveSite } from '@/lib/api';
 import {
-  CONNECTOR_LABELS,
-  STATUS_BADGE_CLASSES,
+  dataSyncKeys,
+  deletePipeline,
+  getPipeline,
+  getPipelineMetrics,
+  setPipelineRunning,
+} from './api';
+import { isForbidden, isNotFound, loadErrorKey, requestErrorKey } from './api-error';
+import { useDataSyncT } from './data-sync-i18n';
+import {
   deletionResources,
-  formatTimestamp,
+  describeUpdates,
+  formatInterval,
   remediationSteps,
+  setupGuideUrl,
+  statusView,
+  timeSinceLastSyncMs,
 } from './presentation';
+import {
+  DataSyncScreen,
+  LoadError,
+  NoAccess,
+  StatusBadge,
+  primaryButton,
+  secondaryButton,
+  useFormatTimestamp,
+  useUiLanguage,
+} from './shared';
 import type { PipelineSummary } from './types';
 
 /** Active pipelines refresh metrics at most every 10 seconds (Req 6.6). */
 const METRIC_REFRESH_INTERVAL_MS = 10_000;
 
 /**
- * CDC pipeline detail — a metrics dashboard placeholder plus error-state
- * display and a delete flow (ClickHouse CDC — task 13.3; design "Studio CDC
- * Panel" §6).
+ * Settings → Data sync → one sync (#1254; ClickHouse CDC Req 6.4–6.6, 6.8).
  *
- * Satisfies:
- *   - Req 6.4 — when the pipeline is in `error`, shows the error timestamp,
- *     source component, description, and at least one remediation step;
- *   - Req 6.5 — deletion goes through a confirmation dialog that lists the
- *     resources to be removed (incl. replication slots for slot-based
- *     approaches);
- *   - Req 6.6 — while the pipeline is `active`, metrics refresh every 10s
- *     (TanStack Query `refetchInterval`);
- *   - Req 6.8 — when pipeline data can't be retrieved, shows an error
- *     indication with a manual Retry button.
+ * The status shown is the one the registry holds. A new sync stays
+ * `provisioning` until someone starts it, so it reads "Setup pending", not
+ * "syncing": creating one only stores the configuration.
  */
 export function CdcPipelineDetailPage({ pipelineId }: { pipelineId: string }) {
+  return (
+    <DataSyncScreen>
+      {(siteId) => <SyncDetail key={pipelineId} siteId={siteId} pipelineId={pipelineId} />}
+    </DataSyncScreen>
+  );
+}
+
+function SyncDetail({ siteId, pipelineId }: { siteId: string; pipelineId: string }) {
+  const t = useDataSyncT();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const formatTimestamp = useFormatTimestamp();
+  const language = useUiLanguage();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const detailKey = dataSyncKeys.detail(siteId, pipelineId);
 
-  const pipelineQuery = useQuery({
-    queryKey: ['cdc', 'pipeline', pipelineId],
-    queryFn: () => getPipeline(pipelineId),
-  });
+  const query = useQuery({ queryKey: detailKey, queryFn: () => getPipeline(pipelineId) });
+  const sync = query.data;
+  const active = sync?.status === 'active';
 
-  const pipeline = pipelineQuery.data;
-  const isActive = pipeline?.status === 'active';
-
-  // Metrics poll only while the pipeline is active (Req 6.6). Disabled
-  // otherwise so paused/errored pipelines don't poll a dead connector.
+  // Paused and errored syncs don't poll a connector that isn't running.
   const metricsQuery = useQuery({
-    queryKey: ['cdc', 'pipeline', pipelineId, 'metrics'],
+    queryKey: dataSyncKeys.metrics(siteId, pipelineId),
     queryFn: () => getPipelineMetrics(pipelineId),
-    enabled: isActive,
-    refetchInterval: isActive ? METRIC_REFRESH_INTERVAL_MS : false,
+    enabled: active,
+    refetchInterval: active ? METRIC_REFRESH_INTERVAL_MS : false,
   });
 
-  const remove = useMutation({
-    mutationFn: () => deletePipeline(pipelineId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['cdc', 'pipelines'] });
-      navigate({ to: '/cdc' });
+  // Requests carry the site active when they are sent, which another tab may
+  // have changed an instant ago.
+  const onThisSite = <T,>(run: () => Promise<T>) => async () => {
+    if (getActiveSite() !== siteId) throw new Error('active site changed');
+    return run();
+  };
+
+  const toggle = useMutation({
+    mutationFn: onThisSite(() => setPipelineRunning(pipelineId, !active)),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(detailKey, updated);
+      void queryClient.invalidateQueries({ queryKey: dataSyncKeys.list(siteId) });
     },
   });
 
-  if (pipelineQuery.isLoading) {
-    return <p className="p-6 text-sm text-muted-foreground">Loading pipeline…</p>;
+  const remove = useMutation({
+    mutationFn: onThisSite(() => deletePipeline(pipelineId)),
+    onSuccess: () => {
+      // The list shows its cached rows until the refresh answers.
+      queryClient.setQueryData<PipelineSummary[]>(dataSyncKeys.list(siteId), (rows) =>
+        rows?.filter((row) => row.id !== pipelineId),
+      );
+      void queryClient.invalidateQueries({ queryKey: dataSyncKeys.list(siteId) });
+      void navigate({ to: '/settings/data-sync' });
+    },
+  });
+
+  if (query.isLoading) {
+    return <p role="status" className="text-sm text-muted-foreground">{t('detail.loading')}</p>;
   }
 
-  // Req 6.8 — pipeline data unavailable: explicit indication + manual retry.
-  if (pipelineQuery.isError || !pipeline) {
+  if (query.isError && isForbidden(query.error)) return <NoAccess />;
+
+  if (!sync) {
+    const notFound = isNotFound(query.error);
     return (
-      <div className="mx-auto max-w-3xl p-6">
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-4 rounded-md border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
-        >
-          <span>
-            Pipeline data is unavailable. The pipeline registry could not be
-            reached.
-          </span>
-          <button
-            type="button"
-            onClick={() => pipelineQuery.refetch()}
-            disabled={pipelineQuery.isFetching}
-            className="inline-flex items-center gap-2 rounded-md border border-destructive/40 px-3 py-1.5 font-medium hover:bg-destructive/10 disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`h-4 w-4 ${pipelineQuery.isFetching ? 'animate-spin' : ''}`}
-            />
-            Retry
-          </button>
-        </div>
+      <div className="mx-auto max-w-3xl space-y-4">
+        <BackLink />
+        <h1 className="text-2xl font-semibold">{t(notFound ? 'unavailable.notFoundTitle' : 'title')}</h1>
+        {notFound ? (
+          <p className="text-sm text-muted-foreground">{t('unavailable.notFound')}</p>
+        ) : (
+          <LoadError
+            message={t(loadErrorKey(query.error, 'unavailable.detail'))}
+            busy={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
+        )}
       </div>
     );
   }
 
+  const { key: status } = statusView(sync.status);
+  const syncMode = (sync.config.sync_schedule as { sync_mode?: unknown } | undefined)?.sync_mode;
+
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <header className="flex items-start justify-between">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-semibold">{pipeline.pipelineName}</h1>
-            <span
-              className={`inline-flex rounded px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_CLASSES[pipeline.status]}`}
-            >
-              {pipeline.status}
-            </span>
+      <BackLink />
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="break-words text-2xl font-semibold">{sync.pipelineName}</h1>
+            <StatusBadge status={sync.status} />
           </div>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {CONNECTOR_LABELS[pipeline.connectorType]} · last sync{' '}
-            {formatTimestamp(pipeline.lastSyncAt)}
-          </p>
+          <p className="mt-1 max-w-xl text-sm text-muted-foreground">{t(`statusHelp.${status}`)}</p>
+          {status === 'provisioning' && (
+            <a
+              href={setupGuideUrl(sync.connectorType, language)}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2 inline-flex items-center gap-1 text-sm text-primary hover:underline"
+            >
+              {t('docs')}
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={() => setConfirmingDelete(true)}
-          className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm text-muted-foreground hover:text-destructive"
-        >
-          <Trash2 className="h-4 w-4" />
-          Delete
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => toggle.mutate()}
+            disabled={toggle.isPending}
+            className={active ? secondaryButton : primaryButton}
+          >
+            {active ? <Pause className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
+            {active
+              ? t(toggle.isPending ? 'detail.pausing' : 'detail.pause')
+              : t(toggle.isPending ? 'detail.starting' : 'detail.start')}
+          </button>
+          <button type="button" onClick={() => setConfirmingDelete(true)} className={secondaryButton}>
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            {t('detail.delete')}
+          </button>
+        </div>
       </header>
 
-      {pipeline.status === 'error' && <ErrorPanel pipeline={pipeline} />}
+      {query.isError && (
+        <LoadError
+          message={t(loadErrorKey(query.error, 'unavailable.detail'))}
+          busy={query.isFetching}
+          onRetry={() => void query.refetch()}
+        />
+      )}
 
-      <MetricsDashboard
-        active={isActive}
-        metrics={metricsQuery.data}
-        isError={metricsQuery.isError}
-        onRetry={() => metricsQuery.refetch()}
-      />
+      {toggle.isError && (
+        <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
+          {t(requestErrorKey(toggle.error))}
+        </p>
+      )}
+
+      {status === 'error' && <ErrorPanel sync={sync} />}
+
+      <section aria-labelledby="data-sync-summary" className="space-y-3">
+        <h2 id="data-sync-summary" className="text-base font-medium">{t('detail.summary')}</h2>
+        <dl className="divide-y rounded-lg border text-sm">
+          <Row label={t('detail.direction')}>{t('direction')}</Row>
+          <Row label={t('detail.tables')}>
+            <ul className="space-y-0.5">
+              {sync.replicationTables.map((table) => (
+                <li key={table} className="break-all font-mono text-xs">{table}</li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs text-muted-foreground">{t('detail.tablesNote')}</p>
+          </Row>
+          <Row label={t('detail.destination')}>{t('destination')}</Row>
+          <Row label={t('detail.updates')}>{describeUpdates(sync.connectorType, sync.config, t)}</Row>
+          <Row label={t('detail.lastSync')}>{formatTimestamp(sync.lastSyncAt)}</Row>
+          <Row label={t('detail.created')}>{formatTimestamp(sync.createdAt)}</Row>
+        </dl>
+      </section>
+
+      <Activity sync={sync} query={metricsQuery} />
+
+      <details className="rounded-lg border text-sm">
+        <summary className="cursor-pointer px-4 py-3 font-medium">{t('detail.technical')}</summary>
+        <dl className="divide-y border-t">
+          <Row label={t('detail.engine')}>{t(`engines.${sync.connectorType}`)}</Row>
+          {typeof syncMode === 'string' && (
+            <Row label={t('detail.engineMode')}>{t(`wizard.syncModes.${syncMode}`)}</Row>
+          )}
+          {sync.statusMessage && status !== 'error' && (
+            <Row label={t('detail.serverMessage')}>{sync.statusMessage}</Row>
+          )}
+          <Row label={t('detail.id')}><code className="break-all text-xs">{sync.id}</code></Row>
+        </dl>
+      </details>
 
       {confirmingDelete && (
-        <DeleteConfirmationDialog
-          pipeline={pipeline}
+        <DeleteDialog
+          sync={sync}
           pending={remove.isPending}
           error={remove.error}
-          onCancel={() => setConfirmingDelete(false)}
+          onCancel={() => {
+            remove.reset();
+            setConfirmingDelete(false);
+          }}
           onConfirm={() => remove.mutate()}
         />
       )}
@@ -142,183 +235,187 @@ export function CdcPipelineDetailPage({ pipelineId }: { pipelineId: string }) {
   );
 }
 
+function BackLink() {
+  const t = useDataSyncT();
+  return (
+    <nav aria-label={t('title')}>
+      <Link to="/settings/data-sync" className="text-sm text-muted-foreground hover:text-foreground hover:underline">
+        {t('unavailable.back')}
+      </Link>
+    </nav>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-1 px-4 py-3 sm:grid-cols-[12rem_1fr]">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </div>
+  );
+}
+
 // ── error state (Req 6.4) ──────────────────────────────────────────────────
 
-function ErrorPanel({ pipeline }: { pipeline: PipelineSummary }) {
-  const steps = remediationSteps(pipeline);
+function ErrorPanel({ sync }: { sync: PipelineSummary }) {
+  const t = useDataSyncT();
+  const formatTimestamp = useFormatTimestamp();
   return (
     <section
       role="alert"
       className="space-y-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm"
     >
-      <div className="flex items-center gap-2 font-medium text-destructive">
-        <AlertTriangle className="h-4 w-4" />
-        Pipeline error
-      </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-muted-foreground">
-        <dt className="font-medium text-foreground">Time</dt>
-        <dd>{formatTimestamp(pipeline.updatedAt)}</dd>
-        <dt className="font-medium text-foreground">Source</dt>
-        <dd>{CONNECTOR_LABELS[pipeline.connectorType]} connector</dd>
-        <dt className="font-medium text-foreground">Description</dt>
-        <dd>{pipeline.statusMessage ?? 'Unknown error.'}</dd>
+      <h2 className="flex items-center gap-2 font-medium text-destructive">
+        <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+        {t('error.title')}
+      </h2>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+        <dt>{t('error.time')}</dt>
+        <dd>{formatTimestamp(sync.updatedAt)}</dd>
+        <dt>{t('error.component')}</dt>
+        <dd>{t(`engines.${sync.connectorType}`)}</dd>
+        <dt>{t('error.description')}</dt>
+        <dd className="min-w-0 break-words">{sync.statusMessage ?? t('error.none')}</dd>
       </dl>
       <div>
-        <p className="font-medium text-foreground">Remediation steps</p>
-        <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
-          {steps.map((step, i) => (
-            <li key={i}>{step}</li>
-          ))}
+        <h3 className="font-medium">{t('error.steps')}</h3>
+        <ul className="mt-1 list-disc space-y-1 ps-5">
+          {remediationSteps(sync).map((step) => <li key={step}>{t(step)}</li>)}
         </ul>
       </div>
     </section>
   );
 }
 
-// ── metrics dashboard placeholder (Req 6.6) ────────────────────────────────
+// ── activity (Req 6.6) ─────────────────────────────────────────────────────
 
-interface MetricsDashboardProps {
-  active: boolean;
-  metrics:
-  | { replicationLagMs: number; eventsPerSecond: number; errorCount: number; collectedAt: string }
-  | undefined;
-  isError: boolean;
-  onRetry: () => void;
-}
+function Activity({
+  sync,
+  query,
+}: {
+  sync: PipelineSummary;
+  query: {
+    data?: Awaited<ReturnType<typeof getPipelineMetrics>>;
+    isError: boolean;
+    isFetching: boolean;
+    refetch: () => unknown;
+  };
+}) {
+  const t = useDataSyncT();
+  const active = sync.status === 'active';
+  const metrics = query.data;
+  const sinceLast = metrics ? timeSinceLastSyncMs(sync.connectorType, metrics) : null;
 
-function MetricsDashboard({ active, metrics, isError, onRetry }: MetricsDashboardProps) {
   return (
-    <section className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-base font-medium">Metrics</h2>
-        {active && (
-          <span className="text-xs text-muted-foreground">
-            Auto-refreshing every 10s
-          </span>
-        )}
+    <section aria-labelledby="data-sync-activity" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="data-sync-activity" className="text-base font-medium">{t('activity.title')}</h2>
+        {active && <span className="text-xs text-muted-foreground">{t('activity.refreshing')}</span>}
       </div>
 
-      {!active && (
-        <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">
-          Live metrics are shown while the pipeline is active.
-        </p>
+      {!active ? (
+        <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">{t('activity.inactive')}</p>
+      ) : query.isError ? (
+        <LoadError message={t('activity.unavailable')} busy={query.isFetching} onRetry={() => query.refetch()} />
+      ) : !metrics ? (
+        <p role="status" className="text-sm text-muted-foreground">{t('activity.loading')}</p>
+      ) : (
+        <dl className="grid gap-4 sm:grid-cols-3">
+          {sync.connectorType === 'airbyte' && (
+            <Metric
+              label={t('activity.sinceLastSync')}
+              value={sinceLast === null ? t('notReported') : formatInterval(roundSeconds(sinceLast), t)}
+            />
+          )}
+          <Metric label={t('activity.throughput')} value={String(metrics.eventsPerSecond)} />
+          <Metric label={t('activity.errors')} value={String(metrics.errorCount)} />
+        </dl>
       )}
-
-      {active && isError && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-4 rounded-md border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
-        >
-          <span>Metrics are unavailable right now.</span>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex items-center gap-2 rounded-md border border-destructive/40 px-3 py-1.5 font-medium hover:bg-destructive/10"
-          >
-            <RefreshCw className="h-4 w-4" />
-            Retry
-          </button>
-        </div>
-      )}
-
-      {active && !isError && (
-        <div className="grid gap-4 sm:grid-cols-3">
-          <MetricCard
-            label="Replication lag"
-            value={metrics ? `${metrics.replicationLagMs} ms` : '…'}
-          />
-          <MetricCard
-            label="Throughput"
-            value={metrics ? `${metrics.eventsPerSecond}/s` : '…'}
-          />
-          <MetricCard
-            label="Errors"
-            value={metrics ? String(metrics.errorCount) : '…'}
-          />
-        </div>
-      )}
-
-      {/* Placeholder for the real-time charts (replication lag / throughput /
-          error rate) that a later task wires up — task title is "placeholder
-          structure". */}
-      <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-        Real-time charts coming soon.
-      </div>
     </section>
   );
 }
 
-function MetricCard({ label, value }: { label: string; value: string }) {
+/** Whole hours above an hour, whole minutes above a minute, else seconds. */
+function roundSeconds(ms: number): number {
+  const seconds = Math.round(ms / 1000);
+  const unit = seconds >= 3600 ? 3600 : seconds >= 60 ? 60 : 1;
+  return Math.floor(seconds / unit) * unit;
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border p-4">
-      <p className="text-xs uppercase text-muted-foreground">{label}</p>
-      <p className="mt-1 text-xl font-semibold">{value}</p>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 text-xl font-semibold">{value}</dd>
     </div>
   );
 }
 
-// ── delete confirmation dialog (Req 6.5) ───────────────────────────────────
+// ── delete confirmation (Req 6.5) ──────────────────────────────────────────
 
-interface DeleteConfirmationDialogProps {
-  pipeline: PipelineSummary;
-  pending: boolean;
-  error: unknown;
-  onCancel: () => void;
-  onConfirm: () => void;
-}
-
-function DeleteConfirmationDialog({
-  pipeline,
+function DeleteDialog({
+  sync,
   pending,
   error,
   onCancel,
   onConfirm,
-}: DeleteConfirmationDialogProps) {
-  const resources = deletionResources(pipeline);
+}: {
+  sync: PipelineSummary;
+  pending: boolean;
+  error: unknown;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const t = useDataSyncT();
+  const ref = useRef<HTMLDialogElement>(null);
+
+  // The native modal traps focus, makes the page inert and returns focus to
+  // the Delete button when it closes. A layout effect, so closing runs while
+  // the dialog is still in the document.
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, []);
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="cdc-delete-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+    <dialog
+      ref={ref}
+      aria-labelledby="data-sync-delete-title"
+      onCancel={(e) => {
+        e.preventDefault(); // Escape: let React state close it
+        if (!pending) onCancel();
+      }}
+      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl border bg-background p-6 text-foreground shadow-lg backdrop:bg-black/40"
     >
-      <div className="w-full max-w-lg rounded-xl border bg-background p-6 shadow-lg">
-        <h2 id="cdc-delete-title" className="text-lg font-semibold">
-          Delete pipeline “{pipeline.pipelineName}”?
-        </h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          This will permanently remove the following resources:
-        </p>
-        <ul className="mt-3 list-disc space-y-1 ps-5 text-sm">
-          {resources.map((resource, i) => (
-            <li key={i}>{resource}</li>
-          ))}
-        </ul>
+      <h2 id="data-sync-delete-title" className="break-words text-lg font-semibold">
+        {t('delete.title', { name: sync.pipelineName })}
+      </h2>
+      <p className="mt-2 text-sm text-muted-foreground">{t('delete.intro')}</p>
+      <ul className="mt-3 list-disc space-y-1 ps-5 text-sm">
+        {deletionResources(sync).map((resource) => (
+          <li key={resource}>{t(resource, { name: sync.pipelineName })}</li>
+        ))}
+      </ul>
+      <p className="mt-3 text-sm text-muted-foreground">{t('delete.manual')}</p>
 
-        {error != null && (
-          <p role="alert" className="mt-3 text-sm text-destructive">
-            {error instanceof Error ? error.message : String(error)}
-          </p>
-        )}
+      {error != null && (
+        <p role="alert" className="mt-3 text-sm text-destructive">{t(requestErrorKey(error))}</p>
+      )}
 
-        <div className="mt-6 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-md px-4 py-2 text-sm font-medium hover:bg-muted"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={pending}
-            className="rounded-md bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground hover:opacity-90 disabled:opacity-50"
-          >
-            {pending ? 'Deleting…' : 'Delete pipeline'}
-          </button>
-        </div>
+      <div className="mt-6 flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={onCancel} disabled={pending} className={secondaryButton}>
+          {t('delete.cancel')}
+        </button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          disabled={pending}
+          className="rounded-md bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground hover:opacity-90 disabled:opacity-50"
+        >
+          {t(pending ? 'delete.pending' : 'delete.confirm')}
+        </button>
       </div>
-    </div>
+    </dialog>
   );
 }
