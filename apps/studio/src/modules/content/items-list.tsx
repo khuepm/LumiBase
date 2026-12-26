@@ -1302,7 +1302,7 @@ function TranslationsCell({ row, collection, context }: { row: ListRow; collecti
             search={{ locale: language.code }}
             aria-label={tt('columns.translationsBadge', { language: language.name, pct })}
             title={tt('columns.translationsBadge', { language: language.name, pct })}
-            className={cn('rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums hover:bg-muted/70', completenessTone(pct))}
+            className={cn('rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums hover:bg-accent', completenessTone(pct))}
           >
             <span className="uppercase">{language.code}</span> {pct}%
           </Link>
