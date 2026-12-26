@@ -98,6 +98,8 @@ _No unreleased changes yet._
     to `{ sent: false, queued: false, skipped: true, code }`, so check graphs that read `steps.<mail>.queued`, `.to` or
     `.subject`. To find the flows with such a step:
     `SELECT id, site_id, name FROM lumibase_flows WHERE jsonb_path_exists(graph, '$.nodes[*] ? (@.key == "mail")');`
+  - A flow mail has limits: 10,000 characters per variable, 1,000 placeholders, and 512 KiB for the finished mail. Over a
+    limit the step fails with `FLOW_MAIL_VARIABLE_TOO_LONG`, `FLOW_MAIL_TOO_MANY_PLACEHOLDERS` or `FLOW_MAIL_TOO_LARGE`.
   - A redelivered job no longer runs its flow again. A run whose process stopped part-way is not retried.
   - Runs stuck in `running` for more than about 3.5 hours become `error` with `FLOW_RUN_INTERRUPTED`.
   - `PATCH /api/v1/flows/:id` also returns `meta.warnings`, keeps the earlier version and stores node positions.

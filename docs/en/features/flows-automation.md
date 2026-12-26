@@ -1,13 +1,13 @@
 ---
-version: 15
-lastUpdated: 2026-12-25T01:51:04.011Z
+version: 16
+lastUpdated: 2026-12-26T17:24:57.189Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 6a196ce0aa4be1be
+sourceHash: 86f60e04e29f413b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T01:51:04.011Z
-codeVerifiedHash: 6a196ce0aa4be1be
+codeVerified: 2026-12-26T17:24:57.189Z
+codeVerifiedHash: 86f60e04e29f413b
 codeVerifiedClaims: 28
 contentHash: a3fe5733ba13b42f
 ---
@@ -170,7 +170,7 @@ Use this node only for **operational notices** to people on your team. The messa
 | `to` | One address or a list. Each entry is a fixed address, or **as a whole** a reference such as `{{input.event.payload.ownerEmail}}` or `{{steps.lookup.email}}`. An address cannot be assembled from parts |
 | `templateKey` | Key of a template in **Settings → Email**. Use this, or `subject` with `text`/`html`, not both |
 | `subject`, `text`, `html` | Content written in the node. With only `text`, the HTML part is made from it |
-| `variables` | Variable name → value, or `{ "path": "input.…" }` to read run data. Run data is always escaped: using it inside `{{{ }}}` makes the node refuse to send |
+| `variables` | Variable name → value, or `{ "path": "input.…" }` to read run data. Run data is always escaped: using it inside `{{{ }}}` makes the node refuse to send. A value holds at most 10,000 characters; the subject, bodies and layout together use at most 1,000 placeholders; the finished mail (subject, HTML and text) is at most 512 KiB |
 
 `cc`, `bcc` and `from` are not accepted.
 
@@ -219,6 +219,8 @@ Not sent, the node fails and the run follows `onError`:
 | `FLOW_MAIL_TOO_MANY_RECIPIENTS` | Use fewer recipients, or raise `maxRecipientsPerSend` |
 | `FLOW_MAIL_TEMPLATE_NOT_FOUND`, `FLOW_MAIL_TEMPLATE_DISABLED` | Choose another template, or enable it again |
 | `FLOW_MAIL_RAW_VARIABLE_REFUSED` | Change `{{{ }}}` to `{{ }}` for a variable that reads run data |
+| `FLOW_MAIL_VARIABLE_TOO_LONG` | Shorten the value in an earlier step; a variable holds at most 10,000 characters |
+| `FLOW_MAIL_TOO_MANY_PLACEHOLDERS`, `FLOW_MAIL_TOO_LARGE` | Use the variables less often, or shorten the template or its layout |
 | `FLOW_MAIL_BUDGET_EXCEEDED`, `FLOW_MAIL_QUOTA_UNAVAILABLE` | Wait for the next hour or day; check the deployment's cache |
 | `FLOW_MAIL_DELIVERY_FAILED`, `FLOW_MAIL_UNAVAILABLE` | The email provider or the database returned an error; see the server log |
 
