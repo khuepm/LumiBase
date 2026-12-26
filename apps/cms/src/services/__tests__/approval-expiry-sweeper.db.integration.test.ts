@@ -403,7 +403,7 @@ describe.skipIf(!hasDbIntegrationUrl)('approval expiry sweep — DB integration'
       await fill();
       const run = await new AgentRunService(db, f.SITE).ensureRun({ title: 'Repair', status: 'queued', agentName: 'expiry-agent' });
       await processAgentRunJob({ db, env: { LLM_PROVIDER: 'echo' } } as never, {
-        siteId: f.SITE, goalId: run.goalId, runId: run.runId, skillName: EXPIRY_PROBE, arguments: {},
+        siteId: f.SITE, goalId: run.goalId, runId: run.runId, skillName: 'deleteFlow', arguments: { id: 'flow_x' },
         principal: { type: 'user', siteId: f.SITE, userId: f.ADMIN }, origin: 'reconciler',
       });
       expect(await f.run(run.runId)).toMatchObject({ status: 'cancelled', metrics: { stopReason: 'deferred' } });
