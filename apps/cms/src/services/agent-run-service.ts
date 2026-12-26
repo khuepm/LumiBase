@@ -879,6 +879,10 @@ export class AgentRunService {
     // resumes nothing. The update matches no row for runs that never asked.
     const { closeOpenQuestionsForRun } = await import('./agent-question-service');
     await closeOpenQuestionsForRun(this.db, this.siteId, runId, reason);
+    // The same for an approval it was waiting on: deciding it is refused from
+    // here on, so it must not stay in the inbox until its deadline.
+    const { closeOpenApprovalsForRun } = await import('./approval-claim-sweeper');
+    await closeOpenApprovalsForRun(this.db, this.siteId, runId, reason);
     return updated ?? null;
   }
 

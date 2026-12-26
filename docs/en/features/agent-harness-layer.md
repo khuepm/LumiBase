@@ -1,10 +1,10 @@
 ---
-version: 16
-lastUpdated: 2026-12-25T07:29:33.086Z
+version: 18
+lastUpdated: 2026-12-26T17:20:23.266Z
 sourceLang: en
-contentHash: da34ee8d4f5c1305
-codeVerified: 2026-12-25T07:29:33.086Z
-codeVerifiedHash: da34ee8d4f5c1305
+contentHash: 5979a496713b17c4
+codeVerified: 2026-12-26T17:20:23.266Z
+codeVerifiedHash: 5979a496713b17c4
 codeVerifiedClaims: 45
 ---
 
@@ -218,6 +218,12 @@ external-action tool does.
 - The sweep (`sweepExpiredApprovals`, every 5 minutes on Docker and on the Cloudflare cron) marks overdue approvals
   `expired` and fails their run with `stopReason: approval_expired`, unless another approval of that run still waits.
   A dispatched goal is then blocked with `RUN_FAILED`; it is not proposed again on its own. Retry the run to ask again.
+  A pass handles 100 approvals and takes them one per site in turn, each site's oldest deadline first, so a site with
+  many overdue approvals does not delay the others.
+- Cancelling a run closes the approvals it was waiting on as `cancelled` (activity `approval.cancelled`). They leave the
+  inbox at once and cannot be decided.
+- A site holds at most 500 undecided approvals. Parking another fails the tool call and the run with
+  `APPROVAL_BACKLOG_FULL`; decide, reject or let some expire first.
 - `expired` is final: it cannot be reopened. Reopening a `failed` approval gives it a new deadline.
 - An expired approval breaks the agent's streak of succeeded runs, as an expired question does. It does not count as a
   rejection.
@@ -232,7 +238,7 @@ feature `approvals` of the [feature catalog](feature-lifecycle.md) checks the po
 
 #### Upgrade notes
 
-- No migration. Approvals that were pending before the upgrade have no deadline and never expire;
+- Migration `0100_agent_approvals_expiry_idx` adds one partial index for the sweep; no data changes. Approvals that were pending before the upgrade have no deadline and never expire;
   `pendingWithoutExpiry` in the policy counts them. Decide or reject them by hand.
 - New approvals expire after 168 hours. Set `ttlHours` to `null` to keep the earlier behaviour.
 - During a rolling upgrade, instances on the earlier version still park approvals without a deadline and still let the

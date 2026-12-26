@@ -55,3 +55,4 @@ Thứ tự tích hợp: E02 slice 1 (`humanOnly`) → E06 → E02 → E03 → E0
 | `0096_agent_run_contract` | `0097_agent_run_contract` |
 | `0097_flow_revisions_mail_sends` | `0098_flow_revisions_mail_sends` |
 | `0098_release_principals` | `0099_release_principals` |
+| `0099_agent_approvals_expiry_idx` (commit 4d86eb4c4) | `0100_agent_approvals_expiry_idx` |

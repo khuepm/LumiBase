@@ -701,6 +701,13 @@
       "when": 1799654400012,
       "tag": "0099_release_principals",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1799654400013,
+      "tag": "0100_agent_approvals_expiry_idx",
+      "breakpoints": true
     }
   ]
 }
