@@ -1,11 +1,11 @@
 ---
-version: 33
-lastUpdated: 2026-12-24T01:28:20.126Z
+version: 34
+lastUpdated: 2026-12-26T20:26:55.721Z
 sourceLang: en
-codeVerified: 2026-12-24T01:28:20.126Z
-codeVerifiedHash: 827f135b07ff77be
-codeVerifiedClaims: 58
-contentHash: 827f135b07ff77be
+codeVerified: 2026-12-26T20:26:55.721Z
+codeVerifiedHash: 84d872920b1519f5
+codeVerifiedClaims: 62
+contentHash: 84d872920b1519f5
 ---
 
 # Model Context Protocol (MCP) — LumiBase
@@ -36,7 +36,7 @@ Source: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/m
   **Resumption.** Every event has an `id`, and a stream with nothing to report yet opens with a `cursor` event that has an `id` and empty `data` (a client that drops before its first notification can still resume); quiet periods after that send only a keep-alive comment. The id is the cursor the stream reached (registry fingerprint + prompt-list fingerprint + run high-water mark; an id issued before prompts were watched still resumes, and takes the current prompt list as its baseline). A reconnect with `Last-Event-ID` continues from it: a registry change or run transition that happened while disconnected is reported on reconnect. Intermediate states are not replayed — two registry changes report once, a run reports its current status — which loses nothing, since both notifications mean "re-read". An id that is missing, malformed, in the future or more than 24 hours old starts a fresh stream. The id is untrusted input: it only selects which of the caller's own notifications are re-sent.
 
   **Limits.** Latency is the 5-second poll interval. A stream closes itself after 5 minutes and the client reconnects with `Last-Event-ID` (`retry:` tells it when); that is also the longest a stream outlives a revoked token. Each open stream costs three small reads per interval. At most 100 run transitions are sent per poll. Content changes are not pushed (use `cdc_events_read`), resources do not announce changes, and no request is ever sent to the client. Without `Accept: text/event-stream` the answer is `406 NOT_ACCEPTABLE`; an organization key gets `405 METHOD_NOT_ALLOWED` (the organization plane has no stream and keeps `listChanged: false`). The stdio server does not consume the stream.
-- **Protocol versions — dual-era:** the endpoint speaks the current revision **`2026-07-28`** and the legacy revisions `2025-06-18` (default of `initialize`) and `2025-03-26`, on the same URL (`apps/cms/src/services/mcp-protocol.ts`).
+- **Protocol versions — dual-era:** the endpoint speaks the current revision **`2026-07-28`** and the legacy revisions `2025-06-18` (default of `initialize`) and `2025-03-26`, on the same URL (`apps/cms/src/services/mcp-protocol.ts`). The modern list is `MCP_MODERN_PROTOCOL_VERSIONS` in `packages/contracts/src/mcp-protocol.ts`, which the stdio server serves too (#1363), so both transports negotiate the same modern revision.
   - **Modern (`2026-07-28`):** no `initialize` and no session. Every request carries `_meta["io.modelcontextprotocol/protocolVersion"]` and the headers `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `resources/read` and `prompts/get`, `Mcp-Name` (the tool or prompt name or the resource URI; `=?base64?…?=` accepted). A header that is missing or does not equal the body is `400` with JSON-RPC `-32020` (`HeaderMismatch`), checked before anything reads the request; a `MCP-Protocol-Version: 2026-07-28` header on a body without that `_meta` is also a mismatch. An unknown `_meta` version is `400` with `-32022` and `data: { supported: ["2026-07-28"], requested }`; an unknown method is `404` with `-32601`. Every result carries `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`; `server/discover`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` add `ttlMs: 30000` (`60000` for discover) and `cacheScope: "private"` — every list depends on the caller's grant — and `resources/read` adds `ttlMs: 0`. `ping` is not served on this revision.
   - **Legacy:** a request without that `_meta` is served exactly as before, including JSON-RPC errors on HTTP `200`. `initialize` always selects legacy.
   - Authorization is the same in both eras: the same port, harness, capability set and backstop serve both. `serverInfo = { name: 'lumibase-mcp', version: <release version> }` — the version of the `@lumibase/cms` package, which every release bumps (`MCP_SERVER_INFO` in `apps/cms/src/services/mcp-service.ts`). The stdio server reports its own package version the same way.
@@ -85,8 +85,11 @@ Source: [`apps/cms/src/services/tool-registry-service.ts`](https://github.com/kh
 
 Source: [`packages/mcp-server/`](https://github.com/khuepm/lumibase/tree/main/packages/mcp-server) (built on `@modelcontextprotocol/sdk`; the version lives in that package's own `package.json` and is deliberately not pinned here, to avoid adding another place that can drift).
 
-- **Transport:** Stdio (`StdioServerTransport`). Intended for local editor integration.
-- **Entry:** `packages/mcp-server/src/index.ts` — `new McpServer({ name: 'lumibase', ... })`, registers the collection/field/item tools, then `connect(StdioServerTransport)`.
+- **Transport:** Stdio (`StdioServerTransport`), wrapped in `DualEraTransport` (`packages/mcp-server/src/dual-era.ts`). Intended for local editor integration.
+- **Protocol versions — dual-era (#1363):** the same modern revision as the HTTP endpoint, **`2026-07-28`** (`MCP_MODERN_PROTOCOL_VERSIONS` from `@lumibase/contracts`), next to the SDK's `initialize`-based revisions.
+  - **Modern:** a request whose `_meta["io.modelcontextprotocol/protocolVersion"]` is `2026-07-28` is served statelessly, with no `initialize`: the SDK's own handler answers and the result gains `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`; `server/discover`, `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` add `ttlMs` (`60000` for discover, `30000` for lists) and `cacheScope: "private"`, `resources/read` adds `ttlMs: 0`. `server/discover` answers `supportedVersions: ["2026-07-28"]` and the capabilities the SDK reports, with every `listChanged` set to `false` and no `logging`, so a dual-era client's probe succeeds. Another `_meta` version gets `-32022` with `data: { supported: ["2026-07-28"], requested }`. `ping`, `logging/setLevel` and `subscriptions/listen` answer `-32601` (the first two are removed by the revision; stdio offers no subscription). Until a client opens a legacy session the server sends no list-changed notification and no server-to-client request; `notifications/progress` and `notifications/message` of an in-flight modern request pass.
+  - **Legacy:** `initialize` is answered by the SDK exactly as before (it negotiates `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` or `2024-10-07`, defaulting to `2025-11-25`), and the process then also sends legacy list-changed notifications.
+- **Entry:** `packages/mcp-server/src/index.ts` — `new McpServer({ name: 'lumibase', ... })`, registers the collection/field/item tools, then `connect(new DualEraTransport(new StdioServerTransport(), …))`.
 - **Client:** `LumiBaseClient` — HTTP to `/api/v1` with a Bearer token + site header.
 - **Config:** [`docs/en/agent-setup/mcp-config.json`](https://docs.lumibase.dev/en/agent-setup/mcp-config.json) — env `LUMIBASE_URL`, `LUMIBASE_SITE_ID`, `LUMIBASE_TOKEN`.
 - **Which credential reaches which tool:** an API key (`lbk_`) reaches content, files, search and the other delivery routes its policies allow, but not the Studio management routes (`STUDIO_ACCESS_PATH_PREFIXES` in `apps/cms/src/middleware/studio-access.ts`). The tools built on them (collections and fields, relations, roles and policies, settings, presets, webhooks, extensions) answer `403 APP_ACCESS_DENIED` to a site key, whatever its role. For those, set `LUMIBASE_TOKEN` to the session token of a user whose role has Studio access, or use the HTTP endpoint in section 1, whose governed schema tools (`listCollections`, `getCollection`, `listRelations`, …) accept a site key. Reads of administration data (members, roles and policies, API keys, settings, webhooks, translations, extensions, flows, teams, CDC) need a site admin's session or an organization key on that endpoint too.
@@ -193,6 +196,8 @@ Versioning is **not** in the stdio server. It is exposed as **governed skills** 
 | HTTP endpoint + gating | `apps/cms/src/routes/mcp.ts` |
 | JSON-RPC adapter + protocol versions | `apps/cms/src/services/mcp-service.ts` |
 | Protocol eras, header validation, HTTP status | `apps/cms/src/services/mcp-protocol.ts` |
+| Modern protocol versions shared by both transports | `packages/contracts/src/mcp-protocol.ts` |
+| Stdio dual-era transport | `packages/mcp-server/src/dual-era.ts` |
 | `lumibase://` resource URIs → read skills | `apps/cms/src/services/mcp-resources.ts` |
 | Event stream: cursor, fingerprint, run progress | `apps/cms/src/services/mcp-stream.ts` |
 | Tool registry + risk/rate policy | `apps/cms/src/services/tool-registry-service.ts` |
