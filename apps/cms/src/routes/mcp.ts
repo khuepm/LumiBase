@@ -35,9 +35,9 @@ import { mcpResourceContext } from '../middleware/mcp-oauth';
 import { backendTemplateToolsFor } from './backend-templates';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
 import { DECISION_CAPABILITY, principalRefFromAuth, satisfiesCapability } from '../services/effective-capability-service';
-import { governedResources, isLumibaseResourceUri, resolveResourceRead } from '../services/mcp-resources';
+import { governedResources, isLumibaseResourceUri, lumibaseResourceList, resolveResourceRead } from '../services/mcp-resources';
 import {
-  agreedSubscriptions, createMcpEventStream, createMcpListenStream, mcpPrincipalKey, parseProgressToken, promptListFingerprint, toolRegistryFingerprint, runChangesSince,
+  agreedSubscriptions, createMcpEventStream, createMcpListenStream, mcpPrincipalKey, parseProgressToken, promptListFingerprint, resourceListFingerprint, toolRegistryFingerprint, runChangesSince,
 } from '../services/mcp-stream';
 import { quotaGateFor } from '../platform/quota';
 import { META_SERVER_INFO, mcpHttpStatus, requestEra, validateModernHeaders } from '../services/mcp-protocol';
@@ -409,7 +409,15 @@ function controlPlaneSkillFromCall(body: unknown): string | null {
  *     `agent_tools` overrides and the tools of its granted extensions;
  *   • prompts — the list `prompts/list` would return to this caller (#345),
  *     with the capability set `POST` would use (OAuth scope narrowing
- *     included), so a prompt the caller cannot list never moves it.
+ *     included), so a prompt the caller cannot list never moves it;
+ *   • resources — the list `resources/list` would return to this caller
+ *     (#1363): the site's collections when the caller holds `schema:read`
+ *     (the capability `listCollections` needs), the active constitution with
+ *     `items:read`, and the extension resources its capabilities are offered.
+ *     Read straight from the site's collections rather than through the
+ *     harness, so a poll writes no audit row; a caller the harness would deny
+ *     for another reason (tool switched off, kill switch) at worst re-lists
+ *     for nothing — it learns no name, only that a list moved.
  */
 function listFingerprintSources(
   c: Context<AppEnv>,
@@ -423,6 +431,7 @@ function listFingerprintSources(
     ? narrowCapabilitiesByScopes(grant.capabilities, auth.oauth.scopes, CORE_CAPABILITY_UNIVERSE)
     : grant.capabilities;
   const siteSkills = new SiteSkillService({ db, siteId });
+  const schema = new SchemaService({ db, siteId, cache: c.get('runtime').cache });
   // One extension load serves both fingerprints of a poll.
   let extensions: { at: number; value: Promise<SiteExtensionMcp | null> } | null = null;
   const loadExtensions = () => {
@@ -448,6 +457,17 @@ function listFingerprintSources(
         extensionPrompts: (await loadExtensions())?.prompts ?? [],
       });
       return promptListFingerprint(await catalog.list(capabilities));
+    },
+    resourcesFingerprint: async () => {
+      const names = grant.allowed && satisfiesCapability(capabilities, 'schema:read')
+        ? (await schema.listCollections()).map((collection) => collection.name)
+        : [];
+      const extensionResources = ((await loadExtensions())?.resources ?? [])
+        .filter((entry) => satisfiesCapability(capabilities, entry.capability))
+        .map(({ uri, name, title, description, mimeType }) => ({
+          uri, name, mimeType, ...(title ? { title } : {}), ...(description ? { description } : {}),
+        }));
+      return resourceListFingerprint([...lumibaseResourceList(siteId, capabilities, names), ...extensionResources]);
     },
   };
 }
@@ -489,7 +509,7 @@ async function handleMcpListen(c: Context<AppEnv>, body: { id?: unknown; params?
   }
   const stream = createMcpListenStream({
     id,
-    agreed: agreedSubscriptions(body.params?.notifications, { tools: true, prompts: true }),
+    agreed: agreedSubscriptions(body.params?.notifications, { tools: true, prompts: true, resources: true }),
     source: listFingerprintSources(c, siteId, grant),
     resultMeta: { [META_SERVER_INFO]: MCP_SERVER_INFO },
     signal: c.req.raw.signal,
