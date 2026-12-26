@@ -21,7 +21,31 @@
  * The deterministic pieces (base64url, VAPID JWT shape) are unit-tested.
  */
 
+import { guardedFetch, validateOutboundUrl } from '../../services/ssrf-guard';
+
 const encoder = new TextEncoder();
+
+/** Longest endpoint stored or sent to. Real ones are a few hundred characters. */
+export const PUSH_ENDPOINT_MAX_LENGTH = 2_048;
+/** How long one push service may take to answer. */
+const PUSH_SEND_TIMEOUT_MS = 10_000;
+
+/**
+ * Why `endpoint` cannot be a push endpoint, or `null` when it can.
+ *
+ * The browser hands the endpoint to the page and the page posts it here, so it
+ * is whatever the caller typed. The server later POSTs to it from inside the
+ * deployment's network: it must be an https URL that is not a loopback,
+ * private, link-local or metadata address. A name that only resolves to such an
+ * address is caught at send time, by `guardedFetch`.
+ */
+export function pushEndpointProblem(endpoint: string): string | null {
+  if (endpoint.length > PUSH_ENDPOINT_MAX_LENGTH) return `A push endpoint is at most ${PUSH_ENDPOINT_MAX_LENGTH} characters.`;
+  const verdict = validateOutboundUrl(endpoint);
+  if (!verdict.allowed || !verdict.url) return verdict.reason ?? 'The push endpoint is not allowed.';
+  if (verdict.url.protocol !== 'https:') return 'A push endpoint is an https URL.';
+  return null;
+}
 
 /**
  * `ArrayBuffer`-backed byte view. TS 5.7+ types a bare `Uint8Array` as
@@ -208,7 +232,8 @@ export async function createVapidJwt(endpoint: string, vapid: VapidKeys): Promis
 /**
  * Encrypt and POST one notification to a single subscription's endpoint.
  * Never throws on transport/HTTP errors — returns a structured result so the
- * dispatcher can prune expired subscriptions and continue the fan-out.
+ * dispatcher can prune expired subscriptions and continue the fan-out. The
+ * response body is not read, so what an endpoint answers never reaches a caller.
  */
 export async function sendWebPush(
   subscription: StoredPushSubscription,
@@ -216,6 +241,10 @@ export async function sendWebPush(
   vapid: VapidKeys,
   ttlSeconds = 2_419_200,
 ): Promise<WebPushResult> {
+  // A row stored before endpoints were checked: never sent to, and reported as
+  // gone so the caller removes it.
+  const problem = pushEndpointProblem(subscription.endpoint);
+  if (problem) return { ok: false, status: 0, expired: true, error: problem };
   try {
     const body = await encryptPayload(
       encoder.encode(payloadJson),
@@ -224,8 +253,12 @@ export async function sendWebPush(
     );
     const jwt = await createVapidJwt(subscription.endpoint, vapid);
 
-    const res = await fetch(subscription.endpoint, {
+    // Through the SSRF guard: the name is resolved and every address checked
+    // before the request leaves, and a push service has no reason to redirect.
+    const res = await guardedFetch(subscription.endpoint, {
       method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(PUSH_SEND_TIMEOUT_MS),
       headers: {
         'Content-Encoding': 'aes128gcm',
         'Content-Type': 'application/octet-stream',

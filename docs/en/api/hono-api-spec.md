@@ -1,10 +1,10 @@
 ---
-version: 118
-lastUpdated: 2026-12-26T17:14:59.501Z
+version: 119
+lastUpdated: 2026-12-26T17:37:05.690Z
 sourceLang: en
-contentHash: e2bf6e2ba9e023da
-codeVerified: 2026-12-26T17:14:59.501Z
-codeVerifiedHash: e2bf6e2ba9e023da
+contentHash: 6d2724cea51e474f
+codeVerified: 2026-12-26T17:37:05.690Z
+codeVerifiedHash: 6d2724cea51e474f
 codeVerifiedClaims: 1008
 ---
 
@@ -1910,7 +1910,7 @@ key is a shared deployment resource. Needs Studio access. See
 | `GET` | `/api/v1/push/vapid-public-key` | Application-server public key (`404 PUSH_NOT_CONFIGURED` when unset). Same key for every tenant. |
 | `GET` | `/api/v1/push/status` | `{ vapidConfigured, realtimeAvailable, subscriptions }` for the active site. |
 | `POST` | `/api/v1/push/test` | Dispatch a one-off `test` notification to the active site (both transports). Site admins only. |
-| `POST` | `/api/v1/push/subscriptions` | Upsert a browser subscription: `{ endpoint, keys: { p256dh, auth } }`. |
+| `POST` | `/api/v1/push/subscriptions` | Upsert a browser subscription: `{ endpoint, keys: { p256dh, auth } }`. `endpoint` is a public `https` URL (`400 PUSH_ENDPOINT_NOT_ALLOWED` otherwise); 10 per person and 500 per site (`409 PUSH_SUBSCRIPTION_LIMIT`). |
 | `DELETE` | `/api/v1/push/subscriptions` | Remove a subscription by `{ endpoint }`. |
 
 ---

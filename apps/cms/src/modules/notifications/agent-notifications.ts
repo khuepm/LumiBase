@@ -21,7 +21,7 @@
  */
 
 import { pushSubscriptions, type Database } from '@lumibase/database';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { readVapidKeys, sendWebPush, type VapidKeys } from './web-push';
 import { EffectiveCapabilityService } from '../../services/effective-capability-service';
 import { itemServiceForPrincipal } from '../../services/item-service-factory';
@@ -137,6 +137,13 @@ async function staffSubscriptions<T extends { userId: string | null }>(deps: Emi
   return subs.filter(({ userId }) => userId !== null && staff.has(userId));
 }
 
+/** Most subscriptions one notification is sent to; the subscribe route holds a site to the same number. */
+export const PUSH_FANOUT_MAX = 500;
+/** Push requests in flight at once for one notification. */
+export const PUSH_SEND_CONCURRENCY = 8;
+/** Longest one notification spends on Web Push before it leaves the rest unsent. */
+const PUSH_FANOUT_BUDGET_MS = 25_000;
+
 async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNotification): Promise<void> {
   const vapid = deps.vapid ?? readVapidKeys(deps.env ?? {});
   if (!vapid) return;
@@ -155,7 +162,10 @@ async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNot
         auth: pushSubscriptions.auth,
       })
       .from(pushSubscriptions)
-      .where(eq(pushSubscriptions.siteId, deps.siteId));
+      .where(eq(pushSubscriptions.siteId, deps.siteId))
+      // The route stores no more than this per site; the newest win if older rows exceed it.
+      .orderBy(desc(pushSubscriptions.updatedAt))
+      .limit(PUSH_FANOUT_MAX);
     subs = await staffSubscriptions(deps, subs);
   } catch (err) {
     console.error('[agent-notifications] subscription lookup failed', {
@@ -169,21 +179,29 @@ async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNot
   const payloadJson = JSON.stringify(notification);
   const expiredIds: string[] = [];
 
-  await Promise.allSettled(
-    subs.map(async (sub) => {
+  // A few at a time, and for a bounded time in all: one notification must not
+  // open a connection per subscriber at once, nor hold its caller for as long
+  // as the slowest push services take one after another.
+  const started = Date.now();
+  let next = 0;
+  const worker = async () => {
+    while (next < subs.length && Date.now() - started < PUSH_FANOUT_BUDGET_MS) {
+      const sub = subs[next++]!;
       const result = await sendWebPush(sub, payloadJson, vapid);
       if (result.expired) expiredIds.push(sub.id);
-    }),
-  );
+    }
+  };
+  await Promise.allSettled(Array.from({ length: Math.min(PUSH_SEND_CONCURRENCY, subs.length) }, worker));
+  if (next < subs.length) {
+    console.warn('[agent-notifications] web push stopped at its time limit', { siteId: deps.siteId, sent: next, of: subs.length });
+  }
 
-  // Prune subscriptions the push service reported as gone (404/410).
+  // Prune subscriptions the push service reported as gone (404/410), and rows
+  // whose endpoint the server will not send to.
   if (expiredIds.length > 0) {
-    await Promise.allSettled(
-      expiredIds.map((subId) =>
-        deps.db
-          .delete(pushSubscriptions)
-          .where(and(eq(pushSubscriptions.siteId, deps.siteId), eq(pushSubscriptions.id, subId))),
-      ),
-    );
+    await deps.db
+      .delete(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.siteId, deps.siteId), inArray(pushSubscriptions.id, expiredIds)))
+      .catch(() => undefined);
   }
 }

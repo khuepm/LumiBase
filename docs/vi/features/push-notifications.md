@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-25T07:19:02.732Z
+version: 5
+lastUpdated: 2026-12-26T17:36:56.097Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 459662d7eacf39d6
+sourceHash: 43641e79e9771073
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T08:02:38.798Z
-codeVerifiedHash: 459662d7eacf39d6
+codeVerified: 2026-12-26T17:36:56.097Z
+codeVerifiedHash: 43641e79e9771073
 codeVerifiedClaims: 28
 ---
 
@@ -83,6 +83,12 @@ quyền vào Studio:
 - `POST /api/v1/push/subscriptions` — body `{ endpoint, keys: { p256dh, auth } }`;
   upsert subscription của caller cho site đang hoạt động. Mỗi notification chỉ gửi
   tới subscription mà người dùng của nó có quyền vào Studio của site vào lúc đó.
+  Endpoint phải là một URL `https` công khai dài tối đa 2.048 ký tự: địa chỉ
+  loopback, private, link-local hoặc metadata nhận
+  `400 PUSH_ENDPOINT_NOT_ALLOWED`, và việc gửi đi qua `guardedFetch`, không theo
+  redirect. Một người giữ 10 subscription trên mỗi site (cái mới thay cái cũ
+  nhất); một site giữ 500, sau đó cái mới nhận `409 PUSH_SUBSCRIPTION_LIMIT`. Một
+  notification được gửi tới 8 subscription cùng lúc.
 - `DELETE /api/v1/push/subscriptions` — body `{ endpoint }`; xoá nó đi.
 
 ## Multi-tenancy

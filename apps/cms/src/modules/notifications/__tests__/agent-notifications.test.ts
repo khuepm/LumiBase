@@ -9,9 +9,11 @@ import { emitAgentNotification, type EmitNotificationDeps } from '../agent-notif
 function fakeDb(rows: unknown[] = []) {
   // Minimal chainable stub matching the `select().from().where()` shape used by
   // the broadcaster's subscription lookup.
+  // The subscription lookup goes on with `.orderBy().limit()`; the environment
+  // marker awaits the `where` itself.
   const builder = {
     from: () => builder,
-    where: () => Promise.resolve(rows),
+    where: () => Object.assign(Promise.resolve(rows), { orderBy: () => ({ limit: () => Promise.resolve(rows) }) }),
   };
   return {
     select: vi.fn(() => builder),

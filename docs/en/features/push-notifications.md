@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-25T07:19:02.732Z
+version: 5
+lastUpdated: 2026-12-26T17:36:56.097Z
 sourceLang: en
-contentHash: 459662d7eacf39d6
-codeVerified: 2026-12-25T08:02:38.798Z
-codeVerifiedHash: 459662d7eacf39d6
+contentHash: 43641e79e9771073
+codeVerified: 2026-12-26T17:36:56.097Z
+codeVerifiedHash: 43641e79e9771073
 codeVerifiedClaims: 28
 ---
 
@@ -79,6 +79,13 @@ access:
 - `POST /api/v1/push/subscriptions` — body `{ endpoint, keys: { p256dh, auth } }`;
   upserts the caller's subscription for the active site. Each notification goes
   only to subscriptions whose user has Studio access to the site at that moment.
+  The endpoint must be a public `https` URL of at most 2,048 characters: a
+  loopback, private, link-local or metadata address answers
+  `400 PUSH_ENDPOINT_NOT_ALLOWED`, and delivery goes through `guardedFetch`
+  without following redirects. One person keeps 10 subscriptions per site (a new
+  one replaces the oldest); a site keeps 500, after which a new one answers
+  `409 PUSH_SUBSCRIPTION_LIMIT`. A notification is sent to 8 subscriptions at a
+  time.
 - `DELETE /api/v1/push/subscriptions` — body `{ endpoint }`; removes it.
 
 ## Multi-tenancy

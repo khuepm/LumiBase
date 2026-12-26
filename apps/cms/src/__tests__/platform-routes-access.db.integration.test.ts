@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { apiKeys, pushSubscriptions, settings, translations, users, userSites, type Database } from '@lumibase/database';
-import { emitAgentNotification } from '../modules/notifications/agent-notifications';
+import { PUSH_SEND_CONCURRENCY, emitAgentNotification } from '../modules/notifications/agent-notifications';
+import { PUSH_SUBSCRIPTIONS_PER_SITE, PUSH_SUBSCRIPTIONS_PER_USER } from '../routes/push';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
 import { accessFixture } from './helpers/access-fixture';
 import { connectDbIntegration, hasDbIntegrationUrl } from './helpers/db-harness';
@@ -78,6 +79,81 @@ describe.skipIf(!hasDbIntegrationUrl)('push, utils and translation strings: acce
       await emitAgentNotification({ db, siteId: site, vapid }, { kind: 'run', severity: 'info', title: 't', body: 'b', entityId: 'e' });
       const sent = sendWebPush.mock.calls.map(([sub]) => (sub as { endpoint: string }).endpoint).sort();
       expect(sent).toEqual(['https://push.example/admin', 'https://push.example/member']);
+    });
+  });
+
+  describe('push: what a subscription may be, and how many', () => {
+    const keys = { p256dh: 'p', auth: 'a' };
+    const stored = () => db.select().from(pushSubscriptions).where(eq(pushSubscriptions.siteId, site)).orderBy(asc(pushSubscriptions.endpoint));
+    const row = (n: string | number, userId: string | null) => ({ siteId: site, userId, endpoint: `https://push.example/${n}`, ...keys });
+
+    it('stores only a public https endpoint', async () => {
+      const member = await session('member');
+      const refused = [
+        'http://push.example/x',
+        'https://127.0.0.1/x',
+        'https://localhost/x',
+        'http://169.254.169.254/latest/meta-data/',
+        'https://10.1.2.3:8443/internal',
+        'https://[::1]/x',
+        'https://user:pw@push.example/x',
+      ];
+      for (const endpoint of refused) {
+        const res = await call(member, 'POST', '/push/subscriptions', { endpoint, keys });
+        expect(res.status, endpoint).toBe(400);
+        expect(res.code, endpoint).toBe('PUSH_ENDPOINT_NOT_ALLOWED');
+      }
+      expect((await call(member, 'POST', '/push/subscriptions', { endpoint: `https://push.example/${'a'.repeat(3000)}`, keys })).status).toBe(400);
+      expect((await call(member, 'POST', '/push/subscriptions', { endpoint: 'https://push.example/x', keys: { p256dh: 'p'.repeat(300), auth: 'a' } })).status).toBe(400);
+      expect(await stored()).toHaveLength(0);
+    });
+
+    it('one person keeps a bounded number of browsers: the oldest make room', async () => {
+      const member = await session('member');
+      await db.insert(pushSubscriptions).values(row('other', uid('admin')));
+      for (let i = 0; i < PUSH_SUBSCRIPTIONS_PER_USER + 3; i++) {
+        expect((await call(member, 'POST', '/push/subscriptions', { endpoint: `https://push.example/m${String(i).padStart(2, '0')}`, keys })).status).toBe(201);
+      }
+      const mine = (await stored()).filter((r) => r.userId === uid('member')).map((r) => r.endpoint);
+      expect(mine).toHaveLength(PUSH_SUBSCRIPTIONS_PER_USER);
+      // The three oldest went; nobody else's row was touched.
+      expect(mine[0]).toBe('https://push.example/m03');
+      expect((await stored()).filter((r) => r.userId === uid('admin'))).toHaveLength(1);
+      // The same browser subscribing again replaces its row, whatever the count.
+      expect((await call(member, 'POST', '/push/subscriptions', { endpoint: 'https://push.example/m05', keys })).status).toBe(200);
+      expect((await stored()).filter((r) => r.userId === uid('member'))).toHaveLength(PUSH_SUBSCRIPTIONS_PER_USER);
+    });
+
+    it('a site holds a bounded number of subscriptions and says so', async () => {
+      await db.insert(pushSubscriptions).values(Array.from({ length: PUSH_SUBSCRIPTIONS_PER_SITE }, (_, i) => row(`full${i}`, uid('admin'))));
+      const member = await session('member');
+      const res = await fx.request(member, 'POST', '/api/v1/push/subscriptions', { endpoint: 'https://push.example/one-more', keys });
+      expect(res.status).toBe(409);
+      const { errors } = (await res.json()) as { errors: Array<{ code: string; message: string }> };
+      expect(errors[0]!.code).toBe('PUSH_SUBSCRIPTION_LIMIT');
+      expect(errors[0]!.message).toContain(String(PUSH_SUBSCRIPTIONS_PER_SITE));
+      expect(await stored()).toHaveLength(PUSH_SUBSCRIPTIONS_PER_SITE);
+    });
+
+    it('a notification is sent a few at a time, and rows that are gone are removed', async () => {
+      await db.insert(pushSubscriptions).values(Array.from({ length: 40 }, (_, i) => row(`n${String(i).padStart(2, '0')}`, uid('admin'))));
+      let inFlight = 0;
+      let most = 0;
+      sendWebPush.mockImplementation(async (sub: unknown) => {
+        most = Math.max(most, ++inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        return { ok: true, expired: (sub as { endpoint: string }).endpoint.endsWith('7') };
+      });
+      const vapid = { publicKey: 'x', privateKey: 'y', subject: 'mailto:ops@example.com' } as Parameters<typeof emitAgentNotification>[0]['vapid'];
+      await emitAgentNotification({ db, siteId: site, vapid }, { kind: 'run', severity: 'info', title: 't', body: 'b', entityId: 'e' });
+      sendWebPush.mockImplementation(async () => ({ ok: true, expired: false }));
+
+      expect(sendWebPush).toHaveBeenCalledTimes(40);
+      expect(most).toBeGreaterThan(1);
+      expect(most).toBeLessThanOrEqual(PUSH_SEND_CONCURRENCY);
+      expect((await stored()).map((r) => r.endpoint).filter((e) => e.endsWith('7'))).toEqual([]);
+      expect(await stored()).toHaveLength(36);
     });
   });
 

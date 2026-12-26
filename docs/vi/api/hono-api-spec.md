@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 117
-lastUpdated: 2026-12-26T17:14:59.501Z
+version: 118
+lastUpdated: 2026-12-26T17:37:05.690Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e2bf6e2ba9e023da
+sourceHash: 6d2724cea51e474f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:14:59.501Z
-codeVerifiedHash: e2bf6e2ba9e023da
+codeVerified: 2026-12-26T17:37:05.690Z
+codeVerifiedHash: 6d2724cea51e474f
 codeVerifiedClaims: 1008
 ---
 
@@ -1714,7 +1714,7 @@ Web Push (VAPID) + realtime trong ứng dụng cho các sự kiện agent. Giớ
 | `GET` | `/api/v1/push/vapid-public-key` | Public key của Application-server (`404 PUSH_NOT_CONFIGURED` khi chưa đặt). Cùng một key cho mọi tenant. |
 | `GET` | `/api/v1/push/status` | `{ vapidConfigured, realtimeAvailable, subscriptions }` cho site đang hoạt động. |
 | `POST` | `/api/v1/push/test` | Gửi một thông báo `test` tới site đang hoạt động (cả hai phương thức truyền tải). Chỉ site admin. |
-| `POST` | `/api/v1/push/subscriptions` | Upsert một đăng ký trình duyệt: `{ endpoint, keys: { p256dh, auth } }`. |
+| `POST` | `/api/v1/push/subscriptions` | Upsert một đăng ký trình duyệt: `{ endpoint, keys: { p256dh, auth } }`. `endpoint` là một URL `https` công khai (nếu không thì `400 PUSH_ENDPOINT_NOT_ALLOWED`); 10 cho mỗi người và 500 cho mỗi site (`409 PUSH_SUBSCRIPTION_LIMIT`). |
 | `DELETE` | `/api/v1/push/subscriptions` | Xóa đăng ký theo `{ endpoint }`. |
 
 ---

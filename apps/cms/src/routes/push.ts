@@ -15,12 +15,13 @@
  */
 
 import { pushSubscriptions } from '@lumibase/database';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { requireSiteAdmin } from '../middleware/site-admin';
-import { emitAgentNotification } from '../modules/notifications/agent-notifications';
+import { PUSH_FANOUT_MAX, emitAgentNotification } from '../modules/notifications/agent-notifications';
+import { PUSH_ENDPOINT_MAX_LENGTH, pushEndpointProblem } from '../modules/notifications/web-push';
 
 export const pushRouter = new Hono<AppEnv>();
 
@@ -115,11 +116,24 @@ pushRouter.post('/test', requireSiteAdmin(), async (c) => {
   });
 });
 
+/**
+ * Browsers one person may have enrolled on one site. A browser that subscribes
+ * again gets a new endpoint and the old row is only removed once its push
+ * service says it is gone, so the oldest rows make room for a new one.
+ */
+export const PUSH_SUBSCRIPTIONS_PER_USER = 10;
+/**
+ * Subscriptions one site may hold. Every notification is sent to all of them,
+ * so this is also the most requests one notification makes.
+ */
+export const PUSH_SUBSCRIPTIONS_PER_SITE = PUSH_FANOUT_MAX;
+
 const subscriptionSchema = z.object({
-  endpoint: z.string().url(),
+  endpoint: z.string().url().max(PUSH_ENDPOINT_MAX_LENGTH),
+  // A P-256 point is 87 characters of base64url and the auth secret 22.
   keys: z.object({
-    p256dh: z.string().min(1),
-    auth: z.string().min(1),
+    p256dh: z.string().min(1).max(256),
+    auth: z.string().min(1).max(256),
   }),
 });
 
@@ -135,8 +149,13 @@ pushRouter.post('/subscriptions', async (c) => {
     );
   }
   const { endpoint, keys } = parsed.data;
+  // The server will POST to this URL: only a public https address is stored.
+  const problem = pushEndpointProblem(endpoint);
+  if (problem) {
+    return c.json({ errors: [{ code: 'PUSH_ENDPOINT_NOT_ALLOWED', message: problem }] }, 400);
+  }
   const userId = auth?.userId ?? null;
-  const userAgent = c.req.header('user-agent') ?? null;
+  const userAgent = c.req.header('user-agent')?.slice(0, 512) ?? null;
 
   // Upsert on (site_id, endpoint): a browser re-subscribing rotates its keys.
   const [existing] = await db
@@ -153,6 +172,34 @@ pushRouter.post('/subscriptions', async (c) => {
     return c.json({ data: { id: row!.id } });
   }
 
+  // A new row. This person's oldest ones make room first; then the site's limit
+  // decides. Read then write, so two requests at once can pass together: the
+  // limits bound the table, they are not an exact count.
+  const mine = await db
+    .select({ id: pushSubscriptions.id })
+    .from(pushSubscriptions)
+    .where(
+      and(eq(pushSubscriptions.siteId, siteId), userId === null ? isNull(pushSubscriptions.userId) : eq(pushSubscriptions.userId, userId)),
+    )
+    .orderBy(asc(pushSubscriptions.updatedAt), asc(pushSubscriptions.id));
+  const replaced = mine.slice(0, Math.max(0, mine.length - PUSH_SUBSCRIPTIONS_PER_USER + 1)).map((row) => row.id);
+  if (replaced.length > 0) {
+    await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.siteId, siteId), inArray(pushSubscriptions.id, replaced)));
+  }
+  if ((await siteSubscriptionCount(db, siteId)) >= PUSH_SUBSCRIPTIONS_PER_SITE) {
+    return c.json(
+      {
+        errors: [
+          {
+            code: 'PUSH_SUBSCRIPTION_LIMIT',
+            message: `This site already has ${PUSH_SUBSCRIPTIONS_PER_SITE} push subscriptions. Turn notifications off in a browser that no longer needs them, then try again.`,
+          },
+        ],
+      },
+      409,
+    );
+  }
+
   const [row] = await db
     .insert(pushSubscriptions)
     .values({ siteId, userId, endpoint, p256dh: keys.p256dh, auth: keys.auth, userAgent })
@@ -160,7 +207,7 @@ pushRouter.post('/subscriptions', async (c) => {
   return c.json({ data: { id: row!.id } }, 201);
 });
 
-const unsubscribeSchema = z.object({ endpoint: z.string().url() });
+const unsubscribeSchema = z.object({ endpoint: z.string().url().max(PUSH_ENDPOINT_MAX_LENGTH) });
 
 pushRouter.delete('/subscriptions', async (c) => {
   const siteId = c.get('siteId');
