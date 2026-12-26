@@ -139,10 +139,20 @@ describe('extension bundle verification fetch', () => {
     const verifier = new ExtensionVerifierService({} as never, {} as never);
     const result = await verifier.verifyByMetadata('x', meta as never);
     expect(result.ok).toBe(false);
+    expect(result.reason).toBe('bundle-unavailable');
     const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(init?.redirect).toBe('error');
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     // 1 000 MiB would have been buffered; the cap stops well before.
     expect(pulled).toBeLessThan(40);
+  });
+
+  it.each([
+    ['an HTTP error', async () => new Response('busy', { status: 503 })],
+    ['a network failure', async () => { throw new TypeError('fetch failed'); }],
+  ])('reports %s as an unavailable bundle, not a bad signature', async (_name, impl) => {
+    vi.stubGlobal('fetch', vi.fn(impl));
+    const result = await new ExtensionVerifierService({} as never, {} as never).verifyByMetadata('x', meta as never);
+    expect(result).toMatchObject({ ok: false, reason: 'bundle-unavailable', isOfficial: false });
   });
 });

@@ -1,11 +1,11 @@
 ---
-version: 6
-lastUpdated: 2026-12-10T16:45:56.044Z
+version: 10
+lastUpdated: 2026-12-26T17:27:27.794Z
 sourceLang: vi
-contentHash: 9422f08b9b7aa88f
-codeVerified: 2026-12-10T16:45:56.044Z
-codeVerifiedHash: 9422f08b9b7aa88f
-codeVerifiedClaims: 34
+contentHash: 61568f4c636b3be9
+codeVerified: 2026-12-26T17:27:27.794Z
+codeVerifiedHash: 61568f4c636b3be9
+codeVerifiedClaims: 36
 ---
 
 # Marketplace cho Extensions
@@ -83,7 +83,7 @@ POST   /api/v1/marketplace/extensions/:slug/vote       Upvote (cần auth; idemp
 DELETE /api/v1/marketplace/extensions/:slug/vote       Bỏ upvote (cần auth)
 POST   /api/v1/marketplace/publish                 Publish một extension đã upload (đã ký)
 POST   /api/v1/marketplace/submit                  Gửi extension từ cộng đồng để duyệt (cần auth)
-GET    /api/v1/marketplace/submissions?status=     Danh sách submission để kiểm duyệt (extensions:configure)
+GET    /api/v1/marketplace/submissions?status=&published=&page=&perPage=   Danh sách submission để kiểm duyệt (extensions:configure)
 POST   /api/v1/marketplace/submissions/:id/review  Duyệt / từ chối một submission (extensions:configure)
 ```
 
@@ -123,6 +123,23 @@ công khai cho tới khi moderator duyệt (`/submissions/:id/review`) **và** m
 đã ký được publish qua `/publish`. Các endpoint kiểm duyệt yêu cầu permission
 `extensions:configure`.
 
+Giới hạn của `/submit`: slug tối đa 100 ký tự, `bundleUrl` và `repositoryUrl` tối đa
+2048 ký tự, tối đa 50 capability, mỗi capability tối đa 100 ký tự.
+
+Quy tắc của `/submit` về slug và số lượng (kiểm tra và ghi trong một transaction, có khoá theo tài khoản và theo slug):
+
+- Slug đã publish chỉ nhận submission từ tài khoản đã submit phiên bản đang publish (phiên bản tiếp theo của chính họ); tài khoản khác nhận `409 SLUG_TAKEN`.
+- Slug chưa publish mà tài khoản khác đang có submission `pending` hoặc `approved`: `409 SLUG_TAKEN`. Submission bị từ chối thì slug được dùng lại.
+- Mỗi tài khoản có một dòng chưa publish cho mỗi slug: submit lại slug đó sẽ thay dòng cũ (kể cả dòng đã `approved` hoặc `rejected`), đưa nó về `pending`, và trả về `200` thay cho `201`.
+- Mỗi tài khoản có tối đa 10 submission chưa publish ở trạng thái `pending` hoặc `approved`; submission tiếp theo trả về `429 SUBMISSION_LIMIT` cho tới khi một submission được publish hoặc bị từ chối.
+- Mỗi tài khoản giữ 20 submission `rejected` mới nhất; các dòng cũ hơn bị xoá ở lần submit kế tiếp.
+
+`GET /submissions` trả về từng trang, mới nhất trước: `status` là `pending` (mặc
+định), `approved` hoặc `rejected` (giá trị khác trả về `400`); `published=false` chỉ
+lấy dòng chưa publish, `published=true` chỉ lấy dòng đã publish; `page` bắt đầu từ 1 (tối đa 10000),
+`perPage` mặc định 50, tối đa 100. Response có `meta` gồm `page`, `perPage`, `total`
+và `totalPages`.
+
 ## Verification flow
 
 Khi `POST /install`:
@@ -131,8 +148,26 @@ Khi `POST /install`:
 2. Recompute SHA-256 → so sánh với `bundleSha256`.
 3. Lookup `publisherKeyId` trong `lumibase_publisher_keys`, rồi tới `MARKETPLACE_PUBLIC_KEYS` (xem [Public keys registry](#public-keys-registry)).
 4. Verify `signature` qua `crypto.subtle.verify(algorithm, key, signatureBytes, sha256Bytes)`.
-5. Nếu thất bại → reject install, không mount.
+5. Nếu thất bại → reject install, không mount: `400 SIGNATURE_INVALID` kèm lý do, hoặc `400 BUNDLE_UNAVAILABLE` khi không tải được bundle, nên chữ ký chưa hề được kiểm tra (thử lại sau).
 6. Nếu thành công → ghi extension vào DB cho `siteId` hiện tại với `enabled: false` mặc định, admin enable thủ công.
+
+Bản được cài là phiên bản đã publish mới nhất của slug. Mỗi site chỉ có một bản của một extension: cài lần thứ hai trả về `409 ALREADY_INSTALLED`. Unique index `extensions_site_marketplace_slug_uq` trên `(site_id, marketplace_slug)` (migration `0095`) bảo đảm điều này cả khi hai lần cài chạy cùng lúc.
+
+Migration `0095` thêm index trước. Nếu không có bản cài trùng thì nó dừng ở đó. Nếu có, nó xoá các bản trùng rồi thêm index. Sao lưu database trước khi chạy. Với mỗi site và slug, một bản được giữ lại, là bản đứng đầu theo thứ tự:
+
+1. Bản đang bật trước bản đang tắt.
+2. Version, đọc theo dạng `[v]MAJOR.MINOR.PATCH[-prerelease][+build]`: version đúng dạng này trước version không đúng dạng (ví dụ `latest`, `3.1` hoặc chuỗi rỗng); rồi `MAJOR`, `MINOR`, `PATCH` lớn hơn (so sánh theo số); rồi bản release trước bản pre-release có cùng ba số. Chữ `v` ở đầu và phần `+build` bị bỏ qua.
+3. Bản mới nhất theo `created_at`. Bước này cũng quyết định giữa hai bản pre-release cùng ba số và giữa các version không đúng dạng.
+4. `id` lớn nhất.
+
+Bản được giữ lại giữ nguyên capability đã cấp của chính nó; capability đã cấp cho các bản bị xoá không được chuyển sang, hãy cấp lại nếu cần. Không dòng nào bị mất:
+
+- Mỗi dòng extension bị xoá được chép nguyên vẹn (cột `row`, kiểu jsonb) vào bảng `lumibase_extensions_dedupe_0095` cùng `kept_id` (bản được giữ lại) và `removed_at`.
+- Dòng `lumibase_agent_tools` của bản bị xoá: với mỗi tên tool mà bản được giữ lại chưa có, dòng mới nhất được chuyển sang bản được giữ lại. Mọi dòng khác được chuyển vào bảng `lumibase_agent_tools_dedupe_0095` (cột `row`), để định nghĩa tool của bản được giữ lại vẫn là định nghĩa có hiệu lực.
+
+Hai bảng này chỉ được tạo khi có dòng để chép, chỉ owner của database và role `BYPASSRLS` đọc được, và có thể drop sau khi đã xem.
+
+Migration chạy được với owner không phải superuser khi `lumibase_extensions` đang `FORCE ROW LEVEL SECURITY`: chỉ trong trường hợp đó, và chỉ khi có bản trùng, nó bỏ `FORCE` trong transaction của mình rồi đặt lại, và giữ khoá `ACCESS EXCLUSIVE` trên bảng cho tới khi lượt migration commit. Migration chờ khoá tối đa 30 giây; nếu bảng đang bận, nó dừng với một lỗi nêu rõ lý do và không thay đổi gì, hãy chạy lại.
 
 ## Publish flow
 
@@ -143,7 +178,19 @@ Khi `POST /install`:
 - Signature + `publisherKeyId`.
 - Slug duy nhất + `publisher` info.
 
+Slug của `/publish` là slug của dòng được publish: nếu dòng đã có `marketplaceSlug` mà request gửi slug khác, `/publish` trả về `409 SLUG_MISMATCH`. Slug bắt đầu bằng `lumibase-` cần chữ ký official, giống như tên bắt đầu bằng `lumibase-`.
+
+Slug thuộc về publisher đã publish nó. Khi slug đã có phiên bản được publish, `/publish` trả về `409 SLUG_TAKEN` trừ khi phiên bản mới đến từ cùng publisher:
+
+- Các phiên bản đã publish có chữ ký đã verify: chữ ký mới cũng phải verify, và đến từ cùng `publisherKeyId`, hoặc từ tài khoản đã submit một phiên bản đang publish (đổi key, kể cả key chỉ khai báo trong `MARKETPLACE_PUBLIC_KEYS`), hoặc từ một key chưa bị revoke có cùng `publisher` trong `lumibase_publisher_keys`.
+- Các phiên bản đã publish chưa từng được verify (chỉ có khi `LUMIBASE_EXT_SIGNATURE_POLICY=warn`): dòng được publish phải có cùng `submittedBy`.
+- Dòng không có `submittedBy` (được ghi thẳng vào DB) chỉ publish được dưới một slug đang có chủ bằng key của chủ.
+
+Việc kiểm tra và ghi chạy trong một transaction có khoá theo slug, nên hai dòng không thể cùng lúc nhận một slug còn trống.
+
 Chỉ moderator có permission `extensions:configure` được phép — cùng guard với `/submissions/:id/review`, vì publish ghi vào catalog global dùng chung cho mọi tenant.
+
+Trong Studio, hộp thoại **Publish extension** liệt kê các submission đã duyệt mà chưa publish (đọc tối đa 1000 dòng), và điền sẵn slug, publisher cùng SHA-256 đã gửi. Khi không có submission nào, ô chọn bị khoá với mục "No item" và có hướng dẫn bên dưới. Studio chưa có màn hình duyệt submission; hãy duyệt bằng `/submissions/:id/review`.
 
 ## Roadmap
 

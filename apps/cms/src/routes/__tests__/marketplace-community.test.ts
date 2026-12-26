@@ -18,7 +18,10 @@ interface State {
  * subject so the coarse mutations (e.g. delete clears votes) behave correctly.
  */
 function makeDb(state: State): Database {
-  return {
+  const db = {
+    // The submit route works in a transaction under advisory locks.
+    transaction: (run: (tx: unknown) => unknown) => run(db),
+    execute: () => Promise.resolve([]),
     select: () => {
       let data: unknown[] = state.extensions;
       const fluent = {
@@ -70,13 +73,14 @@ function makeDb(state: State): Database {
         },
       }),
     }),
-    delete: () => ({
+    delete: (table: unknown) => ({
       where: () => {
-        state.votes = [];
+        if (table === extensionVotes) state.votes = [];
         return Promise.resolve();
       },
     }),
-  } as unknown as Database;
+  };
+  return db as unknown as Database;
 }
 
 function buildApp(state: State, userId: string | null) {
@@ -248,6 +252,85 @@ describe('marketplace community submission', () => {
       headers: { 'Content-Type': 'application/json' },
     });
     expect(res.status).toBe(409);
+  });
+
+  const submitAs = async (state: State, userId: string) => {
+    const res = await buildApp(state, userId).request('/api/v1/marketplace/submit', {
+      method: 'POST',
+      body: JSON.stringify(validBody),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    return { status: res.status, body: (await res.json()) as { data?: Row; errors?: Array<{ code: string }> } };
+  };
+  const mine = (over: Row): Row => ({
+    id: 'sub_1', siteId: null, marketplaceSlug: 'my-widget', submittedBy: 'user_1', submissionStatus: 'pending', publishedAt: null,
+    installedAt: new Date('2026-12-01T00:00:00.000Z'), ...over,
+  });
+
+  it.each(['pending', 'approved', 'rejected'])('replaces the account\'s own %s submission of the slug and sends it back to review', async (status) => {
+    const state: State = { extensions: [mine({ submissionStatus: status, version: '0.0.1' })], votes: [] };
+    const res = await submitAs(state, 'user_1');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ id: 'sub_1', version: '0.1.0', submissionStatus: 'pending' });
+    // No second row for the same submitter and slug.
+    expect(state.extensions).toHaveLength(1);
+  });
+
+  it.each(['pending', 'approved'])('refuses a slug in another account\'s %s submission', async (status) => {
+    const state: State = { extensions: [mine({ submittedBy: 'user_2', submissionStatus: status })], votes: [] };
+    const res = await submitAs(state, 'user_1');
+    expect(res.status).toBe(409);
+    expect(res.body.errors?.[0]?.code).toBe('SLUG_TAKEN');
+    expect(state.extensions).toHaveLength(1);
+  });
+
+  it('frees the slug once the other submission is rejected', async () => {
+    const state: State = { extensions: [mine({ submittedBy: 'user_2', submissionStatus: 'rejected' })], votes: [] };
+    expect((await submitAs(state, 'user_1')).status).toBe(201);
+  });
+
+  it('lets the publisher of a slug submit its next version', async () => {
+    const state: State = { extensions: [{ ...published, marketplaceSlug: 'my-widget', submittedBy: 'user_1' }], votes: [] };
+    expect((await submitAs(state, 'user_1')).status).toBe(201);
+    expect((await submitAs({ extensions: [{ ...published, marketplaceSlug: 'my-widget', submittedBy: 'user_2' }], votes: [] }, 'user_1')).status).toBe(409);
+  });
+
+  it('caps the submissions one user has waiting for review', async () => {
+    const waiting = Array.from({ length: 10 }, (_, i) => ({
+      id: `sub_${i}`,
+      siteId: null,
+      marketplaceSlug: `other-${i}`,
+      submissionStatus: 'pending',
+      submittedBy: 'user_1',
+      publishedAt: null,
+    }));
+    const state: State = { extensions: waiting, votes: [] };
+    const res = await buildApp(state, 'user_1').request('/api/v1/marketplace/submit', {
+      method: 'POST',
+      body: JSON.stringify(validBody),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    expect(res.status).toBe(429);
+    const body = (await res.json()) as { errors: Array<{ code: string }> };
+    expect(body.errors[0]?.code).toBe('SUBMISSION_LIMIT');
+    expect(state.extensions).toHaveLength(10);
+  });
+
+  it.each([
+    ['bundleUrl', { bundleUrl: `https://cdn.example/${'a'.repeat(2100)}.js` }],
+    ['repositoryUrl', { repositoryUrl: `https://git.example/${'a'.repeat(2100)}` }],
+    ['a capability', { capabilities: ['x'.repeat(101)] }],
+    ['the capability list', { capabilities: Array.from({ length: 51 }, (_, i) => `cap:${i}`) }],
+    ['the slug', { marketplaceSlug: 'a'.repeat(101) }],
+  ])('rejects an oversized %s', async (_label, patch) => {
+    const state: State = { extensions: [], votes: [] };
+    const res = await buildApp(state, 'user_1').request('/api/v1/marketplace/submit', {
+      method: 'POST',
+      body: JSON.stringify({ ...validBody, ...patch }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    expect(res.status).toBe(400);
+    expect(state.extensions).toEqual([]);
   });
 
   it('validates the payload', async () => {

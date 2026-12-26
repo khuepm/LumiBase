@@ -472,11 +472,25 @@ export const extensions = pgTable(
     siteKeyIdx: index('extensions_site_key_idx').on(t.siteId, t.key),
     publisherIdx: index('extensions_publisher_idx').on(t.publisher, t.publishedAt),
     marketplaceSlugIdx: index('extensions_marketplace_slug_idx').on(t.marketplaceSlug),
+    /** A site holds one installed copy of a marketplace listing (migration `0095`). */
+    siteMarketplaceSlugUnique: uniqueIndex('extensions_site_marketplace_slug_uq')
+      .on(t.siteId, t.marketplaceSlug)
+      .where(sql`${t.siteId} is not null and ${t.marketplaceSlug} is not null`),
     submissionStatusIdx: index('extensions_submission_status_idx').on(
       t.submissionStatus,
     ),
   }),
 );
+
+/**
+ * The partial unique index `extensions_site_marketplace_slug_uq`, as an
+ * ON CONFLICT target: only a second copy of the slug on the site is absorbed,
+ * any other violation still raises.
+ */
+export const extensionsSiteSlugConflict = {
+  target: [extensions.siteId, extensions.marketplaceSlug],
+  where: sql`"site_id" is not null and "marketplace_slug" is not null`,
+};
 
 /**
  * Publisher signing keys registry. Merged with the `MARKETPLACE_PUBLIC_KEYS`

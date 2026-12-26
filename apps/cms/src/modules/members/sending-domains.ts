@@ -265,6 +265,18 @@ export async function getSendingDomain(db: Database, siteId: string, id: string)
   return row;
 }
 
+/** Seal a DKIM private key; a deployment without ENCRYPTION_KEY gets a clear 503. */
+async function sealDkimKey(keys: KeyProvider, aad: string, privateKeyPem: string) {
+  try {
+    return await sealSecret(keys, aad, privateKeyPem);
+  } catch (err) {
+    if (err instanceof Error && /no encryption key configured/i.test(err.message)) {
+      throw new MemberError('KEYS_NOT_CONFIGURED', 503, 'ENCRYPTION_KEY must be set on this deployment to store DKIM keys.');
+    }
+    throw err;
+  }
+}
+
 export async function createSendingDomain(
   db: Database,
   siteId: string,
@@ -274,7 +286,7 @@ export async function createSendingDomain(
 ): Promise<DomainRow> {
   const selector = newSelector(now);
   const { publicKey, privateKeyPem } = await generateDkimKeyPair();
-  const sealed = await sealSecret(keys, keyAad(siteId, domain, selector), privateKeyPem);
+  const sealed = await sealDkimKey(keys, keyAad(siteId, domain, selector), privateKeyPem);
   try {
     const [row] = await db
       .insert(sendingDomains)
@@ -431,7 +443,7 @@ export async function startRotation(db: Database, siteId: string, id: string, ke
   let selector = newSelector(now);
   while (selector === row.dkimSelector || selector === row.previousSelector) selector = newSelector(now);
   const { publicKey, privateKeyPem } = await generateDkimKeyPair();
-  const sealed = await sealSecret(keys, keyAad(siteId, row.domain, selector), privateKeyPem);
+  const sealed = await sealDkimKey(keys, keyAad(siteId, row.domain, selector), privateKeyPem);
   const checks = { ...checksOf(row), nextDkim: undefined, nextFirstSeenAt: undefined };
   const [updated] = await db
     .update(sendingDomains)

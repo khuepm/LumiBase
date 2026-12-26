@@ -1,14 +1,14 @@
 ---
-version: 7
-lastUpdated: 2026-12-10T16:45:56.044Z
+version: 11
+lastUpdated: 2026-12-26T17:27:27.794Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 9422f08b9b7aa88f
+sourceHash: 61568f4c636b3be9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-10T16:45:56.044Z
-codeVerifiedHash: 9422f08b9b7aa88f
-codeVerifiedClaims: 34
+codeVerified: 2026-12-26T17:27:27.794Z
+codeVerifiedHash: 61568f4c636b3be9
+codeVerifiedClaims: 36
 ---
 
 # Marketplace for Extensions
@@ -86,7 +86,7 @@ POST   /api/v1/marketplace/extensions/:slug/vote       Upvote (auth; idempotent)
 DELETE /api/v1/marketplace/extensions/:slug/vote       Remove upvote (auth)
 POST   /api/v1/marketplace/publish                 Publish an uploaded (signed) extension
 POST   /api/v1/marketplace/submit                  Community-submit an extension for review (auth)
-GET    /api/v1/marketplace/submissions?status=     List submissions for moderation (extensions:configure)
+GET    /api/v1/marketplace/submissions?status=&published=&page=&perPage=   List submissions for moderation (extensions:configure)
 POST   /api/v1/marketplace/submissions/:id/review  Approve / reject a submission (extensions:configure)
 ```
 
@@ -126,6 +126,23 @@ unpublished, it never appears in the public catalog until a moderator approves
 it (`/submissions/:id/review`) **and** a signed bundle is published via
 `/publish`. Moderation endpoints require the `extensions:configure` permission.
 
+Limits of `/submit`: a slug of at most 100 characters, `bundleUrl` and `repositoryUrl` of at most
+2048 characters, at most 50 capabilities of at most 100 characters each.
+
+Rules of `/submit` for slugs and counts (checked and written in one transaction, under a lock per account and per slug):
+
+- A published slug only takes a submission from the account that submitted a published version (their own next version); any other account gets `409 SLUG_TAKEN`.
+- An unpublished slug for which another account has a `pending` or `approved` submission: `409 SLUG_TAKEN`. A rejected submission frees the slug.
+- An account has one unpublished row per slug: submitting the slug again replaces the earlier row (an `approved` or `rejected` one included), sends it back to `pending`, and answers `200` instead of `201`.
+- An account has at most 10 unpublished submissions in `pending` or `approved`; the next one answers `429 SUBMISSION_LIMIT` until one is published or rejected.
+- An account keeps its 20 newest `rejected` submissions; older ones are deleted on the next submit.
+
+`GET /submissions` answers a page at a time, newest first: `status` is `pending` (the
+default), `approved` or `rejected` (any other value answers `400`); `published=false` keeps
+only rows that are not published yet, `published=true` only published ones; `page` starts at 1 (at most 10000),
+`perPage` defaults to 50 and is capped at 100. The response carries a `meta` with `page`, `perPage`, `total`
+and `totalPages`.
+
 ## Verification flow
 
 On `POST /install`:
@@ -134,8 +151,26 @@ On `POST /install`:
 2. Recompute SHA-256 → compare against `bundleSha256`.
 3. Look up `publisherKeyId` in `lumibase_publisher_keys`, then in `MARKETPLACE_PUBLIC_KEYS` (see [Public keys registry](#public-keys-registry)).
 4. Verify `signature` via `crypto.subtle.verify(algorithm, key, signatureBytes, sha256Bytes)`.
-5. On failure → reject the install, do not mount.
+5. On failure → reject the install, do not mount: `400 SIGNATURE_INVALID` with the reason, or `400 BUNDLE_UNAVAILABLE` when the bundle could not be downloaded, so the signature was never checked (try again later).
 6. On success → write the extension to the DB for the current `siteId` with `enabled: false` by default; the admin enables it manually.
+
+The version installed is the newest published one for the slug. A site holds one copy of an extension: a second install answers `409 ALREADY_INSTALLED`. The unique index `extensions_site_marketplace_slug_uq` on `(site_id, marketplace_slug)` (migration `0095`) guarantees it even when two installs run at the same time.
+
+Migration `0095` adds the index first. With no duplicate installed copies it stops there. Otherwise it deletes the duplicates and then adds the index. Back up the database before running it. For each site and slug one copy stays, the first in this order:
+
+1. An enabled copy before a disabled one.
+2. Version, read as `[v]MAJOR.MINOR.PATCH[-prerelease][+build]`: a version of this form before one that is not (for example `latest`, `3.1` or an empty string); then the higher `MAJOR`, `MINOR`, `PATCH` (compared as numbers); then a release before a pre-release with the same three numbers. A leading `v` and the `+build` part are ignored.
+3. The newest by `created_at`. This step also decides between two pre-releases with the same three numbers and between versions that are not of the form.
+4. The highest `id`.
+
+The copy that stays keeps its own granted capabilities; capabilities granted to the deleted copies are not carried over, grant them again if needed. No row is lost:
+
+- Each deleted extension row is copied whole (column `row`, jsonb) into the table `lumibase_extensions_dedupe_0095` with `kept_id` (the copy that stayed) and `removed_at`.
+- `lumibase_agent_tools` rows of a deleted copy: for each tool name the kept copy does not have yet, the newest row is moved to the kept copy. Every other row is moved into the table `lumibase_agent_tools_dedupe_0095` (column `row`), so the kept copy's tool definition stays the effective one.
+
+The two tables are created only when there is a row to copy, only the database owner and `BYPASSRLS` roles can read them, and they can be dropped once reviewed.
+
+The migration runs with a non-superuser owner while `lumibase_extensions` has `FORCE ROW LEVEL SECURITY`: only in that case, and only when there are duplicates, it lifts `FORCE` inside its transaction and puts it back, and holds an `ACCESS EXCLUSIVE` lock on the table until the migration run commits. The migration waits at most 30 seconds for a lock; when the table is busy it stops with an error that says so and changes nothing, run it again.
 
 ## Publish flow
 
@@ -146,7 +181,19 @@ On `POST /install`:
 - A signature + `publisherKeyId`.
 - A unique slug + `publisher` info.
 
+The slug of `/publish` is the slug of the row being published: when the row already has a `marketplaceSlug` and the request sends another, `/publish` answers `409 SLUG_MISMATCH`. A slug that starts with `lumibase-` needs an official signature, the same as a name that starts with `lumibase-`.
+
+A slug belongs to the publisher that published it. Once a slug has a published version, `/publish` answers `409 SLUG_TAKEN` unless the new version comes from the same publisher:
+
+- Published versions with a verified signature: the new signature must verify too, and come from the same `publisherKeyId`, or from the account that submitted a published version (key rotation, including a key declared only in `MARKETPLACE_PUBLIC_KEYS`), or from a non-revoked key with the same `publisher` in `lumibase_publisher_keys`.
+- Published versions that were never verified (only with `LUMIBASE_EXT_SIGNATURE_POLICY=warn`): the row being published must have the same `submittedBy`.
+- A row without `submittedBy` (written straight into the DB) is published under a held slug only with the holder's key.
+
+The check and the write run in one transaction under a lock per slug, so two rows cannot take a free slug at the same time.
+
 Only a moderator with the `extensions:configure` permission is allowed — the same gate as `/submissions/:id/review`, since publishing writes the shared global catalog every tenant reads.
+
+In Studio, the **Publish extension** dialog lists approved submissions that are not published yet (it reads at most 1000 rows), and fills in the slug, publisher and submitted SHA-256. When there is none, the select is locked with a "No item" entry and a hint below it. Studio has no screen for reviewing submissions yet; use `/submissions/:id/review`.
 
 ## Roadmap
 
