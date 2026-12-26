@@ -121,15 +121,15 @@ describe.skipIf(!hasDbIntegrationUrl)('release flags — organization defaults (
     const { status, body } = await request(`/orgs/${A}/release-flags`, tokens.owner!);
     expect(status).toBe(200);
     const keys = (body.data as Array<{ key: string }>).map((f) => f.key);
-    // Every dark/beta flag a site may toggle (#853 content-environments, #854 co-editing).
-    expect([...keys].sort()).toEqual(['co-editing', FLAG]);
+    // Every dark/beta flag a site may toggle (#853 content-environments, #854 co-editing, E06 flows.mail, #870 forms).
+    expect([...keys].sort()).toEqual(['co-editing', FLAG, 'flows.mail', 'forms']);
     expect((body.data as Array<{ key: string }>).find((f) => f.key === FLAG)).toMatchObject({ key: FLAG, released: true, releasedBy: 'env', siteDefault: false, organizationValue: null });
   });
 
   it('members without settings rights see released flags only', async () => {
     released = false;
     expect((await request(`/orgs/${A}/release-flags`, tokens.member!)).body.data).toEqual([]);
-    expect((await request(`/orgs/${A}/release-flags`, tokens.owner!)).body.data).toHaveLength(2);
+    expect((await request(`/orgs/${A}/release-flags`, tokens.owner!)).body.data).toHaveLength(4);
     released = true;
     resetReleaseFlagStateForTests();
     expect((await request(`/orgs/${A}/release-flags`, tokens.member!)).body.data).toHaveLength(1);
@@ -203,5 +203,14 @@ describe.skipIf(!hasDbIntegrationUrl)('release flags — organization defaults (
     const patched = await request(`/orgs/${A}`, tokens.owner!, 'PATCH', { settings: { releaseFlags: { [FLAG]: true } } });
     expect(patched.status).toBe(200);
     expect(await siteState(SA)).toMatchObject({ enabled: true, enabledBy: 'organization' });
+  });
+
+  it('refuses a default for a switch only a person may loosen on the site itself', async () => {
+    const res = await request(`/orgs/${A}/release-flags`, tokens.owner!, 'PUT', { flags: { 'feature-lifecycle.agent-writes': true } });
+    expect(res.status).toBe(400);
+    const { body } = await request('/release-flags', tokens.owner!, 'GET', undefined, SA);
+    expect((body.data as Array<{ key: string }>).find((f) => f.key === 'feature-lifecycle.agent-writes')).toMatchObject({
+      enabled: false, organizationValue: null, humanOnly: true,
+    });
   });
 });

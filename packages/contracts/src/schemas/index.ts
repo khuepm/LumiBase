@@ -13,6 +13,7 @@ export {
 
 export {
   CDC_FEED_SCHEMA_VERSION,
+  CDC_NAMED_ONLY_RESOURCES,
   CDC_RESOURCE_TYPE_PREFIX,
   cdcEventType,
   CdcOperationSchema,
@@ -292,7 +293,24 @@ export {
   type GraphError,
   type GraphErrorCode,
   type ValidateGraphOptions,
+  type GraphWarning,
+  type GraphWarningCode,
 } from './flow-graph';
+
+export {
+  CONDITION_UPGRADE_ACTIONS,
+  analyzeFlowUpgrade,
+  applyConditionUpgrade,
+  isConditionPathValid,
+  isLegacyCondition,
+  isLegacyMailNode,
+  resolveFlowDataPath,
+  type ConditionUpgradeAction,
+  type FlowUpgradeChoice,
+  type FlowUpgradeChoiceError,
+  type FlowUpgradeFinding,
+  type FlowUpgradeFindingCode,
+} from './flow-upgrade';
 
 export {
   PANEL_TYPES,
@@ -521,3 +539,4 @@ export {
 } from './dashboard-layout';
 
 export * from './page-layout';
+export * from './forms';

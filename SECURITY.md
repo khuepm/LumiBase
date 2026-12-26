@@ -15,17 +15,20 @@ page.
 ## Supported versions
 
 Security fixes follow the support window in the
-[versioning policy](docs/en/contributing/versioning-policy.md): the **current
-major** and the **immediately preceding major** for **6 months** after a new major
-ships. Within a supported major, only the **latest minor** receives fixes —
-upgrade to the latest patch of the newest minor before requesting a backport.
+[versioning policy](docs/en/contributing/versioning-policy.md): only the **latest
+minor of the current major** receives them. Fixes are not backported to older
+minors or majors; to get a fix, upgrade to the latest release.
+
+Until `v2.7.0` this policy also promised security fixes for `1.0.x` until
+2027-05-10. That commitment ended with the release of `v2.7.0`. If you run
+`1.0.x`, plan the upgrade to the latest release.
 
 | Version | Released | Supported |
 |---------|----------|-----------|
-| `2.0.x` (current major) | 2026-11-10 | ✅ Yes — fixes ship as `2.0.x` patch releases |
-| `1.0.x` (preceding major) | 2026-11-09 | ⚠️ Security fixes only, until **2027-05-10** (6 months after `2.0.0`) |
-| `1.0.0-rc.*` pre-releases | 2026-09 | ❌ No — upgrade to `1.0.x` or `2.0.x` |
-| `0.x` | before 2026-09 | ❌ No — upgrade to a supported release |
+| `2.7.x` (latest minor) | 2026-12-25 | ✅ Yes — fixes ship as `2.7.x` patch releases |
+| `2.0.x` – `2.6.x` | from 2026-11-10 | ❌ No — upgrade to the latest release |
+| `1.0.x`, including `1.0.0-rc.*` | from 2026-09 | ❌ No — upgrade to the latest release |
+| `0.x` | before 2026-09 | ❌ No — upgrade to the latest release |
 
 This covers everything released from this repository under that version: the
 CMS (Cloudflare Workers and the `ghcr.io/khuepm/lumibase-cms` Docker image),

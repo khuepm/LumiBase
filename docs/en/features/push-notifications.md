@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-11-12T18:29:49.521Z
+version: 6
+lastUpdated: 2026-12-26T17:59:18.202Z
 sourceLang: en
-contentHash: d2b8d013b525ed73
-codeVerified: 2026-11-12T18:29:49.521Z
-codeVerifiedHash: d2b8d013b525ed73
+contentHash: 421e0b36555d9f59
+codeVerified: 2026-12-26T17:59:18.202Z
+codeVerifiedHash: 421e0b36555d9f59
 codeVerifiedClaims: 28
 ---
 
@@ -66,17 +66,27 @@ Each notification carries `{ id, kind, severity, title, body, deepLink, entityId
 
 ## API
 
-All under the authenticated, tenant-scoped `/api/v1`:
+All under the authenticated, tenant-scoped `/api/v1`, for users with Studio
+access:
 
 - `GET /api/v1/push/vapid-public-key` — returns `{ data: { publicKey } }`, or
   `404 PUSH_NOT_CONFIGURED` when VAPID keys are unset.
 - `GET /api/v1/push/status` — `{ data: { vapidConfigured, realtimeAvailable,
   subscriptions } }` for the active site (drives the Settings check panel).
 - `POST /api/v1/push/test` — dispatches a one-off `test` notification to the
-  active site over both transports; returns a dispatch summary. Strictly
-  site-scoped.
+  active site over both transports; returns a dispatch summary. Site admins
+  only, strictly site-scoped.
 - `POST /api/v1/push/subscriptions` — body `{ endpoint, keys: { p256dh, auth } }`;
-  upserts the caller's subscription for the active site.
+  upserts the caller's subscription for the active site. Each notification goes
+  only to subscriptions whose user has Studio access to the site at that moment.
+  The endpoint must be a public `https` URL of at most 2,048 characters: a
+  loopback, private, link-local or metadata address answers
+  `400 PUSH_ENDPOINT_NOT_ALLOWED`, and delivery goes through `guardedFetch`
+  without following redirects. One person keeps 10 subscriptions per site (a new
+  one replaces the oldest); a site keeps 500. A full site first removes, among its
+  50 oldest, the ones nothing is sent to (no user, or a user without Studio
+  access); if none can go, a new one answers `409 PUSH_SUBSCRIPTION_LIMIT`. A notification is sent to 8 subscriptions at a
+  time.
 - `DELETE /api/v1/push/subscriptions` — body `{ endpoint }`; removes it.
 
 ## Multi-tenancy

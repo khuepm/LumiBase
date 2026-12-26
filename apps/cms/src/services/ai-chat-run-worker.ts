@@ -13,7 +13,8 @@ import { backgroundAiScope, resolveBudgetedConfiguredLLM, resolveBudgetedLLMProv
 import { generationBudgetForJob, GenerationQuotaError } from './generation-quota';
 import { SchemaService } from './schema-service';
 import { resolveCopilotPlaybooks } from './site-skill-service';
-import { markRunRunning, persistAiChatOutcome, type AiChatRunJob } from './flow-run-service';
+import { queuedFlowAccess } from './flow-agent-tools';
+import { claimPendingRun, persistAiChatOutcome, type AiChatRunJob } from './flow-run-service';
 
 /**
  * Worker path for `Prefer: respond-async` AI chat (high-load §10.3).
@@ -27,7 +28,8 @@ export async function executeAiChatRun(
   env?: Record<string, string | undefined>,
   cache?: CacheProvider,
 ): Promise<void> {
-  await markRunRunning(db, job.runId, job.siteId);
+  // A redelivered job must not repeat the model call or its skill (B166).
+  if (!(await claimPendingRun(db, job.runId, job.siteId))) return;
   const envRecord = env ?? {};
 
   try {
@@ -148,6 +150,7 @@ export async function executeAiChatRun(
       llm: await resolveBudgetedConfiguredLLM(aiScope, generationBudget),
       keys,
       cache,
+      flowAccess: queuedFlowAccess(db, capabilities.permissionContext, job.principal?.type === 'dev'),
       // Write ceilings (AGENT_*_WRITES_PER_MINUTE) come from the worker's env;
       // absent, the harness reads process.env.
       env,

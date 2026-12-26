@@ -1,34 +1,54 @@
-import { patchSchema } from '../utils/patch-schema';
 import { admitFlowRun } from '../services/flow-run-quota';
 /**
  * Flows routes — POST-GA3.
  *
  *   GET    /api/v1/flows           list flows
  *   POST   /api/v1/flows           create flow
+ *   GET    /api/v1/flows/doctor    checks and upgrade report (read-only)
  *   GET    /api/v1/flows/:id       get flow detail
  *   PATCH  /api/v1/flows/:id       update flow (graph/status)
  *   DELETE /api/v1/flows/:id       delete flow
+ *   POST   /api/v1/flows/:id/upgrade                         give conditions branches
+ *   GET    /api/v1/flows/:id/revisions                       list before-images
+ *   POST   /api/v1/flows/:id/revisions/:revisionId/revert    go back to one
  *   POST   /api/v1/flows/:id/run   trigger a manual run
  *   GET    /api/v1/flows/:id/runs  list runs
  */
 
+import { CONDITION_UPGRADE_ACTIONS } from '@lumibase/contracts';
 import { flows, flowRuns } from '@lumibase/database';
-import { type FlowGraph as SharedFlowGraph } from '@lumibase/contracts';
 import { and, desc, eq } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
+import { z } from 'zod';
 import type { AppEnv } from '../env';
-import { listOperations } from '../services/flow-service';
+import { EmailService } from '../services/email/email-service';
+import { runFlowDoctor } from '../services/flow-doctor';
+import { FLOW_MAX_NODES, listOperations } from '../services/flow-service';
 import { principalRefFromAuth } from '../services/effective-capability-service';
 import { queueAccepts } from '../services/queue-routing';
-import { flowSchema, graphErrorsForSave, cronCheckForSave, createFlowRecord, FlowSaveError } from '../services/flow-management';
+import {
+  createFlowRecord,
+  flowPatchSchema,
+  FlowSaveError,
+  flowSchema,
+  flowVersion,
+  graphWarnings,
+  listFlowRevisionRecords,
+  revertFlowRecord,
+  updateFlowRecord,
+  upgradeFlowRecord,
+  type FlowAuthor,
+} from '../services/flow-management';
 import {
   createPendingRun,
+  executeFlowGraph,
   FLOW_RUNS_QUEUE,
+  persistRunOutcome,
   runFlowSyncWithTimeout,
 } from '../services/flow-run-service';
 
-export const flowPatchSchema = patchSchema(flowSchema);
+export { flowPatchSchema };
 
 export const flowsRouter = new Hono<AppEnv>();
 
@@ -111,26 +131,34 @@ flowsRouter.post('/:id/trigger', async (c) => {
     .values({ siteId, flowId: id, status: 'running', input, startedAt: new Date() })
     .returning();
 
-  const { executeFlowGraph } = await import('../services/flow-run-service');
   // `processEnv`: on Workers the bindings are not in process.env; the run's
   // ai:decision / automation nodes read their configuration from it.
   const result = await executeFlowGraph(db, siteId, id, input, c.get('runtime').keys, run!.id, undefined, {
     processEnv: c.env as unknown as Record<string, string | undefined>,
+    cache: c.get('runtime').cache,
+    email: EmailService.fromEnv(c.env ?? {}),
   });
 
-  await db
-    .update(flowRuns)
-    .set({ status: result.status, steps: result.steps, error: result.error ?? null, finishedAt: new Date() })
-    .where(eq(flowRuns.id, run!.id));
+  await persistRunOutcome(db, run!.id, siteId, result);
 
   return c.json({ data: { runId: run!.id, status: result.status } });
 });
 
 flowsRouter.use('*', requireFlowAdmin);
 
-// Registered before `/:id` so "operations" and "runs" are not captured as flow ids.
+// Registered before `/:id` so "operations", "doctor" and "runs" are not captured as flow ids.
 flowsRouter.get('/operations', (c) => {
   return c.json({ data: { operations: listOperations() } });
+});
+
+flowsRouter.get('/doctor', async (c) => {
+  const report = await runFlowDoctor({
+    db: c.get('db'),
+    siteId: c.get('siteId'),
+    env: c.env as unknown as Record<string, unknown>,
+    cache: c.get('runtime')?.cache,
+  });
+  return c.json({ data: report });
 });
 
 // Site-scoped run poll endpoint (high-load §10.3; design §18).
@@ -153,21 +181,24 @@ flowsRouter.get('/', async (c) => {
   return c.json({ data: rows });
 });
 
+/** Validation issues and refusals of the flow write path, in the response envelope. */
+function validationErrors(c: Context<AppEnv>, error: z.ZodError) {
+  return c.json({ errors: error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) }, 400);
+}
+function saveError(c: Context<AppEnv>, error: unknown) {
+  if (error instanceof FlowSaveError) return c.json({ errors: error.errors }, error.status);
+  throw error;
+}
+const authorOf = (c: Context<AppEnv>): FlowAuthor => ({ type: 'human', userId: c.get('auth')?.userId ?? null });
+
 flowsRouter.post('/', async (c) => {
-  const siteId = c.get('siteId');
-  const db = c.get('db');
   const parsed = flowSchema.safeParse(await c.req.json());
-  if (!parsed.success) {
-    return c.json(
-      { errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) },
-      400,
-    );
-  }
+  if (!parsed.success) return validationErrors(c, parsed.error);
   try {
-    return c.json({ data: await createFlowRecord(db, siteId, parsed.data) }, 201);
+    const row = await createFlowRecord(c.get('db'), c.get('siteId'), parsed.data);
+    return c.json({ data: row, meta: { warnings: graphWarnings(parsed.data.graph) } }, 201);
   } catch (error) {
-    if (error instanceof FlowSaveError) return c.json({ errors: error.errors }, 400);
-    throw error;
+    return saveError(c, error);
   }
 });
 
@@ -181,56 +212,64 @@ flowsRouter.get('/:id', async (c) => {
 });
 
 flowsRouter.patch('/:id', async (c) => {
-  const siteId = c.get('siteId');
-  const db = c.get('db');
-  const id = c.req.param('id');
   const parsed = flowPatchSchema.safeParse(await c.req.json());
-  if (!parsed.success) {
-    return c.json(
-      { errors: parsed.error.issues.map((i) => ({ code: 'VALIDATION', message: i.message })) },
-      400,
-    );
+  if (!parsed.success) return validationErrors(c, parsed.error);
+  try {
+    const { flow, warnings } = await updateFlowRecord(c.get('db'), c.get('siteId'), c.req.param('id'), {
+      patch: parsed.data,
+      author: authorOf(c),
+    });
+    return c.json({ data: flow, meta: { warnings } });
+  } catch (error) {
+    return saveError(c, error);
   }
-  // Validate the effective post-patch state: a PATCH that activates a flow
-  // with a broken stored graph (or ships a broken graph to an active flow)
-  // must fail, not just one that sends both fields together.
-  const [existing] = await db
-    .select({
-      status: flows.status,
-      graph: flows.graph,
-      triggerType: flows.triggerType,
-      triggerOptions: flows.triggerOptions,
-    })
-    .from(flows)
-    .where(and(eq(flows.id, id), eq(flows.siteId, siteId)));
-  if (!existing) {
-    return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Flow not found' }] }, 404);
+});
+
+export const flowUpgradeBody = z.object({
+  baseUpdatedAt: flowVersion,
+  choices: z
+    .array(z.object({ nodeId: z.string().min(1), action: z.enum(CONDITION_UPGRADE_ACTIONS) }))
+    .min(1)
+    .max(FLOW_MAX_NODES),
+});
+
+flowsRouter.post('/:id/upgrade', async (c) => {
+  const parsed = flowUpgradeBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return validationErrors(c, parsed.error);
+  try {
+    const { flow, revisionId, warnings } = await upgradeFlowRecord(c.get('db'), c.get('siteId'), c.req.param('id'), {
+      ...parsed.data,
+      author: authorOf(c),
+    });
+    return c.json({ data: { flow, revisionId }, meta: { warnings } });
+  } catch (error) {
+    return saveError(c, error);
   }
-  const effectiveStatus = parsed.data.status ?? existing.status;
-  const effectiveGraph = (parsed.data.graph ?? existing.graph) as SharedFlowGraph;
-  const graphErrors = graphErrorsForSave(effectiveStatus, effectiveGraph);
-  if (graphErrors) {
-    return c.json(
-      { errors: graphErrors.map((e) => ({ code: `GRAPH_${e.code}`, message: e.message, nodeId: e.nodeId })) },
-      400,
-    );
+});
+
+flowsRouter.get('/:id/revisions', async (c) => {
+  try {
+    return c.json({ data: await listFlowRevisionRecords(c.get('db'), c.get('siteId'), c.req.param('id')) });
+  } catch (error) {
+    return saveError(c, error);
   }
-  const cron = cronCheckForSave(
-    parsed.data.triggerType ?? existing.triggerType,
-    effectiveStatus,
-    (parsed.data.triggerOptions ?? existing.triggerOptions) as Record<string, unknown>,
-  );
-  if (cron.error) {
-    return c.json({ errors: [cron.error] }, 400);
+});
+
+export const flowRevertBody = z.object({ baseUpdatedAt: flowVersion });
+
+flowsRouter.post('/:id/revisions/:revisionId/revert', async (c) => {
+  const parsed = flowRevertBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return validationErrors(c, parsed.error);
+  try {
+    const { flow, revisionId, warnings } = await revertFlowRecord(c.get('db'), c.get('siteId'), c.req.param('id'), {
+      baseUpdatedAt: parsed.data.baseUpdatedAt,
+      revisionId: c.req.param('revisionId'),
+      author: authorOf(c),
+    });
+    return c.json({ data: { flow, revisionId }, meta: { warnings } });
+  } catch (error) {
+    return saveError(c, error);
   }
-  const updated = await db
-    .update(flows)
-    .set({ ...parsed.data, nextRunAt: cron.nextRunAt, updatedAt: new Date() })
-    .where(and(eq(flows.id, id), eq(flows.siteId, siteId)))
-    .returning();
-  if (updated.length === 0)
-    return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Flow not found' }] }, 404);
-  return c.json({ data: updated[0] });
 });
 
 flowsRouter.delete('/:id', async (c) => {
@@ -277,7 +316,7 @@ flowsRouter.post('/:id/run', async (c) => {
     input,
     runtime.keys,
     c.env as unknown as Record<string, string | undefined>,
-    { principal, cache: runtime.cache },
+    { principal, cache: runtime.cache, email: EmailService.fromEnv(c.env ?? {}) },
   );
   return c.json({ data: { runId: run.id, ...result } });
 });

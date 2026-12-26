@@ -1,15 +1,18 @@
 import { and, asc, eq, gt, isNotNull, isNull, lte, ne, notInArray, or } from 'drizzle-orm';
 import { collections, items, settings, scopeSite, type Database } from '@lumibase/database';
-import type { QueueProvider } from '@lumibase/runtime';
+import type { QueueProvider, SearchProvider } from '@lumibase/runtime';
 import { batchForOpenSites, type SiteWorkGate } from '../platform/tenant-state';
 import { nextItemVersion } from './item-etag';
 import { dispatchRevalidation, parseTargets } from './revalidation';
 import { AuditLogger } from '../modules/audit/logger';
 import { itemServiceForSystem } from './item-service-factory';
+import { auditSearchRemoval, newSearchRemovalReport } from './search-removal';
 import { sweepDueReleases } from './release-service';
 import { runDueScheduledFlows } from './flow-scheduler';
-import { publishStampsSql } from './publication-state';
+import { editorialGateClause, publishStampsSql, unpublishTarget } from './publication-state';
 import { forEachSiteDatabase } from '../platform/database';
+import { formatSafeError } from '@lumibase/contracts/utils';
+import { sweepFormRetention } from '../modules/forms/privacy';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
@@ -30,6 +33,8 @@ export const SCHEDULER_QUEUE = 'content-scheduler';
 export interface SchedulerDeps {
   db: Database;
   queue?: QueueProvider;
+  /** Search engine, when one is configured: retention removes documents from it. */
+  search?: SearchProvider;
   /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
   tenantGate?: SiteWorkGate;
   /**
@@ -46,12 +51,6 @@ export interface SchedulerTickResult {
   releasesPublished: number;
   /** Due scheduled flows enqueued this tick (visual-flow-builder Req 2). */
   flowsEnqueued: number;
-}
-
-/** Resolve a collection's unpublish target (`archived` default, or `draft`). */
-function unpublishTarget(meta: unknown): 'archived' | 'draft' {
-  const m = meta as Record<string, unknown> | null;
-  return m?.unpublishTarget === 'draft' ? 'draft' : 'archived';
 }
 
 /** Best-effort revalidation of collection tags for a site (Req 7.3, 7.4). */
@@ -84,6 +83,8 @@ async function collectionNames(db: Database, siteId: string, ids: string[]): Pro
 /**
  * Publish items whose `publishAt` is due (Req 7.3). Flips not-yet-published
  * items in their Publish_Window to `published` and revalidates per collection.
+ * An unapproved item of an editorial-workflow collection stays as it is; reading
+ * it gives the reason (`publishBlockedReason`).
  */
 export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Promise<number> {
   const due = await batchForOpenSites(deps.tenantGate, 'write', (excluded) => deps.db
@@ -97,6 +98,7 @@ export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Pr
         lte(items.publishAt, now),
         // Respect any unpublish bound that has not yet elapsed.
         or(isNull(items.unpublishAt), gt(items.unpublishAt, now)),
+        editorialGateClause(),
         siteScopeWhere(items.siteId, deps.scope),
         excluded.length > 0 ? notInArray(items.siteId, [...excluded]) : undefined,
       ),
@@ -113,7 +115,7 @@ export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Pr
       .update(items)
       .set({ status: 'published', editorialState: 'published', updatedAt: new Date(), version: nextItemVersion(), ...publishStampsSql() })
       // Item ids are unique per site only: match the site too.
-      .where(and(eq(items.siteId, row.siteId), eq(items.id, row.id), ne(items.status, 'published')));
+      .where(and(eq(items.siteId, row.siteId), eq(items.id, row.id), ne(items.status, 'published'), editorialGateClause()));
   }
 
   // Revalidate affected collections once.
@@ -237,14 +239,22 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
     .from(settings)
     .where(and(eq(settings.key, 'retention.policies'), siteScopeWhere(settings.siteId, deps.scope)));
 
-  let applied = 0;
+  // Form submissions (#923) follow the retention set on their form. Before the policies,
+  // so a policy that throws cannot keep personal data past its date.
+  let applied = await sweepFormRetention({ db: deps.db, scope: deps.scope }, now).catch((err: unknown) => {
+    console.error('[forms] retention sweep failed', formatSafeError(err));
+    return 0;
+  });
   for (const row of rows) {
     const policies = parsePolicies(row.value);
     if (policies.length === 0) continue;
     if (deps.tenantGate && !(await deps.tenantGate.allows(row.siteId, 'write'))) continue;
     // System context: retention sweep is a scheduled flow with no user
     // principal; it runs with system privileges over the whole site.
-    const svc = itemServiceForSystem({ db: deps.db, siteId: row.siteId }, 'scheduler');
+    const svc = itemServiceForSystem(
+      { db: deps.db, siteId: row.siteId, search: deps.search, queue: deps.queue },
+      'scheduler',
+    );
 
     for (const policy of policies) {
       const [coll] = await deps.db
@@ -271,6 +281,7 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
       if (due.length === 0) continue;
 
       let count = 0;
+      const searchRemoval = newSearchRemovalReport();
       for (const it of due) {
         if (policy.action === 'archive') {
           const r = await deps.db
@@ -280,9 +291,9 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
             .returning({ id: items.id });
           if (r.length > 0) count += 1;
         } else if (policy.action === 'crypto_shred') {
-          if (await svc.cryptoShred(policy.collection, it.id)) count += 1;
+          if (await svc.cryptoShred(policy.collection, it.id, searchRemoval)) count += 1;
         } else {
-          if (await svc.hardDelete(policy.collection, it.id)) count += 1;
+          if (await svc.hardDelete(policy.collection, it.id, searchRemoval)) count += 1;
         }
       }
 
@@ -290,7 +301,11 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
         await new AuditLogger({ db: deps.db, siteId: row.siteId }).write({
           event: 'retention_applied',
           requestId: null,
-          metadata: { siteId: row.siteId, collection: policy.collection, action: policy.action, recordCount: count },
+          metadata: {
+            siteId: row.siteId, collection: policy.collection, action: policy.action, recordCount: count,
+            // The rows are gone either way; ids the engine did not confirm are listed for the operator.
+            ...(policy.action === 'archive' ? {} : { search: auditSearchRemoval(searchRemoval) }),
+          },
         });
         applied += count;
       }

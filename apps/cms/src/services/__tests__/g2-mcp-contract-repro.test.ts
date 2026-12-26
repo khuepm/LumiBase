@@ -1042,7 +1042,9 @@ describe('G2 repro · the two transports are separate contracts', () => {
       const hit = skillTokens.get(tokens(tool));
       if (hit) accidental.push(`${tool} → ${hit}`);
     }
-    expect(accidental).toEqual([]);
+    // `updateFlow` exists since E06 but is not an alias: it requires
+    // `baseUpdatedAt`, which the tool leaves optional (`governed.ts`).
+    expect(accidental).toEqual(['update_flow → updateFlow']);
 
     // Kiểm âm: thuật toán VẪN tìm được alias khi có thật (ca đã biết).
     expect(skillTokens.get(tokens('cdc_subscription_replay'))).toBe('replayCdcSubscription');
@@ -1137,12 +1139,11 @@ describe('G2 repro · the two transports are separate contracts', () => {
     const has = (n: string) => Boolean(CORE_SKILLS[n]);
     /** [domain, createSkill|null, updateSkill|null, deleteSkill|null] */
     const table: Array<[string, string | null, string | null, string | null]> = [
-      // A. có create + delete, KHÔNG có update  → 8 domain
+      // A. có create + delete, KHÔNG có update  → 7 domain (8 trước `updateFlow`, E06)
       ['collection', 'createCollection', null, 'deleteCollection'],
       ['field', 'createField', null, 'deleteField'],
       ['role', 'createRole', null, 'deleteRole'],
       ['policy', 'createPolicy', null, 'deletePolicy'],
-      ['flow', 'createFlow', null, 'deleteFlow'],
       ['intent', 'createIntent', null, 'deleteIntent'],
       ['team', 'createTeam', null, 'deleteTeam'],
       ['cdcSubscription', 'createCdcSubscription', null, 'deleteCdcSubscription'],
@@ -1162,8 +1163,8 @@ describe('G2 repro · the two transports are separate contracts', () => {
       }
     }
 
-    // Nhóm A: 8 domain có cặp create/delete
-    expect(table.filter(([, c, , d]) => c !== null && d !== null)).toHaveLength(8);
+    // Nhóm A: 7 domain có cặp create/delete
+    expect(table.filter(([, c, , d]) => c !== null && d !== null)).toHaveLength(7);
     // Nhóm B: 3 domain absent cả ba
     expect(table.filter(([, c, u, d]) => c === null && u === null && d === null)).toHaveLength(3);
     // release/preset/tm: absent cả ba, kiểm trực tiếp
@@ -1173,10 +1174,10 @@ describe('G2 repro · the two transports are separate contracts', () => {
     }
 
     // NGỮ CẢNH, không dùng để phủ domain khác: registry CÓ 7 skill update/upsert
-    // cho các domain khác (8 kể từ `updateBackendTemplate`, #906).
+    // cho các domain khác (8 kể từ `updateBackendTemplate`, #906; 10 kể từ `updateFlow`, E06 và `updateForm`, #870).
     const updateish = Object.keys(CORE_SKILLS).filter((n) => /^(update|upsert)/.test(n)).sort();
     expect(updateish).toEqual([
-      'updateBackendTemplate', 'updateExtension', 'updateItem', 'updateTranslation', 'updateUser',
+      'updateBackendTemplate', 'updateExtension', 'updateFlow', 'updateForm', 'updateItem', 'updateTranslation', 'updateUser',
       'updateVersion', 'updateWebhook', 'upsertSetting',
     ]);
 

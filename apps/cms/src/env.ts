@@ -247,6 +247,24 @@ export interface Bindings {
   LUMIBASE_NEGATIVE_CACHE_TTL?: string;
   /** Delivery API IP rate limit (req/min). Default 1200; `0` = off. */
   LUMIBASE_DELIVER_RATE_LIMIT?: string;
+  /** Public form submissions per minute and client IP, over all forms. Default 20; `0` = off. */
+  LUMIBASE_FORMS_RATE_LIMIT?: string;
+  /** Submissions per minute and form, from everyone together. Default 300; `0` = off. */
+  LUMIBASE_FORMS_FORM_RATE_LIMIT?: string;
+  /** Submissions stored per site and day; one IP may use a tenth. Default 5000; `0` = off. */
+  LUMIBASE_FORMS_SITE_DAILY_LIMIT?: string;
+  /** Largest submission body in bytes. Default 65536; kept between 1024 and 262144. */
+  LUMIBASE_FORMS_MAX_BODY_BYTES?: string;
+  /** Notification emails per form and hour; later submissions stay in the inbox without one. Default 60; `0` = off. */
+  LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT?: string;
+  /** Reads of a public form definition per minute and client IP. Default 120; `0` = off. */
+  LUMIBASE_FORMS_READ_RATE_LIMIT?: string;
+  /** Recipients the form notifications of one site may reach per UTC day (0–1000000, default 500; `0` sends none). */
+  FORMS_NOTIFY_MAILS_PER_DAY?: string;
+  /** Human check for forms that require it: `turnstile` or `hcaptcha`, with its site key and secret. */
+  LUMIBASE_FORMS_CHALLENGE_PROVIDER?: string;
+  LUMIBASE_FORMS_CHALLENGE_SITE_KEY?: string;
+  LUMIBASE_FORMS_CHALLENGE_SECRET?: string;
   /** Inbound deployment webhook IP rate limit (req/min). Default 600; `0` = off. */
   LUMIBASE_DEPLOY_WEBHOOK_RATE_LIMIT?: string;
   /** Public chat-agent routes (Slack / signed webhook) IP rate limit (req/min). Default 600; `0` = off. */
@@ -289,6 +307,10 @@ export interface Bindings {
   FLOW_RUN_MAX_DEFER_SECONDS?: string;
   /** Active-execution budget of one flow run, ms; time in `sleep` nodes does not count. Default 300000, 1000–3600000. */
   FLOW_RUN_MAX_ACTIVE_MS?: string;
+  /** Recipients the `mail` steps of one site may address per UTC day (0–1000000, default 500). */
+  FLOW_MAIL_SITE_RECIPIENTS_PER_DAY?: string;
+  /** Recipients the `mail` steps of one flow may address per clock hour (0–100000, default 60). */
+  FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR?: string;
   /** Internal destinations outbound calls may reach although private/reserved: comma- or space-separated hostnames, `*.domain`, IPs and CIDRs. Default empty. Docker/Node only, read at startup; an invalid entry fails startup; cloud metadata addresses stay refused. */
   OUTBOUND_ALLOW_PRIVATE_HOSTS?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */
@@ -541,6 +563,20 @@ export interface AuthPrincipal {
     /** OAuth client that obtained the token (`azp` / `client_id`), for audit. */
     clientId?: string;
   };
+  /**
+   * Set when another system asserted this identity and the user did not
+   * authenticate to LumiBase for this request (chat webhook). The principal
+   * keeps the user's capabilities but is not a human decider: see
+   * `approvalDeciderFromAuth`.
+   */
+  delegatedBy?: string;
+  /**
+   * The issuer, when the session is a trusted external issuer's JWT rather than
+   * a LumiBase login. Nothing tells an interactive SSO session from a machine
+   * token of the same issuer, so such a principal may not release human-only
+   * approvals or autonomy promotions: see `isLocalHumanDecider`.
+   */
+  externalIssuer?: string;
   raw: Record<string, unknown>;
 }
 

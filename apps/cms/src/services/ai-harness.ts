@@ -1,9 +1,15 @@
+import { v7 as uuidv7 } from 'uuid';
+import { agentRunSkills, type AgentRunToolContext } from './agent-run-tools';
 import type { RetrievalService } from './retrieval-service';
 import type { EntitlementDenialBody } from '@lumibase/contracts/platform';
 import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '../platform/quota';
 import { validateGroundedContent, type GroundingSource } from './grounded-content';
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
+import { featureLifecycleSkills, type FeatureLifecycleToolContext } from '../modules/feature-catalog/agent-tools';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
+import { flowSkills, type FlowToolAccess } from './flow-agent-tools';
+import { formSkills, type FormToolContext } from '../modules/forms/agent-tools';
+import { SettingWriteError } from './settings-write-guard';
 import { SkillError } from './skill-error';
 import {
   agentApprovals,
@@ -12,8 +18,6 @@ import {
   agentToolCalls,
   aiApprovals,
   collections as collectionsTable,
-  flowRuns,
-  flows,
   items as itemsTable,
   sites,
 } from '@lumibase/database';
@@ -28,7 +32,6 @@ import type { AccessService } from './access-service';
 import type { ConfigService } from './config-service';
 import type { ExtensionsService } from './extensions-service';
 import type { IntentService } from './intent-service';
-import { runFlow, type FlowGraph } from './flow-service';
 import { ContentVersionService } from './content-version-service';
 import { GenerationQuotaError } from './generation-quota';
 import { completeWithInstructions, type ConfiguredLLM, type LLMAttachment } from './llm-provider';
@@ -69,21 +72,35 @@ import {
 import { ToolRegistryService, type AgentToolDefinition } from './tool-registry-service';
 import {
   HUMAN_REQUIRED_APPROVAL_POLICY,
+  bindCallItemAccess,
   externalActionMetadata,
   externalActionTools,
   governanceFor,
   scrubSecrets,
   validateExternalActionInput,
+  type ExternalActionContext,
   type ExternalActionMetadata,
   type ExternalActionToolDefinition,
   type ExternalActionToolRegistry,
 } from './external-action-tools';
 import {
   externalActionInputHash,
+  isLocalHumanDecider,
   recordExternalActionAudit,
   type ApprovalDecider,
   type ExternalActionAuditEntry,
 } from './external-action-audit';
+import { isHumanOnlySkill } from './approval-human-only';
+import { ApprovalPolicyService, approvalDeadline, approvalNotExpired } from './approval-policy-service';
+import {
+  APPROVAL_BACKLOG_MARKER,
+  MAX_PENDING_APPROVALS_PER_AGENT,
+  MAX_PENDING_APPROVALS_PER_SITE,
+  approvalBacklogHasRoom,
+  closeOpenApprovalsForRun,
+  siteApprovalBacklogHasRoom,
+} from './approval-claim-sweeper';
+import { approvalPolicySkills, type ApprovedBy } from '../modules/approvals/skills';
 import { evaluateExternalActionPolicy, type ExternalActionPolicyVerdict } from './external-action-policy';
 import { ToolSecretError, ToolSecretService } from './tool-secret-service';
 import { VetoService } from './veto-service';
@@ -123,6 +140,20 @@ export interface SkillDefinition {
    * its existing autonomy behaviour is unchanged.
    */
   dangerous?: boolean;
+  /**
+   * Only a signed-in person may approve this skill, and it never runs without
+   * an approval: it is always dangerous, capped at L2 and never staged into the
+   * veto window. The skills named in `approval-human-only.ts` are human-only
+   * whatever this says.
+   */
+  humanOnly?: boolean;
+  /**
+   * Runs after the capability and policy gates and before the call is parked
+   * or executed. Throwing a `SkillError` refuses the call with that code and
+   * creates no approval. It only reads, and it does not replace any check in
+   * the handler: an approval can wait for days, so the handler checks again.
+   */
+  precheck?: (args: Record<string, unknown>) => Promise<void>;
   /**
    * Declared metadata of an external-action tool (`external-action-tools.ts`).
    * Present only on tools whose effect lands outside the CMS; the harness
@@ -184,6 +215,8 @@ function quotaDeniedResult(err: QuotaExceededError, envelope: AgentRunEnvelope):
  * When omitted (e.g. in tests), handlers fall back to stub responses.
  */
 export interface AISecureHarnessConfig {
+  /** Clock for approval deadlines; tests only. */
+  now?: () => Date;
   organizationId?: string;
   /** Governed retrieval for content assist (ADR-016); see `retrievalServiceForRequest`. */
   retrieval?: () => Promise<RetrievalService | null>;
@@ -254,6 +287,14 @@ export interface AISecureHarnessConfig {
    * build version and runtime providers.
    */
   backendTemplates?: BackendTemplateToolContext;
+  /** Admin check of the flow tools where no backend template context exists (chat, queue workers). */
+  flowAccess?: FlowToolAccess;
+  /** Agent run tools (#1116), built per request: they need the request's principal. */
+  agentRuns?: AgentRunToolContext;
+  /** Forms tools (#870), built per request by the route (`formToolsFor`). */
+  forms?: FormToolContext;
+  /** Feature catalog tools, built per request or per job (`feature-catalog/tool-context.ts`). */
+  featureLifecycle?: FeatureLifecycleToolContext;
 }
 
 // ---------------------------------------------------------------------------
@@ -317,8 +358,24 @@ interface SkillServices {
   llm?: ConfiguredLLM | null;
   /** Backend template tools (#906); absent, they refuse with NOT_CONFIGURED. */
   backendTemplates?: BackendTemplateToolContext;
+  /** Admin check of the flow tools where no backend template context exists (chat, queue workers). */
+  flowAccess?: FlowToolAccess;
+  /** Agent run tools (#1116); absent, they refuse with NOT_CONFIGURED. */
+  agentRuns?: AgentRunToolContext;
+  /** Forms tools (#870); absent, they refuse with NOT_CONFIGURED. */
+  forms?: FormToolContext;
+  /** Feature catalog tools; absent, they refuse with NOT_CONFIGURED. */
+  featureLifecycle?: FeatureLifecycleToolContext;
   /** The approval requester while an approval executes; null on a direct call. */
   requester?: () => MagicContext | null;
+  /** Deployment bindings, for tools that report configuration (never values). */
+  env?: Readonly<Record<string, unknown>>;
+  /** Who released the approval being executed; null on a direct call. */
+  approvedBy?: () => ApprovedBy | null;
+  /** The registry this factory's skills end up in, external tools included. */
+  registry?: () => Record<string, SkillDefinition>;
+  /** The approval being executed and the agent that asked for it; null on a direct call. */
+  approval?: () => { id: string; agentName: string | null } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -395,52 +452,14 @@ export function isControlPlaneSkill(
   return skillName.startsWith('delete');
 }
 
-/**
- * Skills whose effects cannot be reverted from revisions (dropped schema
- * loses data). The autonomy resolver hard-caps them at L2 — they never
- * stage into the veto window or run on autopilot (Req 12.7).
- */
-const IRREVERSIBLE_SKILLS = new Set([
-  'deleteCollection',
-  'deleteField',
-  'deleteRole',
-  'deletePolicy',
-  'deleteRelation',
-  'revokeApiKey',
-  'removeUser',
-]);
-
-/**
- * Skills an agent may never run without a human, at any autonomy level (#991).
- * They extend the system's own privileges or code — new code (extensions), new
- * credentials (API keys), new outbound channels (webhooks, flows), access
- * rules (roles, policies), accounts, and site settings — so a poisoned input
- * that reached an L4 agent could otherwise turn it into the persistence
- * channel. They are always treated as dangerous and share the irreversible
- * skills' L2 ceiling, so they always park for approval (or are refused at L0).
- * Earned autonomy covers content operations, not these.
- */
-export const NEVER_AUTONOMOUS_SKILLS: ReadonlySet<string> = new Set([
-  'installExtension',
-  'updateExtension',
-  'uninstallExtension',
-  'createApiKey',
-  'rotateApiKey',
-  'createWebhook',
-  'updateWebhook',
-  'createFlow',
-  'upsertSetting',
-  'deleteSetting',
-  'createRole',
-  'createPolicy',
-  'inviteUser',
-  'updateUser',
-]);
-
-/** Skills held at the L2 ceiling: irreversible, or never autonomous. */
-function cappedAtApproval(skillName: string): boolean {
-  return IRREVERSIBLE_SKILLS.has(skillName) || NEVER_AUTONOMOUS_SKILLS.has(skillName);
+/** A refusal that carries its own code, as code and message. */
+function codedRefusal(err: unknown): { code: string; message: string } | null {
+  if (!(err instanceof SkillError || err instanceof SettingWriteError)) return null;
+  return { code: err.code, message: `${err.code}: ${runErrorMessage(err)}` };
 }
+
+// Moved to a leaf module so the reviewer and the tool registry share it.
+export { NEVER_AUTONOMOUS_SKILLS } from './approval-human-only';
 
 /**
  * Default hourly ceiling on publications an L4 agent role makes on its own
@@ -2010,6 +2029,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       requiredCapabilities: ['intents:write'],
       service: 'intents',
       dangerous: true,
+      humanOnly: true,
       handler: async (args) => {
         const intentServiceRef = requireService(intentService, 'INTENT_SERVICE');
         const intent = await intentServiceRef.create(args as never);
@@ -2026,85 +2046,6 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       handler: async (args) => {
         const intentServiceRef = requireService(intentService, 'INTENT_SERVICE');
         return intentServiceRef.remove(args['id'] as string);
-      },
-    },
-
-    listFlows: {
-      name: 'listFlows',
-      description: 'List automation flows for the current site.',
-      requiredCapabilities: ['flows:read'],
-      service: 'flows',
-      handler: async () => {
-        if (!db || !siteId) return { flows: [] };
-        const rows = await db.select().from(flows).where(eq(flows.siteId, siteId));
-        return { flows: rows };
-      },
-    },
-
-    createFlow: {
-      name: 'createFlow',
-      description: 'Create an automation flow (trigger + operation graph).',
-      requiredCapabilities: ['flows:write'],
-      service: 'flows',
-      dangerous: true,
-      handler: async (args) => {
-        if (!db || !siteId) throw new Error('FLOW_SERVICE_NOT_CONFIGURED');
-        const { createFlowRecord } = await import('./flow-management');
-        markTouched?.();
-        return { created: true, flow: await createFlowRecord(db, siteId, args) };
-      },
-    },
-
-    deleteFlow: {
-      name: 'deleteFlow',
-      description: 'Delete an automation flow by id.',
-      requiredCapabilities: ['flows:write'],
-      service: 'flows',
-      dangerous: true,
-      handler: async (args) => {
-        if (!db || !siteId) return { deleted: true };
-        await db
-          .delete(flows)
-          .where(and(eq(flows.id, args['id'] as string), eq(flows.siteId, siteId)));
-        return { deleted: true, id: args['id'] };
-      },
-    },
-
-    runFlow: {
-      name: 'runFlow',
-      description: 'Trigger a manual run of an automation flow.',
-      requiredCapabilities: ['flows:run'],
-      service: 'flows',
-      dangerous: true,
-      handler: async (args) => {
-        if (!db || !siteId) return { skipped: true };
-        const id = args['id'] as string;
-        const [flow] = await db
-          .select()
-          .from(flows)
-          .where(and(eq(flows.id, id), eq(flows.siteId, siteId)));
-        if (!flow) throw new Error('FLOW_NOT_FOUND: no flow with that id');
-        const input = (args['input'] as Record<string, unknown>) ?? {};
-        // No service object to proxy: this writes through `db` directly and
-        // then executes an arbitrary flow graph, which is the widest side
-        // effect in the registry. Marked explicitly so a failure here is never
-        // classified as safely retryable (#453).
-        markTouched?.();
-        const [run] = await db
-          .insert(flowRuns)
-          .values({ siteId, flowId: id, status: 'running', input })
-          .returning();
-        const result = await runFlow(flow.graph as FlowGraph, input, { db, siteId });
-        await db
-          .update(flowRuns)
-          .set({
-            status: result.status,
-            steps: result.steps,
-            error: result.error ?? null,
-            finishedAt: new Date(),
-          })
-          .where(eq(flowRuns.id, run!.id));
-        return { runId: run!.id, ...result };
       },
     },
 
@@ -2133,6 +2074,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
           description: args['description'] as string | undefined,
           expiresAt: (args['expiresAt'] as string | null | undefined) ?? undefined,
           metadata: args['metadata'] as Record<string, unknown> | undefined,
+          agentScope: args['agentScope'] as string | undefined,
         });
       },
     },
@@ -2332,6 +2274,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       requiredCapabilities: ['config:write'],
       service: 'access',
       dangerous: true,
+      precheck: async (args) => configService?.assertNotManaged?.(args['key'] as string),
       handler: async (args) => {
         const configServiceRef = requireService(configService, 'CONFIG_SERVICE');
         const setting = await configServiceRef.upsertSetting({
@@ -2419,6 +2362,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       requiredCapabilities: ['config:delete'],
       service: 'access',
       dangerous: true,
+      precheck: async (args) => configService?.assertNotManaged?.(args['key'] as string),
       handler: async (args) => {
         const configServiceRef = requireService(configService, 'CONFIG_SERVICE');
         return configServiceRef.deleteSetting(args['key'] as string);
@@ -2648,7 +2592,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
     triggerDeployment: {
       name: 'triggerDeployment',
       description:
-        'Trigger a build/deploy on a deployment target. High-risk: gated by HITL approval below autopilot autonomy.',
+        "Trigger a build/deploy on a deployment target. High-risk: every call waits for a person's approval.",
       requiredCapabilities: ['deployments:write'],
       service: 'deployments',
       dangerous: true,
@@ -2700,6 +2644,7 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       requiredCapabilities: ['cdc:manage'],
       service: 'cdc-feed',
       dangerous: true,
+      humanOnly: true,
       handler: async (args) => {
         const service = await cdcFeedService();
         const { CdcSubscriptionCreateSchema } = await import('@lumibase/contracts/schemas');
@@ -2781,7 +2726,27 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
   Object.assign(
     skills,
     backendTemplateSkills(services.backendTemplates, services.requester ?? (() => null), () => services.markTouched?.()),
+    // E06: on a request, the same admin check serves both tool groups.
+    flowSkills({ db, siteId, cache: services.cache, env: services.env, keys: services.keys, access: services.flowAccess ?? services.backendTemplates }, services.requester ?? (() => null), () => services.markTouched?.()),
+    featureLifecycleSkills(services.featureLifecycle, {
+      requester: services.requester ?? (() => null),
+      approval: services.approval ?? (() => null),
+      touched: () => services.markTouched?.(),
+    }),
   );
+  Object.assign(
+    skills,
+    approvalPolicySkills({
+      db,
+      siteId,
+      skills: services.registry ?? (() => skills),
+      approvedBy: services.approvedBy ?? (() => null),
+      touched: () => services.markTouched?.(),
+    }),
+  );
+  Object.assign(skills, agentRunSkills(services.agentRuns));
+  // Forms (#870, E07): the same services REST uses.
+  Object.assign(skills, formSkills(services.forms, services.requester ?? (() => null), () => services.markTouched?.()));
 
   // One schema source, two consumers (#454). The canonical Zod contracts in
   // `@lumibase/contracts` are what the harness validates against; deriving the
@@ -2846,6 +2811,7 @@ function externalSkillDefinitions(
       inputSchema: tool.inputSchema,
       owner: tool.owner ?? 'external',
       dangerous: governanceFor(metadata).effectful,
+      ...(tool.humanOnly === true ? { humanOnly: true } : {}),
       external: metadata,
       handler: run
         ? (args) => run(tool, args)
@@ -3068,14 +3034,20 @@ export class AISecureHarness {
   private activeRunId: string | null = null;
   /** Who is deciding the approval in flight; set for the span of `executeApproved`. */
   private activeDecider: ApprovalDecider | null = null;
+  /** `agent_approvals.id` being executed, next to `activeDecider`. */
+  private activeApprovalId: string | null = null;
   /**
    * The requester's permission context while an approval executes (#906): a
    * skill that must re-check the REQUESTER at execution (backend template
    * install) reads it. Null outside `executeApproved`.
    */
   private activeRequester: MagicContext | null = null;
+  /** An approved call runs and its requester is no principal of this site (a job without user or key). */
+  private approvedWithoutPrincipal = false;
+  private activeApproval: { id: string; agentName: string | null } | null = null;
   /** Set when a skill handler reaches a service; drives retry safety (#453). */
   private readonly serviceTouch = new ServiceTouchTracker();
+  private readonly now: () => Date;
 
   constructor(config: AISecureHarnessConfig) {
     this.db = config.db;
@@ -3093,6 +3065,7 @@ export class AISecureHarness {
       config.env ?? (typeof process !== 'undefined' ? (process.env as Record<string, unknown>) : undefined),
     );
     this.notify = config.notify;
+    this.now = config.now ?? (() => new Date());
     this.keys = config.keys;
     this.llm = config.llm ?? null;
     this.externalTools = config.externalTools ?? externalActionTools;
@@ -3104,6 +3077,8 @@ export class AISecureHarness {
         config.configService ||
         config.extensionsService ||
         config.backendTemplates ||
+        config.forms ||
+        config.featureLifecycle ||
         config.keys,
     );
     this.agentHarnessEnabled = config.enableAgentHarnessAudit ?? hasService;
@@ -3127,6 +3102,7 @@ export class AISecureHarness {
         // Tenant context + KeyProvider enable the deployment skills.
         keys: config.keys,
         cache: config.cache,
+        env: config.env ?? (typeof process !== 'undefined' ? process.env : undefined),
         // Reaches the services this factory builds itself (deployments,
         // cdc-feed, content-versions), which the constructor cannot proxy.
         trackTouch: (service) => this.serviceTouch.wrap(service),
@@ -3134,7 +3110,14 @@ export class AISecureHarness {
         ...(config.attachments ? { attachments: config.attachments } : {}),
         ...(config.retrieval ? { retrieval: config.retrieval } : {}),
         backendTemplates: config.backendTemplates,
+        flowAccess: config.flowAccess,
+        agentRuns: config.agentRuns,
+        forms: config.forms,
+        featureLifecycle: config.featureLifecycle,
         requester: () => this.activeRequester,
+        approvedBy: () => (this.activeDecider ? { decider: this.activeDecider, approvalId: this.activeApprovalId } : null),
+        registry: () => this.skills,
+        approval: () => this.activeApproval,
         // Preserve the "offline registry" mode when callers never resolved
         // an LLM; forward null/instance when they did (Req 2.1/2.2).
         ...('llm' in config ? { llm: config.llm ?? null } : {}),
@@ -3569,6 +3552,17 @@ export class AISecureHarness {
       return { status: 'denied', message, ...run, toolCallId };
     }
 
+    const refused = await this.precheckSkill(skillName, args);
+    if (refused) {
+      await this.runService.finishToolCall(toolCallId, {
+        status: 'denied',
+        error: refused.message,
+        latencyMs: Date.now() - startedAt,
+      });
+      await this.runService.failRun(run.runId, refused.message, { stopReason: 'precheck_refused' });
+      return { status: 'denied', ...refused, ...run, toolCallId };
+    }
+
     // Clarification (#710). After the capability and policy gates, so a role
     // that may not operate on content cannot ask either, and before the risk
     // gradient: asking is not an action the autonomy level could authorize.
@@ -3643,9 +3637,12 @@ export class AISecureHarness {
     // content state of item writes (#578): publishing, unpublishing or editing
     // live content goes through the same gradient as a dangerous skill.
     const itemImpact = await this.evaluateItemWriteImpact(skillName, args);
+    // Read from the registered skill, never from `tool`: that one carries the
+    // site's `agent_tools` override, which must not have a say here.
+    const humanOnly = isHumanOnlySkill(this.skills[skillName], skillName);
     const isDangerous =
       this.evaluateRisk(tool, skillName) ||
-      NEVER_AUTONOMOUS_SKILLS.has(skillName) ||
+      humanOnly ||
       policy.risk === 'dangerous' ||
       policy.risk === 'review_required' ||
       itemImpact !== null;
@@ -3662,7 +3659,7 @@ export class AISecureHarness {
       const level = await autonomy.resolve(agentRole, capability, {
         dangerous: true,
         intentCap: envelope.autonomyCap ?? null,
-        irreversible: cappedAtApproval(skillName),
+        irreversible: humanOnly,
       });
 
       // L0 shadow: no side effects, not even approvable ones (#578). This branch
@@ -3691,7 +3688,9 @@ export class AISecureHarness {
           .then(({ getContentOsFlags }) => getContentOsFlags(this.db, this.siteId))
           .then((flags) => flags.vetoWindow)
           .catch(() => false));
-      if (vetoWindowEnabled && isStageableItemPatch(skillName, args)) {
+      // `!humanOnly` repeats the L2 ceiling on purpose: a staged row commits by
+      // itself, and this is the only place that creates one.
+      if (!humanOnly && vetoWindowEnabled && isStageableItemPatch(skillName, args)) {
         const vetoWindowMs = Number((envelope.budget ?? {})['vetoWindowMs']) || undefined;
         const veto = new VetoService({ db: this.db, siteId: this.siteId, vetoWindowMs, notify: this.notify });
         // Pin the active constitution to the run before staging (Req 15.3,
@@ -3840,7 +3839,7 @@ export class AISecureHarness {
         {
           dangerous: false,
           intentCap: envelope.autonomyCap ?? null,
-          irreversible: cappedAtApproval(skillName),
+          irreversible: humanOnly,
         },
       );
 
@@ -3930,6 +3929,28 @@ export class AISecureHarness {
   }): Promise<HarnessExecutionResult> {
     const { skillName, args, contextMessage, run, toolCallId, startedAt } = input;
 
+    // Read before the transaction. A failed read parks nothing: it must not
+    // turn into an approval without a deadline.
+    const ttl = await new ApprovalPolicyService({ db: this.db, siteId: this.siteId }).getTtl();
+    const expiresAt = approvalDeadline(ttl, this.now());
+
+    // An agent holds a bounded number of approvals with a deadline. Read
+    // outside the transaction, so two runs parking at once can pass it
+    // together; the bound is about the size of the backlog, not an exact count.
+    // The run is deferred like one over its write budget, not failed: people
+    // deciding, or the deadlines passing, make room without anyone retrying it.
+    const agentFull = expiresAt !== null && !(await approvalBacklogHasRoom(this.db, this.siteId, run.agentName));
+    // Over all agents too: the name of an agent is the caller's to choose.
+    const siteFull = expiresAt !== null && !agentFull && !(await siteApprovalBacklogHasRoom(this.db, this.siteId));
+    if (agentFull || siteFull) {
+      const message =
+        `${APPROVAL_BACKLOG_MARKER}: ${agentFull ? `this agent already has ${MAX_PENDING_APPROVALS_PER_AGENT}` : `this site already has ${MAX_PENDING_APPROVALS_PER_SITE}`} approvals waiting for a decision. ` +
+        'Decide or reject some in Mission Control, or let them expire, before it asks for another.';
+      await this.runService.finishToolCall(toolCallId, { status: 'denied', error: message, latencyMs: Date.now() - startedAt });
+      await this.runService.cancelRun(run.runId, DEFERRED_STOP_REASON_VALUE);
+      return { status: 'denied', code: 'APPROVAL_BACKLOG_FULL', message, ...run, toolCallId };
+    }
+
     // The guarded transition and both approval records are one durable unit.
     // The status UPDATE locks the run until commit: cancellation either wins
     // before it (no approvals), or observes a fully parked run afterwards.
@@ -3940,6 +3961,7 @@ export class AISecureHarness {
       const [record] = await tx
         .insert(aiApprovals)
         .values({
+          id: uuidv7(),
           siteId: this.siteId,
           agentName: run.agentName,
           skillName,
@@ -3952,18 +3974,25 @@ export class AISecureHarness {
       const [agentApproval] = await tx
         .insert(agentApprovals)
         .values({
+          id: uuidv7(),
           runId: run.runId,
           siteId: this.siteId,
           legacyApprovalId: record!.id,
           subjectType: 'tool_call',
           subjectId: toolCallId,
           status: 'pending',
-          approvalPolicy: input.approvalPolicy,
+          // Stamped here so every caller gets it: what the row says is what
+          // still holds if the skill is later registered with a milder
+          // declaration.
+          approvalPolicy: isHumanOnlySkill(this.skills[skillName], skillName)
+            ? HUMAN_REQUIRED_APPROVAL_POLICY
+            : input.approvalPolicy,
           requestedByAgent: run.agentName,
           // Provenance for the resume path (#472). Without it, the only identity
           // available when a human approves is the decider's, so a requester who
           // was revoked or demoted in the meantime still gets their action run.
           requestedByPrincipal: input.requestedByPrincipal ?? null,
+          expiresAt,
         })
         .returning();
       return { record: record!, agentApproval: agentApproval! };
@@ -4149,13 +4178,18 @@ export class AISecureHarness {
       return { status: 'denied', code: 'VALIDATION', message: inputError };
     }
 
+    const refused = await this.precheckSkill(skillName, args);
+    if (refused) return { status: 'denied', ...refused };
+
     const isDangerous =
       this.evaluateRisk(skill, skillName) ||
+      isHumanOnlySkill(skill, skillName) ||
       (await this.evaluateItemWriteImpact(skillName, args)) !== null;
     if (isDangerous) {
       const [record] = await this.db
         .insert(aiApprovals)
         .values({
+          id: uuidv7(),
           siteId: this.siteId,
           skillName,
           arguments: args,
@@ -4170,6 +4204,21 @@ export class AISecureHarness {
     return result.success
       ? { status: 'executed', data: result.data }
       : { status: 'denied', message: result.error };
+  }
+
+  /** What a skill's `precheck` says about a call that has not been parked or run yet. */
+  private async precheckSkill(
+    skillName: string,
+    args: Record<string, unknown>,
+  ): Promise<{ code?: string; message: string } | null> {
+    const precheck = Object.hasOwn(this.skills, skillName) ? this.skills[skillName]!.precheck : undefined;
+    if (!precheck) return null;
+    try {
+      await precheck(args);
+      return null;
+    } catch (err) {
+      return codedRefusal(err) ?? { message: runErrorMessage(err) };
+    }
   }
 
   /**
@@ -4249,9 +4298,8 @@ export class AISecureHarness {
       if (err instanceof ItemPreconditionFailedError) {
         return { success: false, error: `${err.code}: ${err.message}`, code: err.code };
       }
-      if (err instanceof SkillError) {
-        return { success: false, error: `${err.code}: ${runErrorMessage(err)}`, code: err.code };
-      }
+      const refusal = codedRefusal(err);
+      if (refusal) return { success: false, error: refusal.message, code: refusal.code };
       return { success: false, error: runErrorMessage(err) };
     } finally {
       clearTimeout(timer);
@@ -4305,11 +4353,12 @@ export class AISecureHarness {
    */
   async executeApproved(
     approvalId: string,
-    userId: string,
+    /** `null` when the decider is not a user (an agent reviewer): `decided_by` references `users`. */
+    userId: string | null,
     userCapabilities: string[],
     /**
      * Who is deciding. Required for an approval only a human may decide (every
-     * external-action tool): absent or non-human, such an approval is refused.
+     * external-action tool and every human-only skill): absent or non-human, such an approval is refused.
      */
     decider?: ApprovalDecider,
   ): Promise<HarnessExecutionResult> {
@@ -4347,8 +4396,8 @@ export class AISecureHarness {
     const agentApproval = await this.loadAgentApprovalFor(record.id);
 
     if (this.agentHarnessEnabled && agentApproval) {
-      if (agentApproval.expiresAt && agentApproval.expiresAt <= new Date()) {
-        return { status: 'denied', message: 'Approval expired' };
+      if (agentApproval.expiresAt && agentApproval.expiresAt <= this.now()) {
+        return { status: 'denied', code: 'EXPIRED', message: 'Approval expired' };
       }
       if (agentApproval.status !== 'pending') {
         // Not the race guard — that is the conditional claim further down, which
@@ -4358,20 +4407,31 @@ export class AISecureHarness {
       }
     }
 
-    // Human-only approvals. An external-action tool's approval is released by a
-    // signed-in person and by nothing else: not an API key (whoever holds it),
-    // not an agent reviewer, not a caller that did not say who it is. Checked
-    // on BOTH the live declaration and the policy stored when the approval was
-    // parked, so neither re-registering the tool with a milder declaration nor
-    // editing the row turns the requirement off.
+    // Human-only approvals (every external-action tool, and every skill
+    // `isHumanOnlySkill` names) are released by a signed-in person and by
+    // nothing else: not an API key (whoever holds it), not an agent reviewer,
+    // not a caller that did not say who it is. Checked on BOTH the live
+    // declaration and the policy stored when the approval was parked, so
+    // neither re-registering the tool with a milder declaration nor editing the
+    // row turns the requirement off.
+    //
+    // A human-only skill also needs a LumiBase login, not an external issuer's
+    // JWT. An external-action tool that is not declared human-only keeps
+    // accepting those sessions; both store the same policy, so the live
+    // `external` declaration is what tells them apart.
     const humanOnly =
-      Boolean(skill.external) || agentApproval?.approvalPolicy === HUMAN_REQUIRED_APPROVAL_POLICY;
+      isHumanOnlySkill(skill, record.skillName) ||
+      (agentApproval?.approvalPolicy === HUMAN_REQUIRED_APPROVAL_POLICY && !skill.external);
+    const allowedDecider = humanOnly
+      ? isLocalHumanDecider(decider)
+      : !skill.external || decider?.kind === 'human';
     if (skill.external && !this.agentHarnessEnabled) {
       return { status: 'denied', code: 'EXTERNAL_TOOL_UNGOVERNED', message: EXTERNAL_TOOL_UNGOVERNED };
     }
-    if (humanOnly && decider?.kind !== 'human') {
-      const message =
-        'HUMAN_APPROVAL_REQUIRED: this approval can only be decided by a signed-in user; API keys and agents cannot approve it';
+    if (!allowedDecider) {
+      const message = decider?.kind === 'human'
+        ? 'HUMAN_APPROVAL_REQUIRED: this approval needs a user signed in to LumiBase directly; a session from an external identity provider cannot approve it'
+        : 'HUMAN_APPROVAL_REQUIRED: this approval can only be decided by a signed-in user; API keys and agents cannot approve it';
       if (skill.external) {
         await this.auditExternal({
           stage: 'refused',
@@ -4427,15 +4487,21 @@ export class AISecureHarness {
     // harness built per request is reused for anything else on that request.
     const restoreScope = this.scopeToRequester(requesterGrant);
     this.activeDecider = decider ?? null;
+    this.activeApprovalId = agentApproval?.id ?? null;
     this.activeRequester =
       requesterGrant.permissionContext && requesterGrant.permissionContext.siteId === this.siteId
         ? requesterGrant.permissionContext
         : null;
+    this.approvedWithoutPrincipal = !this.activeRequester;
+    this.activeApproval = agentApproval ? { id: agentApproval.id, agentName: agentApproval.requestedByAgent } : null;
     try {
       return await this.executeApprovedUnderScope(record, userId);
     } finally {
       this.activeDecider = null;
+      this.activeApprovalId = null;
       this.activeRequester = null;
+      this.approvedWithoutPrincipal = false;
+      this.activeApproval = null;
       restoreScope();
     }
   }
@@ -4491,7 +4557,7 @@ export class AISecureHarness {
   /** The stored skill, executed with whatever scope is currently bound. */
   private async executeApprovedUnderScope(
     record: typeof aiApprovals.$inferSelect,
-    userId: string,
+    userId: string | null,
   ): Promise<HarnessExecutionResult> {
     if (this.agentHarnessEnabled) {
       return this.executeApprovedWithAudit(record, userId);
@@ -4609,7 +4675,7 @@ export class AISecureHarness {
 
   private async executeApprovedWithAudit(
     record: typeof aiApprovals.$inferSelect,
-    userId: string,
+    userId: string | null,
   ): Promise<HarnessExecutionResult> {
     const [existingAgentApproval] = await this.db
       .select()
@@ -4646,8 +4712,8 @@ export class AISecureHarness {
       });
     if ('status' in run) return run;
     if (existingAgentApproval) {
-      if (existingAgentApproval.expiresAt && existingAgentApproval.expiresAt <= new Date()) {
-        return { status: 'denied', message: 'Approval expired', runId: run.runId };
+      if (existingAgentApproval.expiresAt && existingAgentApproval.expiresAt <= this.now()) {
+        return { status: 'denied', code: 'EXPIRED', message: 'Approval expired', runId: run.runId };
       }
 
       // CLAIM the decision atomically before doing any work (#453).
@@ -4680,11 +4746,17 @@ export class AISecureHarness {
             eq(agentApprovals.id, existingAgentApproval.id),
             eq(agentApprovals.siteId, this.siteId),
             eq(agentApprovals.status, 'pending'),
+            // The read above can be stale by now. With the deadline in the
+            // claim itself, an approval either runs or expires, never both.
+            approvalNotExpired(this.now()),
           ),
         )
         .returning({ id: agentApprovals.id });
 
       if (claimed.length === 0) {
+        if (await this.approvalExpired(record.id)) {
+          return { status: 'denied', code: 'EXPIRED', message: 'Approval expired', runId: run.runId };
+        }
         return { status: 'denied', message: 'Approval not found or already processed', runId: run.runId };
       }
     }
@@ -4720,7 +4792,7 @@ export class AISecureHarness {
    */
   private async runClaimedApproval(
     record: typeof aiApprovals.$inferSelect,
-    userId: string,
+    userId: string | null,
     run: { goalId: string; runId: string; agentName: string },
     existingAgentApproval: typeof agentApprovals.$inferSelect | undefined,
   ): Promise<HarnessExecutionResult> {
@@ -4728,7 +4800,11 @@ export class AISecureHarness {
       // Cancellation wins over a late approval (Req 3.5). Checked after the
       // claim so the row is released rather than left in `deciding`.
       if (await this.runService.isCancelled(run.runId)) {
+        // Released, then closed with the run's other approvals: the cancel
+        // left this one alone because it was claimed, and back in `pending`
+        // it would wait in the inbox for a decision that is always refused.
         await this.releaseClaim(existingAgentApproval.id);
+        await closeOpenApprovalsForRun(this.db, this.siteId, run.runId, 'decided_after_cancel');
         return { status: 'denied', message: 'Run was cancelled', runId: run.runId };
       }
     }
@@ -5061,13 +5137,20 @@ export class AISecureHarness {
       );
   }
 
+  /** Whether the approval behind a legacy id has expired, swept already or not. */
+  async approvalExpired(legacyApprovalId: string): Promise<boolean> {
+    const row = await this.loadAgentApprovalFor(legacyApprovalId);
+    if (!row) return false;
+    return row.status === 'expired' || (row.status === 'pending' && Boolean(row.expiresAt && row.expiresAt <= this.now()));
+  }
+
   /**
    * Rejects an approval record.
    * Updates the status to 'rejected' and records who rejected it and when.
    */
   async rejectApproval(
     approvalId: string,
-    userId: string,
+    userId: string | null,
     decider?: ApprovalDecider,
   ): Promise<boolean> {
     // A reject races the same decision boundary an approve does, so it has to
@@ -5095,6 +5178,7 @@ export class AISecureHarness {
             eq(agentApprovals.legacyApprovalId, approvalId),
             eq(agentApprovals.siteId, this.siteId),
             eq(agentApprovals.status, 'pending'),
+            approvalNotExpired(this.now()),
           ),
         )
         .returning({ id: agentApprovals.id });
@@ -5227,7 +5311,7 @@ export class AISecureHarness {
     // From here on the outcome is unknown if anything fails (#453).
     this.serviceTouch.markTouched();
     try {
-      const output = await tool.handler(args, {
+      const context: ExternalActionContext = {
         siteId: this.siteId,
         runId: this.activeRunId,
         secret: (name) => {
@@ -5237,8 +5321,15 @@ export class AISecureHarness {
           }
           return value;
         },
-      });
-      return scrubSecrets(output, secrets);
+      };
+      // Taken from the service bound now (the requester's while an approval
+      // executes) and fixed for this call, so a handler that outlives its
+      // deadline does not pick up whatever is bound afterwards. An approved call
+      // whose requester is no principal gets none: the service bound then is the
+      // approver's, who agreed to the call and did not lend it their rights.
+      const itemAccess = this.approvedWithoutPrincipal ? undefined : this.itemServiceRef?.proxy.extensionDataAccess?.();
+      if (itemAccess) bindCallItemAccess(context, itemAccess);
+      return scrubSecrets(await tool.handler(args, context), secrets);
     } catch (err) {
       throw new Error(scrubSecrets(runErrorMessage(err), secrets));
     }
@@ -5310,6 +5401,8 @@ export class AISecureHarness {
     const { tool, skillName, args, envelope, run, toolCallId, startedAt } = input;
     const metadata = tool.external!;
     const governance = governanceFor(metadata);
+    // Covers `read_only` tools too: they have no gradient of their own.
+    const humanOnly = isHumanOnlySkill(this.skills[skillName], skillName);
 
     // The run carries the constitution it started under, whatever the
     // decision turns out to be.
@@ -5331,7 +5424,7 @@ export class AISecureHarness {
     };
 
     let level: number | null = null;
-    if (governance.effectful) {
+    if (governance.effectful || humanOnly) {
       // `dangerous: true` makes the no-grant default L1: an external effect is
       // never autonomous just because nobody configured a grant.
       level = await new AutonomyService({ db: this.db, siteId: this.siteId, notify: this.notify }).resolve(
@@ -5340,7 +5433,7 @@ export class AISecureHarness {
         {
           dangerous: true,
           intentCap: envelope.autonomyCap ?? null,
-          irreversible: metadata.reversibility === 'irreversible',
+          irreversible: humanOnly || metadata.reversibility === 'irreversible',
         },
       );
 
@@ -5383,8 +5476,9 @@ export class AISecureHarness {
     }
     const policyNeedsHuman = policy?.outcome === 'require_approval';
 
-    if (governance.effectful || policyNeedsHuman) {
+    if (governance.effectful || policyNeedsHuman || humanOnly) {
       const autonomous =
+        !humanOnly &&
         governance.effectful &&
         !policyNeedsHuman &&
         level !== null &&

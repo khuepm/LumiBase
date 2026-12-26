@@ -126,12 +126,22 @@ describe('createBudgetedLLMProvider: no real provider escapes the quota', () => 
     }
   });
 
-  const ECHO: Array<Record<string, string>> = [{}, { LLM_PROVIDER: 'echo' }, { LLM_PROVIDER: 'openai' }, { LLM_PROVIDER: 'unknown', OPENAI_API_KEY: 'k' }];
+  const ECHO: Array<Record<string, string>> = [{}, { LLM_PROVIDER: 'echo' }];
   it.each(ECHO)(
-    'echo fallback %o is free and not refused',
+    'echo stub %o is free and not refused',
     async (env: Record<string, string>) => {
       expect(hasConfiguredLLMProvider(env)).toBe(false);
       await expect(createBudgetedLLMProvider(env, noCounter).chat([{ role: 'user', content: 'hi' }])).resolves.toBeDefined();
+    },
+  );
+
+  // Calls no model either, so it is not charged: it refuses for its own reason.
+  it.each([{ LLM_PROVIDER: 'openai' }, { LLM_PROVIDER: 'unknown', OPENAI_API_KEY: 'k' }] as Array<Record<string, string>>)(
+    'a provider that cannot run %o refuses without touching the quota',
+    async (env) => {
+      expect(hasConfiguredLLMProvider(env)).toBe(false);
+      await expect(createBudgetedLLMProvider(env, noCounter).chat([{ role: 'user', content: 'hi' }]))
+        .rejects.toMatchObject({ code: 'LLM_NOT_CONFIGURED' });
     },
   );
 });

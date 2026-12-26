@@ -155,7 +155,10 @@
     "exported": "Đã export {{count}} chuỗi.",
     "exportError": "Không export được chuỗi.",
     "imported": "Đã import: {{created}} mới, {{updated}} cập nhật.",
-    "importError": "Không import được file."
+    "importError": "Không import được file.",
+    "readOnly": "Bạn xem được các chuỗi này nhưng không sửa được. Quản trị viên có thể cấp quyền “Translation memory and interface strings” trong Cài đặt → Truy cập.",
+    "saveError": "Không lưu được thay đổi.",
+    "delete": "Xoá {{key}}"
   },
   "ai": {
     "button": "Dịch bằng AI",

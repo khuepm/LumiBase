@@ -1,10 +1,10 @@
 ---
-version: 55
-lastUpdated: 2026-12-20T06:22:36.786Z
+version: 60
+lastUpdated: 2026-12-26T17:20:21.682Z
 sourceLang: en
-contentHash: fed7dc3c145a4ce2
-codeVerified: 2026-12-20T06:22:36.786Z
-codeVerifiedHash: fed7dc3c145a4ce2
+contentHash: b351e5e820f6e804
+codeVerified: 2026-12-26T17:20:21.682Z
+codeVerifiedHash: b351e5e820f6e804
 codeVerifiedClaims: 22
 ---
 
@@ -29,7 +29,7 @@ Schema files are split by domain:
 |------|------|
 | `core.ts` | `lumibase_identity_pools`, `lumibase_organizations`, `lumibase_organization_members`, `lumibase_sites`, `lumibase_users`, `lumibase_user_sites`, `lumibase_teams`, `lumibase_team_members`, `lumibase_notifications` |
 | `access.ts` | `lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`, `lumibase_user_policies`, `lumibase_permissions`, `lumibase_refresh_tokens` |
-| `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
+| `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_flow_revisions`, `lumibase_flow_mail_sends`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
 | `realtime.ts` | `lumibase_realtime_permission_groups`, `lumibase_realtime_relay` |
@@ -41,11 +41,15 @@ Schema files are split by domain:
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
 | `members.ts` | `lumibase_member_settings`, `lumibase_member_tiers`, `lumibase_members`, `lumibase_member_newsletters`, `lumibase_member_login_tokens`, `lumibase_member_segments`, `lumibase_newsletters`, `lumibase_newsletter_sends`, `lumibase_newsletter_deliveries`, `lumibase_email_sequences`, `lumibase_sequence_enrollments`, `lumibase_sending_domains` |
 | `comments.ts` | `lumibase_comment_settings`, `lumibase_comments` |
+| `forms.ts` | `lumibase_form_definitions`, `lumibase_form_consent_versions`, `lumibase_form_submissions` |
 | `activitypub.ts` | `lumibase_ap_settings`, `lumibase_ap_followers`, `lumibase_ap_objects`, `lumibase_ap_activities`, `lumibase_ap_deliveries` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
 | `instance.ts` | `lumibase_instance_provisionings` |
+| `feature-catalog.ts` | `lumibase_feature_changes` |
+
+In `lumibase_form_submissions`, `notify_status` is `none`, `pending`, `sent`, `failed` or `suppressed` (above the hourly email limit of the form). See [Forms](./features/forms.md).
 
 Migrations live in `packages/database/migrations/` and `packages/database/drizzle/`.
 
@@ -98,6 +102,8 @@ Unique indexes: `users_external_id_unique`, `users_is_bootstrap_unique` (partial
 **Email identity policy (migration `0027`).** The instance tier lives in `system_state.email_identity_mode` (`exact` | `root`, default `exact`; existing instances are backfilled to `exact`, so nothing changes on upgrade). Every writer — routes, SCIM, setup, seeds, an older app version — gets the same derived columns because triggers compute them: `lumibase_users_email_identity()` on `users` (reads the singleton `FOR SHARE`), `lumibase_user_sites_identity_key()` on `user_sites` (reads the site `FOR SHARE`) and `lumibase_users_rekey_memberships()` after an email change. The guarded change endpoint holds `FOR UPDATE` on the same rows, so a row is never keyed under a stale policy. See [User management](./security/user-management.md) and `/api/v1/admin/email-identity` in the API spec.
 
 **Release manifest (migration `0043`).** `release_manifests` is a singleton table (`id = 'current'`, CHECK-enforced) with `issued_at_ms` (bigint) and `manifest` (jsonb: the envelope as received, the verified `flags`, `issuedAt`, `acceptedAt`, `source` `push` | `pull`, `acceptedBy`). It holds the last signed release manifest the deployment accepted, written only after Ed25519 verification by an upsert that applies only when `issued_at_ms` is strictly greater. It has no `site_id`: release gates belong to the deployment. It is a separate table rather than a `system_state` column because Drizzle lists every declared column in an INSERT, so a new `system_state` column would break the startup INSERT of an image running on the previous schema. Per-site choices live in `settings` under key `release.flags`. See [Release flags](./features/release-flags.md).
+
+**Feature changes (migration `0096`).** `lumibase_feature_changes` is the append-only history of the feature catalog, one row per change of one feature: `id` (uuidv7), `site_id`, `feature_key`, `kind` (`change` | `rollback`), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`), `targets` (jsonb: each switch or config field with its value before and after; an absent key means nothing was stored), `reason`, `actor_type` (`user` | `api_key`) with `actor_user_id` / `actor_api_key_id`, `requested_by_agent` / `requested_by_user_id` / `approval_id` for a change an agent proposed, `reverts_change_id`, `descriptor_schema_version`, `cms_version` and `created_at`. A partial unique index on `(site_id, reverts_change_id)` allows one rollback per change. Actor ids carry no foreign key, so the history outlives the account. It is covered by `rls-policies.sql`. See [Feature lifecycle](./features/feature-lifecycle.md).
 
 ### `teams` / `team_members`
 - `teams`: `id`, `siteId`, `name`, `description`.
@@ -193,7 +199,7 @@ Compiled schemas expose generated system fields in addition to user-defined rows
 | `version` | integer, default 0 | Optimistic-concurrency counter: incremented by every write that changes the item's content (data, status, pins, soft delete including tree cascade, crypto-shred, moving the item in a tree, a field rename moving its value to the new key); descendant path rebases, sibling sort renumbering and key-rotation re-encryption leave it alone. Served as the item's `ETag`; `If-Match` compares against it. |
 | `sort` | integer |
 | `userCreated`, `userUpdated` | text FK users |
-| `publishAt`, `unpublishAt` | timestamp nullable | Scheduling window (Req 7); the reconcile worker flips status, delivery filters to the window. |
+| `publishAt`, `unpublishAt` | timestamp nullable | Scheduling window (Req 7); the reconcile worker flips status, delivery filters to the window. Setting them needs the right to write `status`; in an editorial-workflow collection only an approved item is published, and a due item that waits returns `publishBlockedReason`. |
 | `editorialState` | text nullable | Human review state (Req 9): `draft`/`in_review`/`approved`/`published`/`rejected`. Distinct from the AI veto-window. |
 | `firstPublishedAt` | timestamp nullable | First publish (#687, migration 0037). Set once, never moved by a re-publish. |
 | `publishedAt` | timestamp nullable | Most recent publish (#687). Kept when the item is unpublished. |
@@ -211,7 +217,7 @@ Primary key `(siteId, id)`. Indexes: `(siteId, collectionId, status)`, GIN on `d
 - A `PATCH ?saveRevision=false` writes no revision (#693); a collection's `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` lets the hourly `revision-retention` sweep prune old rows (never an item's newest, staged, release-pinned or agent revisions).
 
 ### `releases` (Content Releases)
-- A cross-collection publish bundle. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdAt`, `updatedAt`.
+- A cross-collection publish bundle. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdByPrincipal jsonb`, `scheduledByPrincipal jsonb` (migration 0099: the user or API key behind each; the scheduler publishes with that principal's current rights, `NULL` means it cannot), `createdAt`, `updatedAt`.
 - Indexes: `releases_site_status_idx (siteId, status)`, `releases_publish_due_idx (siteId, status, publishAt)` (mirrors `items.publishDueIdx` for the scheduler sweep).
 
 ### `release_items` (Content Releases)
@@ -228,12 +234,19 @@ Primary key `(siteId, id)`. Indexes: `(siteId, collectionId, status)`, GIN on `d
 | `name`, `description` | text |
 | `status` | text | `active` / `inactive` / `draft` |
 | `triggerType` | text | `webhook` / `event` / `schedule` / `manual` |
-| `triggerOptions`, `graph` | jsonb | graph: `{ entry?, nodes: [{ id, key, options, next?, onError? }] }` |
+| `triggerOptions`, `graph` | jsonb | graph: `{ entry?, nodes: [{ id, key, options, next?, onError?, branches?, position? }] }` |
 | `nextRunAt` | timestamp | used by the schedule trigger |
 | `accountability` | text |
 
 ### `flow_runs`
 - Each run stores `status`, `input`, `steps` (per-node output), `output`, `error`, `startedAt`, `finishedAt`.
+
+### `flow_revisions`
+- State of a flow before each edit; the newest 50 per flow are kept. `snapshot` (name, description, status, trigger type and options, graph) never holds the webhook token.
+- `reason` (`update` / `upgrade` / `revert`), `authorType` (`human` / `agent`), `authorId`, `approvalId`, `createdAt`.
+
+### `flow_mail_sends`
+- One row per `mail` node and run, unique on `(site_id, flow_run_id, node_id)`: this is what stops a second send. Holds a status, a recipient count and a hash of the recipients, no addresses.
 
 ### `operations`
 - Declares each operation node in the flow (key + type + options + position).
@@ -308,6 +321,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 ### `api_keys`
 - `scope` is `site` (default) or `organization`. CHECK requires exactly one matching target: site scope has `siteId` and no `organizationId`; organization scope has `organizationId` and no `siteId`. Both targets are foreign keys with delete CASCADE.
 - `prefix`, `tokenHash`, name/expiry/revocation/rotation metadata; plaintext is not stored in this table. Site keys retain their role/policy links. Organization keys have fixed admin authority on their organization, and inherit administrator on its sites.
+- `agentScope` (migration `0097`, nullable): the external agent the key belongs to, `^[a-z][a-z0-9_-]{2,47}$`, set only at creation. CHECK `api_keys_agent_scope_shape` allows it only on a secret site key. See [agent run contract](./features/agent-run-contract.md).
 
 ## 4. Files & Assets (`platform.ts`)
 
@@ -373,6 +387,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 
 ### `settings` (key/value per site)
 - `id`, `siteId`, `key`, `value jsonb`, `scope` (`site`/`module`), `updatedAt`.
+- Key `agentApprovals`: `{ ttlHours }`, how long a parked approval waits (1–2160 hours, `null` for no deadline; unset means 168). Validated on every write path. See [Approvals: human-only and expiry](./features/agent-harness-layer.md#approvals-human-only-and-expiry).
 
 ### `webhooks`
 - `id`, `siteId`, `name`, `url`, `actions text[]`, `collections text[]`, `headers jsonb`, `status`, `secret`, `createdAt`.
@@ -515,7 +530,9 @@ Content OS columns on existing tables:
 - `revisions`: `authorType`, `createdByRunId`, `model`, `constitutionHash`, `sources`, `confidence`, `staged`, `autoCommitAt` (provenance + veto staging).
 - `items`: `pinnedFields` (Law Zero — fields a human edit locked against agent writes).
 - `agent_goals`: `parentGoalId` (goal tree), `origin` (`user/reconciler/planner/flow`), `intentId`, `driftFingerprint`, `agentRole`.
-- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. A `question` row (`askUser`, #710) uses the existing columns: `subject_id` is the `askUser` tool call (whose `input` holds the question, options and context), `status` is `pending`/`answered`/`expired`/`cancelled`, `expires_at` is the deadline, and `decision_reason`/`decided_by`/`decided_at` record the answer and who gave it.
+- `agent_goals` (migration `0097`): `ownerAgent` (scope of the agent-scoped key that submitted the goal; null for everyone else) and `dispatchKey` (idempotency key, unique per `(siteId, ownerAgent)`, goals without an owner sharing one namespace).
+- `agent_runs` (migration `0097`): `principalAgentScope`, the agent scope the run executed under; it decides which outputs a scoped key may read. Index `(siteId, createdAt, id)`.
+- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. A `question` row (`askUser`, #710) uses the existing columns: `subject_id` is the `askUser` tool call (whose `input` holds the question, options and context), `status` is `pending`/`answered`/`expired`/`cancelled`, `expires_at` is the deadline, and `decision_reason`/`decided_by`/`decided_at` record the answer and who gave it. An `approval` row gets `expires_at` when it is parked (null for no deadline, and on rows from before v2.7.0) and ends as `expired` when nobody decides in time, or as `cancelled` when its run is cancelled first (index `agent_approvals_expiry_due_idx` on `site_id, expires_at` over pending approvals, migration 0100); `approval_policy = 'human_required'` marks one only a person may approve; `decided_by` references `users` and is null when an agent reviewer without a user decided. New approval ids are UUIDv7; earlier ids stay as they are.
 
 ### Directus-inspired tables (`cms.ts`)
 
@@ -755,6 +772,17 @@ organization). Three tables pair it with its origin. See
 
 All three are in the RLS `site_isolation` list. The child site also carries the
 reserved setting `environment.origin` (`{ originSiteId, key }`).
+
+## 11h. Feature change history (`feature-catalog.ts`, migration `0096`)
+
+### `lumibase_feature_changes`
+- `id` (uuidv7, so it is also the time order and the page cursor), `siteId` (FK cascade), `featureKey`, `kind` (`change` | `rollback`, CHECK), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`, CHECK).
+- `targets` (jsonb): each switch or config field the change touched, with its value before and after. For a flag, `null` means the site never chose. For a config field, `null` is a value; a field that was not set has no `before` / `after` property.
+- `actorType` (`user` | `api_key`, CHECK), `actorUserId`, `actorApiKeyId`: the principal whose authority wrote it. `requestedByAgent`, `requestedByUserId`, `approvalId`: who asked, when an agent did. No foreign keys, so deleting a user does not delete the evidence.
+- `reason`, `revertsChangeId` (set exactly when `kind = 'rollback'`, CHECK), `descriptorSchemaVersion`, `cmsVersion`, `createdAt`.
+- Unique `(siteId, revertsChangeId)` when it is set: a change is rolled back at most once. Indexes `(siteId, id)` and `(siteId, featureKey, id)`.
+
+Append-only: no code updates or deletes a row, and a rollback is a new row. History starts with the first change made on this version; nothing is backfilled. The table is in the `site_isolation` RLS list, so re-apply `rls-policies.sql` after migrating if you use it.
 
 ## 12. Indexing & RLS
 

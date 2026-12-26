@@ -1,0 +1,1 @@
+export { featureCatalogRouter } from './routes';

@@ -104,6 +104,8 @@ export interface AgentToolResource {
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   riskPolicy: { level: AgentRiskLevel; approvalPolicy?: string };
+  /** Only a signed-in person may approve this tool. Absent on servers before v2.7.0. */
+  humanOnly?: boolean;
   rateLimit: { maxCallsPerMinute?: number; maxCallsPerRun?: number };
   enabled: boolean;
   owner: string;
@@ -698,6 +700,23 @@ export interface SearchParams {
   offset?: number;
 }
 
+/** One page of `POST /search/reindex`. Call again with `nextCursor` until it is `null`. */
+export interface SearchReindexPage {
+  collection: string;
+  /** Items sent to the index by this call. */
+  indexed: number;
+  /** Items of this page the engine or the queue did not accept. */
+  failed?: number;
+  nextCursor: string | null;
+  /** Documents without a live item removed by this call. One the engine has not removed yet can be counted again. */
+  removed?: number;
+  /**
+   * On the last page: `complete` when no document without a live item is left,
+   * `partial` when that could not be established.
+   */
+  orphanScan?: "complete" | "partial";
+}
+
 export interface SearchResponse {
   data: SearchHit[];
   meta: {
@@ -716,6 +735,13 @@ export interface SearchResponse {
     locale?: string;
     /** Collections whose index has no text for that language yet: reindex them. */
     reindexRequired?: string[];
+    /**
+     * Cross-collection search: collections you may read that could not be
+     * searched this time. The result is incomplete; try again.
+     */
+    failedCollections?: string[];
+    /** Every hit was checked against the current item before it was returned. */
+    liveChecked?: boolean;
   };
 }
 
@@ -738,6 +764,11 @@ export interface ItemRow<
   /** Content scheduling window (Publish_Window); null when not scheduled. */
   publishAt?: string | null;
   unpublishAt?: string | null;
+  /**
+   * Set on a detail read when the publish time has passed and the item is still
+   * not published: the collection needs an approval first.
+   */
+  publishBlockedReason?: 'EDITORIAL_GATE_REQUIRED';
   /** Editorial workflow state; null when the workflow is not in use. */
   editorialState?: string | null;
   /** First publish; set once, never moves (#687). */
@@ -1137,6 +1168,8 @@ export interface ApiKeyResource {
   publishable: boolean;
   /** Origins the key may be used from in a browser. Empty = no constraint. */
   allowedOrigins: string[];
+  /** The external agent this key belongs to; null for an ordinary key. Fixed when the key is created. */
+  agentScope: string | null;
   createdAt: string;
   roles: Array<{ roleId: string; priority: number }>;
   policies: Array<{ policyId: string; priority: number }>;
@@ -1151,6 +1184,8 @@ export interface ApiKeyCreateInput {
   publishable?: boolean;
   /** Browser origins the key may be used from. Empty/omitted = no constraint. */
   allowedOrigins?: string[];
+  /** Bind the key to one external agent. Refused while the site has `agent-runs.scoped-credentials` off. */
+  agentScope?: string;
 }
 
 export interface ApiKeyRotateInput {
@@ -2028,7 +2063,7 @@ export interface AIMessage {
   createdAt: string;
 }
 
-export type AIApprovalStatus = "pending" | "approved" | "rejected";
+export type AIApprovalStatus = "pending" | "approved" | "rejected" | "expired" | "cancelled";
 
 export interface AIApproval {
   id: string;

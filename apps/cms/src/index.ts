@@ -132,7 +132,7 @@ import { environmentsRouter } from './routes/environments';
 import { typegenRouter } from './routes/typegen';
 import { openApiRouter } from './routes/openapi';
 import { usersRouter } from './routes/users';
-import { utilsRouter, cacheUtilsRouter } from './routes/utils';
+import { publicUtilsRouter, utilsRouter, cacheUtilsRouter } from './routes/utils';
 import { pagesRouter } from './routes/pages';
 import { webhooksRouter } from './routes/webhooks';
 import { chatAgentPublicRouter, chatAgentRouter } from './modules/chat-agent';
@@ -150,6 +150,8 @@ import { withMcpAuthChallenge } from './middleware/mcp-oauth';
 import { emailRouter } from './modules/email/routes';
 import { membersRouter } from './modules/members/routes';
 import { portalRouter } from './modules/members/portal-routes';
+import { formsRouter } from './modules/forms/routes';
+import { getPublicForm, postSubmission } from './modules/forms/public-routes';
 import { commentsAdminRouter, portalCommentsRouter } from './modules/comments/routes';
 import { activityPubAdminRouter, activityPubPublicRouter, webfingerRouter } from './modules/activitypub/routes';
 import { memberEmailPublicRouter } from './modules/members/email-public-routes';
@@ -160,6 +162,7 @@ import { auditRouter } from './modules/audit/routes';
 import { contentIntegrityRouter } from './modules/content-integrity/routes';
 import { cdcRouter } from './modules/cdc';
 import { releaseFlagsRouter } from './modules/release-flags';
+import { featureCatalogRouter } from './modules/feature-catalog';
 import { upgradeRouter } from './modules/upgrade';
 import { cdcFeedRouter } from './modules/cdc/change-feed/routes';
 import { lumibaseFirebaseSyncRouter } from './modules/lumibase-firebase-sync';
@@ -199,7 +202,7 @@ const corsMiddleware = cors({
   allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', 'Prefer', 'X-Lumi-Realtime-Session', ...TUS_REQUEST_HEADERS],
   // TUS (#704): resumable-upload clients read Location / Upload-Offset, and
   // Studio reads X-Lumi-File-Id from the completing PATCH.
-  exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id'],
+  exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id', 'X-LumiBase-Next-Cursor'],
 });
 app.use('*', (c, next) => {
   // `cors()` answers every OPTIONS as a preflight. A TUS discovery request
@@ -248,7 +251,7 @@ app.use('*', withAuditContext());
 app.use('*', adminPathGuard());
 
 // Public utility endpoints (no tenant, no auth).
-app.route('/api/v1/utils', utilsRouter);
+app.route('/api/v1/utils', publicUtilsRouter);
 app.route('/api/v1/system', systemRouter);
 // Prometheus metrics endpoint (public, no auth).
 app.route('/metrics', metricsRouter);
@@ -507,6 +510,8 @@ api.route('/members', membersRouter);
 api.route('/portal/comments', portalCommentsRouter);
 api.route('/portal', portalRouter);
 api.route('/comments', commentsAdminRouter);
+// Forms (#870), staff plane: definitions and the submission inbox.
+api.route('/forms', formsRouter);
 api.route('/activitypub', activityPubAdminRouter);
 api.route('/activity', activityRouter);
 api.route('/realtime', realtimeRouter);
@@ -570,6 +575,7 @@ api.route('/flows', flowsRouter);
 api.route('/marketplace', marketplaceRouter);
 api.route('/materialize', materializeRouter);
 api.route('/utils/cache', cacheUtilsRouter);
+api.route('/utils', utilsRouter);
 api.route('/dashboards', insightsRouter);
 api.route('/activation', activationRouter);
 api.route('/scim-tokens', scimAdminRouter);
@@ -604,6 +610,10 @@ api.route('/system', systemFeaturesRouter);
 // the bootstrap admin as a person (never an API key): the request asks the
 // operator's deploy hook to replace the code for every site.
 api.route('/system/upgrade', upgradeRouter);
+// Feature catalog (feature-lifecycle): what features the CMS has, their state on
+// this site, and changing them with checks, history and rollback. Control-plane
+// and site-admin only. Unrelated to `/system/features` above.
+api.route('/system/feature-catalog', featureCatalogRouter);
 
 // ClickHouse CDC control-plane surface (`/api/v1/cdc/*`) — clickhouse-cdc
 // task 12.2; Req 1.1; design "CDC API Routes" §7. Mounted on the
@@ -743,6 +753,13 @@ app.route('/.well-known/oauth-protected-resource', protectedResourceRouter);
 // Public keys for verifying session tokens. Instance-level and read from the
 // runtime only: no tenant, no database. 404 until a signing key is configured.
 app.route('/.well-known/jwks.json', jwksRouter);
+
+// Forms (#870), public plane: the two paths a website visitor uses. Exact paths
+// and methods, registered BEFORE the authenticated tree so no session is ever
+// read here; everything else under `/api/v1/forms` needs staff rights. Tenant
+// state (#1106): reading the form is a `read` surface, sending an answer a `write`.
+app.get('/api/v1/forms/:formId/public', withTenant(), withDb(), withTenantExists(), withPublicTenantState((c) => c.get('siteId'), 'read'), getPublicForm);
+app.post('/api/v1/forms/:formId/submissions', withTenant(), withDb(), withTenantExists(), withPublicTenantState((c) => c.get('siteId'), 'write'), postSubmission);
 
 app.route('/api/v1', api);
 

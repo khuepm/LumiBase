@@ -3,6 +3,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  DefaultGlobalNotFound,
   Outlet,
   redirect,
   useNavigate,
@@ -12,6 +13,7 @@ import { AppShell } from './components/app-shell';
 import { adminBaseRewrite } from './lib/admin-base';
 import { validateEditorIntentSearch } from './modules/content/editor-intent-search';
 import { BareLayout } from './components/bare-layout';
+import { useReleaseFlag } from './lib/release-flags';
 import { AdminReadyGate } from './modules/setup/admin-ready-gate';
 import { resolveAutoAdminPath } from './modules/setup/setup-environment';
 import { ShellServerSwitcher } from './components/shell-server-switcher';
@@ -73,6 +75,7 @@ const KeyboardSettingsPage = lazy(() => import('./modules/settings/keyboard-page
 const DateTimeSettingsPage = lazy(() => import('./modules/settings/date-time-page').then((m) => ({ default: m.DateTimeSettingsPage })));
 const MaterializePage = lazy(() => import('./modules/settings/materialize-page').then((m) => ({ default: m.MaterializePage })));
 const TranslationMemoryPage = lazy(() => import('./modules/translations/tm-page').then((m) => ({ default: m.TranslationMemoryPage })));
+const FormsPage = lazy(() => import('./modules/forms/forms-page').then((m) => ({ default: m.FormsPage })));
 const AudiencePage = lazy(() => import('./modules/audience/audience-page').then((m) => ({ default: m.AudiencePage })));
 const LocaleGeneratorPage = lazy(() => import('./modules/translations/locale-generator-page').then((m) => ({ default: m.LocaleGeneratorPage })));
 const ActivityPage = lazy(() => import('./modules/settings/activity-page').then((m) => ({ default: m.ActivityPage })));
@@ -87,6 +90,7 @@ const UpdatesPage = lazy(() => import('./modules/settings/updates-page').then((m
 const ReleaseFlagsPage = lazy(() =>
   import('./modules/settings/release-flags-page').then((m) => ({ default: m.ReleaseFlagsPage })),
 );
+const FeaturesPage = lazy(() => import('./modules/settings/features-page').then((m) => ({ default: m.FeaturesPage })));
 const AgentHarnessPage = lazy(() => import('./modules/settings/agent-harness-page').then((m) => ({ default: m.AgentHarnessPage })));
 const MissionControlPage = lazy(() => import('./modules/mission-control/index-page').then((m) => ({ default: m.MissionControlPage })));
 const MissionControlInboxPage = lazy(() => import('./modules/mission-control/inbox-page').then((m) => ({ default: m.InboxPage })));
@@ -873,6 +877,20 @@ const localeGeneratorRoute = createRoute({
   component: withSuspense(LocaleGeneratorPage),
 });
 
+// Public forms (epic #870).
+const LoadedFormsPage = withSuspense(FormsPage);
+/** While the release flag is off the address does not exist, as on the server. */
+function GatedFormsPage() {
+  const on = useReleaseFlag('forms');
+  if (on === undefined) return <PageLoader />;
+  return on ? <LoadedFormsPage /> : <DefaultGlobalNotFound />;
+}
+const formsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'forms',
+  component: GatedFormsPage,
+});
+
 // Memberships & newsletters (epic #672).
 const audienceRoute = createRoute({
   getParentRoute: () => settingsRoute,
@@ -936,6 +954,12 @@ const releaseFlagsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'release-flags',
   component: withSuspense(ReleaseFlagsPage),
+});
+
+const featuresRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'features',
+  component: withSuspense(FeaturesPage),
 });
 
 const agentHarnessRoute = createRoute({
@@ -1089,6 +1113,12 @@ const adminPathLocaleGeneratorRoute = createRoute({
   component: withSuspense(LocaleGeneratorPage),
 });
 
+const adminPathFormsRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'forms',
+  component: GatedFormsPage,
+});
+
 const adminPathAudienceRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'audience',
@@ -1154,6 +1184,12 @@ const adminPathReleaseFlagsRoute = createRoute({
   getParentRoute: () => adminPathSettingsRoute,
   path: 'release-flags',
   component: withSuspense(ReleaseFlagsPage),
+});
+
+const adminPathFeaturesRoute = createRoute({
+  getParentRoute: () => adminPathSettingsRoute,
+  path: 'features',
+  component: withSuspense(FeaturesPage),
 });
 
 const adminPathAgentHarnessRoute = createRoute({
@@ -1635,6 +1671,7 @@ const routeTree = rootRoute.addChildren([
       translationMemoryRoute,
       localeGeneratorRoute,
       audienceRoute,
+      formsRoute,
       activityRoute,
       encryptionSettingsRoute,
       securitySettingsRoute,
@@ -1645,6 +1682,7 @@ const routeTree = rootRoute.addChildren([
       marketplaceRoute,
       updatesRoute,
       releaseFlagsRoute,
+      featuresRoute,
       agentHarnessRoute,
     ]),
     automationFlowsRoute,
@@ -1731,6 +1769,7 @@ const routeTree = rootRoute.addChildren([
       adminPathTranslationMemoryRoute,
       adminPathLocaleGeneratorRoute,
       adminPathAudienceRoute,
+      adminPathFormsRoute,
       adminPathActivityRoute,
       adminPathEncryptionSettingsRoute,
       adminPathSecuritySettingsRoute,
@@ -1741,6 +1780,7 @@ const routeTree = rootRoute.addChildren([
       adminPathMarketplaceRoute,
       adminPathUpdatesRoute,
       adminPathReleaseFlagsRoute,
+      adminPathFeaturesRoute,
       adminPathAgentHarnessRoute,
     ]),
     adminPathAutomationFlowsRoute,

@@ -1,3 +1,4 @@
+import { admitsAgentScopedRequest } from '../services/agent-scoped-credential';
 import { isOrganizationPath, isMcpPath } from '../services/organization-access';
 import type { MiddlewareHandler } from 'hono';
 import { eq } from 'drizzle-orm';
@@ -51,6 +52,7 @@ export const STUDIO_ACCESS_PATH_PREFIXES = [
   '/api/v1/dashboard',
   '/api/v1/domains',
   '/api/v1/extensions',
+  '/api/v1/forms',
   // Members admin (epic #672); the member-facing Portal is `/api/v1/portal`.
   '/api/v1/members',
   // Admin switch for the live OpenAPI document (#745). Prefix-matched on
@@ -61,6 +63,8 @@ export const STUDIO_ACCESS_PATH_PREFIXES = [
   '/api/v1/permissions',
   '/api/v1/policies',
   '/api/v1/presets',
+  // Staff notifications: approvals, incidents, runs.
+  '/api/v1/push',
   '/api/v1/realtime',
   '/api/v1/relations',
   '/api/v1/roles',
@@ -120,6 +124,8 @@ export const withStudioAccess = (): MiddlewareHandler<AppEnv> => async (c, next)
 
   // Organization keys inherit the selected site's administrator bundle.
   if (auth?.apiKeyId && auth.apiKey?.scope === 'organization' && c.get('access')?.admin) return next();
+
+  if (await admitsAgentScopedRequest(c)) return next();
 
   if (!auth?.userId) {
     return c.json(

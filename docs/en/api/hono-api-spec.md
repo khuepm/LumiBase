@@ -1,11 +1,11 @@
 ---
-version: 108
-lastUpdated: 2026-12-23T18:59:38.115Z
+version: 120
+lastUpdated: 2026-12-26T17:45:16.716Z
 sourceLang: en
-contentHash: 1647a7663169eac0
-codeVerified: 2026-12-23T18:59:38.115Z
-codeVerifiedHash: 1647a7663169eac0
-codeVerifiedClaims: 958
+contentHash: ffcfcda7f30254ba
+codeVerified: 2026-12-26T17:45:16.716Z
+codeVerifiedHash: ffcfcda7f30254ba
+codeVerifiedClaims: 1008
 ---
 
 # Hono API Specification — LumiBase
@@ -113,7 +113,10 @@ Error response:
 > cross-collection (omit `collection`) queries and is diacritics-insensitive for
 > Vietnamese. `locale=<code>` searches and returns translatable fields in one
 > language; `POST /api/v1/search/reindex` (site admin) rebuilds a collection's
-> documents page by page. See [features/search.md](../features/search.md).
+> documents page by page and removes those without a live item (`orphanScan`).
+> Encrypted fields cannot be searched and are not in the hits. Hits are checked against the current items
+> (`meta.liveChecked`), and `meta.failedCollections` names collections that could
+> not be searched. See [features/search.md](../features/search.md).
 
 ### Filter operators
 
@@ -446,7 +449,7 @@ manifest and chosen per site. Full guide: [Release flags](../features/release-fl
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` of released flags only for the active site; site admins get every flag plus stage, `releasedBy`, `enabledBy` (`release` / `site` / `organization` / `site-default`), `siteValue`, `organizationValue`, owner and `removeBy` |
-| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the choice. Switches that predate the registry (`content-os.*`, `ai-decisions.flows`/`drift`) are written to their original settings object (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
+| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the choice. Switches that predate the registry (`content-os.*`, `ai-decisions.flows`/`drift`) are written to their original settings object (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE`; `403 HUMAN_REQUIRED` when an API key or a connector token switches on a `humanOnly` flag. Recorded in the feature history |
 | `GET` | `/api/v1/orgs/{orgId}/release-flags` | org member (`org:read`) | Flags an organization can default: release state, `siteDefault`, `organizationValue`. Roles without `org:settings:write` see released flags only |
 | `PUT` | `/api/v1/orgs/{orgId}/release-flags` | org owner/admin (`org:settings:write`), person only | Body `{ flags: { "<key>": true \| false \| null } }`; `null` clears the default. A site's own choice still wins. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` / `NOT_ORGANIZATION_DEFAULT`; `403` for organization keys |
 | `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Accepted manifest, trusted key ids, pull configuration, last pull result in this process (`lastPull`) and the deployment-wide pull history (`pullHistory`) |
@@ -467,6 +470,23 @@ client can leave out UI for modules that are not installed. Guide:
 | `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — feature names, sorted, without duplicates. Always `{ "features": [] }` unless the deployment registers a feature gate. `Cache-Control: private, no-store` |
 
 The list describes additions only. No built-in endpoint is switched by it.
+
+### Feature catalog
+
+The state, checks, changes and history of each feature of the site. Site admins
+only. An API key cannot switch on a `humanOnly` flag or change a config field
+only a person may change (`403 HUMAN_REQUIRED`). Guide:
+[Feature lifecycle](../features/feature-lifecycle.md).
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/feature-catalog` | site-admin | Every feature with its state on the site: switches, config values, dependencies, what switching it off does |
+| `GET` | `/api/v1/system/feature-catalog/features/:key` | site-admin | One feature, plus the JSON Schema of each config field, `requires` and `checks`. `404 FEATURE_NOT_FOUND` |
+| `POST` | `/api/v1/system/feature-catalog/features/:key/preflight` | site-admin | Body `{ change?: { flags?, config?, unset? } }` → `{ ok, findings, fingerprint, effective }`. Changes nothing |
+| `GET` | `/api/v1/system/feature-catalog/features/:key/verify` | site-admin | `{ ok, findings, checkedAt }` for the feature as it is |
+| `POST` | `/api/v1/system/feature-catalog/features/:key/changes` | site-admin | Body `{ flags?, config?, unset?, reason, expectedFingerprint? }` → `{ change, feature }`. `409 PREFLIGHT_FAILED` (`meta.findings`) / `STALE_PROPOSAL` / `NO_CHANGE`, `403 HUMAN_REQUIRED`, `503 HISTORY_UNAVAILABLE` |
+| `GET` | `/api/v1/system/feature-catalog/changes` | site-admin | History, newest first. `?feature=`, `?limit=` 1–100 (default 25), `?cursor=` with `meta.nextCursor` of the page before |
+| `POST` | `/api/v1/system/feature-catalog/changes/:id/rollback` | site-admin | Body `{ reason }`. Puts back the values from before the change. `404 CHANGE_NOT_FOUND`, `409 ROLLBACK_CONFLICT` (`meta.targets`) / `ALREADY_ROLLED_BACK`, `403 HUMAN_REQUIRED` |
 
 ### In-app upgrade
 
@@ -711,8 +731,13 @@ HS*/`none` algorithm), `ISSUER_ALREADY_EXISTS` (409), `NOT_FOUND` (404).
 > (`POST /api/v1/api-keys`, token prefix `lbk_`) instead of using a login token.
 > A key created without `expiresAt` expires after `API_KEY_DEFAULT_TTL_DAYS`
 > (default 90); send `"expiresAt": null` for a key that never expires (#994).
+> `POST /api/v1/api-keys/:id/rotate` replaces the token of a live or expired key; a
+> revoked key stays revoked (`409 API_KEY_REVOKED`), so create a new one instead.
 > `GET /api/v1/api-keys/unused?days=90` lists live keys not used for that many
 > days, or never — the ones to review and revoke.
+> `agentScope` binds a new key to one external agent, which can submit agent goals
+> and read only its own runs, while `agent-runs.scoped-credentials` is on (`400
+> VALIDATION` otherwise). See [agent run contract](../features/agent-run-contract.md).
 
 ---
 
@@ -901,7 +926,7 @@ items, secrets, or access control (use `/api/v1/access/*` for the latter).
 |--------|------|-------------|
 | `GET` | `/api/v1/config/export?scope=all\|schema\|settings\|webhooks` | Export the config manifest |
 | `POST` | `/api/v1/config/import?dryRun=true&mode=<mode>` | Validate + diff a manifest (no write) |
-| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Apply a manifest in one transaction. Settings the platform owns (`environment.*`) or that would raise a platform limit are never written or deleted, in any mode; they are listed in `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` or `SETTING_LIMIT_EXCEEDS_PLATFORM`), also on a dry run |
+| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Apply a manifest in one transaction. Settings the platform owns (`environment.*`) or that would raise a platform limit are never written or deleted, in any mode; they are listed in `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` or `SETTING_LIMIT_EXCEEDS_PLATFORM`), also on a dry run. Unless a signed-in person imports, a `humanOnly` release flag the manifest would switch on keeps the site's value, with the warning `SETTING_HUMAN_ONLY_FIELD`; the rest of that setting is applied |
 
 `mode` ∈ `merge` (create/update only — never deletes), `replace-managed` (also
 deletes resources within the manifest's `managedScopes`), `replace-all` (full
@@ -1010,6 +1035,14 @@ active `siteId`.
 | `DELETE` | `/api/v1/items/:collection/:id/versions/:key` | Delete a version |
 | `GET` | `/api/v1/items/:collection/:id/versions/:key/compare` | Field diff vs main → `{ main, version, changes }` |
 | `POST` | `/api/v1/items/:collection/:id/versions/:key/promote` | Apply version to main (writes a revision); `meta.mainDiverged` |
+
+**What a write returns.** Every write that answers with an item (create, bulk,
+`PATCH`, `PUT`, revert, restore, promote) applies the caller's `read` permission
+to it, like `GET`: masked fields are left out, and `data` is `{}` when the caller
+has no `read` grant or its row rule does not match the written item. The
+structural columns (`id`, `status`, `version`, …) are always present. The same
+holds for the `data` of an updated version. Pins and translation status name only
+fields the caller may read, and pins follow the row rule of `read` and `update`.
 
 **Concurrent edits (`ETag` / `If-Match`).** Every item has a `version` counter
 that each write changing its content increments. `GET /items/:collection/:id`
@@ -1199,7 +1232,16 @@ partial/failed publish still returns **HTTP 200** with the outcomes.
 `RELEASE_IMMUTABLE` (409, editing a published release's items), `ITEM_NOT_FOUND`
 (404), `REVISION_STAGED` (409, pinning an uncommitted revision),
 `VALIDATION_FAILED` (422, incl. `publishAt` in the past). Per-item publish
-blockers surface as outcome reasons `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED`.
+blockers surface as outcome reasons `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED` /
+`FORBIDDEN`.
+
+**Permissions.** Adding an item needs `update` on it including `status`;
+changing, scheduling, publishing or deleting a release needs that on every item
+in it (`403 FORBIDDEN`). Reads leave out the items the caller may not read; a
+release with none left is a `404`, unless it is empty and the caller created it.
+A site admin sees and can delete every release. End-user sessions and users
+without Studio access get `403 APP_ACCESS_DENIED`; API keys use their own
+permissions.
 
 **Validation summary (#692).** `GET /releases/:id/validate` validates, in full
 (required fields and form-layout conditions included), every item the release
@@ -1213,7 +1255,11 @@ still publish. Studio's **Releases** page shows the summary with links that open
 the item editor at the field (`#field=<name>`).
 
 Scheduled releases publish via the shared `content-scheduler` tick
-(`sweepDueReleases`) — idempotent and `maintenanceWindow`-aware.
+(`sweepDueReleases`) — idempotent and `maintenanceWindow`-aware. They publish with
+the rights their scheduler holds at that moment. When the scheduler is unknown or
+no longer allowed the release becomes `failed`, and `statusReason` starts with
+`SCHEDULER_UNKNOWN`, `PRINCIPAL_NOT_MEMBER`, `PRINCIPAL_INACTIVE`,
+`API_KEY_REVOKED` or `APP_ACCESS_DENIED`. A failed release can be scheduled again.
 
 ---
 
@@ -1464,6 +1510,12 @@ See `.kiro/specs/translation-memory-ui`.
 | `POST` | `/api/v1/flows/:id/trigger` | **Webhook trigger** — no CMS session; authenticate with the per-flow token (`x-flow-token` header or `Bearer`), compared constant-time. Input = `{ body, headers, query }` (credential headers stripped). 404 for non-webhook/inactive flows; 401 `WEBHOOK_NOT_CONFIGURED`/`UNAUTHENTICATED` |
 | `GET` | `/api/v1/flows/:id/runs` | Execution history |
 | `GET` | `/api/v1/flows/:id/runs/:runId` | Single run detail (steps output) |
+| `GET` | `/api/v1/flows/doctor` | Admin. Read-only checks (`checks[]` with `pass`/`warn`/`fail`/`off`) and the Conditions that need a choice (`upgrade.flows[]`) |
+| `POST` | `/api/v1/flows/:id/upgrade` | Admin. Body `{ baseUpdatedAt, choices: [{ nodeId, action }] }`, `action` = `no-branch` \| `error-edge` \| `end-on-false`; `400 FLOW_UPGRADE_CHOICE_INVALID` |
+| `GET` | `/api/v1/flows/:id/revisions` | Admin. Earlier versions, newest first (up to 50) |
+| `POST` | `/api/v1/flows/:id/revisions/:revisionId/revert` | Admin. Body `{ baseUpdatedAt }`; restores that version and keeps the current webhook token |
+
+**Versions and warnings:** `PATCH /api/v1/flows/:id` accepts `baseUpdatedAt` (the `updatedAt` you read); upgrade and revert require it. When the flow has changed since, the answer is `409 FLOW_VERSION_CONFLICT` and nothing is written. Create and update return `meta.warnings` (`UNREACHABLE_NODE`, `BRANCH_MISSING`, `CONDITION_UNBRANCHED`, `CONDITION_LEGACY_NO_EDGE`, `MAIL_BODY_MISSING`), which never block a save. See [Flows](../features/flows-automation.md).
 
 **Save-time gates:** an `active` flow must pass the shared graph validation — `400` with `GRAPH_DANGLING_EDGE` / `GRAPH_CYCLE` / `GRAPH_NO_ENTRY` / `GRAPH_UNKNOWN_OPERATION` (+ `nodeId`) otherwise; drafts may hold invalid work-in-progress. Schedule flows validate `triggerOptions.cron` (5-field, UTC): `400 CRON_INVALID` on a malformed expression, `400 CRON_REQUIRED` when activating without one; `next_run_at` is computed on save and advanced by the scheduler sweep before each enqueued run (idempotent).
 
@@ -1586,9 +1638,9 @@ X-Lumi-Site: <siteId>
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot. `403 FORBIDDEN` before the body is read for publishable API keys, `frontend`-audience sessions, unresolved principals and roles with no permission. `429` / `503` from the per-site generation quota (below), refused before the turn is stored |
+| `POST` | `/api/v1/ai/chat` | Send natural-language instruction to AI Copilot. `403 FORBIDDEN` before the body is read for publishable API keys, `frontend`-audience sessions, unresolved principals and roles with no permission. `429` / `503` from the per-site generation quota (below), refused before the turn is stored. `503 LLM_NOT_CONFIGURED` when `LLM_PROVIDER` names an unknown provider or one without its credentials |
 | `GET` | `/api/v1/ai/approvals` | List pending HITL approvals |
-| `POST` | `/api/v1/ai/approvals/:id/decide` | Approve or reject a pending action |
+| `POST` | `/api/v1/ai/approvals/:id/decide` | Approve or reject a pending action. Approving a [human-only skill](../ai-skills.md) needs a user signed in to LumiBase: `403 HUMAN_APPROVAL_REQUIRED` otherwise. An API key decides nothing: `403 HUMAN_APPROVAL_REQUIRED` for approve and reject. `403 EXPIRED` past the deadline. Other refusals of the harness also keep their own code |
 | `GET` | `/api/v1/ai/conversations` | List conversation history |
 | `GET` | `/api/v1/ai/conversations/:id/messages` | Get messages in a conversation |
 | `DELETE` | `/api/v1/ai/conversations/:id` | Delete a conversation |
@@ -1763,13 +1815,17 @@ All routes mount under the authenticated chain; the token's roles are the capabi
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET/POST` | `/api/v1/agent/goals` | List / create goals (`execution: 'async'` enqueues a queued run) |
+| `GET/POST` | `/api/v1/agent/goals` | List / create goals (`execution: 'async'` enqueues a queued run). `dispatchKey` makes a submission idempotent: a repeat answers `200` with `replayed: true`, a different request under the same key `409 DISPATCH_KEY_CONFLICT`. `GET` takes `?dispatchKey&status&limit&cursor`; `GET :id` answers one goal |
 | `POST` | `/api/v1/agent/goals/:id/decompose` | Planner: create role-scoped sub-goals inheriting remaining budget |
 | `POST` | `/api/v1/agent/goals/:id/settle` | Settle a parent goal from its children's terminal states |
+| `GET` | `/api/v1/agent/run-contract` | Contract versions, limits, prerequisites (`checks[]`) and who the caller is (`principal`). Read-only. See [agent run contract](../features/agent-run-contract.md) |
+| `GET` | `/api/v1/agent/runs[/:id]` | Runs, newest first: `?goalId&status&stopReason&limit` (default 50, at most 200) `&cursor`, `meta: { nextCursor, limit }`; one run adds `terminal`, `stopReason` and `counts`. `400 INVALID_CURSOR`; `404` unknown, other-tenant or another agent's run |
+| `GET` | `/api/v1/agent/runs/:id/result` | Versioned result document (`?schemaVersion=1`): run, goal, tool calls, approvals, questions, artifacts, usage; secrets masked, values over 64 KB truncated. `400 UNSUPPORTED_SCHEMA_VERSION` |
+| `POST` | `/api/v1/agent/runs/:id/cancel` | Cancel an unfinished run, body `{ reason? }`. `409 NOT_CANCELLABLE` |
 | `POST` | `/api/v1/agent/runs/:id/retry` | Re-execute a `failed`/`cancelled` run as a new `queued` run (`retryOfRunId` → the original), enqueued on `agent-runs` under the requester's re-resolved rights. Only the goal's latest attempt, only while nothing on the goal is in flight — at most one new execution per request. `201` `{ goalId, runId, agentName, status, retryOfRunId }`; `404` unknown or other-tenant run; `409` not retryable, in flight, effect already recorded (`RUN_EFFECT_RECORDED`), superseded, goal closed or busy, intent not active, or task unrecoverable; `423` frozen; `400` no queue adapter; `503` enqueue failed. See [agent harness](../features/agent-harness-layer.md) |
 | `GET/POST/PATCH/DELETE` | `/api/v1/agent/roles[/:name]` | Agent role library CRUD (admin) — seeded with Planner, Writer, … |
 | `GET` | `/api/v1/agent/autonomy` | Trust ledger: grants + open incidents |
-| `GET/POST` | `/api/v1/agent/autonomy/promotions[...]` | Promotion proposals; `POST :id/decide` is the only path to a higher level (admin) |
+| `GET/POST` | `/api/v1/agent/autonomy/promotions[...]` | Promotion proposals; `POST :id/decide` is the only path to a higher level (admin, signed in to LumiBase; `403 HUMAN_APPROVAL_REQUIRED` otherwise) |
 | `GET` | `/api/v1/agent/receipts` | Agent receipts (#713): read-only aggregation of runs (by status/agent, failure rate), tool calls by skill × outcome with p50 latency, approvals (status, approver, latency p50/p90/avg), vetoes, `askUser` questions, human overrides, token/USD cost, drift, incidents, autonomy grants and promotions, a daily series and the alert thresholds crossed. `?since&until` (ISO, default the last 30 days, at most 180 days; `400 VALIDATION` / `WINDOW_TOO_WIDE`). Admin (control plane). See [agent receipts](../features/agent-receipts.md) |
 | `GET` | `/api/v1/agent/receipts/export` | CSV (`text/csv`) of `?kind=runs` (default) \| `tool_calls` \| `approvals` over the same window, at most 10,000 rows (`X-Export-Rows`, `X-Export-Truncated`). Tool inputs/outputs are never exported; text cells that start with `= + - @` are prefixed with `'` |
 | `GET/PUT` | `/api/v1/agent/receipts/alerts` | Alert thresholds (`maxRunFailureRate`, `maxVetoRate`, `maxOverrideRate`, `maxApprovalLatencyP90Minutes`, `maxCostUsd`, `maxTokens`, `maxOpenDrift`, `maxIncidents`); an absent key is not checked. Stored in the `agent.receipts.alerts` setting; unknown keys or rates outside 0–1 → `400 VALIDATION` |
@@ -1785,13 +1841,14 @@ All routes mount under the authenticated chain; the token's roles are the capabi
 | `POST` | `/api/v1/locale-generation/suggestions/:id/decide` | `{ decision: 'approve', text? }` \| `{ decision: 'reject' }`. Approval writes through the reviewer's item service (RBAC, validation, revision); `{ status: 'stale' }` when the source changed or the locale was already written; `409 ALREADY_DECIDED`; `422` when the write is refused (the suggestion stays pending) |
 | `POST` | `/api/v1/locale-generation/suggestions/decide-bulk` | `{ decision, locale, ids?, jobId?, collection?, limit? ≤ 200 }` → `{ approved, rejected, stale, failed, processed, failures }` |
 | `GET/POST` | `/api/v1/agent/staged[...]` | Veto window: pending stagings enriched with `approvalId/collection/itemId/patch/agentRole` from the staging revision (null fields when the staging is gone); `POST :id/veto` discards a staging |
-| `GET` | `/api/v1/agent/approvals` | Approval inbox, newest first, at most 100 rows. `?status=pending` (default) \| `deciding` \| `approved` \| `rejected` \| `expired` \| `failed` \| `all`; any other value → `400 VALIDATION`. `askUser` questions are never listed (see `/questions`) |
-| `POST` | `/api/v1/agent/approvals/:id/decide` | Human decision on a parked action. Body `{ decision: 'approved' \| 'rejected', reason? }`; needs `approvals:decide` (403 otherwise), `404` for an unknown or other-tenant id, `409` when the approval already left `pending`. On `approved` the harness owns the state transition, so execution and the status write happen once. Execution re-resolves **the requester's** current rights and runs with `requester ∩ decider`: an approval whose requester was since revoked, demoted or removed is denied, and one with no recorded requester (parked before provenance existed) is denied with `APPROVAL_PROVENANCE_MISSING`. An approval stored with `approvalPolicy: human_required` (every [external-action tool](../features/external-action-tools.md)) is released only by a signed-in user: an API key, a connector token or an agent gets `409 EXECUTION_FAILED` carrying `HUMAN_APPROVAL_REQUIRED`, and the approval stays `pending` |
-| `POST` | `/api/v1/agent/approvals/:id/reopen` | Return a `failed` approval to `pending` so it can be decided again. Body `{ reason }` is **required** and audited; needs `approvals:decide`. A skill that reached a service and then failed is parked rather than re-offered, because retrying could repeat a non-idempotent write — this is the deliberate way back. A `veto` approval whose staged patch is already live (a commit that died after applying it) answers `409 VETO_ALREADY_APPLIED` instead, since reopening would apply it twice |
-| `POST` | `/api/v1/agent/approvals/:id/agent-decide` | Agent-as-reviewer decision (needs `review:<domain>`; self-review forbidden) |
+| `GET` | `/api/v1/agent/approvals` | Approval inbox, newest first, at most 100 rows. `?status=pending` (default) \| `deciding` \| `approved` \| `rejected` \| `expired` \| `cancelled` \| `failed` \| `all`; any other value → `400 VALIDATION`. `askUser` questions are never listed (see `/questions`) |
+| `GET/PUT` | `/api/v1/agent/approvals/policy` | Approval policy: `{ ttlHours, source, bounds, counts: { pending, pendingWithoutExpiry, expiringWithin24h, expiredLast30d }, nextExpiryAt, humanOnlySkills, findings }`. `PUT` body `{ ttlHours }` (1–2160 or `null`) sets how long approvals parked from then on wait; only an admin signed in to LumiBase (`403 HUMAN_APPROVAL_REQUIRED` for a key, a token or an agent), `400 APPROVAL_TTL_INVALID` outside the range. See [expiry](../features/agent-harness-layer.md#approvals-human-only-and-expiry) |
+| `POST` | `/api/v1/agent/approvals/:id/decide` | Human decision on a parked action. Body `{ decision: 'approved' \| 'rejected', reason? }`; needs `approvals:decide` (403 otherwise), `404` for an unknown or other-tenant id, `409` when the approval already left `pending`, `409 EXPIRED` past its `expiresAt`. A caller without a user id (any API key) gets `403 HUMAN_APPROVAL_REQUIRED` for either decision. On `approved` the harness owns the state transition, so execution and the status write happen once. Execution re-resolves **the requester's** current rights and runs with `requester ∩ decider`: an approval whose requester was since revoked, demoted or removed is denied, and one with no recorded requester (parked before provenance existed) is denied with `APPROVAL_PROVENANCE_MISSING`. An approval stored with `approvalPolicy: human_required` (every [external-action tool](../features/external-action-tools.md) and every [human-only skill](../ai-skills.md)) is released only by a signed-in user: an API key, a connector token or an agent gets `403 HUMAN_APPROVAL_REQUIRED`, and the approval stays `pending`. A human-only skill also refuses a session from a trusted external issuer's JWT |
+| `POST` | `/api/v1/agent/approvals/:id/reopen` | Return a `failed` approval to `pending` so it can be decided again. Body `{ reason }` is **required** and audited; needs `approvals:decide`. A skill that reached a service and then failed is parked rather than re-offered, because retrying could repeat a non-idempotent write — this is the deliberate way back. The approval gets a new deadline; an `expired` one cannot be reopened. A `veto` approval whose staged patch is already live (a commit that died after applying it) answers `409 VETO_ALREADY_APPLIED` instead, since reopening would apply it twice |
+| `POST` | `/api/v1/agent/approvals/:id/agent-decide` | Agent-as-reviewer decision (needs `review:<domain>`; self-review forbidden). `403 HUMAN_ONLY` for an approval only a person may decide, `409 EXPIRED` past its deadline |
 | `GET` | `/api/v1/agent/questions` | `askUser` clarification questions, newest first. `?status=pending` (default) \| `answered` \| `expired` \| `cancelled` \| `all`. Each item: `{ id, runId, goalId, toolCallId, agentName, question, options, allowFreeText, context, status, expiresAt, createdAt, answer, answeredAt, answeredBy }`. Questions are not listed by `/approvals`, and `/approvals/:id/decide` and `/reopen` answer `409 NOT_AN_APPROVAL` for a question id. See [agent harness](../features/agent-harness-layer.md#asking-a-human-askuser-710) |
-| `GET` | `/api/v1/agent/questions/:id` | One question; `404` for an unknown or other-tenant id |
-| `POST` | `/api/v1/agent/questions/:id/answer` | Answer a question and resume its `waiting_user` run. Body `{ answer }` (1–2000 chars, trimmed; one of `options` when `allowFreeText` is false). Only a signed-in user answers: any API key, site- or organization-scoped and whatever its capabilities, gets `403`. Allowed for a holder of `approvals:decide` (or control-plane admin) and for the run's requesting **user**; today only site administrators reach the route (control-plane guard), so the requester rule takes effect once backlog B207 moves it out of the control plane. The claim and the resume are one transaction. `200` with the answered question (run `succeeded`); `400` `VALIDATION` / `ANSWER_INVALID` / `ANSWER_NOT_AN_OPTION`; `403`; `404`; `409` `ALREADY_ANSWERED`, `EXPIRED`, `QUESTION_CLOSED`, `RUN_NOT_WAITING`, `REQUESTER_REVOKED` (the requester lost access; the run is failed); `423` `FROZEN` (the run is cancelled) |
+| `GET` | `/api/v1/agent/questions/:id` | One question, for an administrator or the signed-in user whose run asked it; `404` for an unknown or other-tenant id, and for a question of somebody else |
+| `POST` | `/api/v1/agent/questions/:id/answer` | Answer a question and resume its `waiting_user` run. Body `{ answer }` (1–2000 chars, trimmed; one of `options` when `allowFreeText` is false). Only a signed-in user answers: any API key, site- or organization-scoped and whatever its capabilities, gets `403`. Allowed for a holder of `approvals:decide` (or control-plane admin) and for the run's requesting **user**, who does not have to be an administrator. The claim and the resume are one transaction. `200` with the answered question (run `succeeded`); `400` `VALIDATION` / `ANSWER_INVALID` / `ANSWER_NOT_AN_OPTION`; `403`; `404`; `409` `ALREADY_ANSWERED`, `EXPIRED`, `QUESTION_CLOSED`, `RUN_NOT_WAITING`, `REQUESTER_REVOKED` (the requester lost access; the run is failed); `423` `FROZEN` (the run is cancelled) |
 | `GET/POST` | `/api/v1/agent/constitution[...]` | Versions, draft, `/compile` (NL→evaluators), `:id/dry-run`, `:id/activate` |
 | `*` | `/api/v1/agent/skills[...]` | Site Skills — playbooks injected into matching agent runs: CRUD by id or slug, `:id/activate\|archive\|draft`, `:id/versions`, `:id/versions/:version/restore`, `/import`, `/export`, `/match`. Every write needs a control-plane admin (`403 FORBIDDEN` otherwise; there is no delegated author and `riskClass` is a label only). `PATCH` takes `expectedVersion` and status actions take `version` (`409 VERSION_MISMATCH`); `DELETE` refuses a skill that was ever active (`409 SKILL_HAS_BEEN_ACTIVE`); `/import` refuses content changes to active skills unless `updateActive: true` (`ACTIVE_SKILL_CHANGE`). See [features/site-skills.md](../features/site-skills.md) |
 | `GET/PUT/DELETE` | `/api/v1/agent/tool-secrets[/:name]` | Secrets of external-action tools, per site. `GET` lists names, key version and timestamps; `PUT /:name` with `{ value }` (8 to 8192 characters) stores or replaces; `DELETE /:name` removes. No route returns a value. All need a signed-in site administrator: an API key or connector token gets `403 FORBIDDEN` even with administrative rights. `400` for an invalid name or value, `404` deleting an unknown name, `503 KEYS_UNAVAILABLE` when no `KeyProvider` is configured. See [features/external-action-tools.md](../features/external-action-tools.md) |
@@ -1845,15 +1902,15 @@ See [features/websockets-realtime.md](../features/websockets-realtime.md) for fu
 ## 9b. Push notifications
 
 Web Push (VAPID) + in-app realtime for agent events. Tenant-scoped; the VAPID
-key is a shared deployment resource. See
+key is a shared deployment resource. Needs Studio access. See
 [features/push-notifications.md](../features/push-notifications.md).
 
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/push/vapid-public-key` | Application-server public key (`404 PUSH_NOT_CONFIGURED` when unset). Same key for every tenant. |
 | `GET` | `/api/v1/push/status` | `{ vapidConfigured, realtimeAvailable, subscriptions }` for the active site. |
-| `POST` | `/api/v1/push/test` | Dispatch a one-off `test` notification to the active site (both transports). |
-| `POST` | `/api/v1/push/subscriptions` | Upsert a browser subscription: `{ endpoint, keys: { p256dh, auth } }`. |
+| `POST` | `/api/v1/push/test` | Dispatch a one-off `test` notification to the active site (both transports). Site admins only. |
+| `POST` | `/api/v1/push/subscriptions` | Upsert a browser subscription: `{ endpoint, keys: { p256dh, auth } }`. `endpoint` is a public `https` URL (`400 PUSH_ENDPOINT_NOT_ALLOWED` otherwise); 10 per person and 500 per site (`409 PUSH_SUBSCRIPTION_LIMIT`). |
 | `DELETE` | `/api/v1/push/subscriptions` | Remove a subscription by `{ endpoint }`. |
 
 ---
@@ -1891,6 +1948,12 @@ Realtime frames on the studio socket: client `doc.join` (`{ doc, grant }`),
 | `PUT` | `/api/v1/settings/:key` | Set single setting |
 | `POST` | `/api/v1/settings/export` | Export settings as JSON bundle |
 | `POST` | `/api/v1/settings/apply` | Apply settings bundle |
+
+Writing a settings key of the [feature catalog](../features/feature-lifecycle.md)
+(`contentOs`, `aiDecisions`, `release.flags`) with `POST /api/v1/settings` or
+`DELETE /api/v1/settings/:key` adds to the feature history. It answers
+`403 HUMAN_REQUIRED` when an API key or a connector token would switch on a
+`humanOnly` flag that way.
 
 ### Site configuration
 
@@ -1946,9 +2009,16 @@ Mounted at `/api/v1/editorial`. Per-collection toggle via collection
 `meta.editorialWorkflow`; `meta.requireSeparateReviewer` enforces a different
 reviewer than the author. Transitions audit `editorial_transition`.
 
+Every route needs `update` on the item, and a transition that changes `status`
+needs the right to write `status`; approving an item that has a `publishAt` needs
+the right to publish it. Approve and reject need a signed-in person: an API key
+or an impersonated session gets `403 HUMAN_REVIEWER_REQUIRED`. End-user sessions
+and users without Studio access get `403 APP_ACCESS_DENIED`. An item that changed
+during the transition answers `409 ITEM_CHANGED`.
+
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET`  | `/api/v1/editorial/reviews` | List review requests (filter by status/assignee). |
+| `GET`  | `/api/v1/editorial/reviews` | List review requests for the items the caller may read (filter by status/assignee). |
 | `POST` | `/api/v1/editorial/:collection/:id/submit-review` | Move `draft → in_review`; assign a reviewer. |
 | `POST` | `/api/v1/editorial/:collection/:id/approve` | `in_review → approved` (→ publish per workflow). |
 | `POST` | `/api/v1/editorial/:collection/:id/reject` | `in_review → rejected`. Body `{ reason }`. |
@@ -1963,14 +2033,14 @@ hard-deletes `items` + `revisions` while **preserving** the tamper-evident
 |--------|------|-------------|
 | `POST` | `/api/v1/admin/erasure` | Create an erasure request. Body `{ collection, filter }` + reason. Stores a subject hash, never plaintext. |
 | `POST` | `/api/v1/admin/erasure/:id/confirm` | Second-admin confirmation (dual-control). |
-| `POST` | `/api/v1/admin/erasure/:id/execute` | Execute the confirmed erasure; audits `data_erased` with `recordCount`. |
+| `POST` | `/api/v1/admin/erasure/:id/execute` | Execute the confirmed erasure; audits `data_erased` with `recordCount`. Also removes the items from the search engine and returns the outcome as `search`; when a removal was not confirmed the request is `failed`, and calling `execute` again retries only that. |
 
 ### Field access log & Subject Access Request
 
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET`  | `/api/v1/admin/field-access-log` | Query decrypted-read audit of `pii`/`phi` fields (never values). |
-| `POST` | `/api/v1/admin/sar/export` | Subject Access Request: export one subject's decrypted records + provenance. Forces a `field_access_log` entry (Req 13.2). |
+| `POST` | `/api/v1/admin/sar/export` | Subject Access Request: export one subject's decrypted records + provenance. Forces a `field_access_log` entry (Req 13.2). The scope `forms:submissions` is paged: send `nextCursor` back as `cursor`. |
 
 ---
 
@@ -2023,7 +2093,7 @@ minutes.
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/api/v1/pageviews/:site_id/hit` | Public beacon; bot/DNT/GPC-filtered, rate-limited; returns `204` |
-| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Authenticated daily views/uniques for a range |
+| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Daily views/uniques for a range. Site admin only; `400 INVALID_QUERY` when the range is over 366 days or `to` is before `from` |
 
 ---
 
@@ -2052,6 +2122,26 @@ Site-admin scope (`requireSiteAdmin`). Backed by the shared EmailService
 exactly one of `templateKey` or `inline: { subject, html?, text? }` `}`.
 Returns `502 DELIVERY_FAILED`, `404 NOT_FOUND` (template), or
 `503 EMAIL_NOT_CONFIGURED` (degraded mode).
+
+### Forms (epic #870)
+
+Guide: [features/forms.md](../features/forms.md). `:formId` is the id or the key. The two public routes never read a token; staff routes check the rights `lumibase_forms` and `lumibase_form_submissions`. While the release flag `forms` is off, all of them answer `404 NOT_FOUND`, except the status check once forms are released.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/forms/:formId/public` | public | The form as a visitor may see it: fields, consent text and version, thank-you text, human check. No recipients, retention or spam settings. Cacheable when `?site=` names the site. `404` for a draft, `410 FORM_CLOSED`, `429 RATE_LIMITED` |
+| `POST` | `/api/v1/forms/:formId/submissions` | public | Send an answer: `{ data, consent?, challengeToken?, idempotencyKey?, elapsedMs?, website? }`. `201 { id }`; `422 VALIDATION` with `field` = `data.<name>`; `422 CONSENT_OUTDATED`, `CHALLENGE_FAILED`; `403 ORIGIN_NOT_ALLOWED`; `413 PAYLOAD_TOO_LARGE`; `429 RATE_LIMITED` (per IP, per form, or per site and day); `503 RATE_LIMIT_UNAVAILABLE`, `CHALLENGE_UNAVAILABLE` |
+| `GET` | `/api/v1/forms/status` | site admin | Whether forms work here: `released`, `enabled`, the worst `status`, `checks` with a `code` each, and `counts`. Answers while forms are off for the site |
+| `GET` | `/api/v1/forms` | staff | Forms, with the number of answers per status in `meta.counts` |
+| `POST` | `/api/v1/forms` | staff | Create a form. `409 KEY_TAKEN`; `422 ENCRYPTION_UNAVAILABLE` when it opens with personal questions and no key is configured |
+| `GET` | `/api/v1/forms/:id` | staff | One form |
+| `PATCH` | `/api/v1/forms/:id` | staff | Change a form. A changed consent text becomes a new version |
+| `DELETE` | `/api/v1/forms/:id` | staff | Delete a form and its answers (audited) |
+| `GET` | `/api/v1/forms/:id/submissions` | staff | Answers, newest first: `?status=&from=&to=&cursor=&limit=`. Personal data is `[masked]`; `?reveal=true` needs `read_decrypted` and is audited |
+| `GET` | `/api/v1/forms/:id/submissions/export` | staff | `?format=csv` or `json`, same filters and masking (audited). A large export stops early; continue with `?cursor=` from the header `X-LumiBase-Next-Cursor` |
+| `PATCH` | `/api/v1/forms/:id/submissions/:submissionId` | staff | `{ status }`: `received`, `processed` or `spam` (audited) |
+| `DELETE` | `/api/v1/forms/:id/submissions/:submissionId` | staff | Delete one answer (audited) |
+| `POST` | `/api/v1/forms/block/install` | site admin | Add the `form_embed` block collection (idempotent). `409 COLLECTION_EXISTS` when the site has its own collection of that name |
 
 ### Memberships & newsletters (epic #672)
 
@@ -2418,7 +2508,7 @@ Public (no session; signature-verified; the site and integration are in the path
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/commands` | Slash command → ephemeral "Working on it…", answer via `response_url` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/interactions` | Approve / Reject buttons → `POST /ai/approvals/:id/decide` as the clicking user's link |
 | `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → synchronous Copilot result (`+ threadId`). The same signed request sent again is `409 DUPLICATE_DELIVERY`; optional `X-Lumibase-Delivery` also dedupes a retry signed again |
-| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → decided as the linked user |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → decided as the linked user. The caller states who decides, so this cannot approve a [human-only skill](../ai-skills.md) (`403 HUMAN_APPROVAL_REQUIRED`) |
 
 Signatures: Slack `X-Slack-Signature: v0=hex(HMAC-SHA256(secret, "v0:" + ts + ":" + body))`
 with `X-Slack-Request-Timestamp`; webhook `X-Lumibase-Signature: v1=hex(HMAC-SHA256(secret, ts + "." + body))`
@@ -2508,7 +2598,8 @@ the assigned arms, never the visitor id. See
 |--------|------|-------------|
 | `GET` | `/api/v1/utils/health` | Health check (DB, cache, storage, search, queue) |
 | `GET` | `/api/v1/utils/version` | API version info |
-| `POST` | `/api/v1/utils/render-template` | Render a display template server-side |
+| `POST` | `/api/v1/utils/render-template` | Render a display template server-side. Needs a signed-in user or an API key |
+| `POST` | `/api/v1/utils/revalidate` | Send cache tags `{ tags }` to the revalidation targets of the site. Site admins only |
 | `POST` | `/api/v1/utils/jsonata/test` | Evaluate JSONata expression |
 | `GET` | `/api/v1/metrics` | Prometheus metrics (Docker mode only) |
 | `GET` | `/api/v1/openapi.json` | Live OpenAPI 3.1 document for the caller's site and permissions — `404` until enabled |

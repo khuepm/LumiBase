@@ -1,0 +1,79 @@
+{
+  "epic": "E16",
+  "release": "2.7.0",
+  "status": "shipped",
+  "features": [], "flags": [],
+  "files": {
+    "live": "apps/cms/src/__tests__/search-live-check.db.integration.test.ts",
+    "callers": "apps/cms/src/__tests__/search-callers.db.integration.test.ts",
+    "ids": "apps/cms/src/services/__tests__/item-readable-ids.db.integration.test.ts",
+    "route": "apps/cms/src/routes/__tests__/search.test.ts",
+    "hidden": "apps/cms/src/routes/__tests__/search-hidden-fields.test.ts",
+    "locale": "apps/cms/src/__tests__/search-locale.db.integration.test.ts",
+    "erasure": "apps/cms/src/__tests__/search-erasure.db.integration.test.ts",
+    "encrypted": "apps/cms/src/__tests__/search-encrypted-fields.db.integration.test.ts",
+    "orphans": "apps/cms/src/__tests__/search-reindex-orphans.db.integration.test.ts",
+    "upgrade": "apps/cms/src/__tests__/search-reindex-upgrade.db.integration.test.ts",
+    "engine": "apps/cms/src/__tests__/search-real-engine.db.integration.test.ts",
+    "palette": "apps/studio/src/components/__tests__/search-palette.test.tsx"
+  },
+  "requirements": {
+    "1.1": { "tests": ["live :: an item that left the row rule while indexing failed", "live :: a document naming an item of another site or another collection", "callers :: more readable collections than one search covers"] },
+    "1.2": { "tests": ["live :: a soft-deleted item whose document could not be removed, for a caller %s", "live :: a hard-deleted item whose document could not be removed", "live :: a document naming an item of another site or another collection", "callers :: a right that was taken away", "callers :: a deleted branch of a tree whose documents could not be removed"] },
+    "1.3": { "tests": ["ids :: agrees with list() for the rule %j", "live :: a rule on a system column: %j", "live :: a `status` key inside the data is not the status of the item", "callers :: a rule on the current user", "callers :: a rule on the current time", "callers :: a rule on a typed value: %j", "callers :: publication dates count exactly as they do for the items API", "ids :: applies the publication cohort of the service"] },
+    "1.4": { "tests": ["live :: a soft-deleted item whose document could not be removed, for a caller %s", "callers :: anonymous visitors, API keys and end users, each with their own credential", "callers :: an API key without a policy finds nothing"] },
+    "1.5": { "tests": ["ids :: keeps ids of this site and this collection only", "live :: a document naming an item of another site or another collection"] },
+    "1.6": { "tests": ["live :: keeps masking the fields of the hits that remain", "live :: searching in a language", "hidden", "locale"] },
+    "1.7": { "noTest": "A stated limit of group 1 (hit content is the indexed snapshot); it is closed by requirement 9 in v2.8.0." },
+
+    "2.1": { "tests": ["route :: answers 503 without hits when the check fails for the collection searched"] },
+    "2.2": { "tests": ["route :: names the collection whose check failed in a cross-collection search", "route :: names the collection the engine failed on, but not one that was never indexed", "route :: never names a collection the caller cannot read", "route :: answers 503 when %s fails for every collection searched", "route :: stays 200 and empty when there was nothing to search, whatever the engine does", "route :: stays 200 when the only collection that did not fail was never indexed", "palette :: says which collections are missing from the results"] },
+    "2.3": { "tests": ["route :: does not run without hits"] },
+    "2.4": { "tests": ["route :: still answers 503 when the engine fails", "route :: 503s when no search provider is configured"] },
+
+    "3.1": { "tests": ["callers :: a full page of 200 hits, and no larger one", "callers :: checks 200 hits with as many queries as one hit"], "gaps": ["No case shows a short page next to its following page: with hits dropped, the next offset returns no hit twice and the engine is asked once per collection. [owner: orchestrator]"] },
+    "3.2": { "tests": ["live :: the total of a restricted caller counts only the hits returned", "route :: total for %s", "hidden :: a row rule alone also hides the engine total"] },
+    "3.3": { "tests": ["route :: total for %s"] },
+    "3.4": { "tests": ["route :: names the collection whose check failed in a cross-collection search", "callers :: more readable collections than one search covers"] },
+    "3.5": { "tests": ["route :: total for %s"] },
+    "3.6": { "tests": ["route :: total for %s", "route :: names the collection whose check failed in a cross-collection search"] },
+
+    "4.1": { "tests": ["callers :: checks 200 hits with as many queries as one hit", "callers :: a full page of 200 hits, and no larger one", "ids :: refuses more than 500 ids, an unknown collection and a caller without read"] },
+    "4.2": { "noTest": "Parallel execution inside one Promise.all is a property of the code shape; the result is covered by the cross-collection cases." },
+    "4.3": { "tests": ["ids :: without a rule, keeps the live items of the collection and nothing else"], "noTest": "That the query selects only the id is checked by reading; no test inspects the statement." },
+    "4.4": { "noTest": "A measurement recorded in the implementer's report and in review-log.md (one million rows), not a test." },
+
+    "5.1": { "tests": ["upgrade :: through the API"], "noTest": "No migration, variable or flag is added; an index written before the upgrade is used as it is." },
+    "5.2": { "noTest": "Absence of a switch; nothing reads a setting on this path." },
+    "5.3": { "noTest": "Rollback is a redeploy of the previous code; no data is written by group 1." },
+    "5.4": { "noTest": "Documentation, OpenAPI and SDK types; the docs i18n gates cover the en/vi pair." },
+    "5.5": { "tests": ["upgrade :: through the API", "upgrade :: through the command line"] },
+
+    "5b.1": { "tests": ["erasure :: erasure (${action}) removes the document", "erasure :: retention (${action}) removes the document", "erasure :: asks the engine and the queue; a refused job counts as not confirmed", "erasure :: the admin route hands the engine and the queue of the runtime to the service", "engine :: an erasure removes the documents of its items only"] },
+    "5b.2": { "tests": ["erasure :: an index job that outlives the key of its record does not bring the document back", "encrypted :: a reindex goes past an item whose key was destroyed"] },
+    "5b.3": { "tests": ["erasure :: asks the engine and the queue; a refused job counts as not confirmed", "erasure :: retention with the engine down: rows go, and the audit entry lists the ids"] },
+    "5b.4": { "tests": ["erasure :: erasure (%s) with the engine down: rows erased, request failed, executing again finishes it", "erasure :: a retry only removes documents: rows that match the filter by then are kept, and the evidence is not rewritten", "erasure :: a retry removes the document when the id is in use in another collection only", "erasure :: a retry leaves the document of a new item that took the id"] },
+    "5b.5": { "tests": ["erasure :: retention with the engine down: rows go, and the audit entry lists the ids"] },
+    "5b.6": { "tests": ["erasure :: asks the engine and the queue; a refused job counts as not confirmed"] },
+    "5b.7": { "tests": ["erasure :: an index job that outlives the key of its record does not bring the document back", "encrypted :: is taken out of a job queued before an item lost its key"] },
+    "5b.8": { "noTest": "No migration is added; the migration journal test would show one." },
+
+    "5c.1": { "tests": ["encrypted :: is left out of the document whoever writes the item, and on a reindex", "encrypted :: is left out of the documents of a bulk write", "encrypted :: an item is not indexed while the schema of its collection is unavailable", "encrypted :: a collection without encrypted fields keeps its documents and hits"] },
+    "5c.2": { "tests": ["encrypted :: is left out of an index job, and taken out of a job queued with it", "encrypted :: is taken out of a job queued before an item lost its key"] },
+    "5c.3": { "tests": ["encrypted :: is left out of search in a language"] },
+    "5c.4": { "tests": ["encrypted :: is returned without it to %s"] },
+    "5c.5": { "tests": ["encrypted :: cannot be filtered or sorted on by %s"] },
+    "5c.6": { "tests": ["upgrade :: through the API"], "noTest": "The upgrade note and the CHANGELOG entry are documentation." },
+    "5c.7": { "noTest": "No migration is added; the migration journal test would show one." },
+
+    "5d.1": { "tests": ["orphans :: removes the documents of deleted, erased and unknown items, in a collection without languages", "upgrade :: through the API", "upgrade :: through the command line"] },
+    "5d.2": { "tests": ["orphans :: reaches every document of an index larger than one search result", "engine :: a reindex keeps every live document and no other, above 1000 documents"], "gaps": ["The real-engine test runs only where MEILI_TEST_HOST is set, and no workflow sets it; in CI the engine's paging limit is proven on a fake. [owner: orchestrator]"] },
+    "5d.3": { "tests": ["orphans :: one listing per request", "orphans :: a page of which no item was accepted is not a success, and the same cursor continues"] },
+    "5d.4": { "tests": ["orphans :: does the same when the engine applies deletes later: %o", "orphans :: checks an index that shrinks during the scan again", "upgrade :: keeps the document of an item created while the scan runs", "upgrade :: an item deleted while the scan runs leaves no document", "upgrade :: two reindexes at once end complete and keep every live document"] },
+    "5d.5": { "tests": ["orphans :: says so when the index never settles", "orphans :: a removal the engine refuses is not a success, and the same call finishes it", "orphans :: counts the items the engine did not accept", "orphans :: a provider that cannot list its documents answers partial", "orphans :: a collection that was never indexed is complete"] },
+    "5d.6": { "tests": ["orphans :: keeps to its own site", "orphans :: keeps to its own collection", "orphans :: the scan needs a collection of the site (%s)"] },
+    "5d.7": { "noTest": "No migration is added; the migration journal test would show one." },
+
+    "6.1, 6.2, 7.1, 7.2, 7.3, 8.1, 8.2, 8.3, 9.1, 9.2, 10.1": { "noTest": "Group 2, planned for v2.8.0 and not built in v2.7.0. Its tasks are a table (G2-T1 to G2-T6) without tests; the test plan is written when the group starts." }
+  }
+}

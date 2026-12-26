@@ -46,64 +46,111 @@ export type TemplateVars = Record<string, string | number | boolean | null | und
 
 // ── Engine ────────────────────────────────────────────────────────────
 
-const TRIPLE_RE = /\{\{\{\s*([\w.]+)\s*\}\}\}/g;
+/** Raw insertion. Exported so a caller can refuse it for untrusted variables. */
+export const TRIPLE_RE = /\{\{\{\s*([\w.]+)\s*\}\}\}/g;
+/** Either form in one scan, so an inserted value is never read as template code. */
+export const PLACEHOLDER_RE = /\{\{\{\s*([\w.]+)\s*\}\}\}|\{\{\s*([\w.]+)\s*\}\}/g;
+/** Where a layout takes the body. */
+const CONTENT_SLOT = /\{\{\{?\s*content\s*\}?\}\}/;
 const DOUBLE_RE = /\{\{\s*([\w.]+)\s*\}\}/g;
+
+/** Thrown instead of building an email larger than the caller's `maxChars`. */
+export class TemplateTooLargeError extends Error {
+  constructor(readonly maxChars: number) {
+    super(`The rendered email is larger than ${maxChars} characters.`);
+    this.name = 'TemplateTooLargeError';
+  }
+}
+
+export interface RenderLimits {
+  /**
+   * Most characters the subject, the HTML and the text may each hold once every
+   * placeholder is filled. A template repeats a placeholder as often as its
+   * author likes, so the size of the result is `placeholders × value length`,
+   * and nothing else bounds it before the string exists.
+   */
+  readonly maxChars: number;
+}
 
 /**
  * Render a template (optionally wrapped in a layout) against `vars`.
  *
- * The `content` slot in the layout is filled with the rendered template body
- * *before* the layout itself is substituted, so a layout may also reference
- * shared variables (e.g. `{{siteName}}`) from the same `vars` map.
+ * The layout is filled *around* the rendered body: it may reference shared
+ * variables (e.g. `{{siteName}}`) from the same `vars` map, and the body, which
+ * already contains data, is not scanned for placeholders again.
+ *
+ * With `limits`, it throws {@link TemplateTooLargeError} as soon as a part
+ * would pass `maxChars`, before that part is assembled.
  */
 export function renderTemplate(
   template: RenderTemplateInput,
   layout: RenderLayoutInput | null,
   vars: TemplateVars,
+  limits?: RenderLimits,
 ): RenderedEmail {
   const missing = new Set<string>();
+  const max = limits?.maxChars ?? Infinity;
+  const tooLarge = () => new TemplateTooLargeError(max);
+  // One escape per variable, however often it is used.
+  const escaped = new Map<string, string>();
 
-  const subject = substitute(template.subject, vars, missing);
-  const renderedBody = substitute(template.bodyHtml, vars, missing);
+  const subject = substitute(template.subject, vars, missing, max, escaped);
+  const renderedBody = substitute(template.bodyHtml, vars, missing, max, escaped);
 
   let html: string;
   if (layout) {
-    // Inject the rendered body into the layout's content slot first, then
-    // substitute the layout's own variables. `{{content}}` is treated as raw
-    // (the body is already escaped/trusted at this point).
-    const composed = layout.html.replace(/\{\{\{?\s*content\s*\}?\}\}/g, () => renderedBody);
-    html = substitute(composed, vars, missing);
+    // Every content slot takes a copy of the body.
+    const parts = layout.html.split(CONTENT_SLOT);
+    let size = renderedBody.length * (parts.length - 1);
+    if (size > max) throw tooLarge();
+    const filled = parts.map((part) => {
+      const out = substitute(part, vars, missing, max - size, escaped, max);
+      size += out.length;
+      return out;
+    });
+    html = filled.join(renderedBody);
   } else {
     html = renderedBody;
   }
 
   const text = template.bodyText
-    ? substitute(template.bodyText, vars, missing)
+    ? substitute(template.bodyText, vars, missing, max, escaped)
     : htmlToText(html);
 
   return { subject, html, text, missing: [...missing] };
 }
 
 /**
- * Apply triple-brace (raw) then double-brace (escaped) substitution. Records
- * any referenced variable not present in `vars` into `missing`.
+ * Replace every placeholder in one pass: triple braces raw, double braces
+ * escaped. Records any referenced variable not present in `vars` into `missing`.
+ * The size of the result is counted while it is collected, so a result over
+ * `room` is refused before `replace` concatenates it.
  */
-function substitute(input: string, vars: TemplateVars, missing: Set<string>): string {
-  const withRaw = input.replace(TRIPLE_RE, (_m, name: string) => {
-    if (name === 'content') return _m; // handled separately by the layout pass
+function substitute(
+  input: string,
+  vars: TemplateVars,
+  missing: Set<string>,
+  room: number,
+  escaped: Map<string, string>,
+  reported = room,
+): string {
+  let size = input.length;
+  if (size > room) throw new TemplateTooLargeError(reported);
+  return input.replace(PLACEHOLDER_RE, (match, raw: string | undefined, plain: string | undefined) => {
+    const name = (raw ?? plain)!;
+    if (name === 'content') return match; // the layout slot
+    let value = '';
     if (!(name in vars)) {
       missing.add(name);
-      return '';
+    } else if (raw !== undefined) {
+      value = stringify(vars[name]);
+    } else {
+      value = escaped.get(name) ?? escapeHtml(stringify(vars[name]));
+      escaped.set(name, value);
     }
-    return stringify(vars[name]);
-  });
-  return withRaw.replace(DOUBLE_RE, (_m, name: string) => {
-    if (name === 'content') return _m;
-    if (!(name in vars)) {
-      missing.add(name);
-      return '';
-    }
-    return escapeHtml(stringify(vars[name]));
+    size += value.length - match.length;
+    if (size > room) throw new TemplateTooLargeError(reported);
+    return value;
   });
 }
 
@@ -195,6 +242,9 @@ function stripTags(input: string): string {
   let out = '';
   let i = 0;
   const n = input.length;
+  // Made once, on the first raw-text tag: lower-casing the whole input for each
+  // one made a body of many small `<script>` blocks cost its length squared.
+  let lower: string | undefined;
   while (i < n) {
     const ch = input[i];
     if (ch !== '<') {
@@ -214,7 +264,7 @@ function stripTags(input: string): string {
       // Discard everything until the matching close tag (case-insensitive),
       // or to end-of-input if it never closes.
       const closeTag = `</${name}`;
-      const lower = input.toLowerCase();
+      lower ??= input.toLowerCase();
       const rawEnd = lower.indexOf(closeTag, end + 1);
       if (rawEnd === -1) {
         i = n; // unterminated raw block — drop the rest

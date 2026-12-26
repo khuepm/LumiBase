@@ -1,14 +1,14 @@
 ---
-version: 9
-lastUpdated: 2026-12-03T22:14:53.461Z
+version: 11
+lastUpdated: 2026-12-25T07:19:03.385Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 016155f8d8fe25ba
+sourceHash: a06700693964fd10
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T22:14:53.461Z
-codeVerifiedHash: 016155f8d8fe25ba
-codeVerifiedClaims: 32
+codeVerified: 2026-12-25T08:02:42.984Z
+codeVerifiedHash: a06700693964fd10
+codeVerifiedClaims: 34
 ---
 
 # Route guards — the `/api/v1` security chain
@@ -55,6 +55,13 @@ Mỗi lớp trả lời một câu hỏi, theo thứ tự:
 4. **Các bề mặt điều phối động (extensions, agent harness, flows) là
    control-plane.** Bất cứ thứ gì nạp và thực thi mã đã lưu hoặc thay đổi
    trạng thái agent đòi hỏi một principal admin trước khi handler chạy.
+   Một ngoại lệ đóng (#1116): API key theo agent qua được cả hai guard ngoài với
+   các route trong `AGENT_SCOPED_ROUTES`
+   (`services/agent-scoped-credential.ts`), khớp theo method và toàn bộ đường
+   dẫn, khi flag của nó đang bật. `agentRouter` hỏi lại đúng câu đó một lần nữa.
+   Route mới dưới `/api/v1/agent` phải được liệt kê ở đó là mở, hoặc trong
+   `AGENT_SCOPE_DENIED_ROUTES` là đóng; nếu không `agent-scoped-route-matrix` sẽ
+   đỏ. Xem [hợp đồng agent run](../features/agent-run-contract.md).
 5. **Thay đổi admin-plane được audit theo tiền tố (#988).** Mọi POST / PUT /
    PATCH / DELETE thành công dưới một tiền tố trong `ADMIN_CHANGE_AUDIT_PREFIXES`
    (`middleware/admin-change-audit.ts`) ghi một dòng audit `admin_change`:
@@ -68,6 +75,15 @@ Mỗi lớp trả lời một câu hỏi, theo thứ tự:
 6. **Bề mặt có tác dụng xuất bản cần permission, không chỉ quyền vào Studio.**
    `/api/v1/pages` ghi các dòng mà deliver API phát công khai, nên nó kiểm
    `lumibase_pages::<action>` (#986) thay vì tin vào `appAccess`.
+7. **Route mới mặc định không trả lời ai.** Test
+   `route-authz-sweep.db.integration.test.ts` gọi mọi route đã mount với tư cách
+   member không có quyền, end user, và API key không có policy. Route trả lời một
+   trong số đó phải có trong `route-authz-allowlist.ts` kèm lý do. Hãy thêm kiểm
+   tra trước; chỉ ghi vào danh sách khi route mở có chủ ý. Dòng không còn đúng
+   cũng làm test đỏ.
+8. **Kiểm tra phụ thuộc vào row thì nằm trong service.** Editorial review và
+   release hỏi `content-workflow-caller.ts` về quyền của người gọi trên từng item,
+   nên scheduler, agent và route nhận cùng một câu trả lời.
 
 ## Các test tripwire
 

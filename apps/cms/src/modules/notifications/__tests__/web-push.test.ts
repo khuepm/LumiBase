@@ -1,12 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   base64urlToBytes,
   bytesToBase64url,
   createVapidJwt,
   encryptPayload,
+  PUSH_ENDPOINT_MAX_LENGTH,
+  pushEndpointProblem,
   readVapidKeys,
+  sendWebPush,
   type VapidKeys,
 } from '../web-push';
+import { configureOutboundGuard } from '../../../services/ssrf-guard';
 
 /**
  * Web Push crypto unit tests (push-noti feature). The deterministic pieces are
@@ -112,5 +116,94 @@ describe('encryptPayload (RFC 8291 aes128gcm)', () => {
     expect(rs).toBe(4096);
     // keyid is a valid uncompressed point (0x04 prefix).
     expect(body[21]).toBe(0x04);
+  });
+});
+
+describe('pushEndpointProblem', () => {
+  it.each([
+    'https://fcm.googleapis.com/fcm/send/abc',
+    'https://updates.push.services.mozilla.com/wpush/v2/abc',
+    'https://web.push.apple.com/abc',
+  ])('accepts %s', (endpoint) => {
+    expect(pushEndpointProblem(endpoint)).toBeNull();
+  });
+
+  it.each([
+    ['plain http', 'http://push.example/abc'],
+    ['loopback', 'https://127.0.0.1/abc'],
+    ['localhost', 'https://localhost:8443/abc'],
+    ['a private network', 'https://10.0.0.5/abc'],
+    ['the metadata address', 'https://169.254.169.254/latest/meta-data/'],
+    ['an IPv6 loopback', 'https://[::1]/abc'],
+    ['an IPv4-mapped private address', 'https://[::ffff:10.0.0.5]/abc'],
+    ['credentials in the URL', 'https://user:pass@push.example/abc'],
+    ['another scheme', 'file:///etc/passwd'],
+    ['something that is not a URL', 'not a url'],
+    ['an endpoint that is too long', `https://push.example/${'a'.repeat(PUSH_ENDPOINT_MAX_LENGTH)}`],
+  ])('refuses %s', (_name, endpoint) => {
+    expect(pushEndpointProblem(endpoint)).toEqual(expect.any(String));
+  });
+});
+
+describe('sendWebPush', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** A subscription with real client keys, as a browser would send them. */
+  async function subscription(endpoint: string) {
+    const pair = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
+    const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+    return {
+      endpoint,
+      p256dh: bytesToBase64url(raw as Uint8Array<ArrayBuffer>),
+      auth: bytesToBase64url(crypto.getRandomValues(new Uint8Array(16))),
+    };
+  }
+
+  it('sends nothing to an address inside the network, and reports the row as gone', async () => {
+    const vapid = await generateVapid();
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 201 }));
+    for (const endpoint of ['http://169.254.169.254/latest/meta-data/', 'https://127.0.0.1:6379/', 'https://10.0.0.5/admin', 'http://push.example/abc']) {
+      const result = await sendWebPush(await subscription(endpoint), '{}', vapid);
+      expect(result, endpoint).toMatchObject({ ok: false, status: 0, expired: true });
+    }
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing to a name that resolves to an address inside the network', async () => {
+    const vapid = await generateVapid();
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 201 }));
+    const pinned = vi.fn(async () => new Response(null, { status: 201 }));
+    let address = '10.0.0.5';
+    configureOutboundGuard({ transport: { resolve: async () => [address], fetch: pinned } });
+    try {
+      const target = await subscription('https://push.example/abc');
+      // Not reported as gone: a name can resolve wrongly for a while.
+      expect(await sendWebPush(target, '{}', vapid)).toMatchObject({ ok: false, expired: false });
+      expect(pinned).not.toHaveBeenCalled();
+      address = '93.184.216.34';
+      expect(await sendWebPush(target, '{}', vapid)).toMatchObject({ ok: true });
+      expect(pinned).toHaveBeenCalledTimes(1);
+      expect(fetched).not.toHaveBeenCalled();
+    } finally {
+      configureOutboundGuard({ transport: null });
+    }
+  });
+
+  it('posts to a public endpoint without following redirects, with a time limit', async () => {
+    const vapid = await generateVapid();
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ignored', { status: 201 }));
+    const result = await sendWebPush(await subscription('https://push.example/abc'), '{"a":1}', vapid);
+    expect(result).toEqual({ ok: true, status: 201, expired: false });
+    expect(fetched).toHaveBeenCalledTimes(1);
+    const [url, init] = fetched.mock.calls[0]!;
+    expect(String(url)).toBe('https://push.example/abc');
+    expect(init).toMatchObject({ method: 'POST', redirect: 'error' });
+    expect(init!.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('a push service that says the subscription is gone marks it expired', async () => {
+    const vapid = await generateVapid();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 410 }));
+    expect(await sendWebPush(await subscription('https://push.example/abc'), '{}', vapid)).toMatchObject({ ok: false, status: 410, expired: true });
   });
 });

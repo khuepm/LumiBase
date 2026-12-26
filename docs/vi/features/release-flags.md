@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-11-28T18:08:36.118Z
+version: 9
+lastUpdated: 2026-12-25T01:50:58.518Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7bd5b241f7da2b58
+sourceHash: ebcd54e99afb14b9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-28T18:08:36.118Z
-codeVerifiedHash: 7bd5b241f7da2b58
+codeVerified: 2026-12-25T01:50:58.518Z
+codeVerifiedHash: ebcd54e99afb14b9
 codeVerifiedClaims: 50
 ---
 
@@ -203,7 +203,7 @@ manifest đã chấp nhận vẫn có hiệu lực. `/metrics` có
 | Phương thức và đường dẫn | Ai | Mục đích |
 |---|---|---|
 | `GET /api/v1/release-flags` | Mọi thành viên | Thành viên chỉ nhận `{ key, enabled }` của các flag đã phát hành, nên key chưa phát hành vẫn bị ẩn; admin của site nhận mọi flag kèm stage, nguồn quyết định, owner và ngày gỡ. |
-| `PUT /api/v1/release-flags/site` | Admin của site | `{ "flags": { "<key>": true \| false \| null } }`. `null` xoá lựa chọn. |
+| `PUT /api/v1/release-flags/site` | Admin của site | `{ "flags": { "<key>": true \| false \| null } }`. `null` xoá lựa chọn. API key hoặc token của connector nhận `403 HUMAN_REQUIRED` khi bật một flag `humanOnly`. Mỗi thay đổi được ghi vào [lịch sử tính năng](feature-lifecycle.md#lịch-sử-và-hoàn-tác). |
 | `GET /api/v1/orgs/{orgId}/release-flags` | Thành viên organization (`org:read`), kể cả key `lbo_` | Các flag mà organization đặt mặc định được, kèm trạng thái phát hành của deployment, `siteDefault` và `organizationValue` của organization. Vai trò không có `org:settings:write` chỉ thấy flag đã phát hành. |
 | `PUT /api/v1/orgs/{orgId}/release-flags` | Owner hoặc admin của organization (`org:settings:write`), là người | `{ "flags": { "<key>": true \| false \| null } }`. `null` xoá mặc định. Từ chối `UNKNOWN_FLAG`, `NOT_SITE_TOGGLE` và `NOT_ORGANIZATION_DEFAULT` (công tắc có từ trước registry). Key organization nhận `403`, như các settings khác của organization. |
 | `GET /api/v1/release-flags/manifest` | Bootstrap admin | Manifest đã chấp nhận (kèm `trusted`: khoá ký còn được tin cậy hay không), các key id được tin cậy, kết quả lần pull gần nhất. |
@@ -272,6 +272,16 @@ Quy tắc cho một flag mới:
    nên mọi migration nằm sau một flag phải là thay đổi cộng thêm và an toàn khi
    tính năng đang tắt.
 3. Khi tính năng đã phổ biến, xoá flag và các chỗ kiểm tra nó.
+4. Những việc bảo vệ con người không được hỏi flag. [Biểu mẫu](./forms.md) vẫn chạy
+   lưu giữ, yêu cầu xoá, yêu cầu truy cập và xoay khoá khi flag tắt.
+5. Mỗi flag thuộc về đúng một tính năng của
+   [feature catalog](feature-lifecycle.md). Một test sẽ fail với flag không có
+   tính năng.
+6. Đặt `humanOnly: true` cho flag quyết định con người giám sát agent chặt tới
+   đâu. Khi đó chỉ admin của site đã đăng nhập mới bật được, agent không đề xuất
+   được, và organization không đặt mặc định cho nó được. Ai có quyền đổi flag vẫn
+   tắt được nó. Hiện nay gồm `content-os.agent-review`, `content-os.veto-window`,
+   `feature-lifecycle.agent-writes` và `agent-runs.scoped-credentials`.
 
 ## Các công tắc có sẵn
 

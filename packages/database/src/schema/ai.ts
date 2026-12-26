@@ -229,6 +229,14 @@ export const agentGoals = pgTable(
      * sorts first: a new goal is served before anything already looked at.
      */
     dispatchAttemptedAt: timestamp('dispatch_attempted_at'),
+    /**
+     * `agent_scope` of the scoped API key that submitted this goal; null when no
+     * scoped key did. This is the ownership a scoped key's reads and cancels are
+     * filtered by. Plain text, no FK: run history outlives the key.
+     */
+    ownerAgent: text('owner_agent'),
+    /** Client-chosen idempotency key for submitting this goal, unique per site and owner. */
+    dispatchKey: text('dispatch_key'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -242,6 +250,13 @@ export const agentGoals = pgTable(
       t.siteId,
       t.dispatchAttemptedAt,
     ),
+    siteOwnerCreatedIdx: index('agent_goals_site_owner_created_idx')
+      .on(t.siteId, t.ownerAgent, t.createdAt.desc(), t.id.desc())
+      .where(sql`${t.ownerAgent} is not null`),
+    /** `''` is not a valid agent scope, so unowned goals never share a namespace with a scoped key. */
+    dispatchKeyUnique: uniqueIndex('agent_goals_dispatch_key_unique')
+      .on(t.siteId, sql`coalesce(${t.ownerAgent}, '')`, t.dispatchKey)
+      .where(sql`${t.dispatchKey} is not null`),
   }),
 );
 
@@ -265,6 +280,13 @@ export const agentRuns = pgTable(
     metrics: jsonb('metrics').default({}).notNull(),
     error: text('error'),
     retryOfRunId: text('retry_of_run_id'),
+    /**
+     * `agent_scope` of the scoped key whose authority this run executes under;
+     * null when it executes as anyone else (an admin's retry included). Only a run
+     * with this set shows its tool inputs and outputs to that scoped key, so an
+     * insert that forgets it withholds them.
+     */
+    principalAgentScope: text('principal_agent_scope'),
     startedAt: timestamp('started_at').defaultNow().notNull(),
     finishedAt: timestamp('finished_at'),
     createdAt: createdAt(),
@@ -273,6 +295,8 @@ export const agentRuns = pgTable(
   (t) => ({
     siteStatusIdx: index('agent_runs_site_status_idx').on(t.siteId, t.status),
     goalCreatedIdx: index('agent_runs_goal_created_idx').on(t.goalId, t.createdAt),
+    /** Keyset order of a site's run list. */
+    siteCreatedIdx: index('agent_runs_site_created_idx').on(t.siteId, t.createdAt.desc(), t.id.desc()),
     /**
      * At most ONE in-flight run per goal (#481 R3.2).
      *
@@ -479,6 +503,11 @@ export const agentApprovals = pgTable(
     vetoDueIdx: index('agent_approvals_veto_due_idx')
       .on(t.siteId, t.autoCommitAt)
       .where(sql`${t.kind} = 'veto' and ${t.status} = 'pending'`),
+    // The expiry sweep reads each site's oldest undecided approvals in turn
+    // (migration 0100). The index narrows that read to pending approvals.
+    expiryDueIdx: index('agent_approvals_expiry_due_idx')
+      .on(t.siteId, t.expiresAt)
+      .where(sql`${t.kind} = 'approval' and ${t.status} = 'pending'`),
   }),
 );
 

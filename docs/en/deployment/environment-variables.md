@@ -1,11 +1,11 @@
 ---
-version: 59
-lastUpdated: 2026-12-23T18:59:40.616Z
+version: 63
+lastUpdated: 2026-12-26T18:04:17.690Z
 sourceLang: en
-contentHash: 9296241fad161b6c
-codeVerified: 2026-12-23T18:59:40.616Z
-codeVerifiedHash: 9296241fad161b6c
-codeVerifiedClaims: 180
+contentHash: 0af611c03cc3cbf1
+codeVerified: 2026-12-26T18:04:17.690Z
+codeVerifiedHash: 0af611c03cc3cbf1
+codeVerifiedClaims: 202
 ---
 
 # Environment Variables Reference
@@ -26,7 +26,7 @@ This page documents every environment variable and Cloudflare binding used by Lu
 | `LUMIBASE_RUNTIME` | Docker only | `cloudflare` | `docker` for Node.js/Docker; Cloudflare Workers infers from bindings |
 | `CORS_ALLOWED_ORIGINS` | ✓ in production | — | Comma-separated browser origins allowed to call the API; `*` is rejected in production. On Docker, when unset, the image entrypoint uses this deployment's own origin (`LUMIBASE_PUBLIC_URL`, then the platform's public URL) — the Studio is served from that origin. A value with no host, such as `https://`, counts as unset |
 | `LUMIBASE_PUBLIC_URL` | ✗ | — | Public origin of this deployment, e.g. `https://cms.example.com`. Read by the image entrypoint to default `CORS_ALLOWED_ORIGINS` and to print the setup wizard URL. Without it the entrypoint uses `RENDER_EXTERNAL_URL`, `RAILWAY_PUBLIC_DOMAIN` or `FLY_APP_NAME` when the platform sets them. See [One-click deploys](./one-click.md). The server also uses it to build the MCP OAuth resource URI (`<origin>/api/v1/mcp…`) that a token's `aud` must match. Without it that origin comes from the request (upgraded to `https` by `X-Forwarded-Proto`), so **set it behind a TLS-terminating proxy** when you use the [remote MCP connector](../agent-setup/oauth-connector.md). Password-reset links for accounts that reach beyond one site point here unless `LUMIBASE_STUDIO_URL` is set; without either, those accounts get no reset email ([details](../security/user-management.md#who-carries-the-reset-link)) |
-| `LUMIBASE_STUDIO_URL` | ✗ | — | Public origin of Studio, e.g. `https://studio.example.com`. Set it when Studio is served from a different origin than the API (for example Studio on Cloudflare Pages, the API on a Worker). Password-reset links for accounts that reach beyond one site point to `<origin>/reset-password`; it takes precedence over `LUMIBASE_PUBLIC_URL` for those links only. Leave `LUMIBASE_PUBLIC_URL` on the API origin, because member email links, Git webhooks and the MCP resource URI are built from it |
+| `LUMIBASE_STUDIO_URL` | ✗ | — | Public origin of Studio, e.g. `https://studio.example.com`. Set it when Studio is served from a different origin than the API (for example Studio on Cloudflare Pages, the API on a Worker). Password-reset links for accounts that reach beyond one site point to `<origin>/reset-password`; it takes precedence over `LUMIBASE_PUBLIC_URL` for those links only. Leave `LUMIBASE_PUBLIC_URL` on the API origin, because member email links, Git webhooks and the MCP resource URI are built from it The "forgot admin path" email links to `<origin><admin path>/login` the same way. |
 | `JWT_SECRET` | ✓ | — | Secret for signing/verifying application JWTs. Min 32 chars: on Node/Docker a production start (`NODE_ENV` or `LUMIBASE_ENV` is `production`) fails when it is shorter, and the Docker entrypoint stops before migrations run. Cloudflare Workers has no startup check, so verify the length yourself. **For Cloudflare production, set with `wrangler secret put JWT_SECRET --env production`; never commit or place in `[env.production.vars]`.** |
 | `TOKEN_SIGNING_KEY_<id>` | ✗ | — | EC P-256 key as a JWK JSON string; `<id>` is its `kid`. Published (public part only) at `/.well-known/jwks.json`. **Set as a secret.** Also read from `TOKEN_SIGNING_KEY_<id>_FILE` on Docker. See [Token signing keys](../operations/token-signing-keys.md) |
 | `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | Which `TOKEN_SIGNING_KEY_<id>` signs session tokens (ES256). Unset: they are signed with HS256 over `JWT_SECRET` |
@@ -193,7 +193,7 @@ bucket's region.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `LLM_PROVIDER` | ✗ | LLM provider: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (default: `echo`) |
+| `LLM_PROVIDER` | ✗ | LLM provider: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (default: `echo`, a stub that calls no model). An unknown name, or a provider without its credentials, makes each model call fail with `503 LLM_NOT_CONFIGURED` naming what is missing |
 | `OPENAI_API_KEY` | If `openai` provider | OpenAI API key |
 | `ANTHROPIC_API_KEY` | If `anthropic` / `claude` provider | Anthropic API key |
 | `GEMINI_API_KEY` | If `gemini` provider | Google Gemini API key |
@@ -256,6 +256,8 @@ Event, schedule and webhook flow runs start without a person, and a flow can tri
 | `FLOW_RUN_MAX_DEFERRALS` | ✗ | How many times one refused run is re-enqueued before it is recorded as skipped (default `10`, range 0–100). |
 | `FLOW_RUN_MAX_DEFER_SECONDS` | ✗ | Longest delay of one re-enqueue, in seconds (default `3600`, range 60–43200). |
 | `FLOW_RUN_MAX_ACTIVE_MS` | ✗ | Active-execution budget of one run, in ms; time in `sleep` nodes does not count (default `300000`, range 1000–3600000). |
+| `FLOW_MAIL_SITE_RECIPIENTS_PER_DAY` | ✗ | Recipients the Flows `mail` step may write to per site per UTC day (default `500`, range 0–1000000; `0` sends none). A site can set a lower value in `flowsMail`. |
+| `FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR` | ✗ | The same per flow per clock hour (default `60`, range 0–100000; `0` sends none). |
 
 Counters live in the runtime cache and fail closed. A graph has at most 200 nodes and a `sleep` node waits at most 60 s. The `http` step reads at most 1 MiB of a response. It follows up to 5 redirects and checks every hop. A cross-origin hop drops `Authorization`, `Cookie` and `Proxy-Authorization`, exactly as `fetch` does; other headers (an HMAC signature, an API-key header) follow. Any change of scheme, host or port is cross-origin, including `http` to `https` and `example.com` to `www.example.com`.
 
@@ -393,6 +395,16 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP per site on `/api/v1/ai/*`, checked before authentication (#564). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_TRUSTED_PROXIES` | ✗ | (unset) | Comma-separated IPs and CIDR blocks (`10.0.0.0/8, 2001:db8::/32`) of reverse proxies in front of the Docker/Node CMS. Only when the TCP peer is in this list does the CMS read `X-Forwarded-For`, walking it right to left: listed proxies are skipped and the first other entry is the client (if that entry is not an IP, the socket peer is used). Otherwise it uses the socket peer, so a client cannot choose its own rate-limit bucket. `CF-Connecting-IP` is never trusted on Docker/Node. An IPv4 entry also matches an IPv4-mapped peer (`::ffff:a.b.c.d`). Malformed entries are ignored and a `/0` entry trusts every client; both log a warning. Behind a proxy, leaving it unset puts every client in the proxy's bucket. `docker/docker-compose.tls.yml` defaults it to Docker's private ranges. Not used on Cloudflare Workers, which always take `CF-Connecting-IP`. See [Docker deployment](./docker.md). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP on the ActivityPub inbox (`POST /api/ap/inbox`). Keyed by IP only, so cycling sites shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Memberships — Fediverse](../features/memberships.md). |
+| `LUMIBASE_FORMS_RATE_LIMIT` | ✗ | `20` | Max form submissions per minute per client IP (`POST /api/v1/forms/:formId/submissions`). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. See [Forms](../features/forms.md). |
+| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | ✗ | `300` | Max submissions per minute for one form, from all clients together. `0` disables. |
+| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | ✗ | `5000` | Max submissions stored per site and day; one client IP can use a tenth. `0` disables both. This and the two limits above answer `503 RATE_LIMIT_UNAVAILABLE` when the rate limiter cannot be reached. |
+| `LUMIBASE_FORMS_MAX_BODY_BYTES` | ✗ | `65536` | Largest submission body. Kept between `1024` and `262144`. Over it → `413 PAYLOAD_TOO_LARGE`. |
+| `LUMIBASE_FORMS_READ_RATE_LIMIT` | ✗ | `120` | Max reads of a public form per minute per client IP (`GET /api/v1/forms/:formId/public`). `0` disables. |
+| `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | ✗ | `60` | Max notification emails per form and hour. Answers above it still reach the inbox. `0` disables. |
+| `FORMS_NOTIFY_MAILS_PER_DAY` | ✗ | `500` | Max recipients the form notification emails of one site reach per UTC day (`0`–`1000000`). `0` sends none. Nothing is sent when the count is unavailable. A site can lower it with the setting `formsMail` (`{ "recipientsPerDay": n }`), never raise it. |
+| `LUMIBASE_FORMS_CHALLENGE_PROVIDER` | ✗ | (unset) | Human check for forms that ask for it: `turnstile` or `hcaptcha`. Needs the two variables below; without them such a form cannot be opened. |
+| `LUMIBASE_FORMS_CHALLENGE_SITE_KEY` | ✗ | (unset) | Public site key of the provider, sent to the browser. |
+| `LUMIBASE_FORMS_CHALLENGE_SECRET` | ✗ | (unset) | Secret key of the provider. Keep it out of the repository. |
 | `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Outbound ActivityPub actor/key fetches per minute for inbox requests not yet verified, per pair of site and remote host. It is charged after the client-IP budget (30 per IP, IPv6 per /64; skipped when the client IP is unknown) and the per-site budget (120). Over any budget, or on a transient key-fetch failure, a `Follow`, `Undo` or `Delete` gets `503` with `Retry-After`. `0` = no cap. Requests signed with a follower's stored key id use separate budgets. |
 | `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Outbound ActivityPub fetches for unverified inbox requests per minute across the whole deployment, the bound that holds when the client IP is unknown. A site's first 20 fetches a minute are admitted even when it is spent. `0` = no cap. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | ActivityPub followers per site; a new `Follow` over it gets `429 FOLLOWER_LIMIT` with `Retry-After` (retryable). `0` = no cap. |

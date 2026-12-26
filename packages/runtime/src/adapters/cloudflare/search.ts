@@ -106,6 +106,21 @@ export class CloudflareSearchProvider implements SearchProvider {
     }
   }
 
+  async documentIds(collection: string, options: { offset: number; limit: number }): Promise<{ ids: string[]; total: number }> {
+    const response = await fetch(
+      `${this.host}/indexes/${encodeURIComponent(collection)}/documents?fields=id&offset=${options.offset}&limit=${options.limit}`,
+      { method: 'GET', headers: this.headers() },
+    );
+
+    if (!response.ok) {
+      const error = await response.text();
+      throw new Error(`MeiliSearch documentIds error (${response.status}): ${error}`);
+    }
+
+    const page = (await response.json()) as { results: Array<{ id: unknown }>; total: number };
+    return { ids: page.results.map((doc) => String(doc.id)), total: page.total };
+  }
+
   async getIndex(collection: string): Promise<{ numberOfDocuments: number }> {
     const response = await fetch(
       `${this.host}/indexes/${encodeURIComponent(collection)}/stats`,

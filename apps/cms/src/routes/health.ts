@@ -165,15 +165,8 @@ export async function collectHealth(c: Context<AppEnv>): Promise<HealthResponse>
       await runtime.storage.list('__health__');
       return true;
     }),
-    probeService(async () => {
-      const jobId = await runtime.queue.enqueue(
-        '_health',
-        'health_check',
-        { ts: Date.now() },
-        { attempts: 1 },
-      );
-      return Boolean(jobId);
-    }, REMOTE_PROBE_TIMEOUT_MS),
+    // Read-only: a probe that adds a job leaves one behind on every call.
+    probeService(async () => (runtime.queue.ping ? runtime.queue.ping() : true), REMOTE_PROBE_TIMEOUT_MS),
   ]);
 
   const results: HealthResponse['services'] = {

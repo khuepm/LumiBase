@@ -12,7 +12,7 @@ import {
   useMissionControlActions,
   useMissionControlBase,
 } from './layout';
-import { RolloutFlagsPanel } from './rollout-flags';
+import { ApprovalExpiryPanel, RolloutFlagsPanel } from './rollout-flags';
 import { SloTable, sloHealthCard, sloSummary, useSloRows } from './slo-table';
 import { useInboxData } from './use-inbox';
 
@@ -197,7 +197,10 @@ function DashboardBody() {
 
           {/* Rollout switchboard (content-os-ui Req 15): which subsystems are armed. */}
           <DashboardWidget title="Rollout">
-            <RolloutFlagsPanel />
+            <div className="space-y-2">
+              <RolloutFlagsPanel />
+              <ApprovalExpiryPanel />
+            </div>
           </DashboardWidget>
         </div>
       </div>

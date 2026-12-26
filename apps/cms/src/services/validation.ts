@@ -92,7 +92,7 @@ export interface ValidateItemOptions {
   languages?: ValidationLanguages;
 }
 
-interface SchemaContext {
+export interface SchemaContext {
   blockTemplates: BlockTemplateMap;
   depth: number;
   languages?: ValidationLanguages;
@@ -291,7 +291,8 @@ function buildTranslatableSchema(field: CompiledField, ctx: SchemaContext, skipR
   return required ? map : map.optional();
 }
 
-function buildFieldSchema(field: CompiledField, ctx: SchemaContext, skipRequired = false): ZodTypeAny {
+/** Zod schema of one field; also builds the form submission validator (#920). */
+export function buildFieldSchema(field: CompiledField, ctx: SchemaContext, skipRequired = false): ZodTypeAny {
   if (isTranslatableField(field)) return buildTranslatableSchema(field, ctx, skipRequired);
   // A field hidden by a layout condition with skipRequiredWhenHidden (#750)
   // validates as optional; blocks (#748) and zoned datetimes (#747) honour it too.

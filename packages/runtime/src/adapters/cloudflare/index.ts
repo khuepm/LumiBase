@@ -69,8 +69,8 @@ interface CloudflareEnv {
  * Cloudflare Queue producer bindings are flat env entries (one per queue),
  * not a nested `QUEUES` object. Collect any queue-shaped bindings into the
  * record the QueueProvider expects, keyed by both their binding name and a
- * generic `_health`/`default` alias so callers that don't know the concrete
- * binding name (e.g. the health probe) still resolve a queue.
+ * generic `default` alias so callers that don't know the concrete binding name
+ * still resolve a queue.
  */
 /** Dedicated producer binding → logical queue name the business code enqueues on. */
 const LOGICAL_QUEUE_BINDINGS = [
@@ -105,11 +105,10 @@ function collectQueues(env: Record<string, unknown>): Record<string, CloudflareQ
   // Business code addresses logical queues; binding names are platform config.
   Object.assign(queues, logicalQueues(cfEnv));
 
-  // Provide generic aliases pointing at the first available queue so health
-  // probes and queue-agnostic callers work without hardcoding a binding name.
+  // Provide a generic alias pointing at the first available queue so
+  // queue-agnostic callers work without hardcoding a binding name.
   const first = Object.values(queues)[0];
   if (first) {
-    queues._health ??= first;
     queues.default ??= first;
   }
   return queues;

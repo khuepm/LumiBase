@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 107
-lastUpdated: 2026-12-23T18:59:38.115Z
+version: 119
+lastUpdated: 2026-12-26T17:45:16.716Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1647a7663169eac0
+sourceHash: ffcfcda7f30254ba
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T18:59:38.115Z
-codeVerifiedHash: 1647a7663169eac0
-codeVerifiedClaims: 958
+codeVerified: 2026-12-26T17:45:16.716Z
+codeVerifiedHash: ffcfcda7f30254ba
+codeVerifiedClaims: 1008
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -111,7 +111,7 @@ Phản hồi lỗi:
 | `groupBy` | `groupBy=status` | Gom nhóm kết quả aggregate |
 | `deep` | `deep[author][fields]=name,avatar` | Tham số truy vấn cho quan hệ lồng nhau; quan hệ to-many còn nhận `deep[tags][limit]` |
 
-> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. `locale=<code>` tìm và trả về field translatable theo một ngôn ngữ; `POST /api/v1/search/reindex` (site admin) dựng lại document của một collection theo từng trang. Xem [features/search.md](../features/search.md).
+> Tìm kiếm toàn văn (Full-text search) là một **điểm cuối riêng biệt**, `GET /api/v1/search` (MeiliSearch), không phải tham số của list-endpoint. Nó hỗ trợ truy vấn đơn collection lẫn xuyên collection (bỏ qua `collection`) và không phân biệt dấu tiếng Việt. `locale=<code>` tìm và trả về field translatable theo một ngôn ngữ; `POST /api/v1/search/reindex` (site admin) dựng lại document của một collection theo từng trang và xoá document không có item còn sống (`orphanScan`). Không tìm được theo field mã hoá và chúng không có trong hit. Các hit được kiểm với item hiện tại (`meta.liveChecked`), và `meta.failedCollections` nêu các collection không tìm được. Xem [features/search.md](../features/search.md).
 
 ### Toán tử bộ lọc (Filter operators)
 
@@ -396,7 +396,7 @@ bằng một manifest có chữ ký, và được chọn bật theo từng site.
 | Method | Path | Auth | Mô tả |
 |--------|------|------|-------------|
 | `GET` | `/api/v1/release-flags` | member | `{ key, enabled }[]` chỉ gồm flag đã phát hành của site đang chọn; admin của site nhận mọi flag cùng stage, `releasedBy`, `enabledBy` (`release` / `site` / `organization` / `site-default`), `siteValue`, `organizationValue`, owner và `removeBy` |
-| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá lựa chọn. Các công tắc có trước registry (`content-os.*`, `ai-decisions.flows`/`drift`) được ghi vào object settings gốc (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` |
+| `PUT` | `/api/v1/release-flags/site` | site-admin | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá lựa chọn. Các công tắc có trước registry (`content-os.*`, `ai-decisions.flows`/`drift`) được ghi vào object settings gốc (`contentOs`, `aiDecisions`). `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE`; `403 HUMAN_REQUIRED` khi API key hoặc token của connector bật một flag `humanOnly`. Được ghi vào lịch sử tính năng |
 | `GET` | `/api/v1/orgs/{orgId}/release-flags` | thành viên org (`org:read`) | Các flag mà organization đặt mặc định được: trạng thái phát hành, `siteDefault`, `organizationValue`. Vai trò không có `org:settings:write` chỉ thấy flag đã phát hành |
 | `PUT` | `/api/v1/orgs/{orgId}/release-flags` | owner/admin của org (`org:settings:write`), chỉ người | Body `{ flags: { "<key>": true \| false \| null } }`; `null` xoá mặc định. Lựa chọn riêng của site vẫn thắng. `400 UNKNOWN_FLAG` / `NOT_SITE_TOGGLE` / `NOT_ORGANIZATION_DEFAULT`; `403` với key organization |
 | `GET` | `/api/v1/release-flags/manifest` | bootstrap admin | Manifest đã chấp nhận, các key id được tin cậy, cấu hình pull, kết quả lần pull gần nhất trong process này (`lastPull`) và lịch sử pull chung của deployment (`pullHistory`) |
@@ -417,6 +417,23 @@ bỏ qua UI của các module chưa được cài. Hướng dẫn:
 | `GET` | `/api/v1/system/features` | member | `{ data: { features: string[] } }` — tên các tính năng, đã sắp xếp, không trùng lặp. Luôn là `{ "features": [] }` trừ khi deployment đăng ký một feature gate. `Cache-Control: private, no-store` |
 
 Danh sách chỉ mô tả phần bổ sung. Không endpoint có sẵn nào được bật tắt theo nó.
+
+### Feature catalog
+
+Trạng thái, phép kiểm, thay đổi và lịch sử của từng tính năng trên site. Chỉ
+admin của site. API key không bật được flag `humanOnly` và không đổi được trường
+cấu hình chỉ con người được đổi (`403 HUMAN_REQUIRED`). Hướng dẫn:
+[Vòng đời tính năng](../features/feature-lifecycle.md).
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/system/feature-catalog` | site-admin | Mọi tính năng kèm trạng thái trên site: công tắc, giá trị cấu hình, phụ thuộc, tắt nó thì gây ra điều gì |
+| `GET` | `/api/v1/system/feature-catalog/features/:key` | site-admin | Một tính năng, thêm JSON Schema của từng trường cấu hình, `requires` và `checks`. `404 FEATURE_NOT_FOUND` |
+| `POST` | `/api/v1/system/feature-catalog/features/:key/preflight` | site-admin | Body `{ change?: { flags?, config?, unset? } }` → `{ ok, findings, fingerprint, effective }`. Không đổi gì |
+| `GET` | `/api/v1/system/feature-catalog/features/:key/verify` | site-admin | `{ ok, findings, checkedAt }` cho tính năng ở trạng thái hiện tại |
+| `POST` | `/api/v1/system/feature-catalog/features/:key/changes` | site-admin | Body `{ flags?, config?, unset?, reason, expectedFingerprint? }` → `{ change, feature }`. `409 PREFLIGHT_FAILED` (`meta.findings`) / `STALE_PROPOSAL` / `NO_CHANGE`, `403 HUMAN_REQUIRED`, `503 HISTORY_UNAVAILABLE` |
+| `GET` | `/api/v1/system/feature-catalog/changes` | site-admin | Lịch sử, mới nhất trước. `?feature=`, `?limit=` 1–100 (mặc định 25), `?cursor=` với `meta.nextCursor` của trang trước |
+| `POST` | `/api/v1/system/feature-catalog/changes/:id/rollback` | site-admin | Body `{ reason }`. Trả lại các giá trị trước thay đổi. `404 CHANGE_NOT_FOUND`, `409 ROLLBACK_CONFLICT` (`meta.targets`) / `ALREADY_ROLLED_BACK`, `403 HUMAN_REQUIRED` |
 
 ### Nâng cấp trong ứng dụng
 
@@ -644,7 +661,10 @@ CRUD quản trị cho các nhà phát hành tin tưởng (chỉ admin):
 }
 ```
 
-> Cho việc truy cập server-to-server dài hạn, hãy tạo một API key (`POST /api/v1/api-keys`, tiền tố token `lbk_`) thay vì dùng token đăng nhập. Key tạo mà không có `expiresAt` sẽ hết hạn sau `API_KEY_DEFAULT_TTL_DAYS` (mặc định 90); gửi `"expiresAt": null` để có key không bao giờ hết hạn (#994). `GET /api/v1/api-keys/unused?days=90` liệt kê các key còn hiệu lực nhưng không được dùng trong số ngày đó, hoặc chưa từng được dùng — đó là những key cần xem lại và thu hồi.
+> Cho việc truy cập server-to-server dài hạn, hãy tạo một API key (`POST /api/v1/api-keys`, tiền tố token `lbk_`) thay vì dùng token đăng nhập. Key tạo mà không có `expiresAt` sẽ hết hạn sau `API_KEY_DEFAULT_TTL_DAYS` (mặc định 90); gửi `"expiresAt": null` để có key không bao giờ hết hạn (#994). `POST /api/v1/api-keys/:id/rotate` thay token của một key còn dùng hoặc đã hết hạn; key đã thu hồi thì vẫn bị thu hồi (`409 API_KEY_REVOKED`), hãy tạo key mới. `GET /api/v1/api-keys/unused?days=90` liệt kê các key còn hiệu lực nhưng không được dùng trong số ngày đó, hoặc chưa từng được dùng — đó là những key cần xem lại và thu hồi.
+> `agentScope` gắn key mới với một agent bên ngoài, chỉ gửi được agent goal và đọc run
+> của chính nó, khi `agent-runs.scoped-credentials` đang bật (nếu không thì `400
+> VALIDATION`). Xem [hợp đồng agent run](../features/agent-run-contract.md).
 
 ---
 
@@ -818,7 +838,7 @@ Xuất / diff / áp dụng **cấu hình schema** của một site — collectio
 |--------|------|-------------|
 | `GET` | `/api/v1/config/export?scope=all\|schema\|settings\|webhooks` | Xuất config manifest |
 | `POST` | `/api/v1/config/import?dryRun=true&mode=<mode>` | Xác thực + diff manifest (không ghi) |
-| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Áp dụng manifest trong một transaction. Setting do nền tảng sở hữu (`environment.*`) hoặc sẽ nâng giới hạn của nền tảng không bao giờ được ghi hay xoá, ở mọi mode; chúng được liệt kê trong `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` hoặc `SETTING_LIMIT_EXCEEDS_PLATFORM`), cả khi dry run |
+| `POST` | `/api/v1/config/import?mode=<mode>&allowDestructive=true` | Áp dụng manifest trong một transaction. Setting do nền tảng sở hữu (`environment.*`) hoặc sẽ nâng giới hạn của nền tảng không bao giờ được ghi hay xoá, ở mọi mode; chúng được liệt kê trong `warnings[]` (`{ code, key, message }`, code `SETTING_RESERVED` hoặc `SETTING_LIMIT_EXCEEDS_PLATFORM`), cả khi dry run. Trừ khi người import là con người đã đăng nhập, một release flag `humanOnly` mà manifest sẽ bật được giữ nguyên giá trị của site, kèm cảnh báo `SETTING_HUMAN_ONLY_FIELD`; phần còn lại của setting đó vẫn được áp dụng |
 
 `mode` ∈ `merge` (chỉ tạo/cập nhật — không bao giờ xóa), `replace-managed` (xóa cả tài nguyên nằm trong `managedScopes` của manifest), `replace-all` (đồng bộ hoàn toàn — xóa bất kỳ thứ gì không có trong manifest). Các thay đổi phá hủy rủi ro cao (xóa collection/field đang có dữ liệu, đổi kiểu dữ liệu trường, mở rộng `onDelete` của quan hệ sang `cascade`) bị từ chối trừ khi `allowDestructive=true`.
 
@@ -903,6 +923,14 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 | `DELETE` | `/api/v1/items/:collection/:id/versions/:key` | Xóa một bản nháp |
 | `GET` | `/api/v1/items/:collection/:id/versions/:key/compare` | Diff các trường với main → `{ main, version, changes }` |
 | `POST` | `/api/v1/items/:collection/:id/versions/:key/promote` | Áp dụng bản nháp vào main (ghi một revision); `meta.mainDiverged` |
+
+**Kết quả trả về của thao tác ghi.** Mọi thao tác ghi trả về một mục (tạo, hàng
+loạt, `PATCH`, `PUT`, revert, restore, promote) đều áp quyền `read` của người gọi
+lên mục đó, giống `GET`: các trường bị che được bỏ ra, và `data` là `{}` khi người
+gọi không có quyền `read` hoặc quy tắc dòng không khớp với mục vừa ghi. Các cột
+cấu trúc (`id`, `status`, `version`, …) luôn có mặt. `data` của một bản nháp vừa
+cập nhật cũng theo quy tắc này. Pin và trạng thái bản dịch chỉ nêu tên các trường
+người gọi được đọc, và pin tuân theo quy tắc dòng của `read` và `update`.
 
 **Sửa đồng thời (`ETag` / `If-Match`).** Mỗi item có bộ đếm `version`, tăng lên
 sau mỗi lần ghi làm đổi nội dung item. `GET /items/:collection/:id` trả nó dưới
@@ -1047,7 +1075,15 @@ Một **Release** gom các bản sửa đổi mục cụ thể trên nhiều col
 
 **Response Xuất bản** (`{ data: { release, status, outcomes } }`): `status` là `published` | `partially_failed` | `failed`; mỗi outcome là `{ collection, itemId, outcome: 'published'|'skipped'|'failed', reason? }`. Xuất bản một phần / thất bại vẫn trả về **HTTP 200** kèm kết quả.
 
-**Mã lỗi:** `EMPTY_RELEASE` (422), `ALREADY_PUBLISHED` (409), `RELEASE_IMMUTABLE` (409, chỉnh sửa các mục của release đã xuất bản), `ITEM_NOT_FOUND` (404), `REVISION_STAGED` (409, ghim bản sửa đổi chưa commit), `VALIDATION_FAILED` (422, bao gồm `publishAt` trong quá khứ). Các yếu tố chặn xuất bản từng mục xuất hiện dưới dạng lý do outcome `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED`.
+**Mã lỗi:** `EMPTY_RELEASE` (422), `ALREADY_PUBLISHED` (409), `RELEASE_IMMUTABLE` (409, chỉnh sửa các mục của release đã xuất bản), `ITEM_NOT_FOUND` (404), `REVISION_STAGED` (409, ghim bản sửa đổi chưa commit), `VALIDATION_FAILED` (422, bao gồm `publishAt` trong quá khứ). Các yếu tố chặn xuất bản từng mục xuất hiện dưới dạng lý do outcome `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED` / `FORBIDDEN`.
+
+**Quyền.** Thêm một item cần `update` trên item đó gồm cả `status`; sửa, lên
+lịch, xuất bản hoặc xóa một release cần quyền đó trên mọi item trong release
+(`403 FORBIDDEN`). Khi đọc, các item mà người gọi không được đọc bị bỏ qua;
+release không còn item nào là `404`, trừ khi nó rỗng và do chính người gọi tạo.
+Site admin thấy và xóa được mọi release. Phiên của người dùng cuối và người dùng
+không có quyền truy cập Studio nhận `403 APP_ACCESS_DENIED`; API key dùng quyền
+của chính nó.
 
 **Tóm tắt kiểm tra hợp lệ (#692).** `GET /releases/:id/validate` kiểm tra đầy đủ
 (gồm cả trường bắt buộc và điều kiện form-layout) mọi item mà release sẽ xuất
@@ -1061,7 +1097,12 @@ không bao giờ được xuất bản và nhận lý do outcome `VALIDATION_FAI
 hiển thị bản tóm tắt với liên kết mở trình soạn item ngay tại trường lỗi
 (`#field=<name>`).
 
-Các release lên lịch được xuất bản qua nhịp `content-scheduler` dùng chung (`sweepDueReleases`) — idempotent và nhận biết `maintenanceWindow`.
+Các release lên lịch được xuất bản qua nhịp `content-scheduler` dùng chung (`sweepDueReleases`) — idempotent và nhận biết `maintenanceWindow`. Chúng được
+xuất bản với quyền mà người lên lịch đang có tại thời điểm đó. Khi không rõ người
+lên lịch hoặc người đó không còn được phép, release chuyển sang `failed`, và
+`statusReason` bắt đầu bằng `SCHEDULER_UNKNOWN`, `PRINCIPAL_NOT_MEMBER`,
+`PRINCIPAL_INACTIVE`, `API_KEY_REVOKED` hoặc `APP_ACCESS_DENIED`. Release thất bại
+có thể được lên lịch lại.
 
 ---
 
@@ -1282,6 +1323,12 @@ Mọi route `/api/v1/tm` từ chối publishable API key và session frontend (s
 | `POST` | `/api/v1/flows/:id/trigger` | **Webhook trigger** — không có phiên CMS; xác thực bằng token theo flow (`x-flow-token` header hoặc `Bearer`), so sánh thời gian hằng số. Input = `{ body, headers, query }` (header chứng thư bị loại bỏ). 404 cho non-webhook/inactive flows; 401 `WEBHOOK_NOT_CONFIGURED`/`UNAUTHENTICATED` |
 | `GET` | `/api/v1/flows/:id/runs` | Lịch sử thực thi |
 | `GET` | `/api/v1/flows/:id/runs/:runId` | Chi tiết một lần chạy (kết quả các bước) |
+| `GET` | `/api/v1/flows/doctor` | Admin. Các phép kiểm chỉ đọc (`checks[]` với `pass`/`warn`/`fail`/`off`) và các Condition cần được chọn (`upgrade.flows[]`) |
+| `POST` | `/api/v1/flows/:id/upgrade` | Admin. Body `{ baseUpdatedAt, choices: [{ nodeId, action }] }`, `action` = `no-branch` \| `error-edge` \| `end-on-false`; `400 FLOW_UPGRADE_CHOICE_INVALID` |
+| `GET` | `/api/v1/flows/:id/revisions` | Admin. Các phiên bản trước, mới nhất trước (tối đa 50) |
+| `POST` | `/api/v1/flows/:id/revisions/:revisionId/revert` | Admin. Body `{ baseUpdatedAt }`; khôi phục phiên bản đó và giữ token webhook hiện tại |
+
+**Phiên bản và cảnh báo:** `PATCH /api/v1/flows/:id` nhận `baseUpdatedAt` (giá trị `updatedAt` bạn đã đọc); upgrade và revert bắt buộc phải có. Nếu flow đã đổi từ lúc đó, server trả `409 FLOW_VERSION_CONFLICT` và không ghi gì. Tạo và cập nhật trả `meta.warnings` (`UNREACHABLE_NODE`, `BRANCH_MISSING`, `CONDITION_UNBRANCHED`, `CONDITION_LEGACY_NO_EDGE`, `MAIL_BODY_MISSING`), không bao giờ chặn việc lưu. Xem [Flows](../features/flows-automation.md).
 
 **Cổng kiểm tra khi lưu:** một flow `active` phải vượt qua xác thực đồ thị dùng chung — nếu không sẽ trả về `400` với `GRAPH_DANGLING_EDGE` / `GRAPH_CYCLE` / `GRAPH_NO_ENTRY` / `GRAPH_UNKNOWN_OPERATION` (+ `nodeId`); bản nháp có thể giữ công việc dở dang không hợp lệ. Các flow lịch trình xác thực `triggerOptions.cron` (5 trường, UTC): `400 CRON_INVALID` khi biểu thức sai định dạng, `400 CRON_REQUIRED` khi kích hoạt mà thiếu cron; `next_run_at` được tính khi lưu và tiến tới bởi scheduler sweep trước mỗi lần xếp hàng chạy (idempotent).
 
@@ -1404,9 +1451,9 @@ X-Lumi-Site: <siteId>
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `POST` | `/api/v1/ai/chat` | Gửi câu lệnh ngôn ngữ tự nhiên tới AI Copilot. `403 FORBIDDEN` trước khi đọc body với publishable API key, session audience `frontend`, principal không resolve được và role không có permission nào. `429` / `503` từ quota generation theo site (bên dưới), từ chối trước khi lưu lượt |
+| `POST` | `/api/v1/ai/chat` | Gửi câu lệnh ngôn ngữ tự nhiên tới AI Copilot. `403 FORBIDDEN` trước khi đọc body với publishable API key, session audience `frontend`, principal không resolve được và role không có permission nào. `429` / `503` từ quota generation theo site (bên dưới), từ chối trước khi lưu lượt. `503 LLM_NOT_CONFIGURED` khi `LLM_PROVIDER` là tên lạ hoặc thiếu credential |
 | `GET` | `/api/v1/ai/approvals` | Liệt kê các phê duyệt HITL đang chờ |
-| `POST` | `/api/v1/ai/approvals/:id/decide` | Phê duyệt hoặc từ chối một hành động đang chờ |
+| `POST` | `/api/v1/ai/approvals/:id/decide` | Phê duyệt hoặc từ chối một hành động đang chờ. Duyệt một [kỹ năng chỉ người duyệt](../ai-skills.md) cần người dùng đã đăng nhập vào LumiBase, nếu không thì `403 HUMAN_APPROVAL_REQUIRED`. API key không quyết định được gì: `403 HUMAN_APPROVAL_REQUIRED` cho cả duyệt lẫn từ chối. `403 EXPIRED` khi đã quá hạn. Các lần từ chối khác của harness cũng giữ mã riêng |
 | `GET` | `/api/v1/ai/conversations` | Liệt kê lịch sử hội thoại |
 | `GET` | `/api/v1/ai/conversations/:id/messages` | Lấy danh sách tin nhắn trong một hội thoại |
 | `DELETE` | `/api/v1/ai/conversations/:id` | Xóa một hội thoại |
@@ -1581,13 +1628,17 @@ Tất cả các tuyến được gắn dưới chuỗi đã xác thực; các ro
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET/POST` | `/api/v1/agent/goals` | Liệt kê / tạo goal (`execution: 'async'` xếp hàng chạy) |
+| `GET/POST` | `/api/v1/agent/goals` | Liệt kê / tạo goal (`execution: 'async'` xếp hàng chạy). `dispatchKey` làm cho lần gửi không bị trùng: gửi lại trả `200` với `replayed: true`, request khác dưới cùng key trả `409 DISPATCH_KEY_CONFLICT`. `GET` nhận `?dispatchKey&status&limit&cursor`; `GET :id` trả một goal |
 | `POST` | `/api/v1/agent/goals/:id/decompose` | Planner: tạo sub-goal theo vai trò kế thừa ngân sách còn lại |
 | `POST` | `/api/v1/agent/goals/:id/settle` | Giải quyết goal cha từ trạng thái kết thúc của các goal con |
+| `GET` | `/api/v1/agent/run-contract` | Phiên bản hợp đồng, giới hạn, điều kiện tiên quyết (`checks[]`) và bên gọi là ai (`principal`). Chỉ đọc. Xem [hợp đồng agent run](../features/agent-run-contract.md) |
+| `GET` | `/api/v1/agent/runs[/:id]` | Danh sách run, mới nhất trước: `?goalId&status&stopReason&limit` (mặc định 50, tối đa 200) `&cursor`, `meta: { nextCursor, limit }`; một run có thêm `terminal`, `stopReason` và `counts`. `400 INVALID_CURSOR`; `404` với run không tồn tại, thuộc tenant khác hoặc của agent khác |
+| `GET` | `/api/v1/agent/runs/:id/result` | Tài liệu kết quả có phiên bản (`?schemaVersion=1`): run, goal, tool call, approval, question, artifact, usage; secret được che, giá trị quá 64 KB bị cắt. `400 UNSUPPORTED_SCHEMA_VERSION` |
+| `POST` | `/api/v1/agent/runs/:id/cancel` | Huỷ một run chưa kết thúc, body `{ reason? }`. `409 NOT_CANCELLABLE` |
 | `POST` | `/api/v1/agent/runs/:id/retry` | Chạy lại một run `failed`/`cancelled` dưới dạng run mới ở `queued` (`retryOfRunId` → run gốc), đưa vào hàng đợi `agent-runs` với quyền của người yêu cầu thử lại, được resolve lại. Chỉ lần thử mới nhất của goal, chỉ khi goal không còn run nào đang chạy — mỗi request sinh nhiều nhất một lần thực thi mới. `201` `{ goalId, runId, agentName, status, retryOfRunId }`; `404` run không tồn tại hoặc thuộc tenant khác; `409` không thử lại được, đang chạy, tác động đã được ghi (`RUN_EFFECT_RECORDED`), đã bị thay thế, goal đã đóng hoặc đang bận, intent không active, hoặc không khôi phục được tác vụ; `423` đang đóng băng; `400` không có queue adapter; `503` enqueue thất bại. Xem [agent harness](../features/agent-harness-layer.md) |
 | `GET/POST/PATCH/DELETE` | `/api/v1/agent/roles[/:name]` | CRUD thư viện vai trò Agent (admin) — khởi tạo sẵn với Planner, Writer, … |
 | `GET` | `/api/v1/agent/autonomy` | Sổ bộ tin cậy: quyền hạn + sự cố đang mở |
-| `GET/POST` | `/api/v1/agent/autonomy/promotions[...]` | Đề xuất thăng cấp; `POST :id/decide` là con đường duy nhất lên cấp cao hơn (admin) |
+| `GET/POST` | `/api/v1/agent/autonomy/promotions[...]` | Đề xuất thăng cấp; `POST :id/decide` là con đường duy nhất lên cấp cao hơn (admin, đăng nhập vào LumiBase; nếu không thì `403 HUMAN_APPROVAL_REQUIRED`) |
 | `GET` | `/api/v1/agent/receipts` | Agent receipts (#713): tổng hợp chỉ-đọc về run (theo status/agent, tỉ lệ lỗi), tool call theo skill × kết cục kèm latency p50, approval (status, người duyệt, latency p50/p90/trung bình), veto, câu hỏi `askUser`, lần con người bác bỏ, chi phí token/USD, drift, incident, autonomy grant và thăng cấp, chuỗi theo ngày và các ngưỡng cảnh báo bị vượt. `?since&until` (ISO, mặc định 30 ngày gần nhất, tối đa 180 ngày; `400 VALIDATION` / `WINDOW_TOO_WIDE`). Admin (control plane). Xem [agent receipts](../features/agent-receipts.md) |
 | `GET` | `/api/v1/agent/receipts/export` | CSV (`text/csv`) của `?kind=runs` (mặc định) \| `tool_calls` \| `approvals` trong cùng cửa sổ, tối đa 10.000 dòng (`X-Export-Rows`, `X-Export-Truncated`). Không bao giờ xuất input/output của tool; ô văn bản bắt đầu bằng `= + - @` được thêm tiền tố `'` |
 | `GET/PUT` | `/api/v1/agent/receipts/alerts` | Ngưỡng cảnh báo (`maxRunFailureRate`, `maxVetoRate`, `maxOverrideRate`, `maxApprovalLatencyP90Minutes`, `maxCostUsd`, `maxTokens`, `maxOpenDrift`, `maxIncidents`); khoá vắng thì không kiểm. Lưu ở setting `agent.receipts.alerts`; khoá lạ hoặc tỉ lệ ngoài 0–1 → `400 VALIDATION` |
@@ -1603,13 +1654,14 @@ Tất cả các tuyến được gắn dưới chuỗi đã xác thực; các ro
 | `POST` | `/api/v1/locale-generation/suggestions/:id/decide` | `{ decision: 'approve', text? }` \| `{ decision: 'reject' }`. Duyệt ghi qua item service của reviewer (RBAC, validation, revision); `{ status: 'stale' }` khi nguồn đã đổi hoặc locale đã được ghi; `409 ALREADY_DECIDED`; `422` khi lần ghi bị từ chối (suggestion vẫn pending) |
 | `POST` | `/api/v1/locale-generation/suggestions/decide-bulk` | `{ decision, locale, ids?, jobId?, collection?, limit? ≤ 200 }` → `{ approved, rejected, stale, failed, processed, failures }` |
 | `GET/POST` | `/api/v1/agent/staged[...]` | Cửa sổ veto: các bản staging đang chờ bổ sung `approvalId/collection/itemId/patch/agentRole` từ bản sửa đổi staging (trường null khi staging không còn); `POST :id/veto` loại bỏ một staging |
-| `GET` | `/api/v1/agent/approvals` | Hộp thư approval, mới nhất trước, tối đa 100 dòng. `?status=pending` (mặc định) \| `deciding` \| `approved` \| `rejected` \| `expired` \| `failed` \| `all`; giá trị khác → `400 VALIDATION`. Không bao giờ liệt kê câu hỏi `askUser` (xem `/questions`) |
-| `POST` | `/api/v1/agent/approvals/:id/decide` | Quyết định của con người cho một hành động đang bị giữ. Body `{ decision: 'approved' \| 'rejected', reason? }`; cần `approvals:decide` (nếu không thì 403), `404` cho id không tồn tại hoặc thuộc tenant khác, `409` khi approval đã rời `pending`. Với `approved`, harness là nơi duy nhất đổi trạng thái, nên việc thực thi và việc ghi status xảy ra đúng một lần. Lúc thực thi, quyền của **người yêu cầu** được resolve lại và hành động chạy với `requester ∩ decider`: approval mà người yêu cầu đã bị thu hồi, hạ quyền hay rời site sẽ bị từ chối, và approval không có thông tin người yêu cầu (bị giữ từ trước khi có cột provenance) bị từ chối với `APPROVAL_PROVENANCE_MISSING`. Approval lưu với `approvalPolicy: human_required` (mọi [external-action tool](../features/external-action-tools.md)) chỉ được giải phóng bởi một người dùng đã đăng nhập: API key, connector token hoặc agent nhận `409 EXECUTION_FAILED` kèm `HUMAN_APPROVAL_REQUIRED`, và approval vẫn ở `pending` |
-| `POST` | `/api/v1/agent/approvals/:id/reopen` | Đưa một approval đang ở `failed` về `pending` để quyết định lại. Body `{ reason }` là **bắt buộc** và được ghi audit; cần `approvals:decide`. Một skill đã chạm tới service rồi mới lỗi thì bị giữ lại chứ không tự mời lại, vì thử lại có thể lặp một phép ghi không idempotent — đây là đường về có chủ ý. Một approval `veto` mà patch đã staged của nó đã live (một lần commit chết sau khi áp patch) thì trả `409 VETO_ALREADY_APPLIED`, vì reopen sẽ áp patch đó lần thứ hai |
-| `POST` | `/api/v1/agent/approvals/:id/agent-decide` | Quyết định của Agent với tư cách người đánh giá (cần `review:<domain>`; cấm tự đánh giá) |
+| `GET` | `/api/v1/agent/approvals` | Hộp thư approval, mới nhất trước, tối đa 100 dòng. `?status=pending` (mặc định) \| `deciding` \| `approved` \| `rejected` \| `expired` \| `cancelled` \| `failed` \| `all`; giá trị khác → `400 VALIDATION`. Không bao giờ liệt kê câu hỏi `askUser` (xem `/questions`) |
+| `GET/PUT` | `/api/v1/agent/approvals/policy` | Policy của approval: `{ ttlHours, source, bounds, counts: { pending, pendingWithoutExpiry, expiringWithin24h, expiredLast30d }, nextExpiryAt, humanOnlySkills, findings }`. Body `PUT` `{ ttlHours }` (1–2160 hoặc `null`) đặt thời gian chờ cho approval được giữ lại từ lúc đó; chỉ admin đã đăng nhập vào LumiBase (`403 HUMAN_APPROVAL_REQUIRED` cho key, token hoặc agent), `400 APPROVAL_TTL_INVALID` khi ngoài khoảng. Xem [hết hạn](../features/agent-harness-layer.md#55-approval-chỉ-người-duyệt-và-hết-hạn) |
+| `POST` | `/api/v1/agent/approvals/:id/decide` | Quyết định của con người cho một hành động đang bị giữ. Body `{ decision: 'approved' \| 'rejected', reason? }`; cần `approvals:decide` (nếu không thì 403), `404` cho id không tồn tại hoặc thuộc tenant khác, `409` khi approval đã rời `pending`, `409 EXPIRED` khi đã quá `expiresAt`. Bên gọi không có user id (mọi API key) nhận `403 HUMAN_APPROVAL_REQUIRED` cho cả hai quyết định. Với `approved`, harness là nơi duy nhất đổi trạng thái, nên việc thực thi và việc ghi status xảy ra đúng một lần. Lúc thực thi, quyền của **người yêu cầu** được resolve lại và hành động chạy với `requester ∩ decider`: approval mà người yêu cầu đã bị thu hồi, hạ quyền hay rời site sẽ bị từ chối, và approval không có thông tin người yêu cầu (bị giữ từ trước khi có cột provenance) bị từ chối với `APPROVAL_PROVENANCE_MISSING`. Approval lưu với `approvalPolicy: human_required` (mọi [external-action tool](../features/external-action-tools.md) và mọi [kỹ năng chỉ người duyệt](../ai-skills.md)) chỉ được giải phóng bởi một người dùng đã đăng nhập: API key, connector token hoặc agent nhận `403 HUMAN_APPROVAL_REQUIRED`, và approval vẫn ở `pending`. Kỹ năng chỉ người duyệt còn từ chối phiên từ JWT của external issuer tin cậy |
+| `POST` | `/api/v1/agent/approvals/:id/reopen` | Đưa một approval đang ở `failed` về `pending` để quyết định lại. Body `{ reason }` là **bắt buộc** và được ghi audit; cần `approvals:decide`. Một skill đã chạm tới service rồi mới lỗi thì bị giữ lại chứ không tự mời lại, vì thử lại có thể lặp một phép ghi không idempotent — đây là đường về có chủ ý. Approval nhận hạn mới; approval `expired` thì không reopen được. Một approval `veto` mà patch đã staged của nó đã live (một lần commit chết sau khi áp patch) thì trả `409 VETO_ALREADY_APPLIED`, vì reopen sẽ áp patch đó lần thứ hai |
+| `POST` | `/api/v1/agent/approvals/:id/agent-decide` | Quyết định của Agent với tư cách người đánh giá (cần `review:<domain>`; cấm tự đánh giá). `403 HUMAN_ONLY` cho approval chỉ người mới được quyết định, `409 EXPIRED` khi đã quá hạn |
 | `GET` | `/api/v1/agent/questions` | Các câu hỏi làm rõ `askUser`, mới nhất trước. `?status=pending` (mặc định) \| `answered` \| `expired` \| `cancelled` \| `all`. Mỗi phần tử: `{ id, runId, goalId, toolCallId, agentName, question, options, allowFreeText, context, status, expiresAt, createdAt, answer, answeredAt, answeredBy }`. Câu hỏi không xuất hiện trong `/approvals`, và `/approvals/:id/decide` cùng `/reopen` trả `409 NOT_AN_APPROVAL` cho id của câu hỏi. Xem [agent harness](../features/agent-harness-layer.md#54-hỏi-người-dùng-askuser-710) |
-| `GET` | `/api/v1/agent/questions/:id` | Một câu hỏi; `404` cho id không tồn tại hoặc thuộc tenant khác |
-| `POST` | `/api/v1/agent/questions/:id/answer` | Trả lời một câu hỏi và tiếp tục run `waiting_user` của nó. Body `{ answer }` (1–2000 ký tự, đã trim; phải là một trong `options` khi `allowFreeText` là false). Chỉ user đã đăng nhập mới trả lời được: mọi API key, scope site hay organization và dù mang capability gì, đều nhận `403`. Được phép với người giữ `approvals:decide` (hoặc control-plane admin) và với **user** đã yêu cầu run; hiện tại chỉ quản trị viên site tới được route (control-plane guard), nên quy tắc người yêu cầu có hiệu lực khi backlog B207 đưa route ra khỏi control plane. Việc claim và việc tiếp tục run là một transaction. `200` kèm câu hỏi đã trả lời (run `succeeded`); `400` `VALIDATION` / `ANSWER_INVALID` / `ANSWER_NOT_AN_OPTION`; `403`; `404`; `409` `ALREADY_ANSWERED`, `EXPIRED`, `QUESTION_CLOSED`, `RUN_NOT_WAITING`, `REQUESTER_REVOKED` (người yêu cầu đã mất quyền; run bị fail); `423` `FROZEN` (run bị huỷ) |
+| `GET` | `/api/v1/agent/questions/:id` | Một câu hỏi, cho quản trị viên hoặc người dùng đã đăng nhập mà run của họ đã hỏi; `404` cho id không tồn tại hoặc thuộc tenant khác, và cho câu hỏi của người khác |
+| `POST` | `/api/v1/agent/questions/:id/answer` | Trả lời một câu hỏi và tiếp tục run `waiting_user` của nó. Body `{ answer }` (1–2000 ký tự, đã trim; phải là một trong `options` khi `allowFreeText` là false). Chỉ user đã đăng nhập mới trả lời được: mọi API key, scope site hay organization và dù mang capability gì, đều nhận `403`. Được phép với người giữ `approvals:decide` (hoặc control-plane admin) và với **user** đã yêu cầu run, không cần là quản trị viên. Việc claim và việc tiếp tục run là một transaction. `200` kèm câu hỏi đã trả lời (run `succeeded`); `400` `VALIDATION` / `ANSWER_INVALID` / `ANSWER_NOT_AN_OPTION`; `403`; `404`; `409` `ALREADY_ANSWERED`, `EXPIRED`, `QUESTION_CLOSED`, `RUN_NOT_WAITING`, `REQUESTER_REVOKED` (người yêu cầu đã mất quyền; run bị fail); `423` `FROZEN` (run bị huỷ) |
 | `GET/POST` | `/api/v1/agent/constitution[...]` | Các phiên bản, bản nháp, `/compile` (NL→đánh giá), `:id/dry-run`, `:id/activate` |
 | `*` | `/api/v1/agent/skills[...]` | Site Skills — playbook được chèn vào các agent run khớp: CRUD theo id hoặc slug, `:id/activate\|archive\|draft`, `:id/versions`, `:id/versions/:version/restore`, `/import`, `/export`, `/match`. Mọi thao tác ghi cần control-plane admin (nếu không thì `403 FORBIDDEN`; không có tác giả được uỷ quyền và `riskClass` chỉ là nhãn). `PATCH` nhận `expectedVersion` và các thao tác status nhận `version` (`409 VERSION_MISMATCH`); `DELETE` từ chối skill đã từng active (`409 SKILL_HAS_BEEN_ACTIVE`); `/import` từ chối thay đổi nội dung của skill active trừ khi `updateActive: true` (`ACTIVE_SKILL_CHANGE`). Xem [features/site-skills.md](../features/site-skills.md) |
 | `GET/PUT/DELETE` | `/api/v1/agent/tool-secrets[/:name]` | Bí mật của external-action tool, theo site. `GET` liệt kê tên, phiên bản khoá và mốc thời gian; `PUT /:name` với `{ value }` (8 đến 8192 ký tự) lưu hoặc thay thế; `DELETE /:name` xoá. Không route nào trả giá trị. Tất cả cần một quản trị viên site đã đăng nhập: API key hoặc connector token nhận `403 FORBIDDEN` kể cả khi có quyền quản trị. `400` khi tên hoặc giá trị không hợp lệ, `404` khi xoá tên không tồn tại, `503 KEYS_UNAVAILABLE` khi chưa cấu hình `KeyProvider`. Xem [features/external-action-tools.md](../features/external-action-tools.md) |
@@ -1655,14 +1707,14 @@ Xem [features/websockets-realtime.md](../features/websockets-realtime.md) để 
 
 ## 9b. Push notifications
 
-Web Push (VAPID) + realtime trong ứng dụng cho các sự kiện agent. Giới hạn theo tenant; VAPID key là tài nguyên triển khai dùng chung. Xem [features/push-notifications.md](../features/push-notifications.md).
+Web Push (VAPID) + realtime trong ứng dụng cho các sự kiện agent. Giới hạn theo tenant; VAPID key là tài nguyên triển khai dùng chung. Cần quyền vào Studio. Xem [features/push-notifications.md](../features/push-notifications.md).
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `GET` | `/api/v1/push/vapid-public-key` | Public key của Application-server (`404 PUSH_NOT_CONFIGURED` khi chưa đặt). Cùng một key cho mọi tenant. |
 | `GET` | `/api/v1/push/status` | `{ vapidConfigured, realtimeAvailable, subscriptions }` cho site đang hoạt động. |
-| `POST` | `/api/v1/push/test` | Gửi một thông báo `test` tới site đang hoạt động (cả hai phương thức truyền tải). |
-| `POST` | `/api/v1/push/subscriptions` | Upsert một đăng ký trình duyệt: `{ endpoint, keys: { p256dh, auth } }`. |
+| `POST` | `/api/v1/push/test` | Gửi một thông báo `test` tới site đang hoạt động (cả hai phương thức truyền tải). Chỉ site admin. |
+| `POST` | `/api/v1/push/subscriptions` | Upsert một đăng ký trình duyệt: `{ endpoint, keys: { p256dh, auth } }`. `endpoint` là một URL `https` công khai (nếu không thì `400 PUSH_ENDPOINT_NOT_ALLOWED`); 10 cho mỗi người và 500 cho mỗi site (`409 PUSH_SUBSCRIPTION_LIMIT`). |
 | `DELETE` | `/api/v1/push/subscriptions` | Xóa đăng ký theo `{ endpoint }`. |
 
 ---
@@ -1701,6 +1753,12 @@ Frame realtime trên socket studio: client `doc.join` (`{ doc, grant }`),
 | `POST` | `/api/v1/settings/export` | Xuất cài đặt dạng gói JSON |
 | `POST` | `/api/v1/settings/apply` | Áp dụng gói cài đặt |
 
+Ghi một key settings của [feature catalog](../features/feature-lifecycle.md)
+(`contentOs`, `aiDecisions`, `release.flags`) bằng `POST /api/v1/settings` hoặc
+`DELETE /api/v1/settings/:key` thì được thêm vào lịch sử tính năng. Route trả
+`403 HUMAN_REQUIRED` khi API key hoặc token của connector định bật một flag
+`humanOnly` bằng đường đó.
+
 ### Cấu hình Site
 
 Định danh, thương hiệu và giao diện mặc định của site đang hoạt động nằm ở hàng `sites` (không phải bảng key/value `settings`). Được giới hạn theo tenant đang hoạt động qua header `X-Lumi-Site`.
@@ -1737,9 +1795,16 @@ Key **material** chỉ nằm trong `KeyProvider` runtime (Workers Secrets / env:
 
 Gắn tại `/api/v1/editorial`. Bật/tắt theo từng collection qua collection `meta.editorialWorkflow`; `meta.requireSeparateReviewer` bắt buộc người đánh giá khác với tác giả. Các chuyển trạng thái audit `editorial_transition`.
 
+Mọi route cần `update` trên item, và chuyển trạng thái làm đổi `status` cần quyền
+ghi `status`; duyệt một item có `publishAt` cần quyền xuất bản item đó. Duyệt và từ
+chối cần một người đã đăng nhập: API key hoặc phiên mạo danh nhận
+`403 HUMAN_REVIEWER_REQUIRED`. Phiên của người dùng cuối và người dùng không có
+quyền truy cập Studio nhận `403 APP_ACCESS_DENIED`. Item bị thay đổi trong lúc
+chuyển trạng thái trả `409 ITEM_CHANGED`.
+
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET`  | `/api/v1/editorial/reviews` | Liệt kê các yêu cầu đánh giá (lọc theo trạng thái/người được giao). |
+| `GET`  | `/api/v1/editorial/reviews` | Liệt kê yêu cầu đánh giá của các item mà người gọi được đọc (lọc theo trạng thái/người được giao). |
 | `POST` | `/api/v1/editorial/:collection/:id/submit-review` | Chuyển `draft → in_review`; giao cho người đánh giá. |
 | `POST` | `/api/v1/editorial/:collection/:id/approve` | `in_review → approved` (→ xuất bản theo workflow). |
 | `POST` | `/api/v1/editorial/:collection/:id/reject` | `in_review → rejected`. Body `{ reason }`. |
@@ -1752,14 +1817,14 @@ Gắn tại `/api/v1/admin/erasure`. Hủy mã hóa (bỏ DEK từng bản ghi) 
 |--------|------|-------------|
 | `POST` | `/api/v1/admin/erasure` | Tạo yêu cầu xóa. Body `{ collection, filter }` + lý do. Lưu hash của chủ thể, không bao giờ lưu văn bản rõ. |
 | `POST` | `/api/v1/admin/erasure/:id/confirm` | Admin thứ hai xác nhận (kiểm soát kép). |
-| `POST` | `/api/v1/admin/erasure/:id/execute` | Thực thi việc xóa đã xác nhận; audit `data_erased` kèm `recordCount`. |
+| `POST` | `/api/v1/admin/erasure/:id/execute` | Thực thi việc xóa đã xác nhận; audit `data_erased` kèm `recordCount`. Đồng thời xóa các item khỏi search engine và trả về kết quả trong `search`; khi một lần xóa chưa được xác nhận, yêu cầu có trạng thái `failed`, và gọi lại `execute` chỉ thử lại phần đó. |
 
 ### Field access log & Subject Access Request
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `GET`  | `/api/v1/admin/field-access-log` | Truy vấn audit đọc đã giải mã của các trường `pii`/`phi` (không bao giờ lưu giá trị). |
-| `POST` | `/api/v1/admin/sar/export` | Yêu cầu truy cập của chủ thể: xuất các bản ghi đã giải mã + nguồn gốc của một chủ thể. Bắt buộc tạo một mục `field_access_log` (Req 13.2). |
+| `POST` | `/api/v1/admin/sar/export` | Yêu cầu truy cập của chủ thể: xuất các bản ghi đã giải mã + nguồn gốc của một chủ thể. Bắt buộc tạo một mục `field_access_log` (Req 13.2). Scope `forms:submissions` được phân trang: gửi lại `nextCursor` trong `cursor`. |
 
 ---
 
@@ -1787,7 +1852,7 @@ Beacon công khai + đọc đã xác thực cho module pageview tích hợp sẵ
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `POST` | `/api/v1/pageviews/:site_id/hit` | Beacon công khai; được lọc bot/DNT/GPC, giới hạn tốc độ; trả về `204` |
-| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Số lượt xem/lượt xem duy nhất hằng ngày đã xác thực trong một khoảng |
+| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Số lượt xem/lượt xem duy nhất hằng ngày trong một khoảng. Chỉ site admin; `400 INVALID_QUERY` khi khoảng dài hơn 366 ngày hoặc `to` trước `from` |
 
 ---
 
@@ -1811,6 +1876,26 @@ Phạm vi site-admin (`requireSiteAdmin`). Được hỗ trợ bởi EmailServic
 | `POST` | `/api/v1/email/test` | Gửi một email thử nghiệm đơn lẻ |
 
 Body `POST /api/v1/email/send`: `{ to[], cc?, replyTo?, variables?, ` và chính xác một trong `templateKey` hoặc `inline: { subject, html?, text? }` `}`. Trả về `502 DELIVERY_FAILED`, `404 NOT_FOUND` (template), hoặc `503 EMAIL_NOT_CONFIGURED` (chế độ suy giảm).
+
+### Biểu mẫu (epic #870)
+
+Hướng dẫn: [features/forms.md](../features/forms.md). `:formId` là id hoặc khoá. Hai route công khai không bao giờ đọc token; các route nhân viên kiểm tra quyền `lumibase_forms` và `lumibase_form_submissions`. Khi release flag `forms` tắt, tất cả trả `404 NOT_FOUND`, trừ route kiểm tra trạng thái sau khi biểu mẫu đã được phát hành.
+
+| Method | Path | Auth | Mô tả |
+|--------|------|------|-------|
+| `GET` | `/api/v1/forms/:formId/public` | public | Biểu mẫu như khách truy cập được thấy: field, nội dung và phiên bản đồng ý, lời cảm ơn, bước xác minh. Không có người nhận, thời hạn lưu giữ hay thiết lập spam. Cache được khi `?site=` ghi tên site. `404` với bản nháp, `410 FORM_CLOSED`, `429 RATE_LIMITED` |
+| `POST` | `/api/v1/forms/:formId/submissions` | public | Gửi câu trả lời: `{ data, consent?, challengeToken?, idempotencyKey?, elapsedMs?, website? }`. `201 { id }`; `422 VALIDATION` với `field` = `data.<name>`; `422 CONSENT_OUTDATED`, `CHALLENGE_FAILED`; `403 ORIGIN_NOT_ALLOWED`; `413 PAYLOAD_TOO_LARGE`; `429 RATE_LIMITED` (theo IP, theo biểu mẫu, hoặc theo site và ngày); `503 RATE_LIMIT_UNAVAILABLE`, `CHALLENGE_UNAVAILABLE` |
+| `GET` | `/api/v1/forms/status` | site admin | Biểu mẫu có chạy được ở đây không: `released`, `enabled`, `status` xấu nhất, `checks` kèm `code` từng mục, và `counts`. Vẫn trả lời khi site đang tắt biểu mẫu |
+| `GET` | `/api/v1/forms` | nhân viên | Danh sách biểu mẫu, kèm số câu trả lời theo trạng thái trong `meta.counts` |
+| `POST` | `/api/v1/forms` | nhân viên | Tạo biểu mẫu. `409 KEY_TAKEN`; `422 ENCRYPTION_UNAVAILABLE` khi mở ngay với câu hỏi cá nhân mà chưa cấu hình khoá |
+| `GET` | `/api/v1/forms/:id` | nhân viên | Một biểu mẫu |
+| `PATCH` | `/api/v1/forms/:id` | nhân viên | Sửa biểu mẫu. Nội dung đồng ý đã sửa trở thành phiên bản mới |
+| `DELETE` | `/api/v1/forms/:id` | nhân viên | Xoá biểu mẫu cùng các câu trả lời (có audit) |
+| `GET` | `/api/v1/forms/:id/submissions` | nhân viên | Câu trả lời, mới nhất trước: `?status=&from=&to=&cursor=&limit=`. Dữ liệu cá nhân là `[masked]`; `?reveal=true` cần `read_decrypted` và có audit |
+| `GET` | `/api/v1/forms/:id/submissions/export` | nhân viên | `?format=csv` hoặc `json`, cùng bộ lọc và cách che (có audit). Tệp lớn dừng sớm; lấy tiếp bằng `?cursor=` với giá trị ở header `X-LumiBase-Next-Cursor` |
+| `PATCH` | `/api/v1/forms/:id/submissions/:submissionId` | nhân viên | `{ status }`: `received`, `processed` hoặc `spam` (có audit) |
+| `DELETE` | `/api/v1/forms/:id/submissions/:submissionId` | nhân viên | Xoá một câu trả lời (có audit) |
+| `POST` | `/api/v1/forms/block/install` | site admin | Thêm collection block `form_embed` (idempotent). `409 COLLECTION_EXISTS` khi site có sẵn collection của riêng mình với tên đó |
 
 ### Memberships & newsletters (epic #672)
 
@@ -2155,7 +2240,7 @@ Public (không session; xác minh chữ ký; site và integration nằm trong pa
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/commands` | Slash command → "Working on it…" (ephemeral), câu trả lời gửi qua `response_url` |
 | `POST` | `/api/v1/chat-agent/slack/:siteId/:integrationId/interactions` | Nút Approve / Reject → `POST /ai/approvals/:id/decide` với tư cách liên kết của người bấm |
 | `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/messages` | `{ userId, text, threadId? }` → kết quả Copilot đồng bộ (`+ threadId`). Cùng một request đã ký gửi lại nhận `409 DUPLICATE_DELIVERY`; `X-Lumibase-Delivery` (tuỳ chọn) cũng chống trùng một lần retry được ký lại |
-| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → quyết định với tư cách user đã liên kết |
+| `POST` | `/api/v1/chat-agent/webhook/:siteId/:integrationId/approvals/:approvalId/decide` | `{ userId, decision: approved\|rejected }` → quyết định với tư cách user đã liên kết. Bên gọi tự nêu ai quyết định, nên không duyệt được [kỹ năng chỉ người duyệt](../ai-skills.md) (`403 HUMAN_APPROVAL_REQUIRED`) |
 
 Chữ ký: Slack `X-Slack-Signature: v0=hex(HMAC-SHA256(secret, "v0:" + ts + ":" + body))`
 kèm `X-Slack-Request-Timestamp`; webhook `X-Lumibase-Signature: v1=hex(HMAC-SHA256(secret, ts + "." + body))`
@@ -2235,7 +2320,8 @@ chúng, khách nhận `control` và không được liệt kê. `Vary` thêm
 |--------|------|-------------|
 | `GET` | `/api/v1/utils/health` | Kiểm tra sức khỏe (DB, cache, storage, search, queue) |
 | `GET` | `/api/v1/utils/version` | Thông tin phiên bản API |
-| `POST` | `/api/v1/utils/render-template` | Render một display template phía server |
+| `POST` | `/api/v1/utils/render-template` | Render một display template phía server. Cần người dùng đã đăng nhập hoặc API key |
+| `POST` | `/api/v1/utils/revalidate` | Gửi các cache tag `{ tags }` tới những đích revalidation của site. Chỉ site admin |
 | `POST` | `/api/v1/utils/jsonata/test` | Đánh giá biểu thức JSONata |
 | `GET` | `/api/v1/metrics` | Prometheus metrics (chỉ ở chế độ Docker) |
 | `GET` | `/api/v1/openapi.json` | Tài liệu OpenAPI 3.1 trực tiếp theo site và quyền của người gọi — `404` cho tới khi được bật |

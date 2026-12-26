@@ -1,11 +1,14 @@
 ---
-version: 1
-lastUpdated: 2026-07-05T11:00:40.093Z
+version: 3
+lastUpdated: 2026-12-25T07:52:26.045Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a2fe3e3fa700797a
-mtEngine: claude
-syncStatus: machine-translated
+sourceHash: 7522a98f3c07fcf1
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-25T08:02:24.495Z
+codeVerifiedHash: 7522a98f3c07fcf1
+codeVerifiedClaims: 4
 ---
 
 # Content Releases
@@ -29,6 +32,21 @@ và queue content-scheduler.
 4. Mỗi item nhận một **kết quả theo từng item** (`published` | `skipped` | `failed`),
    và release kết thúc ở `published`, `partially_failed`, hoặc `failed`.
 
+## Ai dùng được release
+
+Release là một lần ghi vào mọi item trong nó, nên quyền trên item quyết định:
+
+- **Thêm một item** cần quyền `update` trên item đó, gồm cả trường `status`, và
+  trên các trường của revision được ghim khi có `revisionId`.
+- **Sửa, lên lịch, xuất bản hoặc xóa** một release cần quyền đó trên mọi item
+  trong release. Xuất bản còn cần `read`.
+- **Đọc và kiểm tra** bỏ qua các item bạn không được đọc. Release không có item
+  nào bạn được đọc sẽ trả `404`, trừ khi nó rỗng và do bạn tạo.
+- **Site admin** thấy và xóa được mọi release.
+
+Người dùng cần có quyền truy cập Studio. API key hoạt động theo quyền của chính
+nó. Phiên của người dùng cuối của site bị từ chối.
+
 ## Tính nguyên tử (Atomicity)
 
 - **`all_or_nothing`** (mặc định): một lượt pre-flight kiểm tra mọi item đều
@@ -51,6 +69,19 @@ trên tick scheduler dùng chung. Lượt sweep là **idempotent** (một releas
 không bao giờ bị xuất bản lại) và tôn trọng một `maintenanceWindow` tùy chọn
 (`{ windows: [{ dow, start, end }] }`, UTC) — một release đến hạn nằm ngoài cửa sổ của nó
 sẽ chờ tick trong-cửa-sổ tiếp theo.
+
+Release đã lên lịch được xuất bản với quyền mà người hoặc API key đã lên lịch
+đang có **tại thời điểm xuất bản**. Đặt `publishAt`, hoặc đổi các item của một
+release đã lên lịch, sẽ ghi nhận bạn là người lên lịch. Nếu người hoặc key đó đã
+rời site, bị vô hiệu hóa hay thu hồi, hoặc mất quyền truy cập Studio, release
+chuyển sang `failed` và không item nào được xuất bản; `statusReason` cho biết lý
+do, và Studio hiển thị nó trên release. Nếu chỉ thiếu quyền trên một item, item
+đó thất bại với `FORBIDDEN`. Đặt `publishAt` mới để lên lịch lại một release đã
+thất bại. Release được lên lịch qua một ứng dụng mà một người đã kết nối bằng OAuth
+được ghi nhận cho người đó và xuất bản với toàn bộ quyền của họ.
+
+Các release lên lịch trước phiên bản 2.7.0 không có người lên lịch được ghi nhận.
+Khi đến hạn, chúng chuyển sang `failed` với `SCHEDULER_UNKNOWN`: hãy lên lịch lại.
 
 ## Cổng biên tập
 

@@ -47,11 +47,17 @@ const EXTENSION_ACCESS_TARGETS = [
  * Grouped with content — it is content, just not a schema collection.
  */
 const DELIVERY_COLLECTIONS = ['lumibase_pages'] as const;
+/**
+ * Forms (#920): building a form and reading its answers are separate rights.
+ * `read_decrypted` on the answers shows personal data.
+ */
+const FORM_COLLECTIONS = ['lumibase_forms', 'lumibase_form_submissions'] as const;
 /** Pseudo-collections gating paid AI usage (#511: `lumibase_ai_decisions` → `create`). */
 const AI_COLLECTIONS = ['lumibase_ai_decisions'] as const;
 /**
  * Translation memory and machine translation (`/api/v1/tm`):
- * `lumibase_translation_memory` read / create / update / delete entries;
+ * `lumibase_translation_memory` read / create / update / delete entries, and
+ * create / update / delete interface strings (`/api/v1/translations`);
  * `lumibase_machine_translation` create = run a paid translation (it also
  * needs translation-memory read). Their own group: memory entries are
  * served verbatim as translations, and translating spends a paid provider.
@@ -72,6 +78,7 @@ const DEPLOY_COLLECTIONS = [
 const SYSTEM_CONTRACT_COLLECTIONS = [
   ...DELIVERY_COLLECTIONS,
   ...TRANSLATION_COLLECTIONS,
+  ...FORM_COLLECTIONS,
   ...SCHEMA_COLLECTIONS,
   ...ACCESS_COLLECTIONS,
   ...EXTENSION_ACCESS_TARGETS,
@@ -83,9 +90,11 @@ const SYSTEM_CONTRACT_COLLECTIONS = [
 /** Display labels for system pseudo-collections whose name is not self-explanatory. */
 const SYSTEM_LABELS: Record<string, string> = {
   lumibase_pages: 'Delivery pages (page builder)',
+  lumibase_forms: 'Forms',
+  lumibase_form_submissions: 'Form answers (personal data)',
   lumibase_ai_decisions: 'AI decisions',
   lumibase_machine_translation: 'Machine translation (paid; create = translate)',
-  lumibase_translation_memory: 'Translation memory',
+  lumibase_translation_memory: 'Translation memory and interface strings',
   'lumibase_deploy:*': 'Deploy: every environment',
   'lumibase_deploy:preview': 'Deploy: preview',
   'lumibase_deploy:staging': 'Deploy: staging',
@@ -130,7 +139,7 @@ export const ACCESS_COLLECTION_GROUPS: Record<AccessCollectionGroupId, Omit<Acce
   translation: {
     id: 'translation',
     label: 'Translation',
-    hint: 'Translation memory entries (read/create/update/delete) and paid machine translation (create = translate; also needs memory read).',
+    hint: 'Translation memory entries (read/create/update/delete), interface strings (create/update/delete; reading them needs Studio access only) and paid machine translation (create = translate; also needs memory read).',
   },
   deploy: {
     id: 'deploy',
@@ -147,11 +156,14 @@ export const ACCESS_COLLECTION_GROUPS: Record<AccessCollectionGroupId, Omit<Acce
 export function buildAccessCollectionGroups(
   collectionNames: string[],
   isAdmin: boolean,
+  /** Whether the release flag `forms` is on. While it is off its two rights are not offered. */
+  forms = true,
 ): AccessCollectionGroup[] {
   const names = new Set<string>([
     ...collectionNames.map((name) => name.trim()).filter(Boolean),
     ...SYSTEM_CONTRACT_COLLECTIONS,
   ]);
+  if (!forms) for (const name of FORM_COLLECTIONS) names.delete(name);
 
   const grouped: Record<AccessCollectionGroupId, AccessCollectionOption[]> = {
     content: [],

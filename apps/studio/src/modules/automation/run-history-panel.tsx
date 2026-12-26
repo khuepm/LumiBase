@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { studioFetch } from '@/lib/api';
+import { useFlowsT } from './flows-i18n';
 
 /**
  * Run history panel (visual-flow-builder Req 6).
@@ -63,6 +64,15 @@ export function decisionSteps(steps: Record<string, unknown> | undefined): Array
     if (typeof step.branch === 'string' && 'decision' in step) out.push([nodeId, step as DecisionStep]);
   }
   return out;
+}
+
+/** Steps an operation reported as skipped (a mail while sending is off), with the reason code. */
+export function skippedSteps(steps: Record<string, unknown> | undefined): Array<{ nodeId: string; code: string | null }> {
+  return Object.entries(steps ?? {}).flatMap(([nodeId, value]) => {
+    const step = value as { skipped?: unknown; code?: unknown } | null;
+    if (nodeId === 'previous' || !step || typeof step !== 'object' || step.skipped !== true) return [];
+    return [{ nodeId, code: typeof step.code === 'string' ? step.code : null }];
+  });
 }
 
 const UNKNOWN_REASON: Record<string, string> = {
@@ -139,6 +149,7 @@ export function RunHistoryPanel({
   /** Reports the selected run so the canvas can highlight executed nodes. */
   onRunSelected?: (run: FlowRunDetail | null) => void;
 }) {
+  const t = useFlowsT();
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
   const runsQuery = useQuery({
@@ -213,6 +224,20 @@ export function RunHistoryPanel({
               <ul className="mt-1 space-y-1">
                 {decisionSteps(detail.steps).map(([nodeId, step]) => (
                   <DecisionRow key={nodeId} nodeId={nodeId} step={step} />
+                ))}
+              </ul>
+            </div>
+          )}
+          {skippedSteps(detail.steps).length > 0 && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs" data-testid="skipped-steps">
+              <p className="font-medium">{t('runs.skipped')}</p>
+              <p className="text-muted-foreground">{t('runs.skippedHelp')}</p>
+              <ul className="mt-1 space-y-0.5 font-mono text-[10px]">
+                {skippedSteps(detail.steps).map((step) => (
+                  <li key={step.nodeId}>
+                    {step.nodeId}
+                    {step.code ? ` · ${step.code}` : ''}
+                  </li>
                 ))}
               </ul>
             </div>

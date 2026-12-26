@@ -7,7 +7,7 @@ import {
   type Database,
 } from '@lumibase/database';
 import type { QueueProvider } from '@lumibase/runtime';
-import { and, asc, count, desc, eq, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { AgentNotifier } from '../modules/notifications/agent-notifications';
 import type { ApprovalRequester } from './approval-requester';
 import type { AgentRunJobPayload } from './agent-run-worker';
@@ -19,11 +19,13 @@ import {
   agentToolLatency,
   observeAgentCost,
 } from './agent-metrics';
+import type { MeteredUsage } from '@lumibase/contracts';
 import { ENTITLEMENT_DIMENSIONS, USAGE_KINDS, type TenantRef } from '@lumibase/contracts/platform';
 import { recordUsage } from '../platform/usage';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 import { NO_QUOTA, type QuotaGate } from '../platform/quota';
 import { tenantSites } from '../platform/quota-usage';
+import type { RunAccess } from './agent-run-read-service';
 
 /**
  * How long a `running` run may go without finishing before it is treated as
@@ -107,6 +109,12 @@ export interface AgentRunEnvelope {
    * Carries no capabilities on purpose; see `services/approval-requester.ts`.
    */
   requestedByPrincipal?: ApprovalRequester | null;
+  /**
+   * Scope of the agent-scoped API key whose rights this run executes with
+   * (#1116). That key may read the run's inputs and outputs; left out, no
+   * agent-scoped key can.
+   */
+  principalAgentScope?: string | null;
 }
 
 export interface AgentRunContext {
@@ -226,7 +234,23 @@ const RETRYABLE_RUN_STATES: readonly string[] = ['failed', 'cancelled'];
 export const WAITING_USER_RUN_STATUS = 'waiting_user';
 
 /** Run states in which work may still happen — the dispatcher's "in flight". */
-const IN_FLIGHT_RUN_STATES = ['queued', 'running', 'awaiting_approval', WAITING_USER_RUN_STATUS];
+export const IN_FLIGHT_RUN_STATES: readonly string[] = ['queued', 'running', 'awaiting_approval', WAITING_USER_RUN_STATUS];
+
+/**
+ * Restricts runs to what `access` may touch: for an agent-scoped key, those of
+ * the goals it owns. On `owner_agent` and never on `assignee_agent`, which
+ * callers of `POST /agent/goals` choose freely.
+ */
+export function runsVisibleTo(db: Database, siteId: string, access: RunAccess): SQL | undefined {
+  if (access.kind !== 'agent') return undefined;
+  return inArray(
+    agentRuns.goalId,
+    db
+      .select({ id: agentGoals.id })
+      .from(agentGoals)
+      .where(and(eq(agentGoals.siteId, siteId), eq(agentGoals.ownerAgent, access.scope))),
+  );
+}
 
 /** `agent.runs` (#1113): runs of the tenant's sites that have not finished. */
 export async function countActiveAgentRuns(db: Database, tenant: TenantRef): Promise<number> {
@@ -383,6 +407,7 @@ export class AgentRunService {
         model: envelope.model ?? 'tool-registry',
         budget: envelope.budget ?? {},
         policySnapshotHash: envelope.policySnapshotHash ?? null,
+        principalAgentScope: envelope.principalAgentScope ?? null,
         status: envelope.status ?? 'running',
         metrics: {
           requestId: safeRequestId(envelope.requestId),
@@ -810,7 +835,12 @@ export class AgentRunService {
    * so its open question is closed here as well; otherwise the inbox would
    * keep offering an answer box for a run that can no longer resume.
    */
-  async cancelRun(runId: string, reason = 'cancelled_by_user') {
+  /**
+   * Cancels an unfinished run. With `access` of an agent-scoped key, only a run
+   * of a goal that key owns; the condition is part of the write, so nothing that
+   * changes in between can widen it.
+   */
+  async cancelRun(runId: string, reason = 'cancelled_by_user', access: RunAccess = { kind: 'admin' }) {
     const run = await this.getRun(runId);
     if (!run || !IN_FLIGHT_RUN_STATES.includes(run.status)) {
       return null;
@@ -831,6 +861,7 @@ export class AgentRunService {
           eq(agentRuns.id, runId),
           eq(agentRuns.siteId, this.siteId),
           inArray(agentRuns.status, IN_FLIGHT_RUN_STATES),
+          runsVisibleTo(this.db, this.siteId, access),
         ),
       )
       .returning();
@@ -848,7 +879,27 @@ export class AgentRunService {
     // resumes nothing. The update matches no row for runs that never asked.
     const { closeOpenQuestionsForRun } = await import('./agent-question-service');
     await closeOpenQuestionsForRun(this.db, this.siteId, runId, reason);
+    // The same for an approval it was waiting on: deciding it is refused from
+    // here on, so it must not stay in the inbox until its deadline.
+    const { closeOpenApprovalsForRun } = await import('./approval-claim-sweeper');
+    await closeOpenApprovalsForRun(this.db, this.siteId, runId, reason);
     return updated ?? null;
+  }
+
+  /**
+   * Stores the token usage Core counted for a run (`meterLLM`).
+   * Touches neither the status nor `updated_at`, so it is safe in any run state,
+   * and never throws: accounting must not change what became of the run.
+   */
+  async recordMeteredUsage(runId: string, usage: MeteredUsage): Promise<void> {
+    try {
+      await this.db
+        .update(agentRuns)
+        .set({ metrics: sql`coalesce(${agentRuns.metrics}, '{}'::jsonb) || ${JSON.stringify({ usage })}::jsonb` })
+        .where(and(eq(agentRuns.siteId, this.siteId), eq(agentRuns.id, runId)));
+    } catch (error) {
+      console.warn('[agent-run] could not record metered usage', { runId, err: runErrorMessage(error) });
+    }
   }
 
   /** True when the run was cancelled (checked at tool-call boundaries). */

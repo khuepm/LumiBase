@@ -37,7 +37,7 @@ describe.skipIf(!hasDbIntegrationUrl)('P2: PostgreSQL recovery and REST/skill pa
     const enqueue = vi.fn<QueueProvider['enqueue']>(async (_q, _name, data) => { jobs.push(data as AgentRunJobPayload); return 'job'; });
     const queue: QueueProvider = { enqueue, process: () => {}, getStatus: async () => null };
     const service = new ExtensionsService({ db, siteId: SITE, permissionCtx: context, cache, env });
-    const harness = new AISecureHarness({ db, siteId: SITE, schemaService: new SchemaService({ db, siteId: SITE }), extensionsService: service, cache, enableAgentHarnessAudit: false });
+    const harness = new AISecureHarness({ db, siteId: SITE, schemaService: new SchemaService({ db, siteId: SITE }), extensionsService: service, cache, flowAccess: { callerIsAdmin: async () => true, isAdmin: async () => true }, enableAgentHarnessAudit: false });
     const app = new Hono<AppEnv>();
     app.use('*', async (c, next) => { c.set('db', db); c.set('siteId', SITE); c.set('auth', { roles: ['admin'], raw: { dev: true } }); c.set('runtime', { cache, queue } as RuntimeContext); await next(); });
     app.route('/agent', agentRouter); app.route('/flows', flowsRouter); app.route('/extensions', extensionsRouter);

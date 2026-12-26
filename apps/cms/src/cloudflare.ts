@@ -295,6 +295,33 @@ export default Sentry.withSentry(
         .catch(() => console.error('[agent-question-sweep] failed')),
     );
 
+    // Approval deadline: close approvals nobody decided in time and fail the
+    // runs that waited only for them. Same sweep as the Docker cron.
+    ctx.waitUntil(
+      Promise.all([import('./services/approval-claim-sweeper'), import('./modules/notifications/agent-notifications')])
+        .then(([{ sweepExpiredApprovals }, { emitAgentNotification }]) => {
+          const bindings = env as unknown as Record<string, string | undefined>;
+          const doNamespace = (env as unknown as Record<string, DurableObjectNamespace | undefined>)['SITE_ROOM'];
+          return perDatabase(
+            'approval-expiry-sweep',
+            (pass) =>
+              sweepExpiredApprovals({
+                db: pass.db,
+                scope: pass.scope,
+                notify: (siteId, input) =>
+                  emitAgentNotification({ db: pass.db, siteId, env: bindings, ...(doNamespace ? { doNamespace } : {}) }, input),
+              }),
+            sweepDeps,
+          );
+        })
+        .then((passes) => {
+          for (const approval of passes.flat()) {
+            console.warn('[approval-expiry-sweep] approval expired', JSON.stringify(approval));
+          }
+        })
+        .catch(() => console.error('[approval-expiry-sweep] failed')),
+    );
+
     if (controller.cron === '0 * * * *') {
       ctx.waitUntil(
         perDatabase('audit-rotation', (pass) => runScheduledRotation(pass.db, console, { scope: pass.scope }), sweepDeps)

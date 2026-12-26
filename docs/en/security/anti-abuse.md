@@ -1,11 +1,11 @@
 ---
-version: 12
-lastUpdated: 2026-12-23T15:13:22.394Z
+version: 18
+lastUpdated: 2026-12-26T19:23:55.302Z
 sourceLang: en
-contentHash: ce56677ee253e638
-codeVerified: 2026-12-23T15:13:22.394Z
-codeVerifiedHash: ce56677ee253e638
-codeVerifiedClaims: 84
+contentHash: 3b8ccbbb113a7399
+codeVerified: 2026-12-26T19:23:55.302Z
+codeVerifiedHash: 3b8ccbbb113a7399
+codeVerifiedClaims: 96
 ---
 
 # Anti-Abuse Mechanisms & Best Practices
@@ -89,7 +89,17 @@ with `Retry-After`, and never let a denied request extend the window.
   `/forgot-path` (keyed by IP alone, so an attacker cannot double the budget by
   splitting across the two paths). Fixed window; `Retry-After` shrinks
   monotonically. This limiter is **in-memory per process** (see
-  [Gaps](#gaps--recommendations)).
+  [Gaps](#gaps--recommendations)). An IPv6 client is counted by its /64. Clients
+  whose address cannot be resolved share 1 request / 60 s per endpoint instead
+  of one hourly bucket, so a burst holds the real admin back for a minute.
+  Someone who keeps sending one request a minute to the same endpoint keeps
+  that admin out for as long as they do: nothing tells such clients apart.
+  The mail `/forgot-path` sends has its own bound that does not look at the
+  caller: `takeRecoveryMail` allows 3 mails per bootstrap admin per day, runs
+  before the audit row and the send, and sends nothing when the limiter cannot
+  answer or counts only in the memory of one instance. The answer to the caller
+  is the same `200`, so if no mail arrives check the shared counter first
+  (Redis on Docker, the `PAGEVIEW_COUNTER` binding on Workers); a backup code keeps working. The mail carries the admin path and no token.
 - **Setup brakes** — the public setup surface (mounted *before* auth, reachable
   only while uninitialized) is throttled per IP in
   `apps/cms/src/modules/setup/routes.ts`: `GET /setup/state` at 60 req / 60 s,
@@ -116,6 +126,29 @@ with `Retry-After`, and never let a denied request extend the window.
   `triggerSource`; returns `429 RATE_LIMITED` + `Retry-After` and creates no
   `deployments` row. Uses the runtime `RateLimiterProvider` (Redis `INCR` on
   Docker) and **fails open** when the limiter is unreachable.
+- **Public forms** (#870) — `apps/cms/src/modules/forms/public-routes.ts` is the
+  only anonymous write that stores a row staff read. Its order: content type
+  (JSON only, so a foreign page needs a CORS preflight), a limit per IP (per /64
+  for IPv6, `LUMIBASE_FORMS_RATE_LIMIT`; skipped when the client address is
+  not known, never one shared bucket), a streamed body cap
+  (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, at most 256 KiB), form
+  status, origin, an
+  optional human check (`apps/cms/src/modules/forms/challenge.ts`, Turnstile or
+  hCaptcha, fails closed, bound to the form's websites and to our widget's
+  action), the answers, then for an answer about to be stored a limit per form
+  (`LUMIBASE_FORMS_FORM_RATE_LIMIT`) and a daily limit per site
+  (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, one IP may use a tenth). These limits
+  **fail closed**: `503 RATE_LIMIT_UNAVAILABLE` when the limiter is unreachable.
+  Reading a form is limited per IP and fails open. Notification emails go only
+  to active users of the site or its flow mail allow-list, are capped per form
+  and hour, and per site and day in recipients (`FORMS_NOTIFY_MAILS_PER_DAY`,
+  fails closed; the site setting `formsMail` can only lower it). The event and
+  the flows of an answer are tried five times, and the routing sweep deals its
+  batch round robin over sites. The routes answer `404` until the release flag
+  `forms` is on. A honeypot and a minimum fill time
+  mark spam while the caller still gets `201`. Staff-defined patterns have a cost
+  budget (`formPatternCost`), so a slow regular expression cannot block the
+  server. See [Forms](../features/forms.md).
 - **Policy** — login thresholds live in the `settings` table
   (`login_security_policy`) with a `STANDARD_LOCKOUT_POLICY` fallback, so
   operators tune limits without redeploying.
@@ -334,7 +367,7 @@ explicit — not all are bugs; several are deliberately delegated upstream.
 |---|---|---|
 | Medium | The **recovery limiter** (`recovery/rate-limit.ts`) is in-memory per process — not shared across Workers isolates / multiple Node processes | Back it with a shared store (Redis via `LUMIBASE_REDIS_URL`, or a DB-backed counter like the Postgres-backed login limiter). The `CounterStore` interface exists; a `RedisCounterStore` is planned (Phase C+) |
 | Medium | The generic API throttle is **coarse and non-atomic** (read-modify-write can undercount under high concurrency) | Acceptable as a safety net; for precise per-endpoint quotas use an atomic counter (Durable Object / Redis `INCR`). Fail mode is now configurable: it fails **open** by default (cache outage never downs the API), or **closed** (503 `RATE_LIMIT_UNAVAILABLE`) when `LUMIBASE_RATE_LIMIT_FAIL_CLOSED='true'` for hardened deployments where the throttle is load-bearing |
-| Medium | No IP allowlist/blocklist, no CAPTCHA / bot detection | Delegate to the upstream WAF (Cloudflare) in production; consider CAPTCHA on the most sensitive endpoints |
+| Medium | No IP allowlist/blocklist, no CAPTCHA / bot detection outside public forms | Delegate to the upstream WAF (Cloudflare) in production; consider CAPTCHA on the most sensitive endpoints |
 | Low | API keys support expiry + revocation (`api_keys.expiresAt` / `revokedAt`) but there is **no enforced mandatory rotation** policy | Add a rotation policy / expiry-nudge if required by compliance |
 | Low | Realtime channels have subscribe read-gating and field masking but **no per-connection rate limit** | Add a per-connection limiter to the realtime layer |
 

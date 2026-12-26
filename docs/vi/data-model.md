@@ -1,13 +1,13 @@
 ---
-version: 55
-lastUpdated: 2026-12-20T06:22:36.786Z
+version: 60
+lastUpdated: 2026-12-26T17:20:21.682Z
 sourceLang: en
 translatedFrom: en
-sourceHash: fed7dc3c145a4ce2
+sourceHash: b351e5e820f6e804
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T06:22:36.786Z
-codeVerifiedHash: fed7dc3c145a4ce2
+codeVerified: 2026-12-26T17:20:21.682Z
+codeVerifiedHash: b351e5e820f6e804
 codeVerifiedClaims: 22
 ---
 
@@ -33,7 +33,7 @@ Các file schema được chia theo domain:
 |------|------|
 | `core.ts` | `lumibase_identity_pools`, `lumibase_organizations`, `lumibase_organization_members`, `lumibase_sites`, `lumibase_users`, `lumibase_user_sites`, `lumibase_teams`, `lumibase_team_members`, `lumibase_notifications` |
 | `access.ts` | `lumibase_roles`, `lumibase_policies`, `lumibase_role_policies`, `lumibase_user_policies`, `lumibase_permissions`, `lumibase_refresh_tokens` |
-| `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_operations`, `lumibase_materialized_collections` |
+| `cms.ts` | `lumibase_pages`, `lumibase_collections`, `lumibase_fields`, `lumibase_relations`, `lumibase_items`, `lumibase_revisions`, `lumibase_releases`, `lumibase_release_items`, `lumibase_activity`, `lumibase_flows`, `lumibase_flow_runs`, `lumibase_flow_revisions`, `lumibase_flow_mail_sends`, `lumibase_operations`, `lumibase_materialized_collections` |
 | `platform.ts` | `lumibase_folders`, `lumibase_files`, `lumibase_file_versions`, `lumibase_upload_claims`, `lumibase_upload_sessions`, `lumibase_file_captions`, `lumibase_video_assets`, `lumibase_presets`, `lumibase_dashboard_layouts`, `lumibase_translations`, `lumibase_settings`, `lumibase_webhooks`, `lumibase_extensions`, `lumibase_translation_memory`, `lumibase_glossary`, `lumibase_push_subscriptions` |
 | `coedit.ts` | `lumibase_coedit_documents`, `lumibase_coedit_updates` |
 | `realtime.ts` | `lumibase_realtime_permission_groups`, `lumibase_realtime_relay` |
@@ -45,11 +45,15 @@ Các file schema được chia theo domain:
 | `locale-generation.ts` | `lumibase_locale_generation_jobs`, `lumibase_translation_suggestions` |
 | `members.ts` | `lumibase_member_settings`, `lumibase_member_tiers`, `lumibase_members`, `lumibase_member_newsletters`, `lumibase_member_login_tokens`, `lumibase_member_segments`, `lumibase_newsletters`, `lumibase_newsletter_sends`, `lumibase_newsletter_deliveries`, `lumibase_email_sequences`, `lumibase_sequence_enrollments`, `lumibase_sending_domains` |
 | `comments.ts` | `lumibase_comment_settings`, `lumibase_comments` |
+| `forms.ts` | `lumibase_form_definitions`, `lumibase_form_consent_versions`, `lumibase_form_submissions` |
 | `activitypub.ts` | `lumibase_ap_settings`, `lumibase_ap_followers`, `lumibase_ap_objects`, `lumibase_ap_activities`, `lumibase_ap_deliveries` |
 | `activation.ts` | `lumibase_activation_milestones`, `lumibase_telemetry_state` |
 | `personalisation.ts` | `lumibase_audiences`, `lumibase_content_variants`, `lumibase_variant_exposures` |
 | `experiments.ts` | `lumibase_experiments`, `lumibase_experiment_arms`, `lumibase_experiment_participants` |
 | `instance.ts` | `lumibase_instance_provisionings` |
+| `feature-catalog.ts` | `lumibase_feature_changes` |
+
+Trong `lumibase_form_submissions`, `notify_status` là `none`, `pending`, `sent`, `failed` hoặc `suppressed` (vượt giới hạn email mỗi giờ của biểu mẫu). Xem [Biểu mẫu](./features/forms.md).
 
 Migration nằm ở `packages/database/migrations/` và `packages/database/drizzle/`.
 
@@ -102,6 +106,8 @@ Unique index: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, 
 **Chính sách định danh email (migration `0027`).** Tầng instance nằm ở `system_state.email_identity_mode` (`exact` | `root`, mặc định `exact`; instance hiện có được backfill thành `exact`, nên nâng cấp không đổi hành vi). Mọi writer — route, SCIM, setup, seed, bản app cũ — đều có cùng giá trị cột dẫn xuất vì trigger tính chúng: `lumibase_users_email_identity()` trên `users` (đọc singleton `FOR SHARE`), `lumibase_user_sites_identity_key()` trên `user_sites` (đọc site `FOR SHARE`) và `lumibase_users_rekey_memberships()` sau khi đổi email. Endpoint đổi policy giữ `FOR UPDATE` trên cùng các hàng đó, nên không hàng nào bị gán khoá theo policy cũ. Xem [Quản lý người dùng](./security/user-management.md) và `/api/v1/admin/email-identity` trong API spec.
 
 **Release manifest (migration `0043`).** `release_manifests` là bảng một dòng (`id = 'current'`, ép bằng CHECK) với `issued_at_ms` (bigint) và `manifest` (jsonb: envelope như khi nhận, `flags` đã xác minh, `issuedAt`, `acceptedAt`, `source` `push` | `pull`, `acceptedBy`). Bảng giữ manifest phát hành có chữ ký gần nhất mà deployment đã chấp nhận, chỉ được ghi sau khi xác minh Ed25519 bằng một câu upsert chỉ cập nhật khi `issued_at_ms` lớn hơn hẳn. Bảng không có `site_id`: cổng phát hành thuộc về deployment. Đây là bảng riêng chứ không phải một cột của `system_state` vì Drizzle liệt kê mọi cột đã khai báo trong câu INSERT, nên thêm cột vào `system_state` sẽ làm hỏng câu INSERT lúc khởi động của image chạy trên schema trước đó. Lựa chọn theo site nằm trong `settings` với key `release.flags`. Xem [Release flags](./features/release-flags.md).
+
+**Thay đổi tính năng (migration `0096`).** `lumibase_feature_changes` là lịch sử chỉ thêm của feature catalog, mỗi dòng là một thay đổi của một tính năng: `id` (uuidv7), `site_id`, `feature_key`, `kind` (`change` | `rollback`), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`), `targets` (jsonb: từng công tắc hoặc trường cấu hình với giá trị trước và sau; vắng key nghĩa là không có gì được lưu), `reason`, `actor_type` (`user` | `api_key`) cùng `actor_user_id` / `actor_api_key_id`, `requested_by_agent` / `requested_by_user_id` / `approval_id` cho thay đổi do agent đề xuất, `reverts_change_id`, `descriptor_schema_version`, `cms_version` và `created_at`. Unique index một phần trên `(site_id, reverts_change_id)` chỉ cho một lần hoàn tác mỗi thay đổi. Id của người thực hiện không có khoá ngoại, nên lịch sử còn lại sau khi tài khoản bị xoá. Bảng có trong `rls-policies.sql`. Xem [Vòng đời tính năng](./features/feature-lifecycle.md).
 
 ### `teams` / `team_members`
 - `teams`: `id`, `siteId`, `name`, `description`.
@@ -197,7 +203,7 @@ Compiled schema phơi ra các system field được sinh tự động, bên cạ
 | `version` | integer, default 0 | Bộ đếm optimistic concurrency: tăng sau mỗi lần ghi làm đổi nội dung item (data, status, pin, xoá mềm kể cả cascade trong cây, crypto-shred, di chuyển item trong cây, đổi tên field làm chuyển giá trị sang key mới); rebase path của con cháu, đánh số lại sort của anh em và worker xoay khoá chỉ mã hoá lại thì không tăng. Được trả làm `ETag` của item; `If-Match` so sánh với nó. |
 | `sort` | integer |
 | `userCreated`, `userUpdated` | text FK users |
-| `publishAt`, `unpublishAt` | timestamp nullable | Khung thời gian scheduling (Req 7); worker reconcile đổi status, delivery filter theo khung này. |
+| `publishAt`, `unpublishAt` | timestamp nullable | Khung thời gian scheduling (Req 7); worker reconcile đổi status, delivery filter theo khung này. Đặt chúng cần quyền ghi `status`; trong collection có editorial workflow chỉ item đã duyệt mới được xuất bản, và item đến hạn còn chờ duyệt trả `publishBlockedReason`. |
 | `editorialState` | text nullable | Trạng thái human review (Req 9): `draft`/`in_review`/`approved`/`published`/`rejected`. Khác với veto-window của AI. |
 | `firstPublishedAt` | timestamp nullable | Lần xuất bản đầu tiên (#687, migration 0037). Gán một lần, xuất bản lại không làm đổi. |
 | `publishedAt` | timestamp nullable | Lần xuất bản gần nhất (#687). Giữ nguyên khi item bị gỡ xuất bản. |
@@ -215,7 +221,7 @@ Primary key `(siteId, id)`. Index: `(siteId, collectionId, status)`, GIN trên `
 - `PATCH ?saveRevision=false` không ghi revision (#693); `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` của collection cho phép lượt quét `revision-retention` mỗi giờ xoá dòng cũ (không bao giờ xoá revision mới nhất của một item, revision đang staged, revision được release ghim hay revision của agent).
 
 ### `releases` (Content Releases)
-- Một bundle publish xuyên collection. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdAt`, `updatedAt`.
+- Một bundle publish xuyên collection. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdByPrincipal jsonb`, `scheduledByPrincipal jsonb` (migration 0099: người dùng hoặc API key đứng sau mỗi thao tác; scheduler xuất bản với quyền hiện tại của principal đó, `NULL` nghĩa là không thể), `createdAt`, `updatedAt`.
 - Index: `releases_site_status_idx (siteId, status)`, `releases_publish_due_idx (siteId, status, publishAt)` (đối xứng với `items.publishDueIdx` cho vòng quét của scheduler).
 
 ### `release_items` (Content Releases)
@@ -232,12 +238,19 @@ Primary key `(siteId, id)`. Index: `(siteId, collectionId, status)`, GIN trên `
 | `name`, `description` | text |
 | `status` | text | `active` / `inactive` / `draft` |
 | `triggerType` | text | `webhook` / `event` / `schedule` / `manual` |
-| `triggerOptions`, `graph` | jsonb | graph: `{ entry?, nodes: [{ id, key, options, next?, onError? }] }` |
+| `triggerOptions`, `graph` | jsonb | graph: `{ entry?, nodes: [{ id, key, options, next?, onError?, branches?, position? }] }` |
 | `nextRunAt` | timestamp | dùng cho schedule trigger |
 | `accountability` | text |
 
 ### `flow_runs`
 - Mỗi run lưu `status`, `input`, `steps` (per-node output), `output`, `error`, `startedAt`, `finishedAt`.
+
+### `flow_revisions`
+- Trạng thái của flow trước mỗi lần sửa; giữ 50 bản mới nhất cho mỗi flow. `snapshot` (tên, mô tả, trạng thái, loại và option của trigger, graph) không bao giờ chứa token webhook.
+- `reason` (`update` / `upgrade` / `revert`), `authorType` (`human` / `agent`), `authorId`, `approvalId`, `createdAt`.
+
+### `flow_mail_sends`
+- Mỗi node `mail` của mỗi run một dòng, unique theo `(site_id, flow_run_id, node_id)`: đây là thứ chặn việc gửi lần hai. Chỉ có trạng thái, số người nhận và hash của danh sách, không có địa chỉ.
 
 ### `operations`
 - Khai báo từng operation node trong flow (key + type + options + position).
@@ -312,6 +325,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 ### `api_keys`
 - `scope` là `site` (mặc định) hoặc `organization`. CHECK yêu cầu đúng một đích tương ứng: phạm vi site có `siteId` và không có `organizationId`; phạm vi organization có `organizationId` và không có `siteId`. Cả hai đích là khóa ngoại xóa CASCADE.
 - `prefix`, `tokenHash`, metadata tên/hết hạn/thu hồi/xoay; token rõ không được lưu trong bảng này. Site key giữ liên kết role/policy. Organization key có quyền admin cố định tại organization và kế thừa administrator trên các site của nó.
+- `agentScope` (migration `0097`, cho phép null): agent bên ngoài mà key thuộc về, `^[a-z][a-z0-9_-]{2,47}$`, chỉ đặt lúc tạo. CHECK `api_keys_agent_scope_shape` chỉ cho phép nó trên site key bí mật. Xem [hợp đồng agent run](./features/agent-run-contract.md).
 
 ## 4. Files & Assets (`platform.ts`)
 
@@ -377,6 +391,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 
 ### `settings` (key/value theo site)
 - `id`, `siteId`, `key`, `value jsonb`, `scope` (`site`/`module`), `updatedAt`.
+- Key `agentApprovals`: `{ ttlHours }`, thời gian chờ của một approval bị giữ lại (1–2160 giờ, `null` là không hạn; không đặt là 168). Được kiểm ở mọi đường ghi. Xem [Approval: chỉ người duyệt và hết hạn](./features/agent-harness-layer.md#55-approval-chỉ-người-duyệt-và-hết-hạn).
 
 ### `webhooks`
 - `id`, `siteId`, `name`, `url`, `actions text[]`, `collections text[]`, `headers jsonb`, `status`, `secret`, `createdAt`.
@@ -518,7 +533,9 @@ Các cột Content OS thêm vào bảng có sẵn:
 - `revisions`: `authorType`, `createdByRunId`, `model`, `constitutionHash`, `sources`, `confidence`, `staged`, `autoCommitAt` (provenance + staging cho veto).
 - `items`: `pinnedFields` (Law Zero — các field mà một lần sửa của con người đã khoá lại, chặn agent ghi).
 - `agent_goals`: `parentGoalId` (cây goal), `origin` (`user/reconciler/planner/flow`), `intentId`, `driftFingerprint`, `agentRole`.
-- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. Dòng `question` (`askUser`, #710) dùng các cột sẵn có: `subject_id` là tool call `askUser` (`input` của nó chứa câu hỏi, options và context), `status` là `pending`/`answered`/`expired`/`cancelled`, `expires_at` là hạn chót, còn `decision_reason`/`decided_by`/`decided_at` ghi câu trả lời và người trả lời.
+- `agent_goals` (migration `0097`): `ownerAgent` (scope của key theo agent đã gửi goal; null với mọi bên khác) và `dispatchKey` (khoá chống trùng, duy nhất theo `(siteId, ownerAgent)`, các goal không có owner dùng chung một không gian tên).
+- `agent_runs` (migration `0097`): `principalAgentScope`, agent scope mà run đã thực thi dưới quyền; nó quyết định key theo agent được đọc output nào. Index `(siteId, createdAt, id)`.
+- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. Dòng `question` (`askUser`, #710) dùng các cột sẵn có: `subject_id` là tool call `askUser` (`input` của nó chứa câu hỏi, options và context), `status` là `pending`/`answered`/`expired`/`cancelled`, `expires_at` là hạn chót, còn `decision_reason`/`decided_by`/`decided_at` ghi câu trả lời và người trả lời. Dòng `approval` nhận `expires_at` khi được giữ lại (null là không hạn, cũng là giá trị của dòng có từ trước v2.7.0) và kết thúc ở `expired` khi không ai quyết định kịp, hoặc ở `cancelled` khi run của nó bị huỷ trước (index `agent_approvals_expiry_due_idx` trên `site_id, expires_at` cho approval đang chờ, migration 0100); `approval_policy = 'human_required'` đánh dấu approval chỉ người mới duyệt được; `decided_by` tham chiếu `users` và là null khi agent reviewer không có user đã quyết định. Id approval mới là UUIDv7; id cũ giữ nguyên.
 
 ### Các bảng lấy cảm hứng từ Directus (`cms.ts`)
 
@@ -758,6 +775,17 @@ organization của origin). Ba bảng ghép nó với origin. Xem
 
 Cả ba bảng nằm trong danh sách RLS `site_isolation`. Site con còn mang setting
 dành riêng `environment.origin` (`{ originSiteId, key }`).
+
+## 11h. Lịch sử thay đổi tính năng (`feature-catalog.ts`, migration `0096`)
+
+### `lumibase_feature_changes`
+- `id` (uuidv7, nên cũng là thứ tự thời gian và con trỏ phân trang), `siteId` (FK cascade), `featureKey`, `kind` (`change` | `rollback`, CHECK), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`, CHECK).
+- `targets` (jsonb): từng công tắc hoặc trường config mà thay đổi chạm tới, kèm giá trị trước và sau. Với flag, `null` nghĩa là site chưa từng chọn. Với trường config, `null` là một giá trị; trường chưa được đặt thì không có thuộc tính `before` / `after`.
+- `actorType` (`user` | `api_key`, CHECK), `actorUserId`, `actorApiKeyId`: principal có thẩm quyền đã ghi thay đổi. `requestedByAgent`, `requestedByUserId`, `approvalId`: ai đã yêu cầu, khi bên yêu cầu là agent. Không có khoá ngoại, nên xoá một user không xoá bằng chứng.
+- `reason`, `revertsChangeId` (có giá trị đúng khi `kind = 'rollback'`, CHECK), `descriptorSchemaVersion`, `cmsVersion`, `createdAt`.
+- Unique `(siteId, revertsChangeId)` khi có giá trị: một thay đổi chỉ được rollback nhiều nhất một lần. Index `(siteId, id)` và `(siteId, featureKey, id)`.
+
+Chỉ ghi thêm: không code nào sửa hay xoá một dòng, và rollback là một dòng mới. Lịch sử bắt đầu từ thay đổi đầu tiên trên phiên bản này; không backfill gì. Bảng nằm trong danh sách RLS `site_isolation`, nên hãy áp lại `rls-policies.sql` sau khi migrate nếu bạn dùng file đó.
 
 ## 12. Indexing & RLS
 

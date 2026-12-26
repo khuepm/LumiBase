@@ -63,6 +63,14 @@ describe('withAuth — MCP OAuth principal', () => {
     expect(auth.raw.isBootstrap).toBeUndefined();
   });
 
+  it('marks every external issuer session with its issuer', async () => {
+    for (const path of ['/api/v1/items/posts', '/api/v1/mcp']) {
+      const res = await app().request(path, { method: 'POST', headers: { authorization: 'Bearer ext.jwt.token' } });
+      const { auth } = (await res.json()) as { auth: { externalIssuer?: string } };
+      expect(auth.externalIssuer, path).toBe('https://auth.acme.com/oidc');
+    }
+  });
+
   it('leaves non-MCP external principals unchanged (no oauth marker)', async () => {
     const res = await app().request('/api/v1/items/posts', { headers: { authorization: 'Bearer ext.jwt.token' } });
     const { auth } = (await res.json()) as { auth: { oauth?: unknown } };

@@ -11,6 +11,7 @@
 
 import type { Context } from 'hono';
 import type { AppEnv } from '../../env';
+import { systemDbFor } from '../../middleware/db';
 import { emitAgentNotification, type AgentNotifier } from './agent-notifications';
 
 /** Merge Worker bindings (`c.env`) over `process.env` so VAPID keys resolve in both runtimes. */
@@ -26,6 +27,6 @@ export function buildAgentNotifier(c: Context<AppEnv>): AgentNotifier {
   const env = mergedEnv(c);
 
   return (input) => {
-    void emitAgentNotification({ db, siteId, doNamespace, env }, input);
+    void emitAgentNotification({ db, authorizationDb: systemDbFor(c), siteId, doNamespace, env }, input);
   };
 }

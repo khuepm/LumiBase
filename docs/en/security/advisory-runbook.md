@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-11-14T01:59:41.087Z
-contentHash: f236f43b948f3ba7
-codeVerified: 2026-11-14T01:59:41.087Z
-codeVerifiedHash: f236f43b948f3ba7
+version: 2
+lastUpdated: 2026-12-25T06:37:09.476Z
+contentHash: f52a4b424e29f969
+codeVerified: 2026-12-25T06:37:09.476Z
+codeVerifiedHash: f52a4b424e29f969
 codeVerifiedClaims: 8
 ---
 
@@ -51,8 +51,8 @@ Within **7 business days** of a complete report:
    not reproduce, post the "needs PoC" reply and set a 14-day reminder. If it
    cites code that does not exist, or is a scanner/LLM dump, close it with the
    matching reply (§10).
-2. **Reproduce** on the reported version and on the latest release of each
-   supported major (policy §2), from a clean install. Timebox about 30 minutes
+2. **Reproduce** on the reported version and on the latest release (policy §2),
+   from a clean install. Timebox about 30 minutes
    before asking the reporter for more.
 3. **Decide scope** against policy §3. Out of scope but a real bug: thank the
    reporter, close the draft, and open a normal public issue only if it reveals
@@ -95,10 +95,12 @@ Within **7 business days** of a complete report:
 
 ## 5. Backports
 
-For every other supported major in the affected range (today: `1.0.x` until
-2027-05-10), open a second pull request in the private fork that applies the fix
-on top of the latest tag of that line, with the same regression test. If the fix
-cannot be backported safely, say so in the advisory and offer a workaround.
+Fixes are not backported: only the latest minor of the current major is supported
+(policy §2). In the advisory, list every affected version, supported or not, name
+the first fixed release, and offer a workaround for people who cannot upgrade at
+once. If the maintainers decide to make an exception, open a second pull request
+in the private fork that applies the fix on top of the latest tag of that line,
+with the same regression test.
 
 ## 6. CVE request
 
@@ -123,8 +125,8 @@ pending unless the embargo forces it; a CVE can be added after publication.
 Do these on release day, in this order, without long gaps between them:
 
 1. In the draft, **Merge** the private-fork pull requests. This lands the fix on
-   `main` (and the backport on its maintenance line).
-2. Cut a patch release for each affected line with the normal release process:
+   `main`.
+2. Cut a patch release of the latest minor with the normal release process:
    bump the version, add the `CHANGELOG.md` entry with its `### Security`
    section, and fill the `## Security` section of
    `.github/RELEASE_TEMPLATE.md`. Pushing the `vX.Y.Z` tag runs
@@ -133,7 +135,7 @@ Do these on release day, in this order, without long gaps between them:
 3. Wait for the release workflow to finish and check that the image tag and npm
    versions named in the advisory exist.
 4. **Publish** the advisory. If a CVE was assigned, it is published with it.
-5. If the release changes which versions are supported (a new major), update the
+5. If the release changes which versions are supported (a new minor or major), update the
    supported-versions tables in `SECURITY.md` and policy §2 in the same release.
 
 ## 9. After publication
@@ -179,7 +181,7 @@ editor on one site can read items of another site through an export path, on
 | 2. Triage | Scored the fictional bug: network, low complexity, low privileges (editor), no interaction, high confidentiality impact. Applied the tenant-isolation floor. | **High.** Affected `>= 2.0.0, < 2.0.1-dryrun` and the `1.0.x` line. The CVSS floors in policy §4 decided the case without debate. |
 | 3. Coordination | Planned the embargo: target release 30 days after triage (High), well inside 90 days. | No gap. |
 | 4. Private fork | Walked the fork workflow on paper. | Actions does not run in temporary private forks, so the runbook now lists the local gate commands (§4). |
-| 5. Backport | Checked that `1.0.x` is still supported. | Yes, until 2027-05-10. There is no long-lived `1.0.x` branch: the backport starts from the latest `v1.0.*` tag (§5). |
+| 5. Backport | Checked that `1.0.x` is still supported. | Yes at the time, until 2027-05-10; that window ended with `v2.7.0` (§5). There is no long-lived `1.0.x` branch: the backport starts from the latest `v1.0.*` tag (§5). |
 | 6. CVE | Walked the request on paper; no request was sent. | Medium-and-above rule applied; High gets a CVE. |
 | 7. Advisory text | Filled the template for `GHSA-TEST-DRY0-RUN0` (not stored anywhere). | The CMS is not an npm package, so the ecosystem is `Other` and it gets no Dependabot alert; noted in the template and on the advisories page. |
 | 8. Release | Walked the release order against `.github/workflows/release.yml` (tag → verify → image gate → publish). | The release notes template had no place for security fixes: **added** a `## Security` section to `.github/RELEASE_TEMPLATE.md` and a `security` label category to `.github/release.yml`. |

@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 59
-lastUpdated: 2026-12-23T18:59:40.616Z
+version: 63
+lastUpdated: 2026-12-26T18:04:17.690Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9296241fad161b6c
+sourceHash: 0af611c03cc3cbf1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T18:59:40.616Z
-codeVerifiedHash: 9296241fad161b6c
-codeVerifiedClaims: 180
+codeVerified: 2026-12-26T18:04:17.690Z
+codeVerifiedHash: 0af611c03cc3cbf1
+codeVerifiedClaims: 202
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -33,7 +33,7 @@ Trang này liệt kê mọi biến môi trường và binding Cloudflare mà Lum
 | `LUMIBASE_RUNTIME` | Chỉ Docker | `cloudflare` | `docker` cho Node.js/Docker; Cloudflare Workers tự suy ra từ binding |
 | `CORS_ALLOWED_ORIGINS` | ✓ ở production | — | Danh sách origin trình duyệt (phân cách bằng dấu phẩy) được phép gọi API; `*` bị từ chối ở production. Trên Docker, khi chưa đặt, entrypoint của image dùng chính origin của deployment này (`LUMIBASE_PUBLIC_URL`, rồi tới URL công khai của nền tảng) — Studio được phục vụ từ origin đó. Một giá trị không có host, như `https://`, được coi là chưa đặt |
 | `LUMIBASE_PUBLIC_URL` | ✗ | — | Origin công khai của deployment này, ví dụ `https://cms.example.com`. Entrypoint của image đọc nó để đặt mặc định cho `CORS_ALLOWED_ORIGINS` và để in URL của setup wizard. Khi không có, entrypoint dùng `RENDER_EXTERNAL_URL`, `RAILWAY_PUBLIC_DOMAIN` hoặc `FLY_APP_NAME` nếu nền tảng có đặt. Xem [Deploy một cú nhấp](./one-click.md). Server cũng dùng nó để dựng resource URI OAuth của MCP (`<origin>/api/v1/mcp…`) mà `aud` của token phải khớp. Khi không có, origin đó lấy từ request (nâng lên `https` theo `X-Forwarded-Proto`), nên **hãy đặt biến này khi đứng sau proxy terminate TLS** nếu dùng [remote MCP connector](../agent-setup/oauth-connector.md). Link đặt lại mật khẩu của tài khoản có phạm vi vượt quá một site trỏ về đây, trừ khi đã đặt `LUMIBASE_STUDIO_URL`; nếu không đặt biến nào, các tài khoản đó không nhận được email reset ([chi tiết](../security/user-management.md#link-reset-đi-qua-đâu)) |
-| `LUMIBASE_STUDIO_URL` | ✗ | — | Origin công khai của Studio, vd `https://studio.example.com`. Đặt biến này khi Studio chạy ở origin khác với API (ví dụ Studio trên Cloudflare Pages, API trên Worker). Link đặt lại mật khẩu của tài khoản có phạm vi vượt quá một site trỏ về `<origin>/reset-password`; với các link đó, biến này được ưu tiên hơn `LUMIBASE_PUBLIC_URL`. Giữ `LUMIBASE_PUBLIC_URL` ở origin của API, vì link trong email gửi member, webhook Git và resource URI của MCP đều dựng từ nó |
+| `LUMIBASE_STUDIO_URL` | ✗ | — | Origin công khai của Studio, vd `https://studio.example.com`. Đặt biến này khi Studio chạy ở origin khác với API (ví dụ Studio trên Cloudflare Pages, API trên Worker). Link đặt lại mật khẩu của tài khoản có phạm vi vượt quá một site trỏ về `<origin>/reset-password`; với các link đó, biến này được ưu tiên hơn `LUMIBASE_PUBLIC_URL`. Giữ `LUMIBASE_PUBLIC_URL` ở origin của API, vì link trong email gửi member, webhook Git và resource URI của MCP đều dựng từ nó Email "quên admin path" cũng trỏ về `<origin><admin path>/login` theo cách đó. |
 | `JWT_SECRET` | ✓ | — | Secret để ký/xác thực JWT ứng dụng. Tối thiểu 32 ký tự: trên Node/Docker, khởi động production (`NODE_ENV` hoặc `LUMIBASE_ENV` là `production`) sẽ thất bại nếu secret ngắn hơn, và Docker entrypoint dừng trước khi chạy migration. Cloudflare Workers không có bước kiểm tra lúc khởi động, nên bạn cần tự kiểm tra độ dài. **Với production Cloudflare, đặt bằng `wrangler secret put JWT_SECRET --env production`; không bao giờ commit hay đặt trong `[env.production.vars]`.** |
 | `TOKEN_SIGNING_KEY_<id>` | ✗ | — | Khoá EC P-256 dạng chuỗi JSON JWK; `<id>` là `kid` của nó. Được công bố (chỉ phần công khai) tại `/.well-known/jwks.json`. **Đặt như một secret.** Trên Docker còn đọc từ `TOKEN_SIGNING_KEY_<id>_FILE`. Xem [Khoá ký token](../operations/token-signing-keys.md) |
 | `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | `TOKEN_SIGNING_KEY_<id>` nào ký token phiên (ES256). Không đặt: token được ký bằng HS256 với `JWT_SECRET` |
@@ -202,7 +202,7 @@ bucket.
 
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
-| `LLM_PROVIDER` | ✗ | Provider LLM: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (mặc định: `echo`) |
+| `LLM_PROVIDER` | ✗ | Provider LLM: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (mặc định: `echo`, stub không gọi model nào). Tên lạ, hoặc provider thiếu credential, khiến mỗi lần gọi model lỗi `503 LLM_NOT_CONFIGURED` và nêu rõ thiếu gì |
 | `OPENAI_API_KEY` | Nếu provider `openai` | API key OpenAI |
 | `ANTHROPIC_API_KEY` | Nếu provider `anthropic` / `claude` | API key Anthropic |
 | `GEMINI_API_KEY` | Nếu provider `gemini` | API key Google Gemini |
@@ -262,6 +262,8 @@ Flow chạy theo event, lịch và webhook bắt đầu mà không có người,
 | `FLOW_RUN_MAX_DEFERRALS` | ✗ | Số lần một lượt bị từ chối được đưa lại vào hàng đợi trước khi được ghi là skipped (mặc định `10`, khoảng 0–100). |
 | `FLOW_RUN_MAX_DEFER_SECONDS` | ✗ | Độ trễ dài nhất của một lần đưa lại, tính bằng giây (mặc định `3600`, khoảng 60–43200). |
 | `FLOW_RUN_MAX_ACTIVE_MS` | ✗ | Ngân sách thực thi chủ động của một lượt chạy, tính bằng ms; thời gian ở node `sleep` không tính (mặc định `300000`, khoảng 1000–3600000). |
+| `FLOW_MAIL_SITE_RECIPIENTS_PER_DAY` | ✗ | Số người nhận mà bước `mail` của Flows được gửi tới mỗi site mỗi ngày UTC (mặc định `500`, khoảng 0–1000000; `0` là không gửi). Site đặt được giá trị thấp hơn trong `flowsMail`. |
+| `FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR` | ✗ | Tương tự cho mỗi flow mỗi giờ đồng hồ (mặc định `60`, khoảng 0–100000; `0` là không gửi). |
 
 Bộ đếm nằm trong cache của runtime và fail closed. Một graph có tối đa 200 node và một node `sleep` chờ tối đa 60 giây. Bước `http` đọc tối đa 1 MiB của response. Nó đi theo tối đa 5 redirect và kiểm tra mọi bước. Bước sang origin khác bỏ `Authorization`, `Cookie` và `Proxy-Authorization`, đúng như `fetch`; các header khác (chữ ký HMAC, header API key) vẫn đi theo. Mọi thay đổi về scheme, host hoặc cổng đều là origin khác, kể cả `http` sang `https` và `example.com` sang `www.example.com`.
 
@@ -403,6 +405,16 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_TRUSTED_PROXIES` | ✗ | (không đặt) | Danh sách IP và khối CIDR, phân tách bằng dấu phẩy (`10.0.0.0/8, 2001:db8::/32`), của các reverse proxy đứng trước CMS Docker/Node. Chỉ khi TCP peer nằm trong danh sách này, CMS mới đọc `X-Forwarded-For`, duyệt từ phải sang trái: bỏ qua các proxy có trong danh sách và lấy mục đầu tiên còn lại làm client (nếu mục đó không phải IP thì dùng socket peer). Ngược lại nó dùng socket peer, nên client không tự chọn được bucket rate limit. Trên Docker/Node, `CF-Connecting-IP` không bao giờ được tin. Một mục IPv4 cũng khớp peer dạng IPv4-mapped (`::ffff:a.b.c.d`). Mục sai cú pháp bị bỏ qua và mục `/0` tin mọi client; cả hai đều ghi cảnh báo vào log. Sau proxy mà không đặt biến này thì mọi client dùng chung bucket của proxy. `docker/docker-compose.tls.yml` mặc định đặt nó là các dải private của Docker. Không dùng trên Cloudflare Workers, nơi luôn lấy `CF-Connecting-IP`. Xem [Triển khai Docker](./docker.md). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client, trên inbox ActivityPub (`POST /api/ap/inbox`). Khoá chỉ theo IP, nên đổi site liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Memberships — Fediverse](../features/memberships.md). |
+| `LUMIBASE_FORMS_RATE_LIMIT` | ✗ | `20` | Số lần gửi biểu mẫu tối đa mỗi phút cho mỗi IP (`POST /api/v1/forms/:formId/submissions`). Vượt quá → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Xem [Biểu mẫu](../features/forms.md). |
+| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | ✗ | `300` | Số lần gửi tối đa mỗi phút cho một biểu mẫu, tính chung mọi client. `0` là tắt. |
+| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | ✗ | `5000` | Số lần gửi được lưu tối đa mỗi ngày cho một site; một IP dùng được một phần mười. `0` là tắt cả hai. Giới hạn này và hai giới hạn ở trên trả `503 RATE_LIMIT_UNAVAILABLE` khi không truy cập được rate limiter. |
+| `LUMIBASE_FORMS_MAX_BODY_BYTES` | ✗ | `65536` | Kích thước body lớn nhất của một lần gửi. Luôn nằm giữa `1024` và `262144`. Vượt quá → `413 PAYLOAD_TOO_LARGE`. |
+| `LUMIBASE_FORMS_READ_RATE_LIMIT` | ✗ | `120` | Số lần đọc biểu mẫu công khai tối đa mỗi phút cho mỗi IP (`GET /api/v1/forms/:formId/public`). `0` là tắt. |
+| `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | ✗ | `60` | Số email thông báo tối đa mỗi giờ cho một biểu mẫu. Câu trả lời vượt mức vẫn vào hộp thư. `0` là tắt. |
+| `FORMS_NOTIFY_MAILS_PER_DAY` | ✗ | `500` | Số người nhận tối đa mà email thông báo biểu mẫu của một site tới được mỗi ngày UTC (`0`–`1000000`). `0` là không gửi. Không gửi gì khi không đếm được. Site có thể hạ mức này bằng setting `formsMail` (`{ "recipientsPerDay": n }`), không nâng được. |
+| `LUMIBASE_FORMS_CHALLENGE_PROVIDER` | ✗ | (chưa đặt) | Bước xác minh là người cho biểu mẫu có yêu cầu: `turnstile` hoặc `hcaptcha`. Cần hai biến bên dưới; thiếu chúng thì không mở được biểu mẫu như vậy. |
+| `LUMIBASE_FORMS_CHALLENGE_SITE_KEY` | ✗ | (chưa đặt) | Site key công khai của nhà cung cấp, được gửi cho trình duyệt. |
+| `LUMIBASE_FORMS_CHALLENGE_SECRET` | ✗ | (chưa đặt) | Khoá bí mật của nhà cung cấp. Không đưa vào repository. |
 | `LUMIBASE_AP_FETCH_PER_HOST` | ✗ | `300` | Số lần lấy actor/khoá ActivityPub ra ngoài mỗi phút cho request vào inbox chưa được xác minh, theo từng cặp site và host từ xa. Được tính sau budget theo IP client (30 mỗi IP, IPv6 theo /64; bị bỏ qua khi không biết IP client) và budget theo site (120). Vượt bất kỳ budget nào, hoặc lấy khoá lỗi tạm thời, thì `Follow`, `Undo` hay `Delete` nhận `503` kèm `Retry-After`. `0` = không giới hạn. Request ký bằng key id đã lưu của follower dùng budget riêng. |
 | `LUMIBASE_AP_FETCH_GLOBAL` | ✗ | `1000` | Số lần fetch ActivityPub ra ngoài cho request vào inbox chưa xác minh mỗi phút trên toàn bộ deployment, giới hạn vẫn giữ khi không biết IP client. 20 lần fetch đầu tiên mỗi phút của một site vẫn được nhận khi budget này đã hết. `0` = không giới hạn. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_AP_MAX_FOLLOWERS` | ✗ | `20000` | Số follower ActivityPub mỗi site; `Follow` mới vượt mức nhận `429 FOLLOWER_LIMIT` kèm `Retry-After` (thử lại được). `0` = không giới hạn. |

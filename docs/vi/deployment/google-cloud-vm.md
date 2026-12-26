@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-12-12T19:32:27.926Z
+version: 3
+lastUpdated: 2026-12-24T22:14:49.088Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 5f6f1b9e52f73057
+sourceHash: 73e75428b605cbec
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T14:13:46.473Z
-codeVerifiedHash: 5f6f1b9e52f73057
+codeVerified: 2026-12-24T22:14:49.088Z
+codeVerifiedHash: 73e75428b605cbec
 codeVerifiedClaims: 8
 ---
 
@@ -133,10 +133,9 @@ curl -fsS http://<EXTERNAL_IP>:1989/health
 ### Xác nhận Gemini thật sự được wiring
 
 `LLM_PROVIDER=gemini` cùng key hợp lệ sẽ route các lời gọi AI Copilot / agent
-reasoning tới `generativelanguage.googleapis.com`. Nếu thiếu key hoặc key sai,
-provider factory rơi về provider `echo` (không LLM) và log
-`GEMINI_API_KEY not set, falling back to echo provider` — grep log CMS tìm dòng
-đó để chắc chắn bạn KHÔNG đang chạy fallback. Sau khi thử Copilot, đối chiếu token
+reasoning tới `generativelanguage.googleapis.com`. Nếu thiếu key,
+Copilot trả `503 LLM_NOT_CONFIGURED` kèm thông điệp nêu tên `GEMINI_API_KEY`, và
+CMS log cùng thông điệp đó; nó không rơi về stub `echo`. Sau khi thử Copilot, đối chiếu token
 usage trong **Google AI Studio → API keys** (hoặc billing ở Cloud console nếu
 dùng key tính phí qua Cloud).
 

@@ -20,7 +20,7 @@ describe('CacheBackedRateLimiter fallback status', () => {
   it('counts nothing while the shared counter works', async () => {
     resetRateLimiterFallbackStatus();
     const limiter = new CacheBackedRateLimiter(new MemoryCacheProvider());
-    await limiter.consume('k', 5, 60);
+    expect(await limiter.consume('k', 5, 60)).not.toHaveProperty('perInstance');
     expect(rateLimiterFallbackStatus()).toEqual({ memoryFallbackCount: 0, lastMemoryFallbackAt: null });
   });
 
@@ -33,6 +33,8 @@ describe('CacheBackedRateLimiter fallback status', () => {
     const second = await limiter.consume('k', 1, 60);
     expect(first.allowed).toBe(true);
     expect(second.allowed).toBe(false);
+    // Allowed or not, the caller can tell that the count is not shared.
+    expect([first.perInstance, second.perInstance]).toEqual([true, true]);
     const status = rateLimiterFallbackStatus();
     expect(status.memoryFallbackCount).toBe(2);
     expect(status.lastMemoryFallbackAt).toEqual(expect.any(Number));

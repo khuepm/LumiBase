@@ -14,6 +14,7 @@ import { registerContentConfigTools } from './content-config.js';
 import { registerDeploymentTools } from './deployments.js';
 import { registerEditorialTools } from './editorial.js';
 import { registerExtensionTools } from './extensions.js';
+import { registerFeatureTools } from './features.js';
 import { registerFieldTools } from './fields.js';
 import { registerInsightsTools } from './insights.js';
 import { registerItemTools } from './items.js';
@@ -144,6 +145,7 @@ function registerModules(server: McpServer, client: LumiBaseClient): void {
   // Operations & administration
   registerOpsTools(server, client);
   registerAdminTools(server, client);
+  registerFeatureTools(server, client);
   registerExtensionTools(server, client);
   registerDeploymentTools(server, client);
 }

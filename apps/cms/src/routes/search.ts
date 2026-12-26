@@ -1,25 +1,30 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { collections, items, scopeSite } from '@lumibase/database';
+import { and, eq } from 'drizzle-orm';
+import { collections, scopeSite } from '@lumibase/database';
 import { searchIndexName, SEARCH_L10N_VERSION_ATTR, SEARCH_META_ATTRS, type SearchOptions, type SearchProvider, type SearchResult } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
 import { type CompiledPermission } from '../services/permission-service';
-import { permissionServiceForRequest } from '../services/item-service-factory';
 import {
   SEARCH_L10N_ATTRS,
   deriveTitle,
+  encryptedFieldNames,
   localeSearchAttributes,
   searchLocalizationSignature,
   localizeSearchHit,
   stripSearchInternals,
+  withoutEncryptedFields,
   type SearchLocalization,
 } from '../services/search-document';
 import { searchLocalizationFor } from '../services/search-localization';
 import { LocaleRequestError, resolveLocaleRequest } from '../services/locale-resolution';
+import { ORPHAN_SCAN_START, isMissingIndex, isOrphanCursor, liveItemIds, sweepOrphanedDocuments } from '../services/search-orphans';
 import { SchemaService } from '../services/schema-service';
-import { itemServiceForRequest } from '../services/item-service-factory';
-import { ItemServiceError } from '../services/item-service';
+import {
+  itemServiceForRequest,
+  permissionServiceForRequest,
+} from '../services/item-service-factory';
+import { ItemServiceError, type ItemService } from '../services/item-service';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import {
   FIELD_FORBIDDEN_CODE,
@@ -41,9 +46,11 @@ import { formatSafeError } from '@lumibase/contracts/utils';
  * another tenant's index.
  *
  * Authorization: on top of physical-index isolation, the caller must hold a
- * `read` permission on the collection. Hits are then filtered by the row-level
- * permission rule and masked down to the permitted field whitelist, so search
- * can never surface rows or fields the caller could not read via the items API.
+ * `read` permission on the collection. The index is a copy that can lag behind
+ * the items and does not hold everything a row rule may refer to, so the ids of
+ * the hits are checked against the items themselves (`ItemService.readableIds`,
+ * the conditions of the items API) before anything is returned. The remaining
+ * hits are masked down to the permitted field whitelist.
  *
  * Cross-collection search: when `collection` is omitted the query fans out
  * across every collection of the caller's site (one scoped search each), and
@@ -103,15 +110,21 @@ const SAFE_META_ATTRS = new Set<string>(['id', SEARCH_META_ATTRS.collection, SEA
  * The first attribute in a search `filter` / `sort` the caller may not read, or
  * null (#738). `_title` is a copy of an item field (possibly a hidden one), so a
  * field-restricted caller cannot filter or sort on it. Unquoted filter values
- * count as attributes; see `meiliFilterAttributes`.
+ * count as attributes; see `meiliFilterAttributes`. An encrypted field of the
+ * collection is not readable through search by anyone.
  */
 export function unreadableSearchAttribute(
   permission: CompiledPermission,
   filter: string | undefined,
   sort: string[] | undefined,
+  encrypted: ReadonlySet<string> = new Set(),
 ): string | null {
-  if (!fieldRestricted(permission)) return null;
   const refs = [...(filter ? meiliFilterAttributes(filter) : []), ...(sort ?? []).map(meiliSortAttribute)];
+  for (const ref of refs) {
+    // Any segment: `_flat.<field>` and `_l10n.<language>.<field>` are copies of the field.
+    if (ref.split('.').some((segment) => encrypted.has(segment))) return ref;
+  }
+  if (!fieldRestricted(permission)) return null;
   for (const ref of refs) {
     if (SAFE_META_ATTRS.has(ref)) continue;
     const head = ref.split('.')[0] ?? ref;
@@ -160,23 +173,38 @@ export function maskSearchHit(
   return masked;
 }
 
-/** Row-rule check, then field mask; dropped hits are left out. */
-function visibleHits(
+/**
+ * The hits the caller may see: those whose item the live check finds readable
+ * now, without encrypted fields, then the field mask. `dropped` counts the hits the live check removed.
+ * A failing check throws: hits are never returned unchecked.
+ */
+async function visibleHits(
+  itemService: ItemService,
+  collection: string,
   hits: unknown[],
   permission: CompiledPermission,
-  matches: (perm: CompiledPermission, item: Record<string, unknown>) => boolean,
+  encrypted: ReadonlySet<string>,
   localized?: { l10n: SearchLocalization; locale: string } | null,
-): Array<Record<string, unknown>> {
-  const out: Array<Record<string, unknown>> = [];
+): Promise<{ data: Array<Record<string, unknown>>; dropped: number }> {
+  if (hits.length === 0) return { data: [], dropped: 0 };
+  const idOf = (hit: Record<string, unknown>): string =>
+    typeof hit.id === 'string' || typeof hit.id === 'number' ? String(hit.id) : '';
+  const ids = hits.map((hit) => idOf(hit as Record<string, unknown>)).filter(Boolean);
+  const readable = await itemService.readableIds(collection, ids);
+  const data: Array<Record<string, unknown>> = [];
+  let dropped = 0;
   for (const raw of hits) {
-    const hit = raw as Record<string, unknown>;
-    if (!matches(permission, hit)) continue;
+    const hit = withoutEncryptedFields(raw as Record<string, unknown>, encrypted);
+    if (!readable.has(idOf(hit))) {
+      dropped += 1;
+      continue;
+    }
     const masked = maskSearchHit(hit, permission);
     if (!masked) continue;
-    // Row rule and field mask first, on the stored shape; then the reader's language.
-    out.push(localized ? localizeSearchHit(hit, masked, localized.l10n, localized.locale) : stripSearchInternals(masked));
+    // Live check and field mask first, on the stored shape; then the reader's language.
+    data.push(localized ? localizeSearchHit(hit, masked, localized.l10n, localized.locale) : stripSearchInternals(masked));
   }
-  return out;
+  return { data, dropped };
 }
 
 /**
@@ -209,6 +237,13 @@ async function localizedSearch(
       (field) => attributeReadable(permission, field),
     ),
   };
+}
+
+/** The collection's encrypted fields. A schema that cannot be read fails the search: nothing is returned unchecked. */
+async function encryptedFieldsOf(schemaService: SchemaService, collection: string): Promise<Set<string>> {
+  const compiled = await schemaService.getCompiled(collection);
+  if (!compiled) throw new Error(`The schema of collection "${collection}" is not available.`);
+  return encryptedFieldNames(compiled.fields);
 }
 
 const EMPTY_RESULT = { hits: [], totalHits: 0, processingTimeMs: 0 };
@@ -267,19 +302,18 @@ async function hasStaleDocuments(search: SearchProvider, index: string, signatur
   }
 }
 
-/** Stale documents read per round when a reindex ends, and the most rounds. */
+/** Stale documents read per round, and the most rounds, when the index cannot be enumerated. */
 const ORPHAN_BATCH = 1000;
 const ORPHAN_ROUNDS = 10;
 
 /**
- * At the end of a reindex, remove the documents still indexed under another
- * language setup whose item no longer exists (QA 2026-12-19 LM-07). Every
- * live item was written again by the reindex, so a stale document left over
- * belongs to an item that was deleted without leaving the index; it would
- * keep `reindexRequired` on for good. A document of a live item is never
- * removed, whatever its signature. Returns how many were removed.
+ * The end of a reindex with an engine whose documents cannot be listed
+ * (`SearchProvider.documentIds`): remove the documents still indexed under
+ * another language setup whose item is not live. It reaches those documents
+ * only, and as many as the engine returns to one query, so the scan it stands
+ * in for is reported `partial`. Returns how many were removed.
  */
-async function removeOrphanedDocuments(
+async function removeStaleOrphans(
   search: SearchProvider,
   db: AppEnv['Variables']['db'],
   siteId: string,
@@ -299,13 +333,8 @@ async function removeOrphanedDocuments(
     const { hits } = await search.search(index, '', { filter, limit: ORPHAN_BATCH, offset, attributesToRetrieve: ['id'] });
     const ids = hits.map((hit) => String(hit.id)).filter(Boolean);
     if (ids.length === 0) break;
-    const live = await db
-      .select({ id: items.id })
-      .from(items)
-      .innerJoin(collections, eq(collections.id, items.collectionId))
-      .where(and(scopeSite(items.siteId, siteId), eq(collections.name, collection), inArray(items.id, ids), isNull(items.deletedAt)));
-    const liveIds = new Set(live.map((row) => row.id));
-    const orphans = ids.filter((id) => !liveIds.has(id));
+    const live = await liveItemIds(db, siteId, collection, ids);
+    const orphans = ids.filter((id) => !live.has(id));
     if (orphans.length > 0) await search.delete(index, orphans);
     removed += orphans.length;
     // Live documents still waiting for the indexer stay in the result: skip past them.
@@ -368,13 +397,14 @@ searchRouter.get('/', async (c) => {
 
   const permissionService = permissionServiceForRequest(c);
   const schemaService = new SchemaService({ db, siteId, cache: runtime.cache });
+  const itemService = itemServiceForRequest(c);
 
   try {
     // ── Cross-collection: fan out across every collection of the site ──────
     //
     // Authorization is enforced PER collection: only collections the caller can
-    // `read` are searched, and each collection's hits are filtered by its
-    // row-level rule and masked to its field whitelist. A collection the caller
+    // `read` are searched, and each collection's hits go through the
+    // live check and are masked to its field whitelist. A collection the caller
     // cannot read is silently skipped (it must not even reveal its existence).
     if (!collection) {
       const siteCollections = await db
@@ -388,28 +418,51 @@ searchRouter.get('/', async (c) => {
 
       const searched: string[] = [];
       const needsReindex: string[] = [];
+      const failed: string[] = [];
+      let answered = 0;
       const perCollection = await Promise.all(
         names.map(async (name) => {
           const perm = await permissionService.canAccess(name, 'read');
           if (!perm) return []; // caller can't read this collection — skip it
-          // A filter/sort naming a field this caller cannot read in this
-          // collection skips it too, decided from the permission alone (#738).
-          if (unreadableSearchAttribute(perm, searchOptions.filter, searchOptions.sort) !== null) return [];
-          searched.push(name);
           try {
+            const encrypted = await encryptedFieldsOf(schemaService, name);
+            // A filter/sort naming a field this caller cannot read in this
+            // collection skips it too, decided without looking at its data (#738).
+            if (unreadableSearchAttribute(perm, searchOptions.filter, searchOptions.sort, encrypted) !== null) return [];
+            searched.push(name);
             const localized = await localizedSearch(schemaService, db, siteId, name, locale, perm);
             const { result: r, stale } = await runSearch(search, searchIndexName(siteId, name), q, searchOptions, localized);
             if (stale) needsReindex.push(name);
-            return visibleHits(r.hits, perm, (p, h) => permissionService.matches(p, h), localized).map((hit) => ({
-              _collection: name,
-              ...hit,
-            }));
-          } catch {
-            // A missing/un-indexed collection must not fail the whole query.
+            const { data } = await visibleHits(itemService, name, r.hits, perm, encrypted, localized);
+            answered += 1;
+            return data.map((hit) => ({ _collection: name, ...hit }));
+          } catch (err) {
+            // One collection must not fail the whole query. A collection that was
+            // never indexed has no hits; any other failure (engine or live check)
+            // leaves the answer incomplete, and the caller is told so.
+            if (isMissingIndex(err)) {
+              answered += 1;
+            } else {
+              failed.push(name);
+              console.warn('[search] collection left out of a cross-collection search', {
+                siteId,
+                collection: name,
+                err: formatSafeError(err),
+              });
+            }
             return [];
           }
         }),
       );
+
+      // Every collection that was tried failed: that is no empty result. With
+      // nothing to try (no readable collection, or all skipped) it is one.
+      if (failed.length > 0 && answered === 0) {
+        return c.json(
+          { errors: [{ code: 'SERVICE_UNAVAILABLE', message: 'Search service encountered an error.' }] },
+          503,
+        );
+      }
 
       const merged = perCollection.flat();
       if (truncated) {
@@ -427,6 +480,8 @@ searchRouter.get('/', async (c) => {
           truncated,
           ...(locale ? { locale } : {}),
           ...(needsReindex.length > 0 ? { reindexRequired: needsReindex.sort() } : {}),
+          ...(failed.length > 0 ? { failedCollections: failed.sort() } : {}),
+          liveChecked: true,
           limit,
           offset,
         },
@@ -462,7 +517,8 @@ searchRouter.get('/', async (c) => {
 
     // Readable-field guard (#738): refuse a filter/sort on a hidden attribute
     // before the engine sees it, with the same code and status whatever the data.
-    const unreadable = unreadableSearchAttribute(permission, searchOptions.filter, searchOptions.sort);
+    const encrypted = await encryptedFieldsOf(schemaService, collection);
+    const unreadable = unreadableSearchAttribute(permission, searchOptions.filter, searchOptions.sort, encrypted);
     if (unreadable !== null) {
       return c.json(
         {
@@ -479,7 +535,7 @@ searchRouter.get('/', async (c) => {
 
     const localized = await localizedSearch(schemaService, db, siteId, collection, locale, permission);
     const { result, stale } = await runSearch(search, searchIndexName(siteId, collection), q, searchOptions, localized);
-    const data = visibleHits(result.hits, permission, (p, h) => permissionService.matches(p, h), localized);
+    const { data, dropped } = await visibleHits(itemService, collection, result.hits, permission, encrypted, localized);
     // The engine's total counts every matching document, including rows the
     // rule hides and hits matched on a hidden field: a count oracle (#738).
     // A restricted caller gets the number of hits it can actually see.
@@ -487,7 +543,7 @@ searchRouter.get('/', async (c) => {
     return c.json({
       data,
       meta: {
-        totalHits: restricted ? data.length : result.totalHits,
+        totalHits: restricted ? data.length : Math.max(data.length, result.totalHits - dropped),
         processingTimeMs: result.processingTimeMs,
         collection,
         query: q,
@@ -495,6 +551,7 @@ searchRouter.get('/', async (c) => {
         offset,
         ...(locale ? { locale } : {}),
         ...(stale ? { reindexRequired: [collection] } : {}),
+        liveChecked: true,
       },
     });
   } catch (err) {
@@ -521,6 +578,11 @@ const reindexSchema = z.object({
  * after the site's languages or fallback chains change, and once for content
  * indexed before per-language search. Site admins only. Call again with
  * `nextCursor` until it is `null`.
+ *
+ * After the last item the scan for documents without a live item starts, on
+ * the same cursor: the first page in the same request, then one page per
+ * request. `removed` counts what a request removed; the last answer says in
+ * `orphanScan` whether the whole index was checked.
  */
 searchRouter.post('/reindex', requireSiteAdmin(), async (c) => {
   const parsed = reindexSchema.safeParse(await c.req.json().catch(() => null));
@@ -532,20 +594,53 @@ searchRouter.post('/reindex', requireSiteAdmin(), async (c) => {
     return c.json({ errors: [{ code: 'SERVICE_UNAVAILABLE', message: 'Search service is not available.' }] }, 503);
   }
   try {
-    const data = await itemServiceForRequest(c).reindexSearch(parsed.data.collection, {
-      cursor: parsed.data.cursor ?? null,
-      limit: parsed.data.limit,
-    });
-    let removed = 0;
-    if (data.nextCursor === null && runtime.search) {
-      try {
-        const schemaService = new SchemaService({ db: c.get('db'), siteId: c.get('siteId'), cache: runtime.cache });
-        removed = await removeOrphanedDocuments(runtime.search, c.get('db'), c.get('siteId'), schemaService, parsed.data.collection);
-      } catch (err) {
-        console.warn('[search] could not remove orphaned documents after reindex', { collection: parsed.data.collection, err: formatSafeError(err) });
-      }
+    const { collection, limit } = parsed.data;
+    const db = c.get('db');
+    const siteId = c.get('siteId');
+    const { search } = runtime;
+    // On every call, the document scan included: the index name is built from it.
+    const [coll] = await db
+      .select({ id: collections.id })
+      .from(collections)
+      .where(and(scopeSite(collections.siteId, siteId), eq(collections.name, collection)))
+      .limit(1);
+    if (!coll) return c.json({ errors: [{ code: 'NOT_FOUND', message: `Collection "${collection}" not found.` }] }, 404);
+    const scanning = isOrphanCursor(parsed.data.cursor);
+    const page: { indexed: number; failed?: number; nextCursor: string | null } = scanning
+      ? { indexed: 0, nextCursor: null }
+      : await itemServiceForRequest(c).reindexSearch(collection, { cursor: parsed.data.cursor ?? null, limit });
+    // Not one item of the page was accepted: stay on this page instead of walking the collection.
+    if (page.indexed === 0 && page.failed) {
+      return c.json({
+        errors: [{ code: 'SERVICE_UNAVAILABLE', message: 'No item of this page could be sent to the search index. Call again with the same cursor.' }],
+      }, 503);
     }
-    return c.json({ data: { collection: parsed.data.collection, ...data, ...(removed > 0 ? { removed } : {}) } });
+    if (page.nextCursor !== null) return c.json({ data: { collection, ...page } });
+
+    try {
+      if (search?.documentIds) {
+        const sweep = await sweepOrphanedDocuments(
+          { search: search as typeof search & Required<Pick<typeof search, 'documentIds'>>, db, siteId },
+          collection,
+          isOrphanCursor(parsed.data.cursor) ? parsed.data.cursor : ORPHAN_SCAN_START,
+          limit ?? 500,
+        );
+        return c.json({ data: { collection, ...page, ...sweep } });
+      }
+      const removed = search
+        ? await removeStaleOrphans(search, db, siteId, new SchemaService({ db, siteId, cache: runtime.cache }), collection)
+        : 0;
+      return c.json({ data: { collection, ...page, removed, orphanScan: 'partial' } });
+    } catch (err) {
+      // Not a success: documents without a live item may still be there.
+      console.error('[search] could not remove orphaned documents after reindex', { siteId, collection, err: formatSafeError(err) });
+      return c.json({
+        errors: [{
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'The search engine could not be checked for documents of deleted items. Call again with the same cursor.',
+        }],
+      }, 503);
+    }
   } catch (err) {
     if (err instanceof ItemServiceError) {
       return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);

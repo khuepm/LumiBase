@@ -18,6 +18,7 @@ import { auditLog } from '@lumibase/database';
 import { ReleaseService } from '../release-service';
 import { ItemReorderService, midpoint } from '../item-reorder';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
+import { unlimitedCaller } from '../../__tests__/helpers/workflow-caller';
 
 /**
  * Epic #668 editorial UX against REAL PostgreSQL:
@@ -373,7 +374,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#668 editorial UX — DB integration', ()
       await seedPages();
       const ok = await rawItem({ title: 'ok', body: 'text' });
       const bad = await rawItem({ title: 'missing body' });
-      const releases = new ReleaseService({ db, siteId: SITE });
+      const releases = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
       const release = await releases.create({ name: 'launch' });
       await releases.patch(release!.id, {
         addItems: [
@@ -405,7 +406,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#668 editorial UX — DB integration', ()
       await seedPages();
       const ok = await rawItem({ title: 'ok', body: 'text' });
       const bad = await rawItem({ title: 'missing body' });
-      const releases = new ReleaseService({ db, siteId: SITE });
+      const releases = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
       const release = await releases.create({ name: 'best', atomicityMode: 'best_effort' });
       await releases.patch(release!.id, {
         addItems: [

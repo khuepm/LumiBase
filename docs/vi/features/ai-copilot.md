@@ -1,16 +1,16 @@
 ---
-version: 11
-lastUpdated: 2026-12-04T06:12:48.204Z
+version: 13
+lastUpdated: 2026-12-24T22:14:55.639Z
 sourceLang: vi
 translatedFrom: en
-sourceHash: ecc8983d3122446b
+sourceHash: 86d89c38d3028a8a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T06:12:48.204Z
-codeVerifiedHash: 3cb03a86184084cd
+codeVerified: 2026-12-24T22:14:55.639Z
+codeVerifiedHash: 8b968ea909644f6a
 codeVerifiedClaims: 34
 
-contentHash: 3cb03a86184084cd
+contentHash: 8b968ea909644f6a
 ---
 
 # AI Copilot (HITL)
@@ -164,7 +164,7 @@ Hệ thống hỗ trợ nhiều LLM providers (cấu hình qua `LLM_PROVIDER` en
 - **Anthropic / Claude**: Sử dụng dòng mô hình Claude thông qua native `tool_use`.
 - **Gemini**: Sử dụng Gemini REST `generateContent` với function declarations.
 - **Workers AI**: Chạy trực tiếp tại edge trên hạ tầng Cloudflare Workers AI (mặc định sử dụng `@cf/meta/llama-3.1-8b-instruct`).
-- **Echo**: Bộ khớp từ khóa (fallback mock) dùng cho môi trường test hoặc khi thiếu API credentials.
+- **Echo**: Bộ khớp từ khóa (mock) cho môi trường test, dùng khi `LLM_PROVIDER` không đặt hoặc là `echo`. Nó không thay cho provider thiếu credential: khi đó chat trả `503 LLM_NOT_CONFIGURED`.
 
 ### 2. Context Memory (Lịch sử hội thoại)
 Bảng `ai_conversations` và `ai_messages` được dùng để lưu trữ trạng thái các luồng trò chuyện:

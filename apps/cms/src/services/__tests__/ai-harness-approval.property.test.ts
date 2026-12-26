@@ -193,7 +193,7 @@ describe('Feature: ai-first-cms-engine, Property 5: Approval execution flow — 
           const harness = new AISecureHarness({ db, siteId });
 
           // Act: execute the approved action
-          const result = await harness.executeApproved(approvalId, userId, ['*']);
+          const result = await harness.executeApproved(approvalId, userId, ['*'], { kind: 'human', userId: userId });
 
           // Assert (a): result has status === 'executed'
           expect(result.status).toBe('executed');
@@ -249,7 +249,7 @@ describe('Feature: ai-first-cms-engine, Property 5: Approval execution flow — 
           const harness = new AISecureHarness({ db, siteId });
 
           // Act
-          const result = await harness.executeApproved(approvalId, userId, ['*']);
+          const result = await harness.executeApproved(approvalId, userId, ['*'], { kind: 'human', userId: userId });
 
           // Assert: result data matches what the skill handler returns
           expect(result.status).toBe('executed');
@@ -289,6 +289,7 @@ describe('Feature: ai-first-cms-engine, Property 5: Approval execution flow — 
       pendingRecord.id,
       'low-privilege-user',
       ['items:read'],
+      { kind: 'human', userId: 'low-privilege-user' },
     );
 
     // The message names both sides since #472: the check is against
@@ -331,7 +332,7 @@ describe('Feature: ai-first-cms-engine, Property 5: Approval execution flow — 
       });
 
     const harness = new AISecureHarness({ db, siteId: pendingRecord.siteId });
-    const result = await harness.executeApproved(pendingRecord.id, 'user-b', ['*']);
+    const result = await harness.executeApproved(pendingRecord.id, 'user-b', ['*'], { kind: 'human', userId: 'user-b' });
 
     expect(result.status).toBe('denied');
     expect(result.message).toMatch(/already processed/i);

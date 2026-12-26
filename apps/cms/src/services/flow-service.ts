@@ -9,6 +9,7 @@
  * be registered via `registerHandler()` (used by extensions).
  */
 
+import { isConditionPathValid, resolveFlowDataPath } from '@lumibase/contracts/schemas';
 import type { CacheProvider, KeyProvider } from '@lumibase/runtime';
 import { guardedFetch, OutboundBlockedError, type HostnameResolver } from './ssrf-guard';
 import { readCappedText } from './read-capped-body';
@@ -83,7 +84,18 @@ const OPERATION_DOCS: Record<string, { description: string; options?: Record<str
     description: 'Pause the flow. Sleep time does not count against the run\'s active-execution budget.',
     options: { ms: 'number — milliseconds (max 60000)' },
   },
-  mail: { description: 'Send an email notification', options: { to: 'string', subject: 'string' } },
+  mail: {
+    description:
+      'Send an operational email to users of this site or addresses the site allows (setting `flowsMail`). Sends nothing until the site switches on `flows.mail`: the step then reports `skipped` and the run goes on. Set templateKey, or subject with text and/or html.',
+    options: {
+      to: "string | string[] — addresses, or a whole reference such as '{{input.event.payload.email}}'",
+      templateKey: 'string — key of an email template of this site',
+      subject: 'string — inline mail only',
+      text: 'string — inline plain text; insert variables as {{name}}',
+      html: 'string — inline HTML; insert variables as {{name}}',
+      variables: "object — name → constant, or { path: 'input.…' | 'steps.…' }",
+    },
+  },
   'drift-scan': {
     description: 'Scan one intent for content drift and open reconciler goals',
     options: { intentId: 'string', maxSemanticItems: 'number' },
@@ -188,19 +200,11 @@ registerHandler('condition', async (ctx, options) => {
 
   // Graph authors may inspect data, never trusted runtime dependencies (env).
   // Resolve against a separate data view, and never traverse prototypes.
-  const segments = path.split('.');
-  if (
-    !['input', 'steps'].includes(segments[0] ?? '') ||
-    segments.some((key) => !key || ['__proto__', 'constructor', 'prototype'].includes(key))
-  ) {
+  // The rule is shared with the upgrade report, which must know when this throws.
+  if (!isConditionPathValid(path)) {
     throw new Error('Condition path must reference input or steps without prototype access');
   }
-  const actual = segments.reduce<unknown>(
-    (acc, key) => (acc && typeof acc === 'object' && Object.prototype.hasOwnProperty.call(acc, key)
-      ? (acc as Record<string, unknown>)[key]
-      : undefined),
-    { input: ctx.input, steps: ctx.steps },
-  );
+  const actual = resolveFlowDataPath({ input: ctx.input, steps: ctx.steps }, path);
 
   let pass = false;
   switch (op) {
@@ -326,9 +330,10 @@ registerHandler('sleep', async (ctx, options) => {
   return { slept: ms };
 });
 
-registerHandler('mail', async (_ctx, options) => {
-  // Stub — real impl would dispatch via the queue/runtime.
-  return { queued: true, to: options['to'], subject: options['subject'] };
+registerHandler('mail', async (ctx, options, node) => {
+  // E06: lazy like the AI operations, the email stack loads when a flow uses it.
+  const { runFlowMailNode } = await import('./flow-mail');
+  return runFlowMailNode(ctx, options, node!);
 });
 
 registerHandler('drift-scan', async (ctx, options) => {

@@ -28,12 +28,15 @@ const OPEN_TO_SITE_KEYS = [
   'generateAppSpec',
   'generateSeedData',
   'getActiveConstitution',
+  'getAgentRun', // refuses a site key itself, like GET /agent/runs/:id
   'getBackendTemplate',
   'getBackendTemplateInstallation',
   'getCollection',
   'getDeploymentStatus',
   'getItem',
+  'getUpgradeStatus', // signed-in bootstrap admin only
   'getUserAnswer',
+  'listAgentRuns', // refuses a site key itself, like GET /agent/runs
   'listBackendTemplates',
   'listCollections',
   'listDeploymentTargets',
@@ -44,6 +47,7 @@ const OPEN_TO_SITE_KEYS = [
   'listVersions',
   'planBackendTemplate',
   'planContentMigration',
+  'preflightUpgrade', // signed-in bootstrap admin only
   'publishBackendTemplate',
   'repairTranslation',
   'updateBackendTemplate',

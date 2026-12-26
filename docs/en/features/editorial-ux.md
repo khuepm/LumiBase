@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-19T02:44:08.482Z
-contentHash: 7f92102236f766be
-codeVerified: 2026-12-19T02:44:08.482Z
-codeVerifiedHash: 7f92102236f766be
+version: 9
+lastUpdated: 2026-12-25T06:40:24.576Z
+contentHash: 4148b4f3318da999
+codeVerified: 2026-12-25T08:02:31.433Z
+codeVerifiedHash: 4148b4f3318da999
 codeVerifiedClaims: 24
 ---
 
@@ -264,7 +264,8 @@ Publishing runs the same check first. An invalid item never publishes; its
 outcome is `failed` with reason `VALIDATION_FAILED` and the `issues`. An
 `all_or_nothing` release therefore fails as a whole while any item is invalid; a
 `best_effort` release still publishes its valid items. Scheduled releases go
-through the same gate.
+through the same gate. Who may read, change and publish a release is described in
+[Content Releases](./content-releases.md#who-can-use-a-release).
 
 In Studio, **Content → Releases** lists the releases. **Check** shows the
 summary; each issue links to the item editor with `#field=<name>`, which scrolls

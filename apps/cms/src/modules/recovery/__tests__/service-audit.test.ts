@@ -4,7 +4,6 @@ import { getTableName } from 'drizzle-orm';
 import {
   RecoveryService,
   InMemoryUnlockTokenStore,
-  InMemoryRecoveryTokenStore,
   type RecoveryEmailSender,
 } from '../service';
 import { hashPassword } from '../../../services/auth/password';
@@ -128,12 +127,9 @@ function makeSpyAudit(): { audit: AuditLogger; calls: AuditLogWriteInput[] } {
 }
 
 class CapturingEmailSender implements RecoveryEmailSender {
-  readonly calls: Array<{ to: string; recoveryToken: string }> = [];
-  async sendRecoveryEmail(args: {
-    to: string;
-    recoveryToken: string;
-  }): Promise<void> {
-    this.calls.push({ to: args.to, recoveryToken: args.recoveryToken });
+  readonly calls: Array<{ to: string }> = [];
+  async sendRecoveryEmail(args: { to: string }): Promise<void> {
+    this.calls.push({ to: args.to });
   }
 }
 
@@ -252,7 +248,7 @@ describe('RecoveryService.forgotPath → audit (Req 15.1)', () => {
     });
     const svc = new RecoveryService({
       db,
-      recoveryTokenStore: new InMemoryRecoveryTokenStore(),
+      recoveryMailBudget: async () => true,
       recoveryEmailSender: new CapturingEmailSender(),
       sleep: instantSleep,
       audit,
@@ -276,7 +272,7 @@ describe('RecoveryService.forgotPath → audit (Req 15.1)', () => {
     const db = makeFakeDb({ userRows: [] });
     const svc = new RecoveryService({
       db,
-      recoveryTokenStore: new InMemoryRecoveryTokenStore(),
+      recoveryMailBudget: async () => true,
       recoveryEmailSender: new CapturingEmailSender(),
       sleep: instantSleep,
       audit,
@@ -296,7 +292,7 @@ describe('RecoveryService.forgotPath → audit (Req 15.1)', () => {
     });
     const svc = new RecoveryService({
       db,
-      recoveryTokenStore: new InMemoryRecoveryTokenStore(),
+      recoveryMailBudget: async () => true,
       recoveryEmailSender: new CapturingEmailSender(),
       sleep: instantSleep,
       audit,

@@ -1,11 +1,11 @@
 ---
-version: 2
+version: 3
 sourceLang: en
 syncStatus: source
-lastUpdated: 2026-11-15T08:36:24.853Z
-contentHash: cc561dbc1dc254c4
-codeVerified: 2026-11-15T08:36:24.853Z
-codeVerifiedHash: cc561dbc1dc254c4
+lastUpdated: 2026-12-25T07:19:01.047Z
+contentHash: 4e876d4188c4b2cf
+codeVerified: 2026-12-25T08:02:26.300Z
+codeVerifiedHash: 4e876d4188c4b2cf
 codeVerifiedClaims: 30
 ---
 
@@ -107,5 +107,5 @@ Every step writes an audit event: `deployment.trigger.denied`, `deployment.appro
 
 ## 7. Scope notes
 
-- Gating applies to deploys a person or API caller requests through the deployments API. The agent tool `triggerDeployment` keeps its own HITL gate (`deployments:write`, approval below autopilot), and Flow `deploy:trigger` operations run as configured by a site admin.
+- Gating applies to deploys a person or API caller requests through the deployments API. The agent tool `triggerDeployment` keeps its own HITL gate (`deployments:write`, and a signed-in person approves every call), and Flow `deploy:trigger` operations run as configured by a site admin.
 - A `deciding` row left by a crashed process is not swept automatically; it stays out of the pending list and the request must be made again.

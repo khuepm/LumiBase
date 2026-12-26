@@ -94,6 +94,11 @@ export const GOVERNED_TOOLS: Readonly<Record<string, GovernedBinding>> = {
   update_webhook: { skill: 'updateWebhook' },
   delete_webhook: { skill: 'deleteWebhook' },
 
+  // Harness-only, like `ask_user`: the REST route is for people, so there is no
+  // fallback to it (see `tools/features.ts`).
+  propose_feature_change: { skill: 'proposeFeatureChange' },
+  rollback_feature_change: { skill: 'rollbackFeatureChange', rename: { change_id: 'changeId' } },
+
   // ── api keys / users / teams ──────────────────────────────────────────────
   create_api_key: { skill: 'createApiKey' },
   rotate_api_key: { skill: 'rotateApiKey' },
@@ -178,7 +183,7 @@ export const UNGOVERNED_MUTATIONS: Readonly<Record<string, string>> = {
   translate_text: 'no-skill',
   update_cdc_subscription: 'no-skill',
   update_collection: 'no-skill',
-  update_flow: 'no-skill',
+  update_flow: 'contract-narrower-than-tool: updateFlow requires baseUpdatedAt',
   update_intent: 'no-skill',
   update_policy: 'no-skill',
   update_policy_permission: 'no-skill',
@@ -218,6 +223,8 @@ const MUTATION_EXCEPTIONS = new Set([
   'resume_intent',
   'scan_intent',
   'register_materialization',
+  'propose_feature_change',
+  'rollback_feature_change',
 ]);
 
 /** True when calling `name` can change state. */

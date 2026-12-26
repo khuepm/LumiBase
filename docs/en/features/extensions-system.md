@@ -1,13 +1,13 @@
 ---
-version: 6
-lastUpdated: 2026-11-21T11:15:33.714Z
+version: 7
+lastUpdated: 2026-12-25T01:12:26.531Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 49923aaa838060ad
+sourceHash: 267f321e40cc42b3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-21T11:15:33.714Z
-codeVerifiedHash: 49923aaa838060ad
+codeVerified: 2026-12-25T01:12:26.531Z
+codeVerifiedHash: 267f321e40cc42b3
 codeVerifiedClaims: 6
 ---
 
@@ -315,7 +315,7 @@ The `inputSchema` must be an object schema the harness can enforce: every proper
 | `medium` | the agent's autonomy grant is L4 |
 | `high` | never — every call waits for a signed-in human |
 
-HITL rule: a tool whose `capability` is `schema:write`, or whose name starts with `delete`, is always `high` whatever it declares; `reversible: false` also always needs a human. A handler has a 10-second budget and reaches items through the sandbox with the calling principal's permissions.
+HITL rule: a tool whose `capability` is `schema:write`, or whose name starts with `delete`, is always `high` whatever it declares; `reversible: false` also always needs a human. A handler has a 10-second budget and reaches items through the sandbox with the calling principal's permissions, also when another person approves the call.
 
 **Both transports.** `POST /api/v1/mcp` lists a tool to callers holding its capability; `@lumibase/mcp-server` (stdio) discovers the `ext_*` tools from the governed endpoint's `tools/list` at startup and forwards every call there — there is no REST fallback. Not offered in read-only mode or when `contentOs.mcp` is off. `GET /api/v1/agent/tools` lists them with their `external` metadata.
 

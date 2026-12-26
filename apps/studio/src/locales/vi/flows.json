@@ -1,0 +1,67 @@
+{
+  "warnings": {
+    "UNREACHABLE_NODE": "Bước này không nối với điểm bắt đầu nên không bao giờ chạy.",
+    "BRANCH_MISSING": "Thiếu một nhánh. Lần chạy nào đi vào nhánh đó sẽ kết thúc bằng lỗi.",
+    "CONDITION_UNBRANCHED": "Đúng và sai đều đi tiếp như nhau.",
+    "CONDITION_LEGACY_NO_EDGE": "Khi điều kiện sai, lần chạy vẫn đi tới cùng bước như khi đúng. Cạnh đỏ chỉ được đi khi bước này gặp lỗi.",
+    "MAIL_BODY_MISSING": "Thư này không có mẫu cũng không có nội dung nên không gửi được."
+  },
+  "condition": {
+    "legacyTitle": "Điều kiện này được tạo trước khi có nhánh",
+    "today": "Hiện nay: đúng → {{onTrue}}, sai → {{onFalse}}, lỗi → {{onThrow}}.",
+    "end": "kết thúc",
+    "pathInvalid": "Đường dẫn dữ liệu không hợp lệ nên bước này lần nào cũng lỗi. Hãy sửa đường dẫn trước khi cho nhánh sai đi riêng.",
+    "choose": "Hãy chọn điều bạn muốn. Không có gì thay đổi cho tới khi bạn chọn và lưu.",
+    "actions": {
+      "no-branch": "Sai thì đi tới bước mà cạnh đỏ đang trỏ",
+      "error-edge": "Giữ đúng như hiện nay",
+      "end-on-false": "Sai thì kết thúc lần chạy"
+    },
+    "connectBlocked": "Hãy chọn cách hoạt động của điều kiện này trong phần cấu hình trước khi nối YES hoặc NO."
+  },
+  "mail": {
+    "to": "Người nhận",
+    "toHint": "Cách nhau bằng dấu phẩy. Là người dùng của site hoặc địa chỉ được cho phép; tham chiếu như {{example}} phải đứng riêng.",
+    "source": "Nội dung",
+    "sourceTemplate": "Mẫu email",
+    "sourceInline": "Viết tại đây",
+    "template": "Mẫu",
+    "templateChoose": "Chọn một mẫu…",
+    "templateMissing": "{{key}} (không tìm thấy)",
+    "templateDisabled": "{{key}} (đang tắt)",
+    "templateNone": "Chưa có mẫu nào",
+    "templateNoneHelp": "Site này chưa có mẫu email.",
+    "templateLoading": "Đang tải các mẫu…",
+    "templateError": "Không tải được các mẫu.",
+    "templateCreate": "Tạo mẫu trong Cài đặt → Email",
+    "subject": "Tiêu đề",
+    "text": "Văn bản",
+    "html": "HTML (không bắt buộc)",
+    "variables": "Biến (JSON)",
+    "variablesHint": "Tên → giá trị, hoặc { \"path\": \"input.…\" } để đọc dữ liệu của lần chạy. Dùng biến bằng {{example}}; dữ liệu của lần chạy luôn được escape.",
+    "off": "Site này đang tắt gửi thư nên bước này bị bỏ qua. Admin của site có thể bật flows.mail trong Cài đặt → Release flags.",
+    "offOperator": "Bản triển khai này chưa phát hành tính năng gửi thư nên bước này bị bỏ qua."
+  },
+  "save": {
+    "conflict": "Có người đã sửa flow này sau khi bạn mở. Thay đổi của bạn chưa được lưu.",
+    "reload": "Tải lại và bỏ thay đổi của tôi"
+  },
+  "revisions": {
+    "tab": "Lịch sử",
+    "title": "Các phiên bản trước",
+    "loading": "Đang tải các phiên bản trước…",
+    "error": "Không tải được các phiên bản trước.",
+    "empty": "Chưa có phiên bản trước nào. Mỗi lần lưu flow sẽ giữ lại một phiên bản.",
+    "help": "Mỗi dòng là flow như trước lần thay đổi đó. Token webhook không nằm trong đó và giữ nguyên như hiện tại.",
+    "before": {
+      "update": "Trước một lần sửa",
+      "upgrade": "Trước khi nâng cấp điều kiện",
+      "revert": "Trước một lần quay lại"
+    },
+    "author": { "human": "do người dùng", "agent": "do agent, đã được duyệt" },
+    "revert": "Quay về phiên bản này",
+    "reverting": "Đang quay lại…",
+    "confirm": "Quay về phiên bản này? Các thay đổi chưa lưu trên canvas sẽ mất. Phiên bản hiện tại được giữ lại nên bạn có thể hoàn tác."
+  },
+  "runs": { "skipped": "Các bước bị bỏ qua", "skippedHelp": "Lần chạy vẫn đi tiếp mà không có chúng." }
+}

@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-04T05:51:17.570Z
+version: 5
+lastUpdated: 2026-12-25T06:37:06.688Z
 sourceLang: en
-contentHash: 72892ae8033dd99c
-codeVerified: 2026-12-04T05:51:17.570Z
-codeVerifiedHash: 72892ae8033dd99c
+contentHash: 9a68d76ff869ccdd
+codeVerified: 2026-12-25T06:37:06.688Z
+codeVerifiedHash: 9a68d76ff869ccdd
 codeVerifiedClaims: 12
 ---
 
@@ -84,13 +84,16 @@ patch or minor.
 
 ## Support window
 
-- Security fixes are provided for the **current major** and the **immediately
-  preceding major** for **6 months** after a new major ships.
-- Within a supported major, only the **latest minor** receives fixes — upgrade
-  to the latest patch of the newest minor before requesting a backport.
+- Fixes, security fixes included, are provided only for the **latest minor** of
+  the **current major**.
+- Fixes are not backported to older minors or majors. To get a fix, upgrade to
+  the latest release.
 
-This window is a commitment for the maintained line; it may be extended for a
-given release at the maintainers' discretion, never silently shortened.
+This window applies from `v2.7.0`. Before it, the preceding major received
+security fixes for 6 months after a new major, which for `1.0.x` meant until
+2027-05-10; that commitment ended with `v2.7.0`. The window may be extended for
+a given release at the maintainers' discretion. A change to it is announced in
+the CHANGELOG, never made silently.
 
 The runtimes a release runs on (Node.js, Cloudflare Workers compatibility date,
 PostgreSQL, Redis, Next.js/React, browsers) have their own support windows, and
