@@ -1,13 +1,13 @@
 ---
-version: 5
-lastUpdated: 2026-12-26T17:36:56.097Z
+version: 6
+lastUpdated: 2026-12-26T17:59:18.202Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 43641e79e9771073
+sourceHash: 421e0b36555d9f59
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:36:56.097Z
-codeVerifiedHash: 43641e79e9771073
+codeVerified: 2026-12-26T17:59:18.202Z
+codeVerifiedHash: 421e0b36555d9f59
 codeVerifiedClaims: 28
 ---
 
@@ -87,7 +87,9 @@ quyền vào Studio:
   loopback, private, link-local hoặc metadata nhận
   `400 PUSH_ENDPOINT_NOT_ALLOWED`, và việc gửi đi qua `guardedFetch`, không theo
   redirect. Một người giữ 10 subscription trên mỗi site (cái mới thay cái cũ
-  nhất); một site giữ 500, sau đó cái mới nhận `409 PUSH_SUBSCRIPTION_LIMIT`. Một
+  nhất); một site giữ 500. Site đã đầy sẽ xoá trước, trong 50 cái cũ nhất, những
+  cái không được gửi gì (không có người dùng, hoặc người dùng không có quyền vào
+  Studio); nếu không xoá được cái nào, cái mới nhận `409 PUSH_SUBSCRIPTION_LIMIT`. Một
   notification được gửi tới 8 subscription cùng lúc.
 - `DELETE /api/v1/push/subscriptions` — body `{ endpoint }`; xoá nó đi.
 

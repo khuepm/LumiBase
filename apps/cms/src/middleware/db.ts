@@ -141,7 +141,7 @@ function resolveSql(c: AppContext, kind: Kind): Resolved {
 
 /** Is a dedicated system connection configured? (Never opens one.) */
 function hasDedicatedSystemConnection(c: AppContext): boolean {
-  if (isDevEnv(c)) return Boolean(c.env.DATABASE_SYSTEM_URL || process.env.DATABASE_SYSTEM_URL);
+  if (isDevEnv(c)) return Boolean(c.env?.DATABASE_SYSTEM_URL || process.env.DATABASE_SYSTEM_URL);
   const db = c.get('runtime')?.database;
   if (db) return db.hasSystemConnection?.() ?? false;
   return Boolean(c.env?.HYPERDRIVE_SYSTEM?.connectionString);

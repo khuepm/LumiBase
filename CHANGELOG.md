@@ -76,7 +76,9 @@ _No unreleased changes yet._
     could delete content). Grant it to other roles that maintain interface strings. The permission covers both translation
     memory and interface strings, and Studio labels it so: a role that has it for one can write the other.
   - *Push notifications.* `/api/v1/push` needs Studio access, and `POST /api/v1/push/test` a site admin. A subscription
-    of someone without Studio access stays stored but gets nothing until access is given back.
+    of someone without Studio access gets nothing until access is given back, and is removed if a full site needs the room.
+    A push endpoint must be a public https address (`PUSH_ENDPOINT_NOT_ALLOWED`); a stored one that is not is removed. One
+    person keeps 10 subscriptions per site and a site 500 (`PUSH_SUBSCRIPTION_LIMIT`).
   - *Utilities.* `POST /api/v1/utils/render-template` needs a signed-in user or an API key, and
     `POST /api/v1/utils/revalidate` a site admin: a build hook that calls it needs a key with admin rights.
   - *Revoked API keys stay revoked.* Rotating one answers `409 API_KEY_REVOKED`. Create a new key instead. If you revoked
@@ -266,8 +268,6 @@ _No unreleased changes yet._
   memory.
 - **Push notifications go to staff.** The push routes need Studio access, the test notification a site admin, and every
   notification is sent only to subscriptions whose user has Studio access at that moment.
-  A push endpoint must be a public `https` URL (`400 PUSH_ENDPOINT_NOT_ALLOWED`); one person keeps 10 subscriptions per
-  site and a site 500 (`409 PUSH_SUBSCRIPTION_LIMIT`).
 - **`/api/v1/utils/render-template` and `/api/v1/utils/revalidate` run behind the normal sign-in chain**; the second is
   for site admins.
 - **A revoked API key cannot be rotated** (`409 API_KEY_REVOKED`), over REST and by the `rotateApiKey` skill.

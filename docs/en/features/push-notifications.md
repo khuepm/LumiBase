@@ -1,10 +1,10 @@
 ---
-version: 5
-lastUpdated: 2026-12-26T17:36:56.097Z
+version: 6
+lastUpdated: 2026-12-26T17:59:18.202Z
 sourceLang: en
-contentHash: 43641e79e9771073
-codeVerified: 2026-12-26T17:36:56.097Z
-codeVerifiedHash: 43641e79e9771073
+contentHash: 421e0b36555d9f59
+codeVerified: 2026-12-26T17:59:18.202Z
+codeVerifiedHash: 421e0b36555d9f59
 codeVerifiedClaims: 28
 ---
 
@@ -83,8 +83,9 @@ access:
   loopback, private, link-local or metadata address answers
   `400 PUSH_ENDPOINT_NOT_ALLOWED`, and delivery goes through `guardedFetch`
   without following redirects. One person keeps 10 subscriptions per site (a new
-  one replaces the oldest); a site keeps 500, after which a new one answers
-  `409 PUSH_SUBSCRIPTION_LIMIT`. A notification is sent to 8 subscriptions at a
+  one replaces the oldest); a site keeps 500. A full site first removes, among its
+  50 oldest, the ones nothing is sent to (no user, or a user without Studio
+  access); if none can go, a new one answers `409 PUSH_SUBSCRIPTION_LIMIT`. A notification is sent to 8 subscriptions at a
   time.
 - `DELETE /api/v1/push/subscriptions` — body `{ endpoint }`; removes it.
 

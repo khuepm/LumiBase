@@ -14,13 +14,14 @@
  * per (site, endpoint); a re-subscribe from the same browser upserts in place.
  */
 
-import { pushSubscriptions } from '@lumibase/database';
+import { pushSubscriptions, type Database } from '@lumibase/database';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
+import { systemDbFor } from '../middleware/db';
 import { requireSiteAdmin } from '../middleware/site-admin';
-import { PUSH_FANOUT_MAX, emitAgentNotification } from '../modules/notifications/agent-notifications';
+import { PUSH_FANOUT_MAX, emitAgentNotification, staffSubscriptions } from '../modules/notifications/agent-notifications';
 import { PUSH_ENDPOINT_MAX_LENGTH, pushEndpointProblem } from '../modules/notifications/web-push';
 
 export const pushRouter = new Hono<AppEnv>();
@@ -95,7 +96,7 @@ pushRouter.post('/test', requireSiteAdmin(), async (c) => {
   const subscriptions = await siteSubscriptionCount(db, siteId);
 
   await emitAgentNotification(
-    { db, siteId, doNamespace, env },
+    { db, authorizationDb: systemDbFor(c), siteId, doNamespace, env },
     {
       kind: 'test',
       severity: 'info',
@@ -127,6 +128,25 @@ export const PUSH_SUBSCRIPTIONS_PER_USER = 10;
  * so this is also the most requests one notification makes.
  */
 export const PUSH_SUBSCRIPTIONS_PER_SITE = PUSH_FANOUT_MAX;
+/** How many of a full site's oldest subscriptions are checked for an owner who gets no notifications. */
+const PUSH_EVICTION_WINDOW = 50;
+
+/**
+ * Make room on a full site: of its oldest subscriptions, remove those nothing is
+ * sent to, because they have no user or their user may not use Studio.
+ */
+async function removeUnusedSubscriptions(db: Database, authorizationDb: Database, siteId: string): Promise<void> {
+  const oldest = await db
+    .select({ id: pushSubscriptions.id, userId: pushSubscriptions.userId })
+    .from(pushSubscriptions)
+    .where(eq(pushSubscriptions.siteId, siteId))
+    .orderBy(asc(pushSubscriptions.updatedAt), asc(pushSubscriptions.id))
+    .limit(PUSH_EVICTION_WINDOW);
+  const used = new Set((await staffSubscriptions({ db, authorizationDb, siteId }, oldest)).map((row) => row.id));
+  const unused = oldest.filter((row) => !used.has(row.id)).map((row) => row.id);
+  if (unused.length === 0) return;
+  await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.siteId, siteId), inArray(pushSubscriptions.id, unused)));
+}
 
 const subscriptionSchema = z.object({
   endpoint: z.string().url().max(PUSH_ENDPOINT_MAX_LENGTH),
@@ -186,7 +206,12 @@ pushRouter.post('/subscriptions', async (c) => {
   if (replaced.length > 0) {
     await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.siteId, siteId), inArray(pushSubscriptions.id, replaced)));
   }
-  if ((await siteSubscriptionCount(db, siteId)) >= PUSH_SUBSCRIPTIONS_PER_SITE) {
+  let stored = await siteSubscriptionCount(db, siteId);
+  if (stored >= PUSH_SUBSCRIPTIONS_PER_SITE) {
+    await removeUnusedSubscriptions(db, systemDbFor(c), siteId);
+    stored = await siteSubscriptionCount(db, siteId);
+  }
+  if (stored >= PUSH_SUBSCRIPTIONS_PER_SITE) {
     return c.json(
       {
         errors: [
