@@ -11,6 +11,7 @@ import { saveSiteReleaseValues } from '../../modules/release-flags/service';
 import { EmailService } from '../email/email-service';
 import type { EmailMessage } from '../email/transport';
 import { forgetEnvironmentSite } from '../environments/isolation';
+import { FLOW_MAIL_MESSAGE_MAX_BYTES, FLOW_MAIL_PLACEHOLDERS_MAX, FLOW_MAIL_VARIABLE_MAX } from '../flow-mail';
 import { processFlowEventJob } from '../flow-dispatch';
 import { createPendingRun, processFlowRunJob } from '../flow-run-service';
 import { runFlow, type FlowNode } from '../flow-service';
@@ -295,6 +296,35 @@ describe.skipIf(!hasDbIntegrationUrl)('flow mail node — DB integration', () =>
       await refused('FLOW_MAIL_RAW_VARIABLE_REFUSED', { to: at('ann'), templateKey: 'notice', variables: vars });
       expect((await run({ ...raw, variables: { title: '<b>ok</b>' } })).out).toMatchObject({ sent: true });
       expect(sent[0]!.html).toBe('<b>ok</b>');
+    });
+
+    it('bounds what one mail can grow to, and names what to change', async () => {
+      // 40,000 placeholders over a 200,000-character value: more than one string can hold.
+      const big = { ...INLINE, text: undefined, html: '{{t}}'.repeat(40_000), variables: { t: { path: 'input.title' } } };
+      const started = Date.now();
+      await refused('FLOW_MAIL_VARIABLE_TOO_LONG', big, { input: { title: 'x'.repeat(200_000) } });
+      await refused('FLOW_MAIL_TOO_MANY_PLACEHOLDERS', big, { input: { title: 'x' } });
+      expect(Date.now() - started).toBeLessThan(5_000);
+
+      // Each within its own cap, too large together: 1,000 uses of a 10,000-character value.
+      const within = { ...INLINE, text: undefined, html: '{{title}}'.repeat(FLOW_MAIL_PLACEHOLDERS_MAX), variables: vars };
+      await refused('FLOW_MAIL_TOO_LARGE', within, { input: { title: 'x'.repeat(FLOW_MAIL_VARIABLE_MAX) } });
+      // Bytes, not characters: this is under the limit counted in characters.
+      await refused('FLOW_MAIL_TOO_LARGE', { ...within, html: '{{title}}'.repeat(30) }, { input: { title: '\u20ac'.repeat(FLOW_MAIL_VARIABLE_MAX) } });
+      // A value the author typed is held to the same length as one read from the run.
+      await refused('FLOW_MAIL_OPTIONS_INVALID', { ...INLINE, text: '{{title}}', variables: { title: 'x'.repeat(FLOW_MAIL_VARIABLE_MAX + 1) } });
+      // A stored template and its layout count as well.
+      const [layout] = await db.insert(emailLayouts).values({ siteId: A, key: 'l', name: 'l', html: '{{content}}'.repeat(40) }).returning();
+      await template(A, { layoutId: layout!.id, bodyHtml: '{{title}}'.repeat(5) });
+      await refused('FLOW_MAIL_TOO_LARGE', { to: at('ann'), templateKey: 'notice', variables: vars }, { input: { title: 'x'.repeat(FLOW_MAIL_VARIABLE_MAX) } });
+
+      // Refused before the claim and the budget: no ledger row, nothing counted.
+      expect(await ledger()).toEqual([]);
+      // What fits is sent, at the size it was given.
+      const fits = { ...within, html: '{{title}}'.repeat(20) };
+      expect((await run(fits, { input: { title: 'x'.repeat(FLOW_MAIL_VARIABLE_MAX) } })).out).toMatchObject({ sent: true });
+      expect(sent[0]!.html).toHaveLength(20 * FLOW_MAIL_VARIABLE_MAX);
+      expect(new TextEncoder().encode([sent[0]!.html, sent[0]!.text, sent[0]!.subject].join('')).length).toBeLessThanOrEqual(FLOW_MAIL_MESSAGE_MAX_BYTES);
     });
 
     it('reads input and steps only, never env or a prototype', async () => {

@@ -25,7 +25,7 @@ import { resolveStoredSiteFlags } from '../modules/release-flags/gate';
 import { loadSiteReleaseValues } from '../modules/release-flags/service';
 import { backgroundUsageSource, runWithUsageScope } from '../platform/usage';
 import type { EmailService, OutboundEmail } from './email/email-service';
-import { escapeHtml, renderTemplate, TRIPLE_RE, type TemplateVars } from './email/render';
+import { escapeHtml, PLACEHOLDER_RE, renderTemplate, TemplateTooLargeError, TRIPLE_RE, type TemplateVars } from './email/render';
 import { environmentNotificationsAllowed } from './environments/isolation';
 import { FLOWS_MAIL_FLAG, isPlainEmail, readFlowMailPolicy, type FlowMailPolicy } from './flow-mail-policy';
 import type { FlowNode, FlowRunContext } from './flow-service';
@@ -45,6 +45,22 @@ export class FlowMailError extends Error {
 const notSent = (code: string) => ({ sent: false, queued: false, skipped: true, code });
 
 const BODY_MAX = 200_000;
+/**
+ * A body may repeat a placeholder as often as it likes, so the rendered size is
+ * `placeholders × value length`: 40,000 of them over a 200,000-character value
+ * is more than one string can hold, and the work is redone on every run. These
+ * three bound it, each with an error that names what to change.
+ */
+/** Longest value one variable may hold, typed in the node or read from the run. */
+export const FLOW_MAIL_VARIABLE_MAX = 10_000;
+/** Most placeholders in the subject, the bodies and the layout together. */
+export const FLOW_MAIL_PLACEHOLDERS_MAX = 1_000;
+/**
+ * Largest message: subject, HTML and text together, in UTF-8 bytes. The budget
+ * counts recipients, so without this one a site could spend it on mails of any
+ * size.
+ */
+export const FLOW_MAIL_MESSAGE_MAX_BYTES = 512 * 1024;
 const VARIABLE_NAME = /^[\w.]{1,64}$/;
 
 /** `.strict()`: no `cc`, `bcc`, `from`, `replyTo` or header can come from a graph. */
@@ -58,7 +74,7 @@ const optionsSchema = z
     variables: z
       .record(
         z.string().regex(VARIABLE_NAME).refine((name) => name !== 'content', 'reserved'),
-        z.union([z.string().max(BODY_MAX), z.number(), z.boolean(), z.null(), z.object({ path: z.string().max(500) }).strict()]),
+        z.union([z.string().max(FLOW_MAIL_VARIABLE_MAX), z.number(), z.boolean(), z.null(), z.object({ path: z.string().max(500) }).strict()]),
       )
       .refine((vars) => Object.keys(vars).length <= 100, 'at most 100')
       .optional(),
@@ -188,21 +204,55 @@ function render(source: MailSource, options: MailOptions, data: { input: unknown
     }
     fromData.add(name);
     const found = resolveFlowDataPath(data, value.path);
+    if (typeof found === 'string' && found.length > FLOW_MAIL_VARIABLE_MAX) {
+      throw new FlowMailError(
+        'FLOW_MAIL_VARIABLE_TOO_LONG',
+        `"${name}" holds ${found.length} characters of run data, at most ${FLOW_MAIL_VARIABLE_MAX}. Shorten it in an earlier step.`,
+      );
+    }
     if (typeof found === 'string' || typeof found === 'number' || typeof found === 'boolean') vars[name] = found;
   }
+  const tooLarge = () =>
+    new FlowMailError(
+      'FLOW_MAIL_TOO_LARGE',
+      `the mail would be larger than ${FLOW_MAIL_MESSAGE_MAX_BYTES} bytes. Use the variables less often, or shorten the template.`,
+    );
+  let placeholders = 0;
+  let sourceChars = 0;
   for (const part of [source.subject, source.html, source.text, source.layout]) {
+    // A template larger than a whole message cannot render into one; it is not scanned.
+    if ((sourceChars += part?.length ?? 0) > FLOW_MAIL_MESSAGE_MAX_BYTES) throw tooLarge();
+    placeholders += part?.match(PLACEHOLDER_RE)?.length ?? 0;
+    if (placeholders > FLOW_MAIL_PLACEHOLDERS_MAX) {
+      throw new FlowMailError(
+        'FLOW_MAIL_TOO_MANY_PLACEHOLDERS',
+        `the subject, body and layout use more than ${FLOW_MAIL_PLACEHOLDERS_MAX} placeholders.`,
+      );
+    }
     for (const [, name] of (part ?? '').matchAll(TRIPLE_RE)) {
       if (fromData.has(name!)) {
         throw new FlowMailError('FLOW_MAIL_RAW_VARIABLE_REFUSED', `"${name}" holds run data; write {{${name}}}, not {{{${name}}}}.`);
       }
     }
   }
-  const { subject, html, text } = renderTemplate(
-    { subject: source.subject, bodyHtml: source.html, bodyText: source.text },
-    source.layout === null ? null : { html: source.layout },
-    vars,
-  );
-  return { subject: subject.replace(CONTROL, ' ').slice(0, 255), html, text };
+  let rendered;
+  try {
+    rendered = renderTemplate(
+      { subject: source.subject, bodyHtml: source.html, bodyText: source.text },
+      source.layout === null ? null : { html: source.layout },
+      vars,
+      // A character is at least one byte, so nothing over this can pass the byte check below.
+      { maxChars: FLOW_MAIL_MESSAGE_MAX_BYTES },
+    );
+  } catch (err) {
+    if (err instanceof TemplateTooLargeError) throw tooLarge();
+    throw err;
+  }
+  const subject = rendered.subject.replace(CONTROL, ' ').slice(0, 255);
+  const { html, text } = rendered;
+  const bytes = new TextEncoder();
+  if (bytes.encode(subject).length + bytes.encode(html).length + bytes.encode(text).length > FLOW_MAIL_MESSAGE_MAX_BYTES) throw tooLarge();
+  return { subject, html, text };
 }
 
 // ── The node ────────────────────────────────────────────────────────────────

@@ -1,10 +1,10 @@
 ---
-version: 15
-lastUpdated: 2026-12-25T01:51:04.011Z
+version: 16
+lastUpdated: 2026-12-26T17:24:57.189Z
 sourceLang: vi
-contentHash: 6a196ce0aa4be1be
-codeVerified: 2026-12-25T01:51:04.011Z
-codeVerifiedHash: 6a196ce0aa4be1be
+contentHash: 86f60e04e29f413b
+codeVerified: 2026-12-26T17:24:57.189Z
+codeVerifiedHash: 86f60e04e29f413b
 codeVerifiedClaims: 28
 translatedFrom: en
 sourceHash: a3fe5733ba13b42f
@@ -170,7 +170,7 @@ Chỉ dùng node này cho **thông báo vận hành** gửi tới người trong
 | `to` | Một địa chỉ hoặc một danh sách. Mỗi phần tử là địa chỉ cố định, hoặc **toàn bộ** là một tham chiếu như `{{input.event.payload.ownerEmail}}` hay `{{steps.lookup.email}}`. Không ghép được địa chỉ từ nhiều phần |
 | `templateKey` | Key của một template trong **Settings → Email**. Dùng cái này, hoặc `subject` với `text`/`html`, không dùng cả hai |
 | `subject`, `text`, `html` | Nội dung viết ngay trong node. Chỉ có `text` thì phần HTML được tạo từ nó |
-| `variables` | Tên biến → giá trị, hoặc `{ "path": "input.…" }` để đọc dữ liệu của run. Dữ liệu của run luôn được escape: dùng nó trong `{{{ }}}` thì node từ chối gửi |
+| `variables` | Tên biến → giá trị, hoặc `{ "path": "input.…" }` để đọc dữ liệu của run. Dữ liệu của run luôn được escape: dùng nó trong `{{{ }}}` thì node từ chối gửi. Một giá trị dài tối đa 10.000 ký tự; subject, các body và layout dùng tổng cộng tối đa 1.000 placeholder; mail hoàn chỉnh (subject, HTML và text) tối đa 512 KiB |
 
 `cc`, `bcc` và `from` không được nhận.
 
@@ -219,6 +219,8 @@ Không gửi, node thất bại và run đi theo `onError`:
 | `FLOW_MAIL_TOO_MANY_RECIPIENTS` | Giảm số người nhận, hoặc nâng `maxRecipientsPerSend` |
 | `FLOW_MAIL_TEMPLATE_NOT_FOUND`, `FLOW_MAIL_TEMPLATE_DISABLED` | Chọn template khác, hoặc bật lại |
 | `FLOW_MAIL_RAW_VARIABLE_REFUSED` | Đổi `{{{ }}}` thành `{{ }}` cho biến đọc dữ liệu của run |
+| `FLOW_MAIL_VARIABLE_TOO_LONG` | Rút ngắn giá trị ở một bước trước đó; một biến dài tối đa 10.000 ký tự |
+| `FLOW_MAIL_TOO_MANY_PLACEHOLDERS`, `FLOW_MAIL_TOO_LARGE` | Dùng biến ít lần hơn, hoặc rút ngắn template hay layout của nó |
 | `FLOW_MAIL_BUDGET_EXCEEDED`, `FLOW_MAIL_QUOTA_UNAVAILABLE` | Chờ sang giờ hoặc ngày mới; kiểm tra cache của deployment |
 | `FLOW_MAIL_DELIVERY_FAILED`, `FLOW_MAIL_UNAVAILABLE` | Nhà cung cấp email hoặc database trả lỗi; xem log của server |
 
