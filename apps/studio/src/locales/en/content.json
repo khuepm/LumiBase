@@ -148,5 +148,20 @@
       "searchHint": "Looks in the text fields you can read and the id. Combined with the filters below.",
       "noSearchFields": "Searches the id only: this collection has no text field you can read."
     }
+  },
+  "richTextEmbed": {
+    "kindItem": "item",
+    "kindFile": "file",
+    "loading": "Loading preview…",
+    "forbidden": "You do not have access to this content.",
+    "missing": "Not found — it may have been deleted.",
+    "error": "Preview unavailable.",
+    "status": "Status: {{status}}",
+    "altSuffix": " — {{alt}}",
+    "labelLoading": "Embedded {{kind}} {{target}}, loading preview",
+    "labelReady": "Embedded {{kind}}: {{title}} ({{detail}})",
+    "labelForbidden": "Embedded {{kind}} {{target}}: you do not have access",
+    "labelMissing": "Embedded {{kind}} {{target}}: not found, it may have been deleted",
+    "labelError": "Embedded {{kind}} {{target}}: preview unavailable"
   }
 }

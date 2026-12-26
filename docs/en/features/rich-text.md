@@ -1,11 +1,11 @@
 ---
-version: 4
+version: 5
 sourceLang: en
-lastUpdated: 2026-11-17T07:36:34.866Z
-contentHash: d57fc8f37ace9f78
-codeVerified: 2026-11-17T19:26:37.076Z
-codeVerifiedHash: d57fc8f37ace9f78
-codeVerifiedClaims: 14
+lastUpdated: 2026-12-26T20:24:54.115Z
+contentHash: 3a12477872063b29
+codeVerified: 2026-12-26T20:24:54.115Z
+codeVerifiedHash: 3a12477872063b29
+codeVerifiedClaims: 22
 ---
 
 # Rich text
@@ -116,6 +116,35 @@ add to the Studio's initial bundle.
 - A field shown read-only displays the rendered preview. **Edit JSON** opens
   the raw document; a `json` field holding migrated rich text per locale
   (`{ "en": doc, "vi": doc }`) gets a locale switcher.
+
+### Embedded card previews
+
+Block and inline embeds of files and items show a preview card in the editor
+(`apps/studio/src/components/richtext/embed-preview.ts`):
+
+- **File**: thumbnail (images only, up to 5 MB), file name and MIME type.
+- **Item**: title (the first of `title`, `name`, `label`, `heading`, `slug`),
+  collection and status; the thumbnail comes from the item's first `file` /
+  `image` field when that field holds a file id (a field holding a storage key
+  shows no thumbnail).
+- Previews load through the Studio API client — the same bearer token and API
+  base URL as every other Studio request, so they work in the desktop and
+  mobile host too — using `GET /api/v1/files/:id`,
+  `GET /api/v1/items/:collection/:id` and the version-pinned
+  `GET /api/v1/files/:id/content?v=`. Each editor caches previews per
+  reference, so a repeated embed loads once; thumbnail object URLs are released
+  when the editor closes.
+- **No access (403)** shows a dashed placeholder "You do not have access to this
+  content."; **deleted (404)** shows "Not found — it may have been deleted.";
+  any other failure shows "Preview unavailable.". A placeholder shows only the
+  reference already stored in the document, never part of the error response.
+- The card is an editor-only node view: the stored document, copy/paste HTML
+  (`data-ref-*` attributes and the text label) and delivery are unchanged.
+  The card is still one atom — click or arrow keys select it (outlined),
+  `Backspace` / `Delete` remove it, undo restores it — and it carries an
+  accessible name such as "Embedded item: Hello world (posts · Status:
+  published)". The card text is in the Studio `content` locale bundle
+  (`richTextEmbed.*`, English and Vietnamese).
 
 ## Security: sanitisation on write and render
 
@@ -278,6 +307,4 @@ scans only the deleting site's live items.
 
 ## Not yet included
 
-- A visual preview of embedded files and items in the editor canvas (they
-  show as labelled cards).
 - Extension-defined marks (only blocks can be added today).

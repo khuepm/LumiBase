@@ -1,14 +1,14 @@
 ---
-version: 4
+version: 5
 sourceLang: en
-lastUpdated: 2026-11-17T07:36:34.866Z
+lastUpdated: 2026-12-26T20:24:54.115Z
 translatedFrom: en
-sourceHash: d57fc8f37ace9f78
+sourceHash: 3a12477872063b29
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-17T19:26:37.076Z
-codeVerifiedHash: d57fc8f37ace9f78
-codeVerifiedClaims: 14
+codeVerified: 2026-12-26T20:24:54.115Z
+codeVerifiedHash: 3a12477872063b29
+codeVerifiedClaims: 22
 ---
 
 # Rich text
@@ -120,6 +120,34 @@ tăng bundle ban đầu của Studio.
 - Trường chỉ đọc hiển thị bản xem trước đã dựng. **Edit JSON** mở tài liệu thô;
   trường `json` chứa rich text đã chuyển theo từng locale
   (`{ "en": doc, "vi": doc }`) có nút chuyển locale.
+
+### Xem trước thẻ nhúng
+
+Embed dạng khối và nội dòng của file và item hiển thị thẻ xem trước trong vùng
+soạn thảo (`apps/studio/src/components/richtext/embed-preview.ts`):
+
+- **File**: ảnh thu nhỏ (chỉ với ảnh, tối đa 5 MB), tên file và MIME type.
+- **Item**: tiêu đề (trường đầu tiên có giá trị trong `title`, `name`, `label`,
+  `heading`, `slug`), collection và trạng thái; ảnh thu nhỏ lấy từ trường
+  `file` / `image` đầu tiên của item khi trường đó chứa id file (trường chứa
+  storage key thì không có ảnh thu nhỏ).
+- Bản xem trước được tải qua API client của Studio — cùng bearer token và API
+  base URL như mọi request khác của Studio, nên chạy được cả trong bản desktop
+  và mobile — bằng `GET /api/v1/files/:id`,
+  `GET /api/v1/items/:collection/:id` và `GET /api/v1/files/:id/content?v=`
+  (ghim theo phiên bản). Mỗi trình soạn thảo cache bản xem trước theo tham
+  chiếu, nên một embed lặp lại chỉ tải một lần; object URL của ảnh thu nhỏ được
+  giải phóng khi đóng trình soạn thảo.
+- **Không có quyền (403)** hiện placeholder viền đứt "Bạn không có quyền xem nội
+  dung này."; **đã xoá (404)** hiện "Không tìm thấy — có thể đã bị xóa."; lỗi
+  khác hiện "Không xem trước được.". Placeholder chỉ hiện tham chiếu vốn đã lưu
+  trong tài liệu, không bao giờ hiện nội dung của phản hồi lỗi.
+- Thẻ chỉ là node view của trình soạn thảo: tài liệu đã lưu, HTML khi sao
+  chép/dán (thuộc tính `data-ref-*` và nhãn văn bản) và phân phối không đổi.
+  Thẻ vẫn là một atom — click hoặc phím mũi tên để chọn (có viền), `Backspace`
+  / `Delete` để xoá, hoàn tác để khôi phục — và có tên truy cập như "Mục nhúng:
+  Hello world (posts · Trạng thái: published)". Văn bản của thẻ nằm trong bundle
+  locale `content` của Studio (`richTextEmbed.*`, tiếng Anh và tiếng Việt).
 
 ## Bảo mật: làm sạch khi ghi và khi dựng
 
@@ -282,6 +310,4 @@ của site đang xoá.
 
 ## Chưa có
 
-- Bản xem trước trực quan của file và item nhúng trong vùng soạn thảo (hiện
-  là thẻ có nhãn).
 - Mark do extension định nghĩa (hiện chỉ thêm được khối).

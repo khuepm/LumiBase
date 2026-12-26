@@ -148,5 +148,20 @@
       "searchHint": "Tìm trong các trường văn bản bạn được đọc và id. Kết hợp với các bộ lọc bên dưới.",
       "noSearchFields": "Chỉ tìm theo id: collection này không có trường văn bản nào bạn được đọc."
     }
+  },
+  "richTextEmbed": {
+    "kindItem": "Mục",
+    "kindFile": "Tệp",
+    "loading": "Đang tải bản xem trước…",
+    "forbidden": "Bạn không có quyền xem nội dung này.",
+    "missing": "Không tìm thấy — có thể đã bị xóa.",
+    "error": "Không xem trước được.",
+    "status": "Trạng thái: {{status}}",
+    "altSuffix": " — {{alt}}",
+    "labelLoading": "{{kind}} nhúng {{target}}, đang tải bản xem trước",
+    "labelReady": "{{kind}} nhúng: {{title}} ({{detail}})",
+    "labelForbidden": "{{kind}} nhúng {{target}}: bạn không có quyền xem",
+    "labelMissing": "{{kind}} nhúng {{target}}: không tìm thấy, có thể đã bị xóa",
+    "labelError": "{{kind}} nhúng {{target}}: không xem trước được"
   }
 }
