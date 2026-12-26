@@ -53,6 +53,7 @@ import {
   DrizzleSubscriptionDispatchStore,
 } from './dispatcher';
 import {
+  AckNotAllowedError,
   AckRegressionError,
   InvalidTransitionError,
   ReplayOutOfRetentionError,
@@ -270,6 +271,7 @@ function mapServiceError(c: Context<AppEnv>, err: unknown): Response | null {
   if (err instanceof SubscriptionNameConflictError) return errors(c, 409, 'NAME_CONFLICT', err.message);
   if (err instanceof SubscriptionLimitExceededError) return errors(c, 403, 'LIMIT_EXCEEDED', err.message);
   if (err instanceof WebhookSecretRequiredError) return errors(c, 400, 'WEBHOOK_SECRET_REQUIRED', err.message);
+  if (err instanceof AckNotAllowedError) return errors(c, 409, 'ACK_NOT_ALLOWED', err.message);
   if (err instanceof AckRegressionError) return errors(c, 409, 'ACK_REGRESSION', err.message);
   if (err instanceof InvalidTransitionError) return errors(c, 409, 'INVALID_TRANSITION', err.message);
   if (err instanceof ReplayOutOfRetentionError) return errors(c, 400, 'REPLAY_OUT_OF_RETENTION', err.message);

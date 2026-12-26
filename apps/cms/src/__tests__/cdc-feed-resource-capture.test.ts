@@ -36,12 +36,9 @@ function makeWriter(captured: CapturedRow[], sensitive: Set<string>): OutboxWrit
   const db = {
     select: () => selectChain,
     insert: () => ({
-      values: (row: CapturedRow) => ({
-        returning: async () => {
-          captured.push(row);
-          return [{ id: `evt_${captured.length}` }];
-        },
-      }),
+      values: async (rows: CapturedRow[]) => {
+        captured.push(...rows);
+      },
     }),
   } as unknown as Database;
   const deps: OutboxWriterDeps = {

@@ -35,7 +35,7 @@ ItemService mutation ──(cùng request)──▶ lumibase_cdc_change_events (
 ```
 
 - **Capture** — `OutboxWriter` chạy trong cụm side-effect sau mutation của `ItemService`. Nó không bao giờ throw: một lần insert lỗi sẽ phát audit warning `cdc_event_write_failed` và mutation vẫn tiếp tục. Các site không có subscription active (và không có `cdc_feed.enabled`) bỏ hẳn lần ghi đó (một flag theo site được cache).
-- **Thứ tự** — id của event là nanoid (không mang nghĩa thứ tự). Thứ tự toàn phần của feed theo từng site là keyset ghép `(occurred_at, id)`, với `occurred_at` do Postgres `now()` đóng dấu — một đồng hồ duy nhất. Mọi đường đọc đều áp một **safety lag 2s** để một transaction dài đang giữ một `now()` sớm hơn không bị vượt qua rồi bị bỏ sót.
+- **Thứ tự** — thứ tự toàn phần của feed theo từng site là keyset ghép `(occurred_at, id)`. `occurred_at` do database đóng dấu lúc event được ghi (`lumibase_cdc_event_time()`, một đồng hồ duy nhất, luôn là UTC), và id tăng dần trong một process, nên các event của cùng một item giữ đúng thứ tự kể cả trong một transaction. Mọi đường đọc đều áp một **safety lag 2s** và dừng trước event cũ nhất có transaction còn đang mở, nên một transaction dài (ví dụ config import) làm feed chờ tới khi nó commit thay vì bị bỏ sót event. Reader chỉ thấy transaction đang mở trên primary: đừng trỏ feed vào read replica.
 - **Runtime** — trên Docker/Node, sweep chốt hạ chạy mỗi 30s. Trên Cloudflare Workers, nó chạy từ Cron Trigger mỗi phút (mỗi năm phút với các profile không có trigger mỗi phút), và queue `cdc-dispatch` của đường độ trễ không được bind, nên Workers gửi trong khoảng một phút thay vì vài giây (backlog B131). Workers chỉ gửi tới subscription **webhook**: một extension subscriber nạp bundle của nó bằng `import()` động mà runtime Workers không cho phép, nên lane extension bị bỏ qua ở đó (không tính là lỗi, nên không bao giờ bị đánh dấu dead) và được gửi bởi một bản triển khai Docker/Node.
 - **Ngữ nghĩa gửi** — at-least-once, không bao giờ exactly-once. `event.id` là idempotency key; consumer **bắt buộc** phải dedupe theo nó. Một cursor chỉ tiến qua một batch đã gửi thành công, nên event không bao giờ bị bỏ sót. Về lâu dài: trên driver HTTP (Workers), việc ghi outbox là best-effort sau commit — hãy hoà giải bằng cách so `updatedAt` của item với feed nếu bạn cần một đảm bảo chắc chắn.
 
@@ -74,7 +74,8 @@ curl -H "Authorization: Bearer lbk_…" -H "X-Lumi-Site: s_abc" \
 # → { "data": [...], "meta": { "nextCursor": "…", "hasMore": true } }
 
 # Tiếp tục từ cursor; 410 CURSOR_EXPIRED (kèm earliestCursor) nghĩa là bạn đã
-# tụt quá xa khỏi retention — hãy resync từ đầu hoặc từ earliestCursor.
+# bỏ lỡ event mà retention đã xoá — hãy resync từ đầu hoặc từ earliestCursor.
+# Cursor cũ trên một site ít thay đổi vẫn dùng được.
 curl … "https://cms.example.com/api/v1/cdc/events?cursor=<nextCursor>"
 
 # Long-poll (tránh poll rỗng liên tục): server giữ lần đọc rỗng đầu tiên tối đa
@@ -82,7 +83,7 @@ curl … "https://cms.example.com/api/v1/cdc/events?cursor=<nextCursor>"
 curl … "https://cms.example.com/api/v1/cdc/events?cursor=<nextCursor>&wait=20"
 ```
 
-Hãy đăng ký một subscription `kind: 'pull'` để có checkpoint bền + metric về lag, rồi commit nó bằng `POST /api/v1/cdc/subscriptions/:id/ack {"cursor": "…"}`. Ack chỉ đi về phía trước (409 `ACK_REGRESSION` nếu lùi lại) — muốn lùi thì đó là việc của `replay`.
+Hãy đăng ký một subscription `kind: 'pull'` để có checkpoint bền + metric về lag, rồi commit nó bằng `POST /api/v1/cdc/subscriptions/:id/ack {"cursor": "…"}`. Ack chỉ đi về phía trước (409 `ACK_REGRESSION` nếu lùi lại) — muốn lùi thì đó là việc của `replay`. Chỉ subscription `pull` mới được ack (loại khác trả 409 `ACK_NOT_ALLOWED`).
 
 Muốn truy cập có type từ JS/TS? `@lumibase/sdk` có command resource cho toàn bộ bề mặt này (`readCdcEvents`, `ackCdcSubscription`, `replayCdcSubscription`, …); contract dạng máy đọc được nằm ở `apps/cms/openapi.yaml`:
 
@@ -191,7 +192,7 @@ function verify(secret: string, header: string, rawBody: string, toleranceSec = 
 }
 ```
 
-Các batch thất bại được retry theo exponential backoff (30s·2ⁿ, 5 lần); 10 batch cạn lượt retry liên tiếp sẽ chuyển subscription sang `dead` (có phát notification). Chỉ có thể tiếp tục qua replay.
+Các batch thất bại được retry theo exponential backoff (30s·2ⁿ, 5 lần); 10 batch cạn lượt retry liên tiếp sẽ chuyển subscription sang `dead` (có phát notification). Chỉ có thể tiếp tục qua replay. Subscription webhook hoặc extension mới bắt đầu từ đầu mới nhất của feed; dùng replay nếu muốn gửi lại lịch sử còn giữ. Mỗi subscription là một lane riêng, nên một consumer hỏng không làm chậm các consumer khác.
 
 ## 5. Xây sink connector đầu tiên của bạn (extension subscriber)
 
@@ -236,12 +237,12 @@ Bản hiện thực tham chiếu của pattern này ở quy mô module: `apps/cm
 
 - **Studio** → Settings → Change Feed: trạng thái/lag theo từng subscription, các lần gửi gần đây, pause/resume/replay/dispatch-now (các hành động phá huỷ đều xác nhận trước).
 - **Replay** (`POST /api/v1/cdc/subscriptions/:id/replay {"occurred_after": "…"}`) lùi lại trong cửa sổ retention và reset `dead`/`stale` về `active` — đây là đường duy nhất ra khỏi các trạng thái đó. Có audit.
-- **Retention** — setting theo site `cdc_feed.retentionDays` (mặc định 7, khoảng 1–90). Lượt sweep prune các event/delivery cũ hơn; một subscription mà checkpoint tụt quá sàn sẽ chuyển sang `stale` (không bao giờ bị bỏ qua trong im lặng).
+- **Retention** — setting theo site `cdc_feed.retentionDays` (mặc định 7, khoảng 1–90). Lượt sweep prune các event/delivery cũ hơn; một subscription chưa nhận một event sắp bị xoá sẽ chuyển sang `stale` (không bao giờ bị bỏ qua trong im lặng); subscription đã nhận đủ vẫn active dù site im lặng bao lâu. Site chỉ có consumer pull cũng được prune.
 - **AI skills** — `listCdcSubscriptions`, `getCdcSubscriptionStatus`, `createCdcSubscription`, `replayCdcSubscription` (capability `cdc:manage`), và `deleteCdcSubscription` (control-plane → cần HITL phê duyệt khi dưới mức autopilot). Cùng bề mặt đó qua MCP (các tool `cdc_*`) — passthrough REST, không bỏ qua guard nào.
 
 ## 7. Multi-tenancy
 
-Cả ba bảng (`lumibase_cdc_change_events`, `lumibase_cdc_subscriptions`, `lumibase_cdc_deliveries`) đều có `site_id`, đều được các policy RLS `site_isolation` bao phủ, và mọi query đều filter theo site. Các cache flag và dispatch lock đều có tiền tố theo tenant (`cdc:feed:<siteId>:…`, `cdc:dispatch:<siteId>:<subId>`). Property test ghim lượt smoke hai site: các lần đọc và lần gửi của site A không bao giờ chứa event của site B.
+Cả bốn bảng (`lumibase_cdc_change_events`, `lumibase_cdc_subscriptions`, `lumibase_cdc_deliveries`, `lumibase_cdc_pruned`) đều có `site_id`, đều được các policy RLS `site_isolation` bao phủ, và mọi query đều filter theo site. Các cache flag và dispatch lock đều có tiền tố theo tenant (`cdc:feed:<siteId>:…`, `cdc:dispatch:<siteId>:<subId>`). Property test ghim lượt smoke hai site: các lần đọc và lần gửi của site A không bao giờ chứa event của site B.
 
 ## 8. Tham chiếu setting & capability
 
