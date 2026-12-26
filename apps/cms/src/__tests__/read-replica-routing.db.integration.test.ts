@@ -196,11 +196,22 @@ describe.skipIf(!hasDbIntegrationUrl)('item reads with a read replica (#928)', (
       const health = async () => (await (await app.request('/health', {})).json()) as Record<string, unknown>;
       expect(await health()).toMatchObject({ status: 'healthy', readReplica: { state: 'healthy' } });
       standby.cut();
-      const down = await health();
-      expect(down).toMatchObject({ status: 'degraded', readReplica: { state: 'unreachable', lagMs: null } });
+      // `/health` is public, so it reuses a result for 5 s instead of measuring
+      // per call. The outage must show once that result is too old: 5 s plus
+      // one check and its repeat (1.2 s each).
+      const cutAt = Date.now();
+      const down = await vi.waitFor(
+        async () => {
+          const body = await health();
+          expect(body).toMatchObject({ status: 'degraded', readReplica: { state: 'unreachable', lagMs: null } });
+          return body;
+        },
+        { timeout: 12_000, interval: 250 },
+      );
+      expect(Date.now() - cutAt).toBeLessThan(5_000 + 2 * 1_200 + 1_500);
       expect(JSON.stringify(down)).not.toMatch(/127\.0\.0\.1|localhost|postgres/);
       expect((await app.request('/health/ready', {})).status).toBe(200);
-    });
+    }, 30_000);
 
     it('works the same with LUMIBASE_DB_RLS=off on a role that bypasses RLS', async () => {
       await start({ LUMIBASE_DB_RLS: 'off' }, { primary: fx.sysUrl, read: fx.onStandby(fx.sysUrl) });
