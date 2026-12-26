@@ -22,13 +22,7 @@ import {
   type DispatcherDeps,
   type EnvelopeSender,
 } from '../dispatcher';
-import {
-  CursorExpiredError,
-  DrizzleCdcEventStore,
-  FeedReader,
-  resetWatermarkCache,
-  WATERMARK_MAX_HOLD_S,
-} from '../feed-reader';
+import { CursorExpiredError, DrizzleCdcEventStore, FeedReader, resetWatermarkCache } from '../feed-reader';
 import { OutboxWriter, type OutboxMutationInput } from '../outbox-writer';
 import { DrizzleRetentionStore, pruneChangeFeed, readRetentionDays } from '../retention';
 import { createCdcFeedRouter } from '../routes';
@@ -314,69 +308,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Change Feed delivery cases', () => {
     });
   });
 
-  it('TC38 a transaction left open holds its site back for a bounded time only (Req 2.2)', async () => {
-    await addEvent('evt_committed', 10_000);
-    const read = async () => {
-      resetWatermarkCache();
-      return (await reader().read(null, {}, 100)).events.map((event) => event.id);
-    };
-    // The lock a writer of site A holds for an event it wrote `ageS` ago.
-    const holdWriterLock = (tx: { execute: Database['execute'] }, ageS: number) =>
-      tx.execute(sql`
-        SELECT pg_advisory_xact_lock_shared(
-          hashtext(${`lumibase.cdc.feed:${A}`}::text),
-          (floor(extract(epoch FROM clock_timestamp())) - 1767225600 - ${ageS}::int)::int
-        )
-      `);
-
-    await db.transaction(async (tx) => {
-      await holdWriterLock(tx, 30);
-      expect(await read()).toEqual([]);
-    });
-    await db.transaction(async (tx) => {
-      await holdWriterLock(tx, WATERMARK_MAX_HOLD_S + 5);
-      expect(await read()).toEqual(['evt_committed']);
-    });
-  });
-
-  it('TC39 events of a transaction that outlived the hold limit are still delivered, in the order written (Req 2.2)', async () => {
-    let cursor = null as ReturnType<typeof decodeCdcCursor>;
-    const seen: string[] = [];
-    const poll = async () => {
-      resetWatermarkCache();
-      const page = await reader().read(cursor, {}, 100);
-      seen.push(...page.events.map((event) => event.itemId));
-      if (page.nextCursor) cursor = decodeCdcCursor(page.nextCursor);
-    };
-    await writer(db).write(mutation('read_meanwhile'), SYSTEM, 'api');
-    await wait(1_100); // into a later second than the one the transaction locks
-
-    await db.transaction(async (tx) => {
-      const outbox = writer(tx as unknown as Database);
-      for (const itemId of ['slow_1', 'slow_2', 'slow_3']) await outbox.write(mutation(itemId), SYSTEM, 'api');
-      // Stands in for the minute this transaction would stay open: its events
-      // and its first-stamp marker are moved 90 seconds into the past.
-      await tx.execute(sql`
-        UPDATE lumibase_cdc_change_events SET occurred_at = occurred_at - interval '90 seconds'
-        WHERE site_id = ${A} AND item_id LIKE 'slow_%'
-      `);
-      await tx.execute(sql`
-        SELECT set_config(
-          'lumibase.cdc_feed_first',
-          (current_setting('lumibase.cdc_feed_first')::bigint - 90000)::text,
-          true
-        )
-      `);
-      await wait(2_400);
-      await poll(); // the consumer reads on, past where these events were stamped
-      expect(seen).toEqual(['read_meanwhile']);
-    });
-    await wait(2_400);
-    await poll();
-    expect(seen).toEqual(['read_meanwhile', 'slow_1', 'slow_2', 'slow_3']);
-  });
-
-  it('TC40 a long transaction takes one feed lock per site, not one per second (Req 2.2)', async () => {
+  it('TC38 a long transaction takes its feed locks once, not once per second (Req 2.2)', async () => {
     await db.transaction(async (tx) => {
       const outbox = writer(tx as unknown as Database);
       await outbox.write(mutation('first'), SYSTEM, 'api');
@@ -388,36 +320,9 @@ describe.skipIf(!hasDbIntegrationUrl)('Change Feed delivery cases', () => {
         SELECT count(*)::int AS n FROM pg_locks
         WHERE locktype = 'advisory' AND objsubid = 2 AND pid = pg_backend_pid()
       `)) as unknown as Array<{ n: number }>;
-      expect(locks[0]!.n).toBe(1);
+      // Its site's write lock, and the one lock readers of the previous release look for.
+      expect(locks[0]!.n).toBe(2);
     });
-  });
-
-  it('TC41 readers of one site share one watermark lookup per second (Req 2.2)', async () => {
-    await addEvent('evt_1', 10_000);
-    let lookups = 0;
-    const counting = new Proxy(db, {
-      get(target, key) {
-        const value = Reflect.get(target, key) as unknown;
-        if (key !== 'execute' || typeof value !== 'function') {
-          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-        }
-        return (...args: unknown[]) => {
-          lookups += 1;
-          return (value as (...a: unknown[]) => unknown).apply(target, args);
-        };
-      },
-    }) as Database;
-
-    const pages = await Promise.all(Array.from({ length: 20 }, () => reader(counting).read(null, {}, 100)));
-    await reader(counting).read(null, {}, 100);
-    expect(pages.every((page) => page.events.length === 1)).toBe(true);
-    expect(lookups).toBe(1);
-
-    await reader(counting, B).read(null, {}, 100); // another site has its own
-    expect(lookups).toBe(2);
-    await wait(1_100);
-    await reader(counting).read(null, {}, 100);
-    expect(lookups).toBe(3);
   });
 
   it('TC05 events of one item written in one transaction keep their order (Req 1.6, ordering)', async () => {

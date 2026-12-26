@@ -1,13 +1,13 @@
 ---
-version: 6
-lastUpdated: 2026-12-26T17:15:17.803Z
+version: 7
+lastUpdated: 2026-12-26T17:50:33.159Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4e09697cfa7590e2
+sourceHash: 8bb1ebf9475f935a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:15:17.803Z
-codeVerifiedHash: 4e09697cfa7590e2
+codeVerified: 2026-12-26T17:50:33.159Z
+codeVerifiedHash: 8bb1ebf9475f935a
 codeVerifiedClaims: 16
 ---
 
@@ -35,7 +35,11 @@ ItemService mutation ──(cùng request)──▶ lumibase_cdc_change_events (
 ```
 
 - **Capture** — `OutboxWriter` chạy trong cụm side-effect sau mutation của `ItemService`. Nó không bao giờ throw: một lần insert lỗi sẽ phát audit warning `cdc_event_write_failed` và mutation vẫn tiếp tục. Các site không có subscription active (và không có `cdc_feed.enabled`) bỏ hẳn lần ghi đó (một flag theo site được cache).
-- **Thứ tự** — thứ tự toàn phần của feed theo từng site là keyset ghép `(occurred_at, id)`. `occurred_at` do database đóng dấu lúc event được ghi (trigger insert `lumibase_cdc_stamp_event`, một đồng hồ duy nhất, luôn là UTC), và id tăng dần trong một process, nên các event của cùng một item giữ đúng thứ tự kể cả trong một transaction. Mọi đường đọc đều áp một **safety lag 2s** và dừng trước event cũ nhất **của cùng site** có transaction còn đang mở, nên một transaction dài (ví dụ config import) làm feed của chính site đó chờ tới khi nó commit thay vì bị bỏ sót event. Transaction đang mở của một site không bao giờ làm chậm site khác. Thời gian chờ có giới hạn: sau **60 giây** reader thôi chờ một transaction, nên một connection bị bỏ quên trong transaction không thể làm đứng feed của site. Giới hạn này không làm mất event. Transaction nào có event đầu tiên cũ hơn 30 giây lúc commit sẽ được đóng dấu lại các event của nó tại thời điểm commit, theo đúng thứ tự đã ghi, nên chúng nằm sau mọi cursor; khi đó `occurred_at` là giờ commit chứ không phải giờ ghi. Trường hợp không được bảo vệ: bản thân bước commit chạy lâu hơn 30 giây. Reader chỉ thấy transaction đang mở trên primary: đừng trỏ feed vào read replica.
+- **Thứ tự** — thứ tự toàn phần của feed theo từng site là keyset ghép `(occurred_at, id)`. `occurred_at` do database đóng dấu lúc event được ghi (trigger insert `lumibase_cdc_stamp_event`, một đồng hồ duy nhất, luôn là UTC), và id tăng dần trong một process, nên các event của cùng một item giữ đúng thứ tự kể cả trong một transaction. Mọi đường đọc đều áp một **safety lag 2s** và dừng trước event cũ nhất **của cùng site** có transaction còn đang mở, nên một transaction dài (ví dụ config import) làm feed của chính site đó chờ tới khi nó commit thay vì bị bỏ sót event. Transaction đang mở của một site không bao giờ làm chậm site khác. Reader chỉ thấy transaction đang mở trên primary: đừng trỏ feed vào read replica.
+- **Một transaction đang mở giữ feed của site được bao lâu** — tối đa **60 giây** trước khi nó commit; sau đó reader thôi chờ nó, nên một connection bị bỏ quên trong transaction không thể làm đứng feed của site. Giới hạn này không làm mất event:
+  - Transaction vẫn còn mở sau 30 giây sẽ được **đóng dấu lại các event khi commit**, theo đúng thứ tự đã ghi, nên chúng nằm sau mọi cursor. Khi đó `occurred_at` là giờ commit chứ không phải giờ ghi.
+  - Từ lúc một transaction bắt đầu commit, reader chờ nó **không giới hạn thời gian**. Một lệnh commit mà database không hoàn tất được sẽ giữ feed của riêng site đó cho tới khi xong. Nguyên nhân thường gặp là synchronous standby không trả lời (`synchronous_commit` cùng `synchronous_standby_names`): session đó hiện `wait_event = 'SyncRep'` trong `pg_stat_activity`. Hãy đưa standby trở lại hoặc huỷ session đó; cả hai cách đều không mất event. Hãy đặt `idle_in_transaction_session_timeout` để database tự kết thúc các transaction bị bỏ quên.
+  - Bảo đảm này dựa vào việc các trigger của `lumibase_cdc_change_events` đang bật và đồng hồ database không lùi. Một session chạy với `session_replication_role = replica`, hoặc một lần restore tắt trigger, sẽ ghi các event mà reader không chờ.
 - **Runtime** — trên Docker/Node, sweep chốt hạ chạy mỗi 30s. Trên Cloudflare Workers, nó chạy từ Cron Trigger mỗi phút (mỗi năm phút với các profile không có trigger mỗi phút), và queue `cdc-dispatch` của đường độ trễ không được bind, nên Workers gửi trong khoảng một phút thay vì vài giây (backlog B131). Workers chỉ gửi tới subscription **webhook**: một extension subscriber nạp bundle của nó bằng `import()` động mà runtime Workers không cho phép, nên lane extension bị bỏ qua ở đó (không tính là lỗi, nên không bao giờ bị đánh dấu dead) và được gửi bởi một bản triển khai Docker/Node.
 - **Ngữ nghĩa gửi** — at-least-once, không bao giờ exactly-once. `event.id` là idempotency key; consumer **bắt buộc** phải dedupe theo nó. Một cursor chỉ tiến qua một batch đã gửi thành công, nên event không bao giờ bị bỏ sót. Về lâu dài: trên driver HTTP (Workers), việc ghi outbox là best-effort sau commit — hãy hoà giải bằng cách so `updatedAt` của item với feed nếu bạn cần một đảm bảo chắc chắn.
 
@@ -192,7 +196,7 @@ function verify(secret: string, header: string, rawBody: string, toleranceSec = 
 }
 ```
 
-Các batch thất bại được retry theo exponential backoff (30s·2ⁿ, 5 lần); 10 batch cạn lượt retry liên tiếp sẽ chuyển subscription sang `dead` (có phát notification). Chỉ có thể tiếp tục qua replay. Subscription webhook hoặc extension mới bắt đầu từ đầu mới nhất của feed; dùng replay nếu muốn gửi lại lịch sử còn giữ. Mỗi subscription là một lane riêng, nên một consumer hỏng không làm chậm các consumer khác. Mỗi site chạy tối đa năm lane cùng lúc, và lane đã thất bại ở lần chạy trước sẽ chạy sau cùng, nên consumer khoẻ được phục vụ trước; chỉ khi năm consumer của cùng một site đang backoff cùng lúc thì các lane còn lại của site đó mới phải chờ lượt sweep kế tiếp.
+Các batch thất bại được retry theo exponential backoff (30s·2ⁿ, 5 lần); 10 batch cạn lượt retry liên tiếp sẽ chuyển subscription sang `dead` (có phát notification). Chỉ có thể tiếp tục qua replay. Subscription webhook hoặc extension mới bắt đầu từ đầu mới nhất của feed; dùng replay nếu muốn gửi lại lịch sử còn giữ. Mỗi subscription là một lane riêng, nên một consumer hỏng không làm chậm các consumer khác. Một server process chạy tối đa năm lane của cùng một site tại một thời điểm, tính gộp cả các lượt sweep chồng nhau và queue job, và trong đó tối đa hai lane cho subscription đã thất bại ở lần chạy trước, nên các consumer đang hỏng không thể chiếm hết chỗ. Lane nào không còn chỗ trống sẽ được một lượt sweep sau xử lý.
 
 ## 5. Xây sink connector đầu tiên của bạn (extension subscriber)
 

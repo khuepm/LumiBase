@@ -1,10 +1,10 @@
 ---
-version: 56
-lastUpdated: 2026-12-26T17:15:18.093Z
+version: 57
+lastUpdated: 2026-12-26T17:50:34.726Z
 sourceLang: en
-contentHash: 4a9da42ba557c6e6
-codeVerified: 2026-12-26T17:15:18.093Z
-codeVerifiedHash: 4a9da42ba557c6e6
+contentHash: 2ed7bc5bc7ec7122
+codeVerified: 2026-12-26T17:50:34.726Z
+codeVerifiedHash: 2ed7bc5bc7ec7122
 codeVerifiedClaims: 22
 ---
 
@@ -534,7 +534,7 @@ See [features/firebase-sync.md](./features/firebase-sync.md). Migration: `0000_l
 
 | Table | Purpose |
 |---|---|
-| `lumibase_cdc_change_events` | Append-only transactional outbox: one row per committed mutation (`resource` `item`/`collection`/`field`/`setting` — default `item`, migration `0008`; `collection`, `item_id`, `operation`, masked `payload`, `changed_fields`, actor/source, `occurred_at` — millisecond precision, the same unit as the feed cursor, migration `0092`; no column default: the insert trigger `lumibase_cdc_stamp_event` stamps the UTC time of the write and takes the per-site lock the feed reader waits for, and the deferred trigger `lumibase_cdc_restamp_event` stamps again at commit for a transaction older than 30 seconds, migration `0095`). The envelope `type` is `<plural-resource>.<operation>`. Feed order = keyset `(occurred_at, id)`; `id` has `COLLATE "C"`. Indexes `(site_id, occurred_at, id)` and `(site_id, collection, occurred_at, id)`. |
+| `lumibase_cdc_change_events` | Append-only transactional outbox: one row per committed mutation (`resource` `item`/`collection`/`field`/`setting` — default `item`, migration `0008`; `collection`, `item_id`, `operation`, masked `payload`, `changed_fields`, actor/source, `occurred_at` — millisecond precision, the same unit as the feed cursor, migration `0092`; no column default: the insert trigger `lumibase_cdc_stamp_event` stamps the UTC time of the write and takes the per-site lock the feed reader waits for, and the deferred trigger `lumibase_cdc_restamp_event` takes the commit lock and stamps again at commit for a transaction older than 30 seconds, migration `0095`). The envelope `type` is `<plural-resource>.<operation>`. Feed order = keyset `(occurred_at, id)`; `id` has `COLLATE "C"`. Indexes `(site_id, occurred_at, id)` and `(site_id, collection, occurred_at, id)`. |
 | `lumibase_cdc_subscriptions` | Consumer registry + checkpoint (`cursor_occurred_at` + `cursor_id`), kind `pull`/`webhook`/`extension`, status `active`/`paused`/`dead`/`stale`, filters, `consecutive_failures`. Unique `(site_id, name)`. |
 | `lumibase_cdc_deliveries` | Append-only delivery-attempt log per batch (attempt, status, http status, bounded error message, duration). Pruned on the same retention window as the outbox. |
 | `lumibase_cdc_pruned` | Newest event retention has deleted, one row per site (`site_id` PK, `occurred_at`, `event_id`). Decides whether an old cursor missed something (410). Migration `0094`. |

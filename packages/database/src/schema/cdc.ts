@@ -115,8 +115,8 @@ export const cdcDeployments = pgTable(
  * regulated/audit-grade table — see the note in `regulated.ts`; the codebase
  * deliberately carries no uuidv7 dependency). Feed ordering therefore comes
  * from the composite keyset `(occurred_at, id)` — `occurred_at` is stamped by
- * `lumibase_cdc_event_time()` (one clock, UTC, the time of the write), with
- * `id` as the tie-breaker. `OutboxWriter` hands out ids that increase, and
+ * the insert trigger `lumibase_cdc_stamp_event` (one clock, UTC, the time of
+ * the write; migration 0095), with `id` as the tie-breaker. `OutboxWriter` hands out ids that increase, and
  * migration 0094 gives `id` and `cursor_id` COLLATE "C" (Drizzle cannot
  * express a collation), so SQL and `compareKeyset` agree on their order. Cursors are opaque tokens encoding that pair
  * (`encodeCdcCursor` in `@lumibase/contracts/schemas`).
@@ -124,7 +124,9 @@ export const cdcDeployments = pgTable(
 
 /**
  * `lumibase_cdc_change_events` — append-only outbox. One row per committed
- * item mutation when the feed is enabled for the site. Never UPDATEd; only
+ * item mutation when the feed is enabled for the site. The application never
+ * UPDATEs it; the database stamps `occurred_at` again at commit for a
+ * transaction that stayed open longer than 30 seconds (migration 0095). Only
  * retention pruning deletes. `payload` is the post-mutation snapshot with
  * pii/phi fields masked BEFORE insert (Req 1.4); NULL for deletes and for
  * reference-mode-only sites.
@@ -162,7 +164,7 @@ export const cdcChangeEvents = pgTable(
      * stored value equals the cursor's `occurredAtMs` (migration 0092).
      *
      * Leave it out of an insert: a BEFORE INSERT trigger stamps a NULL with
-     * the DB clock and takes the per-site advisory lock that keeps the reader
+     * the DB clock and takes the per-site advisory locks that keep the reader
      * behind uncommitted events (migration 0095). The column has no default
      * in the database, because a default cannot see `site_id`; NULL here only
      * makes the column optional in an insert.

@@ -59,12 +59,58 @@ export const SWEEP_INTERVAL_MS = 30_000;
 /** Sites one sweep serves side by side. */
 export const SWEEP_CONCURRENCY = 20;
 /**
- * Lanes of one site that run side by side. Each lane holds a batch of up to
- * `DISPATCH_BATCH_SIZE` events with their snapshots, so a sweep keeps at most
- * `SWEEP_CONCURRENCY * SITE_LANE_CONCURRENCY` batches in memory, where it used
- * to keep one per subscription of every site it was serving.
+ * Lanes of one site that run at once in this process, whichever sweep, queue
+ * job or overlapping pass started them. Each lane holds a batch of up to
+ * `DISPATCH_BATCH_SIZE` events with their snapshots for as long as it retries
+ * (minutes), so without the limit every 30s sweep would add lanes on top of
+ * the ones still backing off. The limit is per process: a second instance has
+ * its own.
  */
 export const SITE_LANE_CONCURRENCY = 5;
+/**
+ * Of those, the lanes that may belong to subscriptions whose last run failed.
+ * The other slots stay free for healthy consumers (Req 5.4).
+ */
+export const SITE_FAILING_LANE_CONCURRENCY = 2;
+
+interface SiteLanes {
+  total: number;
+  failing: number;
+}
+
+/** Lanes running per site, shared by every dispatcher of this process. */
+export class SiteLaneLimiter {
+  private readonly sites = new Map<string, SiteLanes>();
+
+  constructor(
+    private readonly limit = SITE_LANE_CONCURRENCY,
+    private readonly failingLimit = SITE_FAILING_LANE_CONCURRENCY,
+  ) {}
+
+  /** Takes a slot for the lane, or returns null when its site has none free. */
+  tryAcquire(siteId: string, failing: boolean): (() => void) | null {
+    const lanes = this.sites.get(siteId) ?? { total: 0, failing: 0 };
+    if (lanes.total >= this.limit) return null;
+    if (failing && lanes.failing >= this.failingLimit) return null;
+    lanes.total += 1;
+    if (failing) lanes.failing += 1;
+    this.sites.set(siteId, lanes);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      lanes.total -= 1;
+      if (failing) lanes.failing -= 1;
+      if (lanes.total === 0) this.sites.delete(siteId);
+    };
+  }
+
+  running(siteId: string): number {
+    return this.sites.get(siteId)?.total ?? 0;
+  }
+}
+
+const processLaneLimiter = new SiteLaneLimiter();
 
 /** Delay before retry attempt `attempt` (attempt 2 → 30s, 3 → 60s, …). Pure — P7. */
 export function retryDelayMs(attempt: number, baseMs = RETRY_BASE_DELAY_MS): number {
@@ -149,8 +195,8 @@ export interface DispatcherDeps {
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
   batchSize?: number;
-  /** Lanes of one site that run side by side; default {@link SITE_LANE_CONCURRENCY}. */
-  laneConcurrency?: number;
+  /** Per-site lane slots; default: one limiter for the whole process. */
+  laneLimiter?: SiteLaneLimiter;
   maxAttempts?: number;
   retryBaseMs?: number;
   safetyLagMs?: number;
@@ -194,19 +240,31 @@ export class CdcDispatcher {
   async dispatchSite(siteId: string): Promise<void> {
     const subs = await this.deps.subscriptions.listDispatchable(siteId);
     // A few lanes side by side: a consumer that is down backs off for minutes
-    // and must not hold up the others (Req 5.4). Lanes that failed last time
-    // go last, so they are the ones that wait when every slot is backing off.
+    // and must not hold up the others (Req 5.4). Healthy lanes go first. A lane
+    // that finds no free slot for its site is left for a later pass.
     const queue = [...subs].sort((a, b) => a.consecutiveFailures - b.consecutiveFailures);
-    const lanes = this.deps.laneConcurrency ?? SITE_LANE_CONCURRENCY;
+    const limiter = this.deps.laneLimiter ?? processLaneLimiter;
+    const next = (): { sub: DispatchableSubscription; release: () => void } | null => {
+      for (let sub = queue.shift(); sub !== undefined; sub = queue.shift()) {
+        const release = limiter.tryAcquire(siteId, sub.consecutiveFailures > 0);
+        if (release) return { sub, release };
+      }
+      return null;
+    };
     await Promise.all(
-      Array.from({ length: Math.min(lanes, queue.length) }, async () => {
-        for (let sub = queue.shift(); sub !== undefined; sub = queue.shift()) {
-          await this.dispatchSubscription(sub);
+      Array.from({ length: Math.min(SITE_LANE_CONCURRENCY, queue.length) }, async () => {
+        for (let lane = next(); lane !== null; lane = next()) {
+          try {
+            await this.dispatchSubscription(lane.sub);
+          } finally {
+            lane.release();
+          }
         }
       }),
     );
   }
 
+  /** On demand, for one subscription: outside the per-site lane limit. */
   async dispatchSubscriptionById(siteId: string, id: string): Promise<boolean> {
     const sub = await this.deps.subscriptions.getDispatchable(siteId, id);
     if (!sub || !this.deps.senders[sub.kind]) return false;

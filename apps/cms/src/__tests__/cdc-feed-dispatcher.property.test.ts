@@ -8,7 +8,9 @@ import {
   DEAD_FAILURE_THRESHOLD,
   MAX_DELIVERY_ATTEMPTS,
   RETRY_BASE_DELAY_MS,
+  SITE_FAILING_LANE_CONCURRENCY,
   SITE_LANE_CONCURRENCY,
+  SiteLaneLimiter,
   type DispatchableSubscription,
   type DeadSubscriptionNotice,
   type EnvelopeSender,
@@ -292,52 +294,95 @@ describe('Feature: cdc-extension-integration, Property 7: Retry/backoff đúng l
 // ── Lanes per site ──────────────────────────────────────────────────────
 
 describe('Change Feed dispatcher: lanes of one site', () => {
+  /** Deliveries block until `open()`; `running` is what is in flight. */
   function siteHarness(subs: DispatchableSubscription[]) {
+    const running = new Set<string>();
     const started: string[] = [];
-    let running = 0;
     let peak = 0;
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
     const sender: EnvelopeSender = {
       deliver: async (sub) => {
         started.push(sub.id);
-        running += 1;
-        peak = Math.max(peak, running);
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        running -= 1;
+        running.add(sub.id);
+        peak = Math.max(peak, running.size);
+        await gate;
+        running.delete(sub.id);
         return { ok: true, httpStatus: 200, errorMessage: null };
       },
     };
     const store = new InMemorySubscriptionDispatchStore(subs);
-    const dispatcher = new CdcDispatcher({
-      eventStore: new InMemoryCdcEventStore([makeEvent(NOW_MS - 60_000)]),
-      subscriptions: store,
-      deliveryLog: new InMemoryDeliveryLog(),
-      senders: { webhook: sender },
-      sleep: async () => undefined,
-      now: () => new Date(NOW_MS),
-    });
-    return { dispatcher, store, started, peak: () => peak };
+    const limiter = new SiteLaneLimiter();
+    const dispatcher = () =>
+      new CdcDispatcher({
+        eventStore: new InMemoryCdcEventStore([
+          makeEvent(NOW_MS - 60_000),
+          { ...makeEvent(NOW_MS - 60_000), siteId: 'site_B' },
+        ]),
+        subscriptions: store,
+        deliveryLog: new InMemoryDeliveryLog(),
+        senders: { webhook: sender },
+        laneLimiter: limiter,
+        sleep: async () => undefined,
+        now: () => new Date(NOW_MS),
+      });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+    return { dispatcher, store, limiter, running, started, peak: () => peak, open, settle };
   }
 
-  it('runs a bounded number of lanes side by side and still serves every subscription', async () => {
+  it('overlapping passes over one site never run more lanes than the limit, and every lane is served in the end', async () => {
     const subs = Array.from({ length: 50 }, (_, n) => makeSub({ id: `sub_${n}` }));
-    const { dispatcher, store, started, peak } = siteHarness(subs);
+    const h = siteHarness(subs);
 
-    await dispatcher.dispatchSite('site_A');
+    // A sweep, the next sweep and a queue job, each with its own dispatcher.
+    const passes = [h.dispatcher().dispatchSite('site_A'), h.dispatcher().dispatchSite('site_A')];
+    await h.settle();
+    passes.push(h.dispatcher().dispatchSite('site_A'));
+    await h.settle();
+    expect(h.running.size).toBe(SITE_LANE_CONCURRENCY);
+    expect(h.limiter.running('site_A')).toBe(SITE_LANE_CONCURRENCY);
 
-    expect(peak()).toBe(SITE_LANE_CONCURRENCY);
-    expect([...started].sort()).toEqual(subs.map((sub) => sub.id).sort());
-    expect(store.subs.every((sub) => sub.cursor !== null)).toBe(true);
+    h.open();
+    await Promise.all(passes);
+    expect(h.peak()).toBe(SITE_LANE_CONCURRENCY);
+    expect(h.limiter.running('site_A')).toBe(0);
+    // What found no free slot is served by a later pass.
+    for (let pass = 0; pass < 20 && h.store.subs.some((sub) => sub.cursor === null); pass++) {
+      await h.dispatcher().dispatchSite('site_A');
+    }
+    expect(h.store.subs.every((sub) => sub.cursor !== null)).toBe(true);
+    expect(h.peak()).toBe(SITE_LANE_CONCURRENCY);
   });
 
-  it('starts the lanes that failed last time after the healthy ones', async () => {
-    const failing = Array.from({ length: SITE_LANE_CONCURRENCY }, (_, n) =>
-      makeSub({ id: `failing_${n}`, consecutiveFailures: 3 }),
-    );
-    const healthy = Array.from({ length: 3 }, (_, n) => makeSub({ id: `healthy_${n}` }));
-    const { dispatcher, started } = siteHarness([...failing, ...healthy]);
+  it('lanes that failed last time cannot take the slots of healthy ones', async () => {
+    const failing = Array.from({ length: 10 }, (_, n) => makeSub({ id: `failing_${n}`, consecutiveFailures: 3 }));
+    const h = siteHarness(failing);
 
-    await dispatcher.dispatchSite('site_A');
+    const stuck = h.dispatcher().dispatchSite('site_A');
+    await h.settle();
+    expect(h.running.size).toBe(SITE_FAILING_LANE_CONCURRENCY);
 
-    expect(started.slice(0, healthy.length).sort()).toEqual(healthy.map((sub) => sub.id));
+    // A healthy subscription appears while those lanes are still backing off.
+    h.store.subs.push(makeSub({ id: 'healthy' }));
+    const next = h.dispatcher().dispatchSite('site_A');
+    await h.settle();
+    expect(h.running.has('healthy')).toBe(true);
+    expect(h.running.size).toBe(SITE_FAILING_LANE_CONCURRENCY + 1);
+
+    h.open();
+    await Promise.all([stuck, next]);
+  });
+
+  it('one site at its limit does not take lanes from another site', async () => {
+    const h = siteHarness([
+      ...Array.from({ length: 8 }, (_, n) => makeSub({ id: `a_${n}` })),
+      makeSub({ id: 'b_0', siteId: 'site_B' }),
+    ]);
+    const passes = [h.dispatcher().dispatchSite('site_A'), h.dispatcher().dispatchSite('site_B')];
+    await h.settle();
+    expect(h.limiter.running('site_A')).toBe(SITE_LANE_CONCURRENCY);
+    expect(h.limiter.running('site_B')).toBe(1);
+    h.open();
+    await Promise.all(passes);
   });
 });

@@ -29,22 +29,30 @@ export const SAFETY_LAG_MS = 2_000;
 /**
  * Lock names of the writer, which must match migration 0095: class =
  * `hashtext(WRITER_LOCK_PREFIX || site_id)`, key = seconds since 2026-01-01
- * UTC. The class of migration 0094 had no site in it; it is still read, so a
- * database that has not run 0095 yet keeps its protection during an upgrade.
+ * UTC, with {@link COMMIT_LOCK_BIT} set on the lock a transaction takes when
+ * it commits.
  */
 const WRITER_LOCK_PREFIX = 'lumibase.cdc.feed:';
-const LEGACY_WRITER_LOCK_CLASS = 1_667_522_659;
 const WRITER_LOCK_EPOCH_S = 1_767_225_600;
+const COMMIT_LOCK_BIT = 1_073_741_824;
+/**
+ * The lock of migration 0094, which had no site in it. It is honoured, with no
+ * time bound, for as long as the database still stamps events through the
+ * column default of 0094 (0095 not applied yet), and ignored after that.
+ */
+const LEGACY_WRITER_LOCK_CLASS = 1_667_522_659;
 
 /**
- * Longest an open transaction holds the readers of its site back. A lock older
- * than this is ignored, so a connection left idle in a transaction delays its
- * own site's feed by a minute, not forever. No event is lost to that: a
- * transaction whose first event is older than 30 seconds when it commits has
- * its events re-stamped with the commit-time clock (migration 0095), which
- * puts them after every cursor. What is given up: those events carry the time
- * of the commit instead of the time of the write, and a commit that itself
- * takes longer than the 30 seconds between the two limits is not covered.
+ * Longest an open transaction holds the readers of its site back before it
+ * commits: its write lock is ignored once it is older than this, so a
+ * connection left idle in a transaction delays its own site's feed by a
+ * minute, not forever. No event is lost to that, by construction rather than
+ * by timing: when such a transaction commits, the database stamps its events
+ * again with the commit-time clock, behind a commit lock that readers never
+ * ignore (migration 0095). What is given up: those events carry the time of
+ * the commit instead of the time of the write. A commit that is itself slow
+ * (a synchronous standby that does not answer) holds its own site back until
+ * it finishes; nothing bounds that wait.
  */
 export const WATERMARK_MAX_HOLD_S = 60;
 
@@ -57,17 +65,50 @@ export const WATERMARK_MAX_HOLD_S = 60;
 export const WATERMARK_CACHE_MS = 1_000;
 const WATERMARK_CACHE_MAX_SITES = 2_000;
 
-interface WatermarkEntry {
-  fetchedAtMs: number;
-  completeBefore: Promise<Date>;
+/**
+ * Watermarks by site: a site lives in one database. Holds finished lookups
+ * only. A pending promise must not be shared between requests: on Cloudflare
+ * Workers, awaiting one that another request started can hang.
+ */
+export class WatermarkCache {
+  private readonly entries = new Map<string, { fetchedAtMs: number; completeBefore: Date }>();
+
+  constructor(
+    private readonly ttlMs = WATERMARK_CACHE_MS,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** The site's watermark, from `lookUp` unless one was stored within the TTL. */
+  async get(siteId: string, lookUp: () => Promise<Date>): Promise<Date> {
+    const startedAtMs = this.now();
+    const cached = this.entries.get(siteId);
+    if (cached && startedAtMs - cached.fetchedAtMs < this.ttlMs) return cached.completeBefore;
+    const completeBefore = await lookUp();
+    if (this.ttlMs <= 0) return completeBefore;
+    if (this.entries.size >= WATERMARK_CACHE_MAX_SITES && !this.entries.has(siteId)) {
+      for (const [key, entry] of this.entries) {
+        if (startedAtMs - entry.fetchedAtMs >= this.ttlMs) this.entries.delete(key);
+      }
+      if (this.entries.size >= WATERMARK_CACHE_MAX_SITES) this.entries.clear();
+    }
+    // Lookups of one site can finish out of order; keep the newest.
+    const current = this.entries.get(siteId);
+    if (!current || current.completeBefore <= completeBefore) {
+      this.entries.set(siteId, { fetchedAtMs: startedAtMs, completeBefore });
+    }
+    return completeBefore;
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
 }
 
-/** Per process, by site: a site lives in one database. */
-const watermarkCache = new Map<string, WatermarkEntry>();
+const processWatermarkCache = new WatermarkCache();
 
-/** Tests only: forget every cached watermark. */
+/** Tests only: forget every watermark this process cached. */
 export function resetWatermarkCache(): void {
-  watermarkCache.clear();
+  processWatermarkCache.clear();
 }
 
 export interface StoredChangeEvent {
@@ -179,54 +220,51 @@ export class InMemoryCdcEventStore implements CdcEventStore {
 export class DrizzleCdcEventStore implements CdcEventStore {
   constructor(
     private readonly db: Database,
-    /** 0 looks the watermark up on every read. */
-    private readonly watermarkCacheMs = WATERMARK_CACHE_MS,
+    private readonly watermarks: WatermarkCache = processWatermarkCache,
   ) {}
 
   /**
    * Instant before which the site's feed is complete: the start of the second
    * in which its oldest uncommitted event was written, or the database clock
    * of the lookup when there is none. Every event stamped after the lookup
-   * carries a later `occurred_at`. Has to be looked up BEFORE the page is
-   * read: a transaction gives its lock up only once its rows are visible.
+   * carries a later `occurred_at`, and a writer takes its lock before it
+   * reads the clock for a stamp. Has to be looked up BEFORE the page is read:
+   * a transaction gives its lock up only once its rows are visible.
+   *
+   * Counted: every commit lock of the site, its write locks of the last
+   * {@link WATERMARK_MAX_HOLD_S} seconds, and the lock of migration 0094 while
+   * that migration's column default still stamps the events.
    */
   private async lookUpCompleteBefore(siteId: string): Promise<Date> {
     const rows = (await this.db.execute(sql`
       SELECT (floor(extract(epoch FROM statement_timestamp()) * 1000))::float8 AS read_at_ms,
-             min(objid::bigint)::int AS second
+             min(objid::bigint & ${COMMIT_LOCK_BIT - 1}::bigint)::int AS second
       FROM pg_locks
       WHERE locktype = 'advisory' AND objsubid = 2
-        AND classid IN (
-          ${LEGACY_WRITER_LOCK_CLASS}::oid,
-          hashtext(${WRITER_LOCK_PREFIX + siteId}::text)::oid
-        )
         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-        AND objid::bigint >= floor(extract(epoch FROM statement_timestamp()))::bigint
-          - ${WRITER_LOCK_EPOCH_S}::bigint - ${WATERMARK_MAX_HOLD_S}::bigint
+        AND (
+          (
+            classid = hashtext(${WRITER_LOCK_PREFIX + siteId}::text)::oid
+            AND (
+              objid::bigint >= ${COMMIT_LOCK_BIT}::bigint
+              OR objid::bigint >= floor(extract(epoch FROM statement_timestamp()))::bigint
+                - ${WRITER_LOCK_EPOCH_S}::bigint - ${WATERMARK_MAX_HOLD_S}::bigint
+            )
+          )
+          OR (
+            classid = ${LEGACY_WRITER_LOCK_CLASS}::oid
+            AND EXISTS (
+              SELECT 1 FROM pg_attribute
+              WHERE attrelid = 'lumibase_cdc_change_events'::regclass
+                AND attname = 'occurred_at' AND atthasdef
+            )
+          )
+        )
     `)) as unknown as Array<{ read_at_ms: number | string; second: number | null }>;
     const readAtMs = Number(rows[0]?.read_at_ms);
     const second = rows[0]?.second;
     if (!Number.isFinite(readAtMs)) throw new Error('Change feed watermark lookup returned no clock');
     return new Date(second == null ? readAtMs : Math.min(readAtMs, (WRITER_LOCK_EPOCH_S + second) * 1_000));
-  }
-
-  private completeBefore(siteId: string): Promise<Date> {
-    const nowMs = Date.now();
-    const cached = watermarkCache.get(siteId);
-    if (cached && nowMs - cached.fetchedAtMs < this.watermarkCacheMs) return cached.completeBefore;
-    if (watermarkCache.size >= WATERMARK_CACHE_MAX_SITES) {
-      for (const [key, entry] of watermarkCache) {
-        if (nowMs - entry.fetchedAtMs >= WATERMARK_CACHE_MS) watermarkCache.delete(key);
-      }
-      if (watermarkCache.size >= WATERMARK_CACHE_MAX_SITES) watermarkCache.clear();
-    }
-    const entry: WatermarkEntry = { fetchedAtMs: nowMs, completeBefore: this.lookUpCompleteBefore(siteId) };
-    watermarkCache.set(siteId, entry);
-    // A failed lookup is not reused; each caller of this round still sees it.
-    entry.completeBefore.catch(() => {
-      if (watermarkCache.get(siteId) === entry) watermarkCache.delete(siteId);
-    });
-    return entry.completeBefore;
   }
 
   async lastPruned(siteId: string): Promise<CdcCursor | null> {
@@ -245,7 +283,7 @@ export class DrizzleCdcEventStore implements CdcEventStore {
     limit: number,
     notAfter: Date,
   ): Promise<StoredChangeEvent[]> {
-    const completeBefore = await this.completeBefore(siteId);
+    const completeBefore = await this.watermarks.get(siteId, () => this.lookUpCompleteBefore(siteId));
     const conditions: (SQL | undefined)[] = [
       eq(cdcChangeEvents.siteId, siteId),
       lt(cdcChangeEvents.occurredAt, completeBefore < notAfter ? completeBefore : notAfter),
