@@ -1,10 +1,10 @@
 ---
-version: 58
-lastUpdated: 2026-12-25T06:40:30.673Z
+version: 59
+lastUpdated: 2026-12-26T17:12:51.406Z
 sourceLang: en
-contentHash: 41204fe1e4783295
-codeVerified: 2026-12-25T08:02:17.317Z
-codeVerifiedHash: 41204fe1e4783295
+contentHash: 50c61b8dd31808c9
+codeVerified: 2026-12-26T17:12:51.406Z
+codeVerifiedHash: 50c61b8dd31808c9
 codeVerifiedClaims: 22
 ---
 
@@ -532,7 +532,7 @@ Content OS columns on existing tables:
 - `agent_goals`: `parentGoalId` (goal tree), `origin` (`user/reconciler/planner/flow`), `intentId`, `driftFingerprint`, `agentRole`.
 - `agent_goals` (migration `0096`): `ownerAgent` (scope of the agent-scoped key that submitted the goal; null for everyone else) and `dispatchKey` (idempotency key, unique per `(siteId, ownerAgent)`, goals without an owner sharing one namespace).
 - `agent_runs` (migration `0096`): `principalAgentScope`, the agent scope the run executed under; it decides which outputs a scoped key may read. Index `(siteId, createdAt, id)`.
-- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. A `question` row (`askUser`, #710) uses the existing columns: `subject_id` is the `askUser` tool call (whose `input` holds the question, options and context), `status` is `pending`/`answered`/`expired`/`cancelled`, `expires_at` is the deadline, and `decision_reason`/`decided_by`/`decided_at` record the answer and who gave it. An `approval` row gets `expires_at` when it is parked (null for no deadline, and on rows from before v2.7.0) and ends as `expired` when nobody decides in time; `approval_policy = 'human_required'` marks one only a person may approve; `decided_by` references `users` and is null when an agent reviewer without a user decided. New approval ids are UUIDv7; earlier ids stay as they are.
+- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. A `question` row (`askUser`, #710) uses the existing columns: `subject_id` is the `askUser` tool call (whose `input` holds the question, options and context), `status` is `pending`/`answered`/`expired`/`cancelled`, `expires_at` is the deadline, and `decision_reason`/`decided_by`/`decided_at` record the answer and who gave it. An `approval` row gets `expires_at` when it is parked (null for no deadline, and on rows from before v2.7.0) and ends as `expired` when nobody decides in time, or as `cancelled` when its run is cancelled first (index `agent_approvals_expiry_due_idx` on `site_id, expires_at` over pending approvals, migration 0099); `approval_policy = 'human_required'` marks one only a person may approve; `decided_by` references `users` and is null when an agent reviewer without a user decided. New approval ids are UUIDv7; earlier ids stay as they are.
 
 ### Directus-inspired tables (`cms.ts`)
 

@@ -1,5 +1,5 @@
 import { activity, agentApprovals, agentRuns, agentToolCalls, aiApprovals, type Database } from '@lumibase/database';
-import { and, asc, eq, gt, inArray, lt, lte, notExists, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, lt, lte, notExists, sql, type SQL } from 'drizzle-orm';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 import type { AgentNotificationInput } from '../modules/notifications/agent-notifications';
 import { agentRunsTotal, metricAgent, observeApprovalDecision } from './agent-metrics';
@@ -199,7 +199,8 @@ export interface ExpiredApproval {
  * Approvals close to their deadline are announced once first, through `notify`.
  *
  * Cross-site like the other sweeps, one transaction per approval; one failure
- * does not stop the rest, and the function never throws.
+ * does not stop the rest, and the function never throws. The batch is shared
+ * out between the sites that have work (see `approvalsBySiteTurn`).
  */
 export async function sweepExpiredApprovals(deps: {
   db: Database;
@@ -214,19 +215,16 @@ export async function sweepExpiredApprovals(deps: {
   await announceExpiringApprovals(deps, now);
   let due: Array<{ id: string; siteId: string }>;
   try {
-    due = await deps.db
-      .select({ id: agentApprovals.id, siteId: agentApprovals.siteId })
-      .from(agentApprovals)
-      .where(
-        and(
-          eq(agentApprovals.kind, 'approval'),
-          eq(agentApprovals.status, 'pending'),
-          lte(agentApprovals.expiresAt, now),
-          siteScopeWhere(agentApprovals.siteId, deps.scope),
-        ),
-      )
-      .orderBy(asc(agentApprovals.expiresAt))
-      .limit(Math.max(1, Math.trunc(deps.limit ?? SWEEP_BATCH_SIZE)));
+    due = await approvalsBySiteTurn(
+      deps.db,
+      and(
+        eq(agentApprovals.kind, 'approval'),
+        eq(agentApprovals.status, 'pending'),
+        lte(agentApprovals.expiresAt, now),
+        siteScopeWhere(agentApprovals.siteId, deps.scope),
+      ),
+      deps.limit,
+    );
   } catch (error) {
     console.error('[approval-expiry-sweep] scan failed', error instanceof Error ? error.message : String(error));
     return swept;
@@ -248,6 +246,33 @@ export async function sweepExpiredApprovals(deps: {
 const HOUR_MS = 3_600_000;
 
 /**
+ * Pending approvals matching `where`, taken one per site in turn: every site's
+ * oldest deadline first, then every site's second, and so on up to the batch.
+ * A plain `ORDER BY expires_at LIMIT n` hands the whole batch to whichever site
+ * has the most rows waiting, pass after pass, while the other sites' approvals
+ * stay open past their deadline.
+ */
+async function approvalsBySiteTurn(db: Database, where: SQL | undefined, limit: number | undefined) {
+  const turn = sql<number>`row_number() over (partition by ${agentApprovals.siteId} order by ${agentApprovals.expiresAt})`.as('turn');
+  const ranked = db
+    .select({
+      id: agentApprovals.id,
+      siteId: agentApprovals.siteId,
+      agent: agentApprovals.requestedByAgent,
+      expiresAt: agentApprovals.expiresAt,
+      turn,
+    })
+    .from(agentApprovals)
+    .where(where)
+    .as('ranked');
+  return db
+    .select({ id: ranked.id, siteId: ranked.siteId, agent: ranked.agent, expiresAt: ranked.expiresAt })
+    .from(ranked)
+    .orderBy(asc(ranked.turn), asc(ranked.expiresAt))
+    .limit(Math.max(1, Math.trunc(limit ?? SWEEP_BATCH_SIZE)));
+}
+
+/**
  * Tells people about approvals in the last 24 hours before their deadline, or
  * in the last half of a shorter one. The `approval.expiring` row is the record
  * that a deadline was announced; it names the deadline as well as the approval,
@@ -261,41 +286,33 @@ async function announceExpiringApprovals(
     // These columns are `timestamp` holding UTC. Everything stays in that type: a
     // `timestamptz` here would be read in the session's time zone.
     const deadlineText = sql`to_char(${agentApprovals.expiresAt}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
-    const expiring = await deps.db
-      .select({
-        id: agentApprovals.id,
-        siteId: agentApprovals.siteId,
-        agent: agentApprovals.requestedByAgent,
-        expiresAt: agentApprovals.expiresAt,
-      })
-      .from(agentApprovals)
-      .where(
-        and(
-          eq(agentApprovals.kind, 'approval'),
-          eq(agentApprovals.status, 'pending'),
-          gt(agentApprovals.expiresAt, now),
-          lte(agentApprovals.expiresAt, new Date(now.getTime() + 24 * HOUR_MS)),
-          sql`${agentApprovals.expiresAt} - ${now.toISOString()}::timestamp <= (${agentApprovals.expiresAt} - ${agentApprovals.createdAt}) / 2`,
-          // A notice for this deadline is at most 24 hours old, which bounds the lookup.
-          notExists(
-            deps.db
-              .select({ id: activity.id })
-              .from(activity)
-              .where(
-                and(
-                  eq(activity.siteId, agentApprovals.siteId),
-                  gt(activity.createdAt, new Date(now.getTime() - 25 * HOUR_MS)),
-                  eq(activity.action, 'approval.expiring'),
-                  sql`${activity.payload} ->> 'approvalId' = ${agentApprovals.id}`,
-                  sql`${activity.payload} ->> 'expiresAt' = ${deadlineText}`,
-                ),
+    const expiring = await approvalsBySiteTurn(
+      deps.db,
+      and(
+        eq(agentApprovals.kind, 'approval'),
+        eq(agentApprovals.status, 'pending'),
+        gt(agentApprovals.expiresAt, now),
+        lte(agentApprovals.expiresAt, new Date(now.getTime() + 24 * HOUR_MS)),
+        sql`${agentApprovals.expiresAt} - ${now.toISOString()}::timestamp <= (${agentApprovals.expiresAt} - ${agentApprovals.createdAt}) / 2`,
+        // A notice for this deadline is at most 24 hours old, which bounds the lookup.
+        notExists(
+          deps.db
+            .select({ id: activity.id })
+            .from(activity)
+            .where(
+              and(
+                eq(activity.siteId, agentApprovals.siteId),
+                gt(activity.createdAt, new Date(now.getTime() - 25 * HOUR_MS)),
+                eq(activity.action, 'approval.expiring'),
+                sql`${activity.payload} ->> 'approvalId' = ${agentApprovals.id}`,
+                sql`${activity.payload} ->> 'expiresAt' = ${deadlineText}`,
               ),
-          ),
-          siteScopeWhere(agentApprovals.siteId, deps.scope),
+            ),
         ),
-      )
-      .orderBy(asc(agentApprovals.expiresAt))
-      .limit(Math.max(1, Math.trunc(deps.limit ?? SWEEP_BATCH_SIZE)));
+        siteScopeWhere(agentApprovals.siteId, deps.scope),
+      ),
+      deps.limit,
+    );
     if (expiring.length === 0) return;
 
     await deps.db.insert(activity).values(
@@ -419,4 +436,68 @@ async function expireApproval(db: Database, siteId: string, approvalId: string, 
     agentRunsTotal.inc({ agent: metricAgent(result.agentName), status: 'failed', stop_reason: APPROVAL_EXPIRED_STOP_REASON });
   }
   return { approvalId, siteId, runId: result.approval.runId, runFailed: result.runFailed };
+}
+
+/**
+ * Closes the undecided approvals of a run that was cancelled. Such an approval
+ * can no longer resume anything: deciding it is refused. Left `pending` it
+ * stays in the inbox, counts against the site's limit and waits for the expiry
+ * sweep, for up to the whole approval lifetime.
+ *
+ * Only `pending` rows: a claimed (`deciding`) one belongs to the decision that
+ * holds it, which sees the cancellation itself.
+ */
+export async function closeOpenApprovalsForRun(db: Database, siteId: string, runId: string, reason: string): Promise<number> {
+  const now = new Date();
+  const closed = await db
+    .update(agentApprovals)
+    .set({ status: 'cancelled', decidedAt: now, decisionReason: `run cancelled: ${reason}`.slice(0, 1000) })
+    .where(
+      and(
+        eq(agentApprovals.siteId, siteId),
+        eq(agentApprovals.runId, runId),
+        eq(agentApprovals.kind, 'approval'),
+        eq(agentApprovals.status, 'pending'),
+      ),
+    )
+    .returning();
+  for (const approval of closed) {
+    if (approval.legacyApprovalId) {
+      await db
+        .update(aiApprovals)
+        .set({ status: 'cancelled', decidedAt: now })
+        .where(and(eq(aiApprovals.id, approval.legacyApprovalId), eq(aiApprovals.siteId, siteId), eq(aiApprovals.status, 'pending')));
+    }
+    await db
+      .update(agentToolCalls)
+      .set({ status: 'denied', error: `Run was cancelled (${reason}) before the approval was decided.`, finishedAt: now })
+      .where(
+        and(eq(agentToolCalls.id, approval.subjectId), eq(agentToolCalls.siteId, siteId), eq(agentToolCalls.status, 'pending_approval')),
+      );
+    await db.insert(activity).values({
+      siteId,
+      action: 'approval.cancelled',
+      payload: { approvalId: approval.id, legacyApprovalId: approval.legacyApprovalId, runId, reason },
+    });
+    observeApprovalDecision(approval);
+  }
+  return closed.length;
+}
+
+/**
+ * Most approvals one site may have waiting for a decision. Parking another
+ * fails with `APPROVAL_BACKLOG_FULL`. Every waiting approval is a row the inbox
+ * lists and every sweep reads, and an agent can park them much faster than
+ * people decide them.
+ */
+export const MAX_PENDING_APPROVALS_PER_SITE = 500;
+
+/** Whether `siteId` may park one more approval. */
+export async function approvalBacklogHasRoom(db: Database, siteId: string, max = MAX_PENDING_APPROVALS_PER_SITE): Promise<boolean> {
+  const waiting = await db
+    .select({ id: agentApprovals.id })
+    .from(agentApprovals)
+    .where(and(eq(agentApprovals.siteId, siteId), eq(agentApprovals.kind, 'approval'), inArray(agentApprovals.status, ['pending', 'deciding'])))
+    .limit(max);
+  return waiting.length < max;
 }

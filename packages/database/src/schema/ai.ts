@@ -503,6 +503,11 @@ export const agentApprovals = pgTable(
     vetoDueIdx: index('agent_approvals_veto_due_idx')
       .on(t.siteId, t.autoCommitAt)
       .where(sql`${t.kind} = 'veto' and ${t.status} = 'pending'`),
+    // The expiry sweep reads each site's oldest undecided approvals in turn
+    // (migration 0099). Without it that read sorts every pending row.
+    expiryDueIdx: index('agent_approvals_expiry_due_idx')
+      .on(t.siteId, t.expiresAt)
+      .where(sql`${t.kind} = 'approval' and ${t.status} = 'pending'`),
   }),
 );
 

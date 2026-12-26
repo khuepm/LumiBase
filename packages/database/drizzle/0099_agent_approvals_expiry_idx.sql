@@ -1,0 +1,15 @@
+-- The approval expiry sweep takes each site's oldest undecided approvals in
+-- turn, so one site with a large backlog cannot hold back the expiry of every
+-- other site. This index is what that read walks: per site, by deadline, over
+-- pending approvals only (questions and veto windows have their own sweeps).
+--
+-- Nothing depends on it for correctness. The previous application version
+-- neither needs nor is disturbed by it, so the order of migrating and deploying
+-- does not matter.
+--
+-- Locks: CREATE INDEX (not CONCURRENTLY, the migration batch is one
+-- transaction) takes SHARE on lumibase_agent_approvals: reads continue, writes
+-- to that table wait until the batch commits. The index is partial and covers
+-- pending approvals only, so the build is short even on a table with a long
+-- history.
+CREATE INDEX IF NOT EXISTS "agent_approvals_expiry_due_idx" ON "lumibase_agent_approvals" USING btree ("site_id","expires_at") WHERE "lumibase_agent_approvals"."kind" = 'approval' and "lumibase_agent_approvals"."status" = 'pending';

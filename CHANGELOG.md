@@ -37,7 +37,7 @@ _No unreleased changes yet._
   checks as the REST routes.
 
 ### Upgrade notes
-- Apply the migrations `0094`–`0098`, then re-apply `rls-policies.sql` if you use it.
+- Apply the migrations `0094`–`0099`, then re-apply `rls-policies.sql` if you use it.
 - **Support window.** Fixes, security fixes included, now ship only for the latest minor of the current major and are not
   backported. The earlier commitment to security fixes for `1.0.x` until 2027-05-10 ends with this release; upgrade to stay
   covered. See `SECURITY.md`.
@@ -351,6 +351,8 @@ _No unreleased changes yet._
   requests; see the upgrade notes for large tables.
 - `0097_flow_revisions_mail_sends`: earlier versions of flows and the mail ledger.
 - `0098_release_principals`: two nullable columns on `lumibase_releases`, who created and who scheduled a release.
+- `0099_agent_approvals_expiry_idx`: one partial index on `lumibase_agent_approvals` for the expiry sweep. Writes to that
+  table wait while it is built.
 
 ## [2.6.1] - 2026-12-25
 

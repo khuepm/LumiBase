@@ -92,6 +92,7 @@ import {
 } from './external-action-audit';
 import { isHumanOnlySkill } from './approval-human-only';
 import { ApprovalPolicyService, approvalDeadline, approvalNotExpired } from './approval-policy-service';
+import { MAX_PENDING_APPROVALS_PER_SITE, approvalBacklogHasRoom, closeOpenApprovalsForRun } from './approval-claim-sweeper';
 import { approvalPolicySkills, type ApprovedBy } from '../modules/approvals/skills';
 import { evaluateExternalActionPolicy, type ExternalActionPolicyVerdict } from './external-action-policy';
 import { ToolSecretError, ToolSecretService } from './tool-secret-service';
@@ -3926,6 +3927,18 @@ export class AISecureHarness {
     const ttl = await new ApprovalPolicyService({ db: this.db, siteId: this.siteId }).getTtl();
     const expiresAt = approvalDeadline(ttl, this.now());
 
+    // A site holds a bounded number of undecided approvals. Read outside the
+    // transaction, so two runs parking at once can pass it together; the bound
+    // is about the size of the backlog, not an exact count.
+    if (!(await approvalBacklogHasRoom(this.db, this.siteId))) {
+      const message =
+        `This site already has ${MAX_PENDING_APPROVALS_PER_SITE} approvals waiting for a decision. ` +
+        'Decide or reject some in Mission Control, or let them expire, before an agent asks for another.';
+      await this.runService.finishToolCall(toolCallId, { status: 'denied', error: message, latencyMs: Date.now() - startedAt });
+      await this.runService.failRun(run.runId, message, { toolCalls: 1 });
+      return { status: 'denied', code: 'APPROVAL_BACKLOG_FULL', message, ...run, toolCallId };
+    }
+
     // The guarded transition and both approval records are one durable unit.
     // The status UPDATE locks the run until commit: cancellation either wins
     // before it (no approvals), or observes a fully parked run afterwards.
@@ -4775,7 +4788,11 @@ export class AISecureHarness {
       // Cancellation wins over a late approval (Req 3.5). Checked after the
       // claim so the row is released rather than left in `deciding`.
       if (await this.runService.isCancelled(run.runId)) {
+        // Released, then closed with the run's other approvals: the cancel
+        // left this one alone because it was claimed, and back in `pending`
+        // it would wait in the inbox for a decision that is always refused.
         await this.releaseClaim(existingAgentApproval.id);
+        await closeOpenApprovalsForRun(this.db, this.siteId, run.runId, 'decided_after_cancel');
         return { status: 'denied', message: 'Run was cancelled', runId: run.runId };
       }
     }

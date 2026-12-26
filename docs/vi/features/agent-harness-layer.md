@@ -1,13 +1,13 @@
 ---
-version: 16
-lastUpdated: 2026-12-25T07:29:33.086Z
+version: 17
+lastUpdated: 2026-12-26T17:12:49.381Z
 sourceLang: en
 translatedFrom: en
-sourceHash: da34ee8d4f5c1305
+sourceHash: ce1cd8b0ff71caaf
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T07:29:33.086Z
-codeVerifiedHash: da34ee8d4f5c1305
+codeVerified: 2026-12-26T17:12:49.381Z
+codeVerifiedHash: ce1cd8b0ff71caaf
 codeVerifiedClaims: 45
 ---
 
@@ -368,6 +368,12 @@ cách này.
 - Sweep (`sweepExpiredApprovals`, 5 phút một lần trên Docker và trên cron Cloudflare) chuyển approval quá hạn sang
   `expired` và fail run của nó với `stopReason: approval_expired`, trừ khi run đó còn approval khác đang chờ. Goal được
   dispatch khi đó bị chặn với `RUN_FAILED`; nó không tự đề xuất lại. Thử lại run để hỏi lần nữa.
+  Mỗi lượt xử lý 100 approval và lấy lần lượt mỗi site một approval, hạn sớm nhất của từng site trước, nên một site có
+  nhiều approval quá hạn không làm chậm các site khác.
+- Huỷ một run sẽ đóng các approval mà run đó đang chờ với trạng thái `cancelled` (activity `approval.cancelled`). Chúng
+  rời inbox ngay và không quyết định được nữa.
+- Một site giữ tối đa 500 approval chưa quyết định. Giữ thêm một approval nữa sẽ làm tool call và run thất bại với
+  `APPROVAL_BACKLOG_FULL`; hãy duyệt, từ chối hoặc để một số hết hạn trước.
 - `expired` là trạng thái cuối: không reopen được. Reopen một approval `failed` thì nó nhận hạn mới.
 - Approval hết hạn làm đứt chuỗi run thành công của agent, như câu hỏi hết hạn. Nó không bị tính là một lần từ chối.
 - Trước hạn (24 giờ, hoặc nửa thời hạn nếu ngắn hơn) site nhận một thông báo `approval` kèm link tới inbox. Inbox hiện
@@ -387,7 +393,7 @@ chat trả `503 LLM_NOT_CONFIGURED` khi `LLM_PROVIDER` là tên lạ hoặc thi�
 
 #### Lưu ý khi nâng cấp
 
-- Không có migration. Approval đang chờ từ trước khi nâng cấp không có hạn và không bao giờ hết hạn;
+- Migration `0099_agent_approvals_expiry_idx` thêm một partial index cho sweep; dữ liệu không đổi. Approval đang chờ từ trước khi nâng cấp không có hạn và không bao giờ hết hạn;
   `pendingWithoutExpiry` trong policy đếm chúng. Hãy tự duyệt hoặc từ chối.
 - Approval mới hết hạn sau 168 giờ. Đặt `ttlHours` thành `null` để giữ cách làm cũ.
 - Trong lúc nâng cấp cuốn chiếu, instance bản cũ vẫn giữ approval không hạn và vẫn cho agent reviewer quyết định kỹ năng

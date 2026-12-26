@@ -1,10 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
 import { agentApprovals, agentGoals, agentRuns, aiApprovals, collections, contentIntents, fields, items, settings, type Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../__tests__/helpers/approval-fixture';
 import { CORE_SKILLS } from '../ai-harness';
-import { sweepExpiredApprovals } from '../approval-claim-sweeper';
+import { AgentRunService } from '../agent-run-service';
+import { MAX_PENDING_APPROVALS_PER_SITE, sweepExpiredApprovals } from '../approval-claim-sweeper';
 import { DriftService } from '../drift-service';
 import { GoalDispatchService } from '../goal-dispatch-service';
 import { ReconcilerService } from '../reconciler-service';
@@ -279,5 +281,86 @@ describe.skipIf(!hasDbIntegrationUrl)('approval expiry sweep — DB integration'
     expect((await f.approval(bad.agentId)).status).toBe('pending');
     expect((await db.select().from(aiApprovals).where(eq(aiApprovals.id, bad.legacyId)))[0]!.status).toBe('pending');
     expect((await f.run(bad.runId)).status).toBe('awaiting_approval');
+  });
+
+  it('shares a batch between sites: a backlog on one does not hold back another', async () => {
+    // The busy site's approvals are all older, so a batch taken by deadline alone is all theirs.
+    const busy = [];
+    for (let i = 0; i < 6; i++) {
+      const parked = await f.park();
+      await f.setDeadline(parked.agentId, ago(HOUR + i * 1_000));
+      busy.push(parked.agentId);
+    }
+    const quiet = await overdue({ siteId: f.OTHER });
+
+    const first = await sweep({ limit: 3 });
+    expect(first.map((e) => e.siteId).sort()).toEqual([f.OTHER, f.SITE, f.SITE].sort());
+    expect((await f.approval(quiet.agentId)).status).toBe('expired');
+    // Within one site the oldest deadline still goes first.
+    expect(first.filter((e) => e.siteId === f.SITE).map((e) => e.approvalId)).toEqual([busy[5], busy[4]]);
+
+    // The busy site is not starved either: the rest of its backlog follows.
+    expect(await sweep({ limit: 3 })).toHaveLength(3);
+    expect(await sweep({ limit: 3 })).toHaveLength(1);
+  });
+
+  it('shares the deadline notices between sites the same way', async () => {
+    const soon = async (siteId: string, inMs: number) => {
+      const parked = await f.park({ siteId });
+      await db.update(agentApprovals).set({ createdAt: ago(100 * HOUR), expiresAt: ahead(inMs) }).where(eq(agentApprovals.id, parked.agentId));
+      return parked.agentId;
+    };
+    for (let i = 0; i < 4; i++) await soon(f.SITE, HOUR + i * 1_000);
+    const other = await soon(f.OTHER, 5 * HOUR);
+    const told: string[] = [];
+    await sweep({ limit: 2, notify: (_site: string, input: { entityId?: string }) => void told.push(input.entityId!) });
+    expect(told).toHaveLength(2);
+    expect(told).toContain(other);
+  });
+
+  it('cancelling a run closes the approval it was waiting on', async () => {
+    const parked = await f.park();
+    const other = await f.park();
+    expect(await new AgentRunService(db, f.SITE).cancelRun(parked.runId, 'cancelled_by_user')).toMatchObject({ status: 'cancelled' });
+
+    expect(await f.approval(parked.agentId)).toMatchObject({ status: 'cancelled', decidedBy: null, decisionReason: 'run cancelled: cancelled_by_user' });
+    expect((await f.legacy(parked.legacyId)).status).toBe('cancelled');
+    expect((await f.toolCall(parked.toolCallId)).status).toBe('denied');
+    expect((await f.events('approval.cancelled')).map((e) => e.payload)).toMatchObject([{ approvalId: parked.agentId, runId: parked.runId }]);
+    // Another run's approval is not touched, and a closed one is nothing the sweep comes back to.
+    expect((await f.approval(other.agentId)).status).toBe('pending');
+    await f.setDeadline(parked.agentId, ago(1_000));
+    expect(await sweep()).toEqual([]);
+    // It cannot be decided any more, and the action does not run.
+    const decision = await f.harness().executeApproved(parked.legacyId, f.ADMIN, ['admin'], { kind: 'human', userId: f.ADMIN });
+    expect(decision.status).not.toBe('executed');
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it('a site holds a bounded number of undecided approvals; the next one fails with a reason', async () => {
+    const first = await f.park();
+    const template = await f.approval(first.agentId);
+    await db.insert(agentApprovals).values(
+      Array.from({ length: MAX_PENDING_APPROVALS_PER_SITE - 1 }, () => ({ ...template, id: uuidv7(), legacyApprovalId: null })),
+    );
+    const waiting = () =>
+      db.select({ id: agentApprovals.id }).from(agentApprovals).where(and(eq(agentApprovals.siteId, f.SITE), eq(agentApprovals.status, 'pending')));
+    expect(await waiting()).toHaveLength(MAX_PENDING_APPROVALS_PER_SITE);
+
+    const refused = await f.harness().execute(EXPIRY_PROBE, {}, ['admin'], 'fixture', {
+      agentName: 'expiry-agent',
+      requestedByPrincipal: { kind: 'principal', ref: { type: 'user', siteId: f.SITE, userId: f.ADMIN } },
+    });
+    expect(refused).toMatchObject({ status: 'denied', code: 'APPROVAL_BACKLOG_FULL' });
+    expect(refused.message).toContain(String(MAX_PENDING_APPROVALS_PER_SITE));
+    expect(await waiting()).toHaveLength(MAX_PENDING_APPROVALS_PER_SITE);
+    expect(await f.run(refused.runId!)).toMatchObject({ status: 'failed', error: refused.message });
+    expect((await f.toolCall(refused.toolCallId!)).status).toBe('denied');
+    expect(ran).not.toHaveBeenCalled();
+
+    // The bound is per site, and room comes back as approvals are settled.
+    await f.park({ siteId: f.OTHER });
+    await db.update(agentApprovals).set({ status: 'rejected' }).where(eq(agentApprovals.id, first.agentId));
+    await f.park();
   });
 });
