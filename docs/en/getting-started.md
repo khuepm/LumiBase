@@ -1,10 +1,10 @@
 ---
-version: 12
-lastUpdated: 2026-12-04T05:51:18.747Z
+version: 13
+lastUpdated: 2026-12-26T20:03:54.018Z
 sourceLang: en
-contentHash: 14bbb0e0c1a2accf
-codeVerified: 2026-12-04T05:51:18.747Z
-codeVerifiedHash: 14bbb0e0c1a2accf
+contentHash: 9b4558a3fc286eef
+codeVerified: 2026-12-26T20:03:54.018Z
+codeVerifiedHash: 9b4558a3fc286eef
 codeVerifiedClaims: 8
 ---
 
@@ -108,7 +108,7 @@ npx create-lumibase@next my-blog
 
 | Template | Flag | Stack | Best for |
 | --- | --- | --- | --- |
-| **Next.js website + CMS** (preselected) | `--template nextjs` | Next.js 15 + React 19, the `lumibase` client, and the CMS image (Studio included) + PostgreSQL + Redis via `docker-compose.yml` | Publishing a real site: editors get Studio, the browser gets a read-only key |
+| **Next.js website + CMS** (preselected) | `--template nextjs` | Next.js 16 + React 19, the `lumibase` client, and the CMS image (Studio included) + PostgreSQL + Redis via `docker-compose.yml` | Publishing a real site: editors get Studio, the browser gets a read-only key |
 | **Astro static site** | `--template astro` | Astro 7 static output, content read at build time through the `lumibase` client, `wrangler pages deploy dist` | A fast static site on Cloudflare Pages, rebuilt by a deploy hook — see [Astro starter](./tutorials/astro-starter.md) |
 | **SvelteKit site** | `--template sveltekit` | SvelteKit 3 + `@sveltejs/adapter-cloudflare`, server-side loads, signed-cookie draft preview | A Pages site that shows publishes without a rebuild — see [SvelteKit starter](./tutorials/sveltekit-starter.md) |
 | **Docker starter** | `--template default` | Hono + `@hono/node-server`, Drizzle ORM, PostgreSQL, Redis, `docker-compose.yml` | Building your own API with LumiBase conventions |

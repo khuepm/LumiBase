@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-11-19T20:14:14.711Z
-contentHash: 28c5440e76258171
-codeVerified: 2026-11-19T20:14:14.711Z
-codeVerifiedHash: 28c5440e76258171
+version: 3
+lastUpdated: 2026-12-26T20:03:53.894Z
+contentHash: 2b21192edcc6732d
+codeVerified: 2026-12-26T20:03:53.894Z
+codeVerifiedHash: 2b21192edcc6732d
 codeVerifiedClaims: 10
 ---
 
@@ -132,7 +132,7 @@ LumiBase follows that window: **current and current−1** are supported.
 
 | Surface | Declares | LumiBase |
 |---------|----------|----------|
-| `create-lumibase --template nextjs` | `next` `^15.5.4`, `react`/`react-dom` `^19.2.0` | **Supported** on Next.js 15 and Next.js 16. CI scaffolds it, installs `next@^15` and `next@^16`, then typechecks and runs `next build` |
+| `create-lumibase --template nextjs` | `next` `^16.5.3`, `react`/`react-dom` `^19.2.0` | **Supported** on Next.js 16 (default) and Next.js 15. CI scaffolds it, installs `next@^15` and `next@^16`, then typechecks and runs `next build` |
 | `apps/consumer`, `apps/landing` | `next` `16.4.6` / `^16.4.6`, `react` `19.3.1` / `^19.3.1` | Internal apps, built by `pnpm build` in CI — current only |
 | `examples/nextjs-blog`, `examples/nextjs-sensitive-content` | `next` `^15.5.19`, `react` `^18.3.0` | **Best effort** — outside the workspace, not run in CI |
 | Studio (`apps/studio`) | `react` `^19.3.1` | React 19 only |
@@ -146,8 +146,11 @@ When upstream ships a new Next.js major, the matrix moves up one: the new major
 becomes "current", the old current becomes "current−1", and the oldest one
 leaves the matrix. The template's own `next` pin must always be one of the two
 tested majors (`pnpm check:all` enforces this). Next.js 15 security releases
-end on 2027-01-31, so the template default has to move to Next.js 16 before that
-date.
+end on 2027-01-31, so the template default moved to Next.js 16 before that
+date. The template's `tsconfig.json` ships in the shape Next.js 16 writes
+(`"jsx": "react-jsx"`, `.next/dev/types` included), so the first `next dev` or
+`next build` does not rewrite it. On Next.js 15, `next build` sets `jsx` back to
+`preserve`; the build still passes.
 
 ## Browsers (Studio)
 
