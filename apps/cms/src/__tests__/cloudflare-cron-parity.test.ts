@@ -74,7 +74,7 @@ describe('runWorkerSweeps passes the Docker providers (B131)', () => {
     expect(runGoalDispatchTick).toHaveBeenCalledWith({ db, queue: runtime.queue, runtime });
     expect(sweepAllSites).toHaveBeenCalledWith({ db, keys: runtime.keys, queue: runtime.queue });
     expect(runCdcDispatchSweep).toHaveBeenCalledOnce();
-    expect(sweepFormRouting).toHaveBeenCalledWith({ db, emailService: null, queue: runtime.queue, cache: runtime.cache });
+    expect(sweepFormRouting).toHaveBeenCalledWith({ db, emailService: null, queue: runtime.queue, cache: runtime.cache, rateLimiter: runtime.rateLimiter, notifyHourlyLimit: 60, notifyMailsPerDay: 500 });
   });
 
   it('veto and retention sweeps', async () => {

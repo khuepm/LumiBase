@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { Hono, type MiddlewareHandler } from 'hono';
-import { EnvKeyProvider, MemoryCacheProvider, type EdgeCacheProvider, type KeyProvider } from '@lumibase/runtime';
+import { EnvKeyProvider, MemoryCacheProvider, MemoryRateLimiter, type EdgeCacheProvider, type KeyProvider } from '@lumibase/runtime';
 import { permissions, policies, roles, sites, userPolicies, userSites, users, type Database } from '@lumibase/database';
 import type { AppEnv, AuthPrincipal } from '../../../env';
 import { __resetPermissionProcessCacheForTests } from '../../../services/permission-service';
@@ -14,10 +14,13 @@ export const A = 'site_forms_a';
 export const B = 'site_forms_b';
 export const ADMIN = 'usr_forms_admin';
 export const EDITOR = 'usr_forms_editor';
+/** An active member of both sites that forms may write to. */
+export const OPS = 'usr_forms_ops';
+export const OPS_EMAIL = 'ops@example.com';
 
 export async function cleanForms(db: Database): Promise<void> {
   for (const id of [A, B]) await db.delete(sites).where(eq(sites.id, id));
-  for (const id of [ADMIN, EDITOR]) await db.delete(users).where(eq(users.id, id));
+  for (const id of [ADMIN, EDITOR, OPS]) await db.delete(users).where(eq(users.id, id));
 }
 
 export async function seedForms(db: Database): Promise<void> {
@@ -26,11 +29,13 @@ export async function seedForms(db: Database): Promise<void> {
   await db.insert(users).values([
     { id: ADMIN, email: 'admin@forms.test', status: 'active' },
     { id: EDITOR, email: 'editor@forms.test', status: 'active' },
+    { id: OPS, email: OPS_EMAIL, status: 'active' },
   ]);
   for (const siteId of [A, B]) {
     await db.insert(sites).values({ organizationId: org, id: siteId, name: siteId });
     const [role] = await db.insert(roles).values({ siteId, name: 'Admin', adminAccess: true, appAccess: true }).returning({ id: roles.id });
     await db.insert(userSites).values({ siteId, userId: ADMIN, roleId: role!.id });
+    await db.insert(userSites).values({ siteId, userId: OPS });
   }
   await db.insert(userSites).values({ siteId: A, userId: EDITOR });
 }
@@ -57,15 +62,17 @@ export interface AppOptions {
   env?: Record<string, string>;
   cache?: MemoryCacheProvider;
   edgeCache?: EdgeCacheProvider;
+  /** Default: a working one, new for each app. `null` = the deployment has none. */
   rateLimiter?: unknown;
 }
 
 export function context(db: Database, o: AppOptions): MiddlewareHandler<AppEnv> {
   const cache = o.cache ?? new MemoryCacheProvider();
+  const rateLimiter = o.rateLimiter === null ? undefined : (o.rateLimiter ?? new MemoryRateLimiter());
   return async (c, next) => {
     c.set('siteId', o.siteId ?? A);
     c.set('db', db);
-    c.set('runtime', { cache, edgeCache: o.edgeCache, keys: o.keys, rateLimiter: o.rateLimiter } as unknown as AppEnv['Variables']['runtime']);
+    c.set('runtime', { cache, edgeCache: o.edgeCache, keys: o.keys, rateLimiter } as unknown as AppEnv['Variables']['runtime']);
     const userId = o.userId === undefined ? ADMIN : o.userId;
     c.set('auth', (userId ? { type: 'user', userId, email: `${userId}@forms.test`, roles: [], raw: {} } : { type: 'anonymous' }) as AuthPrincipal);
     await next();

@@ -1,11 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-12-15T21:38:15.463Z
+version: 3
+lastUpdated: 2026-12-26T16:52:54.498Z
 sourceLang: en
-contentHash: c7f332a60153e245
-codeVerified: 2026-12-15T21:38:15.463Z
-codeVerifiedHash: c7f332a60153e245
-codeVerifiedClaims: 24
+contentHash: 03002f9439417a7f
+codeVerified: 2026-12-26T16:52:54.498Z
+codeVerifiedHash: 03002f9439417a7f
+codeVerifiedClaims: 34
 ---
 
 # Forms
@@ -110,29 +110,61 @@ of the components above.
 
 Each answer passes these checks, in this order:
 
-1. A limit per IP address (`LUMIBASE_FORMS_RATE_LIMIT`, 20 a minute) and per form
-   (`LUMIBASE_FORMS_FORM_RATE_LIMIT`, 300 a minute). Over it the answer is `429` with `Retry-After`.
-2. The origin, when a browser sends one.
+1. A limit per IP address (`LUMIBASE_FORMS_RATE_LIMIT`, 20 a minute). Over a limit the answer is `429`
+   with `Retry-After`.
+2. The size of the answer (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB), then the origin, when a browser sends
+   one.
 3. The human check, when the form asks for it. Configure Cloudflare Turnstile or hCaptcha with
    `LUMIBASE_FORMS_CHALLENGE_PROVIDER`, `LUMIBASE_FORMS_CHALLENGE_SITE_KEY` and
    `LUMIBASE_FORMS_CHALLENGE_SECRET`. A form that asks for it cannot be opened without them.
 4. A hidden field that only scripts fill in, and the time it took to fill in the form. A caught answer
    still gets `201`, so a bot learns nothing. It is kept under **Spam** or discarded, as the form says.
+5. For an answer that is about to be stored: the limit per form (`LUMIBASE_FORMS_FORM_RATE_LIMIT`, 300 a
+   minute), then the limit per site and day (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, 5000, of which one IP
+   address can use a tenth). An answer that fails a check above takes nothing from these.
 
 A client that does not report the time is not marked as spam for it.
+
+| Limit | Default | What it bounds | When the rate limiter is down |
+|---|---|---|---|
+| `LUMIBASE_FORMS_RATE_LIMIT` | 20 | Submissions a minute from one IP address | refused, `503` |
+| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | 300 | Submissions stored a minute for one form | refused, `503` |
+| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | 5000 | Submissions stored a day for one site; one IP address can use a tenth | refused, `503` |
+| `LUMIBASE_FORMS_MAX_BODY_BYTES` | 65536 | Size of one submission; above it `413` | does not apply |
+| `LUMIBASE_FORMS_READ_RATE_LIMIT` | 120 | Reads of a public form a minute from one IP address | allowed |
+| `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | 60 | Emails an hour for one form | sent |
+| `FORMS_NOTIFY_MAILS_PER_DAY` | 500 | Recipients a day the emails of one site reach | not sent |
+
+- The limits of the write fail closed: when the rate limiter cannot be reached, or counts only in the
+  memory of one instance, the answer is `503 RATE_LIMIT_UNAVAILABLE` and nothing is stored.
+- When the deployment cannot tell the visitor's IP address (a proxy that is not in
+  `LUMIBASE_TRUSTED_PROXIES`), the limits per IP address do not apply and no shared bucket takes their
+  place. The limit per form is then taken before the human check, so that form can be held at `429` by
+  junk requests. List your proxy to avoid that.
+- An attacker with many addresses can use up the limit of a form without a human check, and real visitors
+  then get `429` until it resets. Turn on the human check for a form that matters.
 
 ## 4. What happens with an answer
 
 The visitor gets their response first. After that, once per answer that is not spam:
 
 - **Email** goes to the people listed on the form. Only staff can change that list, personal data is
-  hidden in the message, and suppressed addresses are skipped. Each answer sends its own email. A failed email is tried five times, and the
-  inbox shows the error.
+  hidden in the message, and suppressed addresses are skipped. A recipient must be an active user of the
+  site: saving another address answers `422 NOTIFY_RECIPIENT_NOT_ALLOWED`, and someone who left the site
+  is left out when the email goes. Each answer sends one email to each recipient. At most 60 answers an
+  hour send email for one form, and the emails of a site reach at most 500 recipients a day
+  (`FORMS_NOTIFY_MAILS_PER_DAY`; `0` sends none); the answers above that reach the inbox with the email
+  status `suppressed`. When the recipients cannot be counted, no email leaves. A failed email is tried
+  five times, only for the recipients it did not reach, and the inbox shows the error.
 - **Flows** with the trigger *Form submission* run. The run sees `event.form.key` and `event.data`, with
   personal data as `[masked]`. A flow may start twice for one answer after a fault; `event.submissionId`
   tells them apart. See [Flows](./flows-automation.md).
 - The **Change Feed** gets one `form.submission.created` event. A webhook or pull consumer receives it only
   by listing `form:<key>` in its collections. See [Change Feed](./cdc-change-feed.md).
+
+The flows and the event are tried five times, five minutes apart. After that the answer is marked
+`dispatch_failed` in the inbox, the audit log gets `form_submission_dispatch_failed`, and the email still
+goes out.
 
 Spam triggers none of this. Choosing **Not spam** in the inbox makes up for it. A submission in a
 [content environment](./content-environments.md) starts no flow and no feed event, and sends email only

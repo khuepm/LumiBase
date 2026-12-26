@@ -162,7 +162,7 @@ interface DetailProps {
 }
 
 function Detail({ row, labels, rights, busy, onStatus, onDelete, t }: DetailProps) {
-  const known = ['pending', 'sent', 'failed'].includes(row.notify.status);
+  const known = ['pending', 'sent', 'failed', 'suppressed'].includes(row.notify.status);
   return (
     <div className="space-y-4">
       {row.unreadable ? (

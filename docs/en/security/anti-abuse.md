@@ -1,11 +1,11 @@
 ---
-version: 13
-lastUpdated: 2026-12-25T07:09:32.436Z
+version: 14
+lastUpdated: 2026-12-26T16:52:55.619Z
 sourceLang: en
-contentHash: 0c0e009ec671f5dc
-codeVerified: 2026-12-25T07:09:32.436Z
-codeVerifiedHash: 0c0e009ec671f5dc
-codeVerifiedClaims: 92
+contentHash: cbacc4b715771566
+codeVerified: 2026-12-26T16:52:55.619Z
+codeVerifiedHash: cbacc4b715771566
+codeVerifiedClaims: 96
 ---
 
 # Anti-Abuse Mechanisms & Best Practices
@@ -119,10 +119,18 @@ with `Retry-After`, and never let a denied request extend the window.
 - **Public forms** (#870) — `apps/cms/src/modules/forms/public-routes.ts` is the
   only anonymous write that stores a row staff read. Its order: content type
   (JSON only, so a foreign page needs a CORS preflight), a limit per IP (per /64
-  for IPv6, `LUMIBASE_FORMS_RATE_LIMIT`), a 256 KB streamed body cap, form
-  status, origin, a limit per form (`LUMIBASE_FORMS_FORM_RATE_LIMIT`), an
+  for IPv6, `LUMIBASE_FORMS_RATE_LIMIT`; skipped when the client address is
+  not known, never one shared bucket), a streamed body cap
+  (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, at most 256 KiB), form
+  status, origin, an
   optional human check (`apps/cms/src/modules/forms/challenge.ts`, Turnstile or
-  hCaptcha, fails closed), then the answers. A honeypot and a minimum fill time
+  hCaptcha, fails closed), the answers, then for an answer about to be stored
+  a limit per form (`LUMIBASE_FORMS_FORM_RATE_LIMIT`) and a limit per site and day
+  (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, one IP may use a tenth). These limits
+  refuse with `503` when the limiter is down or counts per instance.
+  Reading a form is limited per IP and fails open. Notification emails go only
+  to active users of the site, are capped per form and hour, and per site and
+  day in recipients (`FORMS_NOTIFY_MAILS_PER_DAY`, fails closed). A honeypot and a minimum fill time
   mark spam while the caller still gets `201`. Staff-defined patterns have a cost
   budget (`formPatternCost`), so a slow regular expression cannot block the
   server. See [Forms](../features/forms.md).
