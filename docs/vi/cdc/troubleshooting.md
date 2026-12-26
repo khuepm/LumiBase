@@ -1,15 +1,15 @@
 ---
 title: CDC Troubleshooting
-version: 1
-lastUpdated: 2026-07-28T11:32:43.008Z
+version: 2
+lastUpdated: 2026-12-15T17:29:16.017Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 554b71767fc0509f
-mtEngine: claude
-syncStatus: machine-translated
-codeVerified: 2026-07-28T11:32:43.008Z
-codeVerifiedHash: 554b71767fc0509f
-codeVerifiedClaims: 36
+sourceHash: 7b078bb2466050b7
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-15T17:29:16.017Z
+codeVerifiedHash: 7b078bb2466050b7
+codeVerifiedClaims: 42
 ---
 
 # Xử lý sự cố CDC
@@ -24,7 +24,7 @@ curl -sS https://your-cms-host/api/v1/cdc/pipelines/$PIPELINE_ID \
   -H "X-Lumi-Site: $SITE_ID"
 ```
 
-Các field `status` và `statusMessage` mô tả sự cố. Studio CDC Panel hiện cùng thông tin đó kèm timestamp lỗi, thành phần nguồn, mô tả, và ít nhất một bước khắc phục (Requirement 6.4).
+Các field `status` và `statusMessage` mô tả sự cố. Trang của đồng bộ trong Studio (**Settings → Tích hợp → Đồng bộ dữ liệu**) hiện cùng thông tin đó kèm thời điểm đổi trạng thái gần nhất, thành phần nguồn, mô tả, và ít nhất một bước khắc phục (Requirement 6.4).
 
 ---
 
@@ -79,6 +79,12 @@ SELECT pg_drop_replication_slot('lumibase_debezium');
 | 408 | `CONNECTIVITY_TIMEOUT` | Lượt kiểm tra kết nối vượt timeout 10 giây | Kiểm tra quyền truy cập mạng, security group, và DNS tới endpoint |
 
 Lượt kiểm tra kết nối có timeout 10 giây cho mỗi endpoint và báo rõ endpoint nào (source hay sink) không kết nối được.
+
+### Triệu chứng: start hoặc pause bị từ chối với `CONNECTOR_ERROR`
+
+`POST /pipelines/:id/start`, `POST /pipelines/:id/stop` và `GET /pipelines/:id/metrics` trả về `502 CONNECTOR_ERROR` với một pipeline mà CMS chưa tạo tài nguyên engine. Việc đăng ký pipeline chỉ kiểm tra kết nối và lưu cấu hình, nên điều này xảy ra với mọi pipeline mới đăng ký. Trạng thái không đổi và không có dữ liệu nào được sao chép.
+
+Đây là một hạn chế đã biết của phiên bản hiện tại, không phải lỗi cấu hình: tự thiết lập engine bên ngoài LumiBase không khắc phục được.
 
 ### Triệu chứng: health check báo một service không kết nối được
 

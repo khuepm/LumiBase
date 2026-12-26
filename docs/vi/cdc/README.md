@@ -1,12 +1,15 @@
 ---
 title: ClickHouse CDC
-version: 1
-lastUpdated: 2026-07-05T11:00:40.057Z
+version: 2
+lastUpdated: 2026-12-15T17:29:15.679Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ef8d8fe4645cd386
-mtEngine: claude
-syncStatus: machine-translated
+sourceHash: 256bd991c3075de5
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-15T17:29:15.679Z
+codeVerifiedHash: 256bd991c3075de5
+codeVerifiedClaims: 6
 ---
 
 # ClickHouse CDC
@@ -47,6 +50,28 @@ Dùng bảng này để chọn một phương án. Các ngưỡng khớp với e
 | **Số bước cấu hình thủ công** | **Nhiều nhất** (~8): publication, replication slot, connector Debezium, các topic Kafka, Kafka table engine, materialized view, bảng sink, đấu nối mạng | **Ít** (~3): tạo database `MaterializedPostgreSQL`, cấp quyền replication, chọn bảng | **Ít nhất** (~3): tạo source, destination và connection (điều khiển bằng UI/API) |
 
 > Wizard pipeline của Studio đưa ra một gợi ý từ chính engine này khi bạn nhập yêu cầu khối lượng và độ trễ ước tính (Requirement 6.3).
+
+## Quản lý đồng bộ trong Studio
+
+Mở **Settings → Tích hợp → Đồng bộ dữ liệu**. Trang này dành cho quản trị viên của site hiện tại và chỉ hỗ trợ một chiều: PostgreSQL → ClickHouse.
+
+1. **Dữ liệu** — đặt tên, nhập chuỗi kết nối PostgreSQL và liệt kê các bảng cần sao chép. Mỗi bảng được sao chép toàn bộ: các hàng không được lọc theo site, collection hay field.
+2. **Đích** — nhập chuỗi kết nối ClickHouse và chọn cập nhật liên tục hoặc theo lịch. Phần **Cấu hình nâng cao** chứa engine sao chép và gợi ý đã nêu ở trên.
+3. **Xem lại** — kiểm tra những gì sẽ được lưu. Mật khẩu trong chuỗi kết nối không được hiển thị.
+
+**Lưu đồng bộ** sẽ kiểm tra kết nối và lưu cấu hình ở dạng mã hóa. Thao tác này không thiết lập engine sao chép và không sao chép dữ liệu, nên một đồng bộ mới có trạng thái **Chờ thiết lập**.
+
+> **Hạn chế đã biết:** CMS chưa tạo các tài nguyên của engine cho một đồng bộ đã lưu. Vì vậy **Bắt đầu đồng bộ** và `POST /api/v1/cdc/pipelines/:id/start` bị từ chối với `502 CONNECTOR_ERROR`, và trạng thái vẫn là **Chờ thiết lập**. Xem [Xử lý sự cố CDC](./troubleshooting.md).
+
+Các địa chỉ cũ `/cdc`, `/cdc/new` và `/cdc/<id>` chuyển hướng sang trang mới. API dưới `/api/v1/cdc` không đổi.
+
+Ba khu vực trong Studio có tên gần giống nhau nhưng độc lập với nhau:
+
+| Khu vực | Dùng để |
+|------|-----------|
+| **Đồng bộ dữ liệu** | Sao chép các bảng PostgreSQL sang kho ClickHouse bên ngoài |
+| **[Change Feed](../features/cdc-change-feed.md)** | Gửi thay đổi nội dung tới webhook, extension hoặc consumer dạng pull |
+| **Insights** | Dựng dashboard ngay trong Studio; không cần Đồng bộ dữ liệu |
 
 ## Chính sách cập nhật tài liệu
 

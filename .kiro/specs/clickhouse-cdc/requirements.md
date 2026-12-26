@@ -10,7 +10,7 @@ This document specifies the requirements for a comprehensive ClickHouse CDC (Cha
 - **CDC_Connector**: A configurable adapter that implements one of the three supported CDC approaches (Debezium+Kafka, Materialized Engine, or Airbyte)
 - **Pipeline_Registry**: The internal registry that stores CDC pipeline configurations, connection parameters, and operational state
 - **Cache_Invalidator**: The component responsible for detecting configuration changes in PostgreSQL and triggering Redis cache refresh operations
-- **Studio_CDC_Panel**: The management interface within the LumiBase Studio application for configuring and monitoring CDC pipelines
+- **Studio_CDC_Panel**: The management interface within the LumiBase Studio application for configuring and monitoring CDC pipelines. Shown to users as **Data sync**, under Settings → Integrations (#1254)
 - **AI_Flow_Engine**: The automation engine that executes pre-built AI flows to deploy and configure CDC services
 - **ClickHouse_Sink**: The ClickHouse instance or cluster that receives replicated data from the CDC pipeline
 - **Source_Database**: The PostgreSQL database from which change events are captured

@@ -23,6 +23,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   end of Next.js 15 security releases on 2027-01-31. The template's `tsconfig.json` ships in the shape Next.js 16 writes
   (`"jsx": "react-jsx"`, `.next/dev/types` included), so the first `next dev` no longer rewrites it. Projects scaffolded
   earlier are not changed. CI still builds the template on Next.js 15 and 16 (#677).
+- **Studio: CDC is now Data sync, under Settings → Integrations.** The separate CDC item is gone from the main
+  navigation. Setup is three steps (Data, Destination, Review), in English and Vietnamese, and the pages say
+  what is known: one-way PostgreSQL → ClickHouse, whole tables, and no copying until the sync is started.
+  Only administrators of the site can open it. The `/api/v1/cdc` API, the SDK, the MCP tools and existing
+  pipelines are unchanged. **Upgrade note:** bookmarks to `/cdc`, `/cdc/new` and `/cdc/<id>` (with or without
+  the admin path) redirect to `/settings/data-sync`. Known limitation, unchanged by this work: the CMS does not
+  create the replication engine for a saved sync, so starting a new one is refused with `CONNECTOR_ERROR`
+  (#1254).
 - A new webhook or extension subscription starts at the head of the feed. Use replay to send it the retained history.
 - `POST /cdc/subscriptions/:id/ack` answers 409 `ACK_NOT_ALLOWED` for webhook and extension subscriptions, and
   `POST …/dispatch` answers `dispatched: false` when this runtime cannot deliver that kind.
