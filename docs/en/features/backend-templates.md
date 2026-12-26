@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-12-17T04:39:18.562Z
+version: 12
+lastUpdated: 2026-12-26T20:32:18.556Z
 sourceLang: en
-contentHash: ca1e0ad9c7d3fdd0
-codeVerified: 2026-12-17T04:39:18.562Z
-codeVerifiedHash: ca1e0ad9c7d3fdd0
+contentHash: 6da3cd4a680f9eeb
+codeVerified: 2026-12-26T20:32:18.556Z
+codeVerifiedHash: 6da3cd4a680f9eeb
 codeVerifiedClaims: 30
 ---
 
@@ -278,7 +278,11 @@ applies a plan to the site of the request. Site admins only. Code:
   together in one database transaction, or none of them does. A runtime
   without transactions is refused (`422 INCOMPATIBLE_RUNTIME`); there is no
   partial fallback.
-- **Re-checked under a lock.** A per-site lock serialises installs. Under it,
+- **Re-checked under a lock.** A per-site lock serialises installs. Ordinary
+  schema writes (collections, fields, relations, form layout, schema apply) take
+  the same lock in shared mode, so they still run alongside each other but
+  never commit during an install: a write sent meanwhile waits until the
+  install commits or rolls back, then runs against the result. Under the lock,
   the plan must still be open and unexpired, the target schema must match the
   plan's fingerprint, the stored snapshot must still match its
   `snapshotDigest`, and the caller must still be a site admin. A template from
