@@ -112,6 +112,10 @@ _No unreleased changes yet._
 - Approvals parked after the upgrade expire after 168 hours, and their run fails with `approval_expired`. Set another
   value, or `null` for no deadline, in Mission Control or with `PUT /api/v1/agent/approvals/policy`. Approvals that were
   already pending never expire; `pendingWithoutExpiry` counts them.
+- One agent may have 500 approvals with a deadline waiting on a site. At the limit its next run is deferred with
+  `APPROVAL_BACKLOG_FULL` until some are decided or expire, so split a job that asks for more. Approvals from before the
+  upgrade do not count.
+- Cancelling a run now closes the approvals it was waiting on as `cancelled`.
 - If `LLM_PROVIDER` names an unknown provider or one without its credentials, the Copilot now answers
   `503 LLM_NOT_CONFIGURED` instead of the keyword stub. Fix the variable, or set `LLM_PROVIDER=echo` to keep the stub.
 - With an active constitution that has an `llm_judge` evaluator, publishing an artifact now calls the site's model and is

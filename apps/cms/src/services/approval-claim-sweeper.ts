@@ -1,5 +1,5 @@
 import { activity, agentApprovals, agentRuns, agentToolCalls, aiApprovals, type Database } from '@lumibase/database';
-import { and, asc, eq, gt, inArray, lt, lte, notExists, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, lt, lte, notExists, sql, type SQL } from 'drizzle-orm';
 import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 import type { AgentNotificationInput } from '../modules/notifications/agent-notifications';
 import { agentRunsTotal, metricAgent, observeApprovalDecision } from './agent-metrics';
@@ -485,19 +485,41 @@ export async function closeOpenApprovalsForRun(db: Database, siteId: string, run
 }
 
 /**
- * Most approvals one site may have waiting for a decision. Parking another
- * fails with `APPROVAL_BACKLOG_FULL`. Every waiting approval is a row the inbox
- * lists and every sweep reads, and an agent can park them much faster than
- * people decide them.
+ * Most approvals one agent may have waiting for a decision on one site. The
+ * next run that has to ask is deferred with `APPROVAL_BACKLOG_FULL`. Every
+ * waiting approval is a row the inbox lists and every sweep reads, and an agent
+ * can park them much faster than people decide them. Per agent, so that one
+ * agent's backlog does not stop the others.
  */
-export const MAX_PENDING_APPROVALS_PER_SITE = 500;
+export const MAX_PENDING_APPROVALS_PER_AGENT = 500;
 
-/** Whether `siteId` may park one more approval. */
-export async function approvalBacklogHasRoom(db: Database, siteId: string, max = MAX_PENDING_APPROVALS_PER_SITE): Promise<boolean> {
+/** In the message of a deferral for a full backlog; the queue worker reads it. */
+export const APPROVAL_BACKLOG_MARKER = 'approval_backlog_full';
+
+/**
+ * Whether `agentName` may park one more approval on `siteId`. Only approvals
+ * with a deadline count: one without (parked before v2.7.0, or on a site whose
+ * policy sets none) never leaves by itself, so counting it would stop the agent
+ * until people have worked through the backlog by hand.
+ */
+export async function approvalBacklogHasRoom(
+  db: Database,
+  siteId: string,
+  agentName: string,
+  max = MAX_PENDING_APPROVALS_PER_AGENT,
+): Promise<boolean> {
   const waiting = await db
     .select({ id: agentApprovals.id })
     .from(agentApprovals)
-    .where(and(eq(agentApprovals.siteId, siteId), eq(agentApprovals.kind, 'approval'), inArray(agentApprovals.status, ['pending', 'deciding'])))
+    .where(
+      and(
+        eq(agentApprovals.siteId, siteId),
+        eq(agentApprovals.requestedByAgent, agentName),
+        eq(agentApprovals.kind, 'approval'),
+        inArray(agentApprovals.status, ['pending', 'deciding']),
+        isNotNull(agentApprovals.expiresAt),
+      ),
+    )
     .limit(max);
   return waiting.length < max;
 }

@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 117
-lastUpdated: 2026-12-26T17:14:59.501Z
+version: 118
+lastUpdated: 2026-12-26T17:33:37.357Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e2bf6e2ba9e023da
+sourceHash: bccf75f94a7aebcd
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:14:59.501Z
-codeVerifiedHash: e2bf6e2ba9e023da
+codeVerified: 2026-12-26T17:33:37.357Z
+codeVerifiedHash: bccf75f94a7aebcd
 codeVerifiedClaims: 1008
 ---
 
@@ -1654,7 +1654,7 @@ Tất cả các tuyến được gắn dưới chuỗi đã xác thực; các ro
 | `POST` | `/api/v1/locale-generation/suggestions/:id/decide` | `{ decision: 'approve', text? }` \| `{ decision: 'reject' }`. Duyệt ghi qua item service của reviewer (RBAC, validation, revision); `{ status: 'stale' }` khi nguồn đã đổi hoặc locale đã được ghi; `409 ALREADY_DECIDED`; `422` khi lần ghi bị từ chối (suggestion vẫn pending) |
 | `POST` | `/api/v1/locale-generation/suggestions/decide-bulk` | `{ decision, locale, ids?, jobId?, collection?, limit? ≤ 200 }` → `{ approved, rejected, stale, failed, processed, failures }` |
 | `GET/POST` | `/api/v1/agent/staged[...]` | Cửa sổ veto: các bản staging đang chờ bổ sung `approvalId/collection/itemId/patch/agentRole` từ bản sửa đổi staging (trường null khi staging không còn); `POST :id/veto` loại bỏ một staging |
-| `GET` | `/api/v1/agent/approvals` | Hộp thư approval, mới nhất trước, tối đa 100 dòng. `?status=pending` (mặc định) \| `deciding` \| `approved` \| `rejected` \| `expired` \| `failed` \| `all`; giá trị khác → `400 VALIDATION`. Không bao giờ liệt kê câu hỏi `askUser` (xem `/questions`) |
+| `GET` | `/api/v1/agent/approvals` | Hộp thư approval, mới nhất trước, tối đa 100 dòng. `?status=pending` (mặc định) \| `deciding` \| `approved` \| `rejected` \| `expired` \| `cancelled` \| `failed` \| `all`; giá trị khác → `400 VALIDATION`. Không bao giờ liệt kê câu hỏi `askUser` (xem `/questions`) |
 | `GET/PUT` | `/api/v1/agent/approvals/policy` | Policy của approval: `{ ttlHours, source, bounds, counts: { pending, pendingWithoutExpiry, expiringWithin24h, expiredLast30d }, nextExpiryAt, humanOnlySkills, findings }`. Body `PUT` `{ ttlHours }` (1–2160 hoặc `null`) đặt thời gian chờ cho approval được giữ lại từ lúc đó; chỉ admin đã đăng nhập vào LumiBase (`403 HUMAN_APPROVAL_REQUIRED` cho key, token hoặc agent), `400 APPROVAL_TTL_INVALID` khi ngoài khoảng. Xem [hết hạn](../features/agent-harness-layer.md#55-approval-chỉ-người-duyệt-và-hết-hạn) |
 | `POST` | `/api/v1/agent/approvals/:id/decide` | Quyết định của con người cho một hành động đang bị giữ. Body `{ decision: 'approved' \| 'rejected', reason? }`; cần `approvals:decide` (nếu không thì 403), `404` cho id không tồn tại hoặc thuộc tenant khác, `409` khi approval đã rời `pending`, `409 EXPIRED` khi đã quá `expiresAt`. Bên gọi không có user id (mọi API key) nhận `403 HUMAN_APPROVAL_REQUIRED` cho cả hai quyết định. Với `approved`, harness là nơi duy nhất đổi trạng thái, nên việc thực thi và việc ghi status xảy ra đúng một lần. Lúc thực thi, quyền của **người yêu cầu** được resolve lại và hành động chạy với `requester ∩ decider`: approval mà người yêu cầu đã bị thu hồi, hạ quyền hay rời site sẽ bị từ chối, và approval không có thông tin người yêu cầu (bị giữ từ trước khi có cột provenance) bị từ chối với `APPROVAL_PROVENANCE_MISSING`. Approval lưu với `approvalPolicy: human_required` (mọi [external-action tool](../features/external-action-tools.md) và mọi [kỹ năng chỉ người duyệt](../ai-skills.md)) chỉ được giải phóng bởi một người dùng đã đăng nhập: API key, connector token hoặc agent nhận `403 HUMAN_APPROVAL_REQUIRED`, và approval vẫn ở `pending`. Kỹ năng chỉ người duyệt còn từ chối phiên từ JWT của external issuer tin cậy |
 | `POST` | `/api/v1/agent/approvals/:id/reopen` | Đưa một approval đang ở `failed` về `pending` để quyết định lại. Body `{ reason }` là **bắt buộc** và được ghi audit; cần `approvals:decide`. Một skill đã chạm tới service rồi mới lỗi thì bị giữ lại chứ không tự mời lại, vì thử lại có thể lặp một phép ghi không idempotent — đây là đường về có chủ ý. Approval nhận hạn mới; approval `expired` thì không reopen được. Một approval `veto` mà patch đã staged của nó đã live (một lần commit chết sau khi áp patch) thì trả `409 VETO_ALREADY_APPLIED`, vì reopen sẽ áp patch đó lần thứ hai |

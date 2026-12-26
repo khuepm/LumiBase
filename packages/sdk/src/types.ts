@@ -2063,7 +2063,7 @@ export interface AIMessage {
   createdAt: string;
 }
 
-export type AIApprovalStatus = "pending" | "approved" | "rejected";
+export type AIApprovalStatus = "pending" | "approved" | "rejected" | "expired" | "cancelled";
 
 export interface AIApproval {
   id: string;

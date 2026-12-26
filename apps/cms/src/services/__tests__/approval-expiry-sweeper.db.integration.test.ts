@@ -6,7 +6,8 @@ import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpe
 import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../__tests__/helpers/approval-fixture';
 import { CORE_SKILLS } from '../ai-harness';
 import { AgentRunService } from '../agent-run-service';
-import { MAX_PENDING_APPROVALS_PER_SITE, sweepExpiredApprovals } from '../approval-claim-sweeper';
+import { processAgentRunJob } from '../agent-run-worker';
+import { MAX_PENDING_APPROVALS_PER_AGENT, sweepExpiredApprovals } from '../approval-claim-sweeper';
 import { DriftService } from '../drift-service';
 import { GoalDispatchService } from '../goal-dispatch-service';
 import { ReconcilerService } from '../reconciler-service';
@@ -337,30 +338,77 @@ describe.skipIf(!hasDbIntegrationUrl)('approval expiry sweep — DB integration'
     expect(ran).not.toHaveBeenCalled();
   });
 
-  it('a site holds a bounded number of undecided approvals; the next one fails with a reason', async () => {
-    const first = await f.park();
-    const template = await f.approval(first.agentId);
-    await db.insert(agentApprovals).values(
-      Array.from({ length: MAX_PENDING_APPROVALS_PER_SITE - 1 }, () => ({ ...template, id: uuidv7(), legacyApprovalId: null })),
-    );
-    const waiting = () =>
-      db.select({ id: agentApprovals.id }).from(agentApprovals).where(and(eq(agentApprovals.siteId, f.SITE), eq(agentApprovals.status, 'pending')));
-    expect(await waiting()).toHaveLength(MAX_PENDING_APPROVALS_PER_SITE);
-
-    const refused = await f.harness().execute(EXPIRY_PROBE, {}, ['admin'], 'fixture', {
-      agentName: 'expiry-agent',
-      requestedByPrincipal: { kind: 'principal', ref: { type: 'user', siteId: f.SITE, userId: f.ADMIN } },
-    });
-    expect(refused).toMatchObject({ status: 'denied', code: 'APPROVAL_BACKLOG_FULL' });
-    expect(refused.message).toContain(String(MAX_PENDING_APPROVALS_PER_SITE));
-    expect(await waiting()).toHaveLength(MAX_PENDING_APPROVALS_PER_SITE);
-    expect(await f.run(refused.runId!)).toMatchObject({ status: 'failed', error: refused.message });
-    expect((await f.toolCall(refused.toolCallId!)).status).toBe('denied');
+  it('closes the approval too when the run is cancelled after the decision has claimed it', async () => {
+    const parked = await f.park();
+    const harness = f.harness();
+    const runs = (harness as unknown as { runService: AgentRunService }).runService;
+    const isCancelled = runs.isCancelled.bind(runs);
+    runs.isCancelled = async (runId: string) => {
+      expect((await f.approval(parked.agentId)).status).toBe('deciding');
+      await new AgentRunService(db, f.SITE).cancelRun(runId, 'cancelled_by_user');
+      return isCancelled(runId);
+    };
+    const decision = await harness.executeApproved(parked.legacyId, f.ADMIN, ['admin'], { kind: 'human', userId: f.ADMIN });
+    expect(decision).toMatchObject({ status: 'denied', message: 'Run was cancelled' });
+    expect(await f.approval(parked.agentId)).toMatchObject({ status: 'cancelled', decisionReason: 'run cancelled: decided_after_cancel' });
+    expect((await f.legacy(parked.legacyId)).status).toBe('cancelled');
     expect(ran).not.toHaveBeenCalled();
+  });
 
-    // The bound is per site, and room comes back as approvals are settled.
-    await f.park({ siteId: f.OTHER });
-    await db.update(agentApprovals).set({ status: 'rejected' }).where(eq(agentApprovals.id, first.agentId));
-    await f.park();
+  describe('the number of approvals one agent may have waiting', () => {
+    const ask = (agentName = 'expiry-agent', siteId = f.SITE) =>
+      f.harness({ siteId }).execute(EXPIRY_PROBE, {}, ['admin'], 'fixture', {
+        agentName,
+        requestedByPrincipal: { kind: 'principal', ref: { type: 'user', siteId, userId: f.ADMIN } },
+      });
+    /** One parked approval, and copies of it up to the limit. */
+    async function fill(over: Partial<typeof agentApprovals.$inferInsert> = {}) {
+      const first = await f.park();
+      const template = { ...(await f.approval(first.agentId)), ...over };
+      await db.update(agentApprovals).set({ expiresAt: template.expiresAt }).where(eq(agentApprovals.id, first.agentId));
+      await db.insert(agentApprovals).values(
+        Array.from({ length: MAX_PENDING_APPROVALS_PER_AGENT - 1 }, () => ({ ...template, id: uuidv7(), legacyApprovalId: null })),
+      );
+      return first;
+    }
+
+    it('defers the run that would exceed it, and room comes back as approvals are settled', async () => {
+      const first = await fill();
+      const refused = await ask();
+      expect(refused).toMatchObject({ status: 'denied', code: 'APPROVAL_BACKLOG_FULL' });
+      expect(refused.message).toContain(String(MAX_PENDING_APPROVALS_PER_AGENT));
+      expect(await db.select().from(agentApprovals).where(eq(agentApprovals.runId, refused.runId!))).toEqual([]);
+      expect(await f.run(refused.runId!)).toMatchObject({ status: 'cancelled', metrics: { stopReason: 'deferred' } });
+      expect((await f.toolCall(refused.toolCallId!)).status).toBe('denied');
+      expect(ran).not.toHaveBeenCalled();
+
+      await db.update(agentApprovals).set({ status: 'rejected' }).where(eq(agentApprovals.id, first.agentId));
+      expect((await ask()).status).toBe('pending_approval');
+    });
+
+    it('does not stop another agent of the site, or the same agent on another site', async () => {
+      await fill();
+      expect((await ask('another-agent')).status).toBe('pending_approval');
+      expect((await ask('expiry-agent', f.OTHER)).status).toBe('pending_approval');
+    });
+
+    it('does not count approvals without a deadline: from before the upgrade, or by the policy of the site', async () => {
+      await fill({ expiresAt: null });
+      expect((await ask()).status).toBe('pending_approval');
+      await f.setTtl({ ttlHours: null });
+      expect((await ask()).status).toBe('pending_approval');
+    });
+
+    it('a queued reconciler run is deferred too, and its goal waits before the next attempt', async () => {
+      await fill();
+      const run = await new AgentRunService(db, f.SITE).ensureRun({ title: 'Repair', status: 'queued', agentName: 'expiry-agent' });
+      await processAgentRunJob({ db, env: { LLM_PROVIDER: 'echo' } } as never, {
+        siteId: f.SITE, goalId: run.goalId, runId: run.runId, skillName: EXPIRY_PROBE, arguments: {},
+        principal: { type: 'user', siteId: f.SITE, userId: f.ADMIN }, origin: 'reconciler',
+      });
+      expect(await f.run(run.runId)).toMatchObject({ status: 'cancelled', metrics: { stopReason: 'deferred' } });
+      const [goal] = await db.select().from(agentGoals).where(eq(agentGoals.id, run.goalId));
+      expect(goal!.metadata).toMatchObject({ deferredStreak: 1, deferredUntil: expect.any(String) });
+    });
   });
 });

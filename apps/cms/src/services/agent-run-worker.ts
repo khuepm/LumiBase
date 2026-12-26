@@ -20,6 +20,7 @@ import { generationBudgetForJob } from './generation-quota';
 import { meterLLM, type LLMProviderEnv } from './llm-provider';
 import { SchemaService } from './schema-service';
 import { queuedFlowAccess } from './flow-agent-tools';
+import { APPROVAL_BACKLOG_MARKER } from './approval-claim-sweeper';
 import { recordGoalDeferral } from './goal-deferral';
 import {
   emitAgentNotification,
@@ -197,7 +198,7 @@ async function resolveWorkerCapabilities(
 /**
  * Denials that mean "not now", not "no".
  *
- * The write-rate budget and the load guard deliberately do not fail a run: the
+ * The write-rate budget, a full approval backlog and the load guard deliberately do not fail a run: the
  * design is that the caller retries when quota or headroom returns. On the
  * synchronous path the caller is a human who can retry. On the queue path there is
  * no caller, and the run had already been moved to `running` by the claim — so
@@ -209,7 +210,7 @@ async function resolveWorkerCapabilities(
  * terminal, so dispatch can re-issue the phase, and keeps them out of the
  * repeated-failure dead-letter path — three deferrals are not three failures.
  */
-const DEFERRAL_MARKERS = ['write_budget_exceeded', 'load_guard', 'backpressure'];
+const DEFERRAL_MARKERS = ['write_budget_exceeded', APPROVAL_BACKLOG_MARKER, 'load_guard', 'backpressure'];
 
 export const DEFERRED_STOP_REASON = 'deferred';
 
