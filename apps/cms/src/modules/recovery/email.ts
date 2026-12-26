@@ -12,8 +12,10 @@ import type { RecoveryEmailSender } from './service';
  * - The text is fixed here: no site template, title or URL, which a site admin
  *   could edit. The link uses the origin the operator configured, never the
  *   request's; without one the mail names the path alone.
- * - The recovery token is left out, because no route accepts it. The path opens
- *   the sign-in page and nothing more.
+ * - There is no recovery token: no route accepts one. The path opens the
+ *   sign-in page and nothing more.
+ * - How many of these one admin receives is bounded by the service
+ *   (`takeRecoveryMail`), before this is called.
  * - Delivery runs after the response, so that its duration does not tell a
  *   caller whether the address matched.
  */

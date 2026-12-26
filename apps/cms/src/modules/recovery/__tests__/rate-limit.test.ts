@@ -8,6 +8,10 @@ import {
   RECOVERY_RATE_LIMIT,
   RECOVERY_RATE_WINDOW_SECONDS,
   RECOVERY_RATE_LIMIT_CODE,
+  RECOVERY_MAIL_LIMIT,
+  RECOVERY_MAIL_WINDOW_SECONDS,
+  RECOVERY_UNRESOLVED_WINDOW_SECONDS,
+  takeRecoveryMail,
 } from '../rate-limit';
 
 const IP = '203.0.113.7';
@@ -101,6 +105,64 @@ describe('checkRecoveryRateLimit — SHARED counter across endpoints (Req 14.8)'
 
     const forgot2 = await checkRecoveryRateLimit(limiter, IP);
     expect(forgot2.allowed).toBe(false);
+  });
+});
+
+describe('checkRecoveryRateLimit — an IPv6 client counts by its /64', () => {
+  it('gives every address of one /64 the same budget', async () => {
+    for (let i = 1; i <= RECOVERY_RATE_LIMIT; i += 1) {
+      expect((await checkRecoveryRateLimit(limiter, `2001:db8:1:2::${i.toString(16)}`)).allowed).toBe(true);
+    }
+    // A fresh /128 of the same end site is not a fresh budget.
+    expect((await checkRecoveryRateLimit(limiter, '2001:db8:1:2:aaaa:bbbb:cccc:dddd')).allowed).toBe(false);
+    // Another /64 is another client.
+    expect((await checkRecoveryRateLimit(limiter, '2001:db8:1:3::1')).allowed).toBe(true);
+  });
+});
+
+describe('checkRecoveryRateLimit — clients with no resolvable address', () => {
+  it('a burst from anyone holds the shared bucket for a minute, not an hour', async () => {
+    const results = [];
+    for (let i = 0; i < 5; i += 1) results.push((await checkRecoveryRateLimit(limiter, 'unknown')).allowed);
+    expect(results).toEqual([true, false, false, false, false]);
+    const denied = await checkRecoveryRateLimit(limiter, 'unknown');
+    expect(denied.retryAfterSeconds).toBeLessThanOrEqual(RECOVERY_UNRESOLVED_WINDOW_SECONDS);
+
+    // The admin, one minute later, is let through: the burst bought no more than that.
+    now += RECOVERY_UNRESOLVED_WINDOW_SECONDS * 1000 + 1;
+    expect((await checkRecoveryRateLimit(limiter, 'unknown')).allowed).toBe(true);
+  });
+
+  it('is still bounded over an hour', async () => {
+    let allowed = 0;
+    // Ten requests every second for an hour.
+    for (let second = 0; second < RECOVERY_RATE_WINDOW_SECONDS; second += 1) {
+      now += 1000;
+      for (let i = 0; i < 10; i += 1) if ((await checkRecoveryRateLimit(limiter, 'unknown')).allowed) allowed += 1;
+    }
+    expect(allowed).toBeLessThanOrEqual(RECOVERY_RATE_WINDOW_SECONDS / RECOVERY_UNRESOLVED_WINDOW_SECONDS);
+  });
+
+  it('does not touch the budget of a client whose address is known', async () => {
+    for (let i = 0; i < 5; i += 1) await checkRecoveryRateLimit(limiter, 'unknown');
+    expect((await checkRecoveryRateLimit(limiter, IP)).remaining).toBe(RECOVERY_RATE_LIMIT - 1);
+  });
+});
+
+describe('takeRecoveryMail — bound on the mail, not on the caller', () => {
+  it('allows RECOVERY_MAIL_LIMIT a day for one admin and then refuses', async () => {
+    const taken = [];
+    for (let i = 0; i < RECOVERY_MAIL_LIMIT + 3; i += 1) taken.push(await takeRecoveryMail(limiter, 'usr_boot'));
+    expect(taken.filter(Boolean)).toHaveLength(RECOVERY_MAIL_LIMIT);
+    expect(taken.slice(RECOVERY_MAIL_LIMIT)).toEqual([false, false, false]);
+
+    now += RECOVERY_MAIL_WINDOW_SECONDS * 1000 + 1;
+    expect(await takeRecoveryMail(limiter, 'usr_boot')).toBe(true);
+  });
+
+  it('refuses when the limiter cannot answer', async () => {
+    const down = { consume: async () => Promise.reject(new Error('redis is down')) };
+    expect(await takeRecoveryMail(down, 'usr_boot')).toBe(false);
   });
 });
 

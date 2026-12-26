@@ -5,8 +5,11 @@ import { auditLog, systemState, users, type Database } from '@lumibase/database'
 import app from '../../../index';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import { EmailService, type OutboundEmail } from '../../../services/email/email-service';
+import { RECOVERY_MAIL_LIMIT } from '../rate-limit';
 
 // Three requests an hour for each address, kept in Redis; `rate-limit.test.ts` covers it.
+// It is switched off here, which is the caller this file is about: one with as
+// many addresses as it likes. The bound on the mail itself stays real.
 vi.mock('../rate-limit', async (original) => ({
   ...(await original<typeof import('../rate-limit')>()),
   checkRecoveryRateLimit: async () => ({ allowed: true }),
@@ -24,6 +27,8 @@ describe.skipIf(!hasDbIntegrationUrl)('forgot admin path — email, DB integrati
   let db: Database;
   let before: { adminPath: string | null } | undefined;
   const sent: OutboundEmail[] = [];
+  /** Every hand-over to a transport in this file, whatever the transport then did. */
+  let handedOver = 0;
   const env = {
     LUMIBASE_ENV: 'development',
     LUMIBASE_RUNTIME: 'docker',
@@ -45,7 +50,12 @@ describe.skipIf(!hasDbIntegrationUrl)('forgot admin path — email, DB integrati
   }
 
   const transport = (send: (email: OutboundEmail) => Promise<unknown>) =>
-    vi.spyOn(EmailService, 'fromEnv').mockReturnValue({ send } as unknown as EmailService);
+    vi.spyOn(EmailService, 'fromEnv').mockReturnValue({
+      send: (email: OutboundEmail) => {
+        handedOver += 1;
+        return send(email);
+      },
+    } as unknown as EmailService);
 
   beforeAll(async () => {
     db = await connectDbIntegration('forgot-path-email');
@@ -108,5 +118,14 @@ describe.skipIf(!hasDbIntegrationUrl)('forgot admin path — email, DB integrati
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(EmailService, 'fromEnv').mockReturnValue(null);
     expect(await forgot(mail(BOOT))).toEqual(GENERIC);
+  });
+
+  // Last on purpose: it counts the whole file, so it holds whatever the tests above used up.
+  it('mails one admin a bounded number of times a day, however many callers ask', async () => {
+    for (let i = 0; i < RECOVERY_MAIL_LIMIT + 5; i += 1) expect(await forgot(mail(BOOT))).toEqual(GENERIC);
+    expect(handedOver).toBe(RECOVERY_MAIL_LIMIT);
+    // The audit row is bounded with it: an anonymous caller cannot fill the log either.
+    const rows = await db.select({ id: auditLog.id }).from(auditLog).where(eq(auditLog.targetEmail, mail(BOOT)));
+    expect(rows).toHaveLength(RECOVERY_MAIL_LIMIT);
   });
 });
