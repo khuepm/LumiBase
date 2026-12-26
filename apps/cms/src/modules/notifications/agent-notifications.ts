@@ -140,8 +140,11 @@ export async function staffSubscriptions<T extends { userId: string | null }>(
   const people = [...new Set(subs.flatMap(({ userId }) => (userId ? [userId] : [])))];
   const capabilities = new EffectiveCapabilityService({ db: deps.db, authorizationDb: deps.authorizationDb, siteId: deps.siteId });
   const staff = new Set<string>();
-  for (const userId of people) {
-    if (Date.now() > until) break;
+  for (const [index, userId] of people.entries()) {
+    if (Date.now() > until) {
+      console.warn('[agent-notifications] staff lookup stopped at its time limit', { siteId: deps.siteId, checked: index, of: people.length });
+      break;
+    }
     const grant = await capabilities.resolve({ type: 'user', userId, siteId: deps.siteId });
     if (!grant.allowed) continue;
     const access = await itemServiceForPrincipal({ db: deps.db, siteId: deps.siteId, userId }, grant.permissionContext).principalAccess();

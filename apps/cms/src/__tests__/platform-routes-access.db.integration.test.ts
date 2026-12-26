@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, asc, eq } from 'drizzle-orm';
 import { apiKeys, pushSubscriptions, settings, translations, users, userSites, type Database } from '@lumibase/database';
-import { PUSH_SEND_CONCURRENCY, emitAgentNotification } from '../modules/notifications/agent-notifications';
+import { PUSH_SEND_CONCURRENCY, emitAgentNotification, staffSubscriptions } from '../modules/notifications/agent-notifications';
 import { PUSH_SUBSCRIPTIONS_PER_SITE, PUSH_SUBSCRIPTIONS_PER_USER } from '../routes/push';
 import { TOKEN_AUDIENCE } from '../services/auth/token-audience';
 import { accessFixture } from './helpers/access-fixture';
@@ -178,6 +178,41 @@ describe.skipIf(!hasDbIntegrationUrl)('push, utils and translation strings: acce
       const sent = sendWebPush.mock.calls.map(([sub]) => (sub as { endpoint: string }).endpoint);
       expect(sent).toHaveLength(PUSH_SUBSCRIPTIONS_PER_SITE);
       expect(sent).not.toContain('https://push.example/oldest');
+    });
+
+    it('one person with many browsers does not come before everybody else', async () => {
+      const at = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+      await db.insert(pushSubscriptions).values([
+        { ...row('last', uid('member')), updatedAt: at(60) },
+        ...Array.from({ length: 10 }, (_, i) => ({ ...row(`many${i}`, uid('admin')), updatedAt: at(i + 1) })),
+      ]);
+      await emitAgentNotification({ db, siteId: site, vapid: anyVapid }, notification);
+      const sent = sendWebPush.mock.calls.map(([sub]) => (sub as { endpoint: string }).endpoint);
+      expect(sent).toHaveLength(11);
+      expect(sent.slice(0, 2)).toEqual(['https://push.example/many0', 'https://push.example/last']);
+    });
+
+    it('whoever was not looked up in time gets nothing, and it is logged', async () => {
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const subs = [{ userId: uid('admin') }, { userId: uid('member') }];
+      try {
+        expect(await staffSubscriptions({ db, siteId: site }, subs)).toEqual(subs);
+        expect(warned).not.toHaveBeenCalled();
+        expect(await staffSubscriptions({ db, siteId: site }, subs, Date.now() - 1)).toEqual([]);
+        expect(warned).toHaveBeenCalledWith(expect.stringContaining('staff lookup'), expect.objectContaining({ checked: 0, of: 2 }));
+      } finally {
+        warned.mockRestore();
+      }
+    });
+
+    it('the same browser subscribing several times at once is one subscription', async () => {
+      const member = await session('member');
+      const replies = await Promise.all(
+        Array.from({ length: 6 }, () => call(member, 'POST', '/push/subscriptions', { endpoint: 'https://push.example/same', keys })),
+      );
+      expect(replies.map((r) => r.status).filter((s) => s !== 200 && s !== 201)).toEqual([]);
+      expect(new Set(replies.map((r) => r.data.id)).size).toBe(1);
+      expect(await stored()).toHaveLength(1);
     });
 
     it('a notification stops sending when its time is up', async () => {
