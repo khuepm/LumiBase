@@ -270,11 +270,11 @@ function ErrorPanel({ sync }: { sync: PipelineSummary }) {
         {t('error.title')}
       </h2>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-        <dt className="text-muted-foreground">{t('error.time')}</dt>
+        <dt>{t('error.time')}</dt>
         <dd>{formatTimestamp(sync.updatedAt)}</dd>
-        <dt className="text-muted-foreground">{t('error.component')}</dt>
+        <dt>{t('error.component')}</dt>
         <dd>{t(`engines.${sync.connectorType}`)}</dd>
-        <dt className="text-muted-foreground">{t('error.description')}</dt>
+        <dt>{t('error.description')}</dt>
         <dd className="min-w-0 break-words">{sync.statusMessage ?? t('error.none')}</dd>
       </dl>
       <div>
