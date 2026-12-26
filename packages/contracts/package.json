@@ -138,7 +138,7 @@
   },
   "devDependencies": {
     "ajv": "^8.20.0",
-    "fast-check": "^4.10.2",
+    "fast-check": "^5.0.1",
     "parse5": "^8.1.1",
     "tsup": "^9.0.0",
     "typescript": "^5.6.2",
