@@ -34,7 +34,8 @@ import { GenerationQuotaError } from './generation-quota';
 import { completeWithInstructions, type ConfiguredLLM, type LLMAttachment } from './llm-provider';
 import { AttachmentError, type AttachmentReader } from './ai-attachments';
 import { redactSettingRow } from './settings-redaction';
-import { ThemeOverridesSchema } from '@lumibase/contracts/schemas';
+import { SiteLanguageCreateSchema, ThemeOverridesSchema } from '@lumibase/contracts/schemas';
+import { LanguageRegistryError, addLanguage, readLanguageRegistry, updateLanguage } from './language-registry';
 import { z } from 'zod';
 import { suggestTheme } from '../modules/figma/theme';
 import {
@@ -2422,6 +2423,44 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
       handler: async (args) => {
         const configServiceRef = requireService(configService, 'CONFIG_SERVICE');
         return configServiceRef.deleteSetting(args['key'] as string);
+      },
+    },
+
+    // ── Language registry (#1362). Same service and validation as REST
+    // `/api/v1/languages`; a write is dangerous, so it parks for approval and
+    // the MCP admin backstop keeps it behind an admin, like the REST route.
+    listLanguages: {
+      name: 'listLanguages',
+      description: "List the site's language registry: languages in order, the default language and the enabled codes.",
+      requiredCapabilities: ['config:read'],
+      service: 'access',
+      handler: async () => {
+        if (!db || !siteId) throw new Error('SITE_DB_NOT_CONFIGURED: listLanguages needs the site database');
+        return { registry: await readLanguageRegistry(db, siteId) };
+      },
+    },
+
+    upsertLanguage: {
+      name: 'upsertLanguage',
+      description:
+        'Add a language to the site registry, or change the given keys of a registered one. Name and direction default from the catalogue.',
+      requiredCapabilities: ['config:write'],
+      service: 'access',
+      dangerous: true,
+      handler: async (args) => {
+        if (!db || !siteId) throw new Error('SITE_DB_NOT_CONFIGURED: upsertLanguage needs the site database');
+        const parsed = SiteLanguageCreateSchema.safeParse(args);
+        if (!parsed.success) throw new Error(`VALIDATION: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
+        const { code, ...patch } = parsed.data;
+        try {
+          const before = await readLanguageRegistry(db, siteId);
+          const exists = before.languages.some((language) => language.code === code);
+          const registry = exists ? await updateLanguage(db, siteId, code, patch) : await addLanguage(db, siteId, parsed.data);
+          return { created: !exists, language: registry.languages.find((language) => language.code === code) ?? null, registry };
+        } catch (err) {
+          if (err instanceof LanguageRegistryError) throw new Error(`${err.code}: ${err.message}`);
+          throw err;
+        }
       },
     },
 

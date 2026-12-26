@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { LumiBaseClient, READ_ONLY_POST_PATHS, READ_ONLY_RPC_TOOLS, ReadOnlyViolationError, configFromEnv, type LumiBaseConfig } from '../client.js';
 import { registerAllTools } from '../tools/index.js';
 
-// Captured by running registerAllTools at epic commit 4f90a8e5541927012275d33f4c266eef42548b25.
+// Captured by running registerAllTools at epic commit 4f90a8e5541927012275d33f4c266eef42548b25;
+// `list_languages` / `upsert_language` added deliberately in #1362.
 // Keep independent of current registration so accidental site-tool additions/removals fail.
 const legacy: string[] = JSON.parse(readFileSync(new URL('./legacy-site-tools.json', import.meta.url), 'utf8'));
 const orgReads = ['get_organization', 'list_sites'];

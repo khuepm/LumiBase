@@ -624,6 +624,10 @@
       "collection"
     ]
   },
+  "listLanguages": {
+    "properties": [],
+    "required": []
+  },
   "listPolicies": {
     "properties": [],
     "required": []
@@ -936,6 +940,18 @@
     ],
     "required": [
       "id"
+    ]
+  },
+  "upsertLanguage": {
+    "properties": [
+      "code",
+      "direction",
+      "enabled",
+      "fallback",
+      "name"
+    ],
+    "required": [
+      "code"
     ]
   },
   "upsertSetting": {

@@ -958,6 +958,30 @@ export const CORE_SKILLS: Record<string, AISkillDefinition> = {
     parameters: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] },
     requiredCapabilities: ['config:delete'],
   },
+  listLanguages: {
+    name: 'listLanguages',
+    description:
+      "List the site's language registry: every language in order (code, name, direction, enabled, fallback chain), the default language and the enabled codes.",
+    parameters: { type: 'object', properties: {}, required: [] },
+    requiredCapabilities: ['config:read'],
+  },
+  upsertLanguage: {
+    name: 'upsertLanguage',
+    description:
+      'Add a language to the site registry, or change one that is registered (only the keys given). Name and direction default from the catalogue. Requires approval. The default language and the order are changed in Settings → Languages.',
+    parameters: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'BCP-47 code, e.g. "vi" or "pt-BR".' },
+        name: { type: 'string' },
+        direction: { type: 'string', enum: ['ltr', 'rtl'] },
+        enabled: { type: 'boolean', description: 'A disabled language is kept but not served.' },
+        fallback: { type: 'array', items: { type: 'string' }, description: 'Codes tried in order when this language has no value; the default language is tried last.' },
+      },
+      required: ['code'],
+    },
+    requiredCapabilities: ['config:write'],
+  },
   listTranslations: {
     name: 'listTranslations',
     description: 'List i18n translation strings, optionally filtered by namespace/language.',

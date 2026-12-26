@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-12-17T11:36:25.141Z
+version: 10
+lastUpdated: 2026-12-26T21:32:58.791Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 639adcba964bbd5a
+sourceHash: 197fd31265eb269f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T11:36:25.141Z
-codeVerifiedHash: 639adcba964bbd5a
+codeVerified: 2026-12-26T21:32:58.791Z
+codeVerifiedHash: 197fd31265eb269f
 codeVerifiedClaims: 10
 ---
 
@@ -106,6 +106,7 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 | `listUsers` / `inviteUser` / `updateUser` / `removeUser` | `users:read`/`write`/`delete` | safe / dangerous (`remove` irreversible) |
 | `listTeams` / `createTeam` / `deleteTeam` / `addTeamMember` / `removeTeamMember` | `teams:read`/`write`/`delete` | safe / dangerous |
 | `listSettings`/`listTranslations`/`listWebhooks` + their create/update/delete | `config:read`/`write`/`delete` | safe / dangerous |
+| `listLanguages` / `upsertLanguage` (#1362) | `config:read` / `config:write` | an toàn / nguy hiểm (chờ duyệt dưới autopilot; MCP cần admin, như các lệnh ghi `/api/v1/languages` chỉ dành cho admin) |
 | `listExtensions` / `installExtension` / `updateExtension` / `uninstallExtension` | `extensions:read`/`write`/`delete` | safe / dangerous |
 | `listDeploymentTargets` / `listDeployments` / `getDeploymentStatus` / `triggerDeployment` | `deployments:read` / `deployments:write` | safe / dangerous (`trigger` gated by HITL below autopilot) |
 | `listCdcSubscriptions` / `getCdcSubscriptionStatus` / `createCdcSubscription` / `replayCdcSubscription` / `deleteCdcSubscription` | `cdc:manage` | reads safe; `create`/`replay`/`delete` are control-plane → HITL below autopilot. `create`/`replay` carry an explicit `dangerous` flag, `delete` via the `delete` name prefix — so the agent/MCP path matches the admin-only `/api/v1/cdc` REST surface |

@@ -69,6 +69,7 @@ describe('governed risk classification', () => {
     'createTranslation',
     'updateTranslation',
     'deleteTranslation',
+    'upsertLanguage',
     'createWebhook',
     'updateWebhook',
     'deleteWebhook',
@@ -93,6 +94,7 @@ describe('governed risk classification', () => {
     'listTeams',
     'listSettings',
     'listTranslations',
+    'listLanguages',
     'listWebhooks',
     'listExtensions',
   ];

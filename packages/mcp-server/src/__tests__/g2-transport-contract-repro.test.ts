@@ -365,7 +365,8 @@ describe('G2 regression · governed tools route through the harness', () => {
     // 27 → 37: six tools gained canonical contracts; P2 repairs the shared
     // REST gates and CDC payload mode for the remaining four candidates.
     // 37 → 39: `ask_user` / `get_user_answer` (#710, B208), harness-only.
-    expect(Object.keys(GOVERNED_TOOLS)).toHaveLength(39);
+    // 39 → 41: `list_languages` / `upsert_language` (#1362), language registry.
+    expect(Object.keys(GOVERNED_TOOLS)).toHaveLength(41);
     expect(mutations.length).toBeGreaterThan(70);
 
     const byReason: Record<string, number> = {};
@@ -383,9 +384,9 @@ describe('G2 regression · governed tools route through the harness', () => {
     // run_panel and compile_intent are read-only query/preview tools.
     // The two tables partition the mutation inventory: nothing counted twice.
     expect(Object.keys(GOVERNED_TOOLS).filter((n) => UNGOVERNED_MUTATIONS[n] !== undefined)).toEqual([]);
-    // `get_user_answer` (#710) is the one governed tool that only reads.
+    // `get_user_answer` (#710) and `list_languages` (#1362) are the governed tools that only read.
     const governedReads = Object.keys(GOVERNED_TOOLS).filter((n) => !isMutationTool(n));
-    expect(governedReads).toEqual(['get_user_answer']);
+    expect(governedReads).toEqual(['get_user_answer', 'list_languages']);
     expect(Object.keys(GOVERNED_TOOLS).length - governedReads.length + Object.keys(UNGOVERNED_MUTATIONS).length).toBe(
       mutations.length,
     );
@@ -997,7 +998,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
      * tool **trong nhóm 63** vẫn XANH — kiểm âm `get_release` → `get_release_v2`
      * đi lọt. Tức nó khoá danh tính 98/161, không phải toàn registry.
      *
-     * Giờ `READ_GET_63` là tập khai báo tường minh, nên cả **161/161** tên đều
+     * Giờ `READ_GET_64` là tập khai báo tường minh, nên cả **161/161** tên đều
      * được khoá: đổi tên tool ở BẤT KỲ nhóm nào ⇒ membership/union đỏ; thêm/bớt
      * tool ⇒ union đỏ; xếp một tên vào hai nhóm ⇒ disjointness đỏ.
      */
@@ -1005,8 +1006,8 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
     const registry = (await client.listTools()).tools.map((t) => t.name);
     const registrySet = new Set(registry);
 
-    /** 41 mutation candidate map được (40 theo tên + 1 alias). */
-    const MAPPED_41 = [
+    /** 42 mutation candidate map được (41 theo tên + 1 alias); `upsert_language` thêm ở #1362. */
+    const MAPPED_42 = [
       'create_item', 'update_item', 'delete_item',
       'create_collection', 'delete_collection', 'delete_field',
       'create_relation', 'delete_relation',
@@ -1015,7 +1016,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
       'create_intent', 'delete_intent',
       'create_webhook', 'update_webhook', 'delete_webhook',
       'create_translation', 'update_translation', 'delete_translation',
-      'upsert_setting', 'delete_setting',
+      'upsert_setting', 'delete_setting', 'upsert_language',
       'create_cdc_subscription', 'delete_cdc_subscription', 'cdc_subscription_replay',
       'create_api_key', 'rotate_api_key', 'revoke_api_key',
       'invite_user', 'update_user', 'remove_user',
@@ -1059,10 +1060,10 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
      * một tool trong nhóm vẫn XANH (kiểm âm: `get_release` → `get_release_v2`).
      * Có tập tên rồi thì union so hai chiều và rename ở đây cũng đỏ.
      */
-    const READ_GET_63 = [
+    const READ_GET_64 = [
       'list_collections', 'get_collection', 'list_fields', 'list_items', 'get_item',
       'list_relations', 'list_presets', 'get_preset', 'get_effective_preset',
-      'list_preset_bookmarks', 'list_translations', 'get_translation', 'list_settings',
+      'list_preset_bookmarks', 'list_translations', 'get_translation', 'list_settings', 'list_languages',
       'get_setting', 'search', 'list_media', 'list_transform_presets', 'list_tm',
       'list_dashboards', 'get_dashboard', 'list_dashboard_panels', 'list_reviews',
       'list_releases', 'get_release', 'get_my_permissions', 'list_roles', 'get_role',
@@ -1078,20 +1079,20 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
     ];
 
     const sets: Array<[string, string[]]> = [
-      ['MAPPED_41', MAPPED_41],
+      ['MAPPED_42', MAPPED_42],
       ['UNMAPPED_48', UNMAPPED_48],
       ['PROVIDER_2', PROVIDER_2],
       ['READ_VIA_POST_7', READ_VIA_POST_7],
-      ['READ_GET_63', READ_GET_63],
+      ['READ_GET_64', READ_GET_64],
       ['HARNESS_ONLY_2', HARNESS_ONLY_2],
     ];
 
     // 1) Kích thước khai báo
-    expect(MAPPED_41).toHaveLength(41);
+    expect(MAPPED_42).toHaveLength(42);
     expect(UNMAPPED_48).toHaveLength(48);
     expect(PROVIDER_2).toHaveLength(2);
     expect(READ_VIA_POST_7).toHaveLength(7);
-    expect(READ_GET_63).toHaveLength(63);
+    expect(READ_GET_64).toHaveLength(64);
     expect(HARNESS_ONLY_2).toHaveLength(2);
 
     // 2) Uniqueness trong từng tập + membership trong registry THẬT
@@ -1117,7 +1118,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
     //    Trước đây nhóm 63 được lấy TỪ registry nên không khoá danh tính; giờ nó
     //    là tập khai báo, nên cả 161 tên đều có tập sở hữu.
     const classified = new Set(seen.keys());
-    expect(classified.size).toBe(41 + 48 + 2 + 7 + 63 + 2);
+    expect(classified.size).toBe(42 + 48 + 2 + 7 + 64 + 2);
 
     // 4a) registry ⊆ các tập: không tool nào của registry bị bỏ rơi.
     const unclassified = registry.filter((n) => !classified.has(n));
@@ -1129,11 +1130,11 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
     expect(ghosts, 'không tên khai báo nào được vắng mặt trong registry').toEqual([]);
 
     expect(classified.size).toBe(registry.length);
-    expect(registry).toHaveLength(163);
+    expect(registry).toHaveLength(165);
 
     // 5) Nhóm read-GET không được chứa động từ ghi — chốt nó thật là nhóm read.
     const writeVerb = /^(create|update|delete|upsert|remove|revoke|rotate|attach|detach|assign|install|uninstall|publish|apply|restore|approve|reject|submit|register|drop|refresh|pause|resume|scan|replay|run)_/;
-    expect(READ_GET_63.filter((n) => writeVerb.test(n))).toEqual([]);
+    expect(READ_GET_64.filter((n) => writeVerb.test(n))).toEqual([]);
   });
 
   it('S13b: tổng kiểm số học của bảng phân loại', () => {
@@ -1143,16 +1144,16 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
      * bằng chứng nằm ở S7 (REST target), R16 (không có alias), R17 (hai ca
      * trông-như-map-được thực chất không tương đương).
      */
-    const TOTAL = 163;
+    const TOTAL = 165; // +2 at #1362: list_languages (read), upsert_language (mapped mutation)
     const HARNESS_ONLY_N = 2; // ask_user + get_user_answer (#710, B208)
-    const READ_GET = 63;
+    const READ_GET = 64;
     const READ_VIA_POST_N = 7;
     const PROVIDER_ACTION_N = 2; // translate_text + compile_intent
-    const MUTATIONS = 89;
-    const MUTATION_MAPPED = 41; // 40 theo tên + 1 alias
+    const MUTATIONS = 90;
+    const MUTATION_MAPPED = 42; // 41 theo tên + 1 alias
     const MUTATION_UNMAPPED = 48;
 
-    // Tổng phải khớp: read(GET) + read(POST) + provider + mutation + harness-only = 163
+    // Tổng phải khớp: read(GET) + read(POST) + provider + mutation + harness-only = 165
     expect(READ_GET + READ_VIA_POST_N + PROVIDER_ACTION_N + MUTATIONS + HARNESS_ONLY_N).toBe(TOTAL);
     // Mutation phải chia hết thành mapped + unmapped
     expect(MUTATION_MAPPED + MUTATION_UNMAPPED).toBe(MUTATIONS);
