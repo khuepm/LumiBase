@@ -79,8 +79,8 @@ Không merge hay đổi nhánh nào dưới đây từ một session khác khi c
 
 ## 3. Quyết định cần chốt trước Sprint 1
 
-1. **Bản Forms nào được giữ.** Đề xuất giữ `epic/870-forms` (#1353): bản này có ba bản sửa bảo mật ngày 26/12. Bỏ bản sao E07 trong #1348.
-2. **Tách #1348.** Đề xuất tách theo epic (E01, E02, E03, E06, E11, E16, E21) thành các PR riêng, rồi bỏ version 2.7.0 khỏi PR này. 639 file trong một PR thì không ai review hết được.
+1. **Bản Forms nào được giữ — ĐÃ CHỐT (owner, 2026-12-26): giữ `epic/870-forms` (#1353).** Bỏ bản sao E07 trong #1348.
+2. **Tách #1348 — ĐÃ CHỐT (owner, 2026-12-26): tách theo epic** (E01, E02, E03, E06, E11, E16, E21) thành các PR riêng và bỏ version 2.7.0 khỏi PR này.
 3. **Thứ tự migration** (`main` đang ở `0094`). Đề xuất: `0095` #1355 (bảo mật) → `0096` #1349 → `0097`–`0098` #1353 forms → các PR tách từ #1348 lấy số kế tiếp, theo thứ tự merge. Số chỉ chốt lúc merge.
 4. **Năm quyết định owner ghi trong portfolio §3.5:**
    - người ký security review cho Forms;
