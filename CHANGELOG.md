@@ -42,13 +42,20 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Upgrade
 - Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`. Re-apply
   `packages/database/migrations/rls-policies.sql` after it.
-- Migration `0095` adds a unique index on installed extensions (`site_id`, `marketplace_slug`) and first deletes
-  duplicate installed copies. **Back up the database before it.** Per site and slug it keeps one copy: an enabled copy
-  before a disabled one, then the highest version, then the newest. The kept copy keeps its own granted capabilities;
-  grants on a deleted copy are not carried over, so grant them again if needed. Every deleted row is copied whole to
-  `lumibase_extensions_dedupe_0095` (`kept_id`, `removed_at`), a table created only when something is deleted, readable
-  by the database owner and `BYPASSRLS` roles; drop it once reviewed. `lumibase_agent_tools.extension_id` of a deleted
-  copy moves to the kept copy. The migration works with a non-superuser owner under `FORCE ROW LEVEL SECURITY`.
+- Migration `0095` adds a unique index on installed extensions (`site_id`, `marketplace_slug`). Where a site holds
+  duplicate installed copies it deletes all but one first. **Back up the database before it.**
+  - Kept copy, per site and slug: an enabled copy before a disabled one; then by version read as
+    `[v]MAJOR.MINOR.PATCH[-prerelease][+build]` (a version of that form before one that is not, higher numbers first, a
+    release before a pre-release of the same numbers); then the newest.
+  - The kept copy keeps its own granted capabilities. Grants on a deleted copy are not carried over; grant them again
+    if needed.
+  - Every deleted row is copied whole to `lumibase_extensions_dedupe_0095` (`kept_id`, `removed_at`, `row`). Tool rows
+    (`lumibase_agent_tools`) of a deleted copy move to the kept copy when it has no tool of that name, and to
+    `lumibase_agent_tools_dedupe_0095` otherwise. Both tables exist only when a row was copied, are readable by the
+    database owner and `BYPASSRLS` roles, and can be dropped once reviewed.
+  - It works with a non-superuser owner under `FORCE ROW LEVEL SECURITY`. Only with duplicates and such an owner it
+    takes an `ACCESS EXCLUSIVE` lock on `lumibase_extensions` until the migration run commits. It waits at most 30
+    seconds for a lock and otherwise fails without changing anything; run it again.
 - `POST /marketplace/publish` no longer accepts a slug that differs from the submitted one, and
   `POST /marketplace/submit` answers `200` when it replaces the account's earlier submission of the slug.
 - `GET /marketplace/submissions` returns at most 100 rows per request; read further pages with `page`.

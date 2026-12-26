@@ -155,6 +155,8 @@ function PublishDialog({ onClose }: { onClose: () => void }) {
     }));
   };
 
+  const slugLocked = Boolean(candidates.find((row) => row.id === form.extensionId)?.marketplaceSlug);
+
   const valid =
     form.extensionId &&
     /^[a-z0-9-]+$/.test(form.marketplaceSlug) &&
@@ -225,7 +227,8 @@ function PublishDialog({ onClose }: { onClose: () => void }) {
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="text-xs">
             <span className="mb-1 block text-muted-foreground">Marketplace slug *</span>
-            <input value={form.marketplaceSlug} onChange={set('marketplaceSlug')} placeholder="my-extension" className="w-full rounded-md border bg-background px-2 py-1.5 font-mono" />
+            {/* A submission is published under the slug it was submitted with: the API refuses another. */}
+            <input value={form.marketplaceSlug} onChange={set('marketplaceSlug')} readOnly={slugLocked} aria-readonly={slugLocked} placeholder="my-extension" className="w-full rounded-md border bg-background px-2 py-1.5 font-mono read-only:bg-muted read-only:text-muted-foreground" />
           </label>
           <label className="text-xs">
             <span className="mb-1 block text-muted-foreground">Publisher *</span>

@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-12-26T17:13:47.156Z
+version: 10
+lastUpdated: 2026-12-26T17:27:27.794Z
 sourceLang: vi
-contentHash: 7e310264095ff49b
-codeVerified: 2026-12-26T17:13:47.156Z
-codeVerifiedHash: 7e310264095ff49b
+contentHash: 61568f4c636b3be9
+codeVerified: 2026-12-26T17:27:27.794Z
+codeVerifiedHash: 61568f4c636b3be9
 codeVerifiedClaims: 36
 ---
 
@@ -153,7 +153,21 @@ Khi `POST /install`:
 
 Bản được cài là phiên bản đã publish mới nhất của slug. Mỗi site chỉ có một bản của một extension: cài lần thứ hai trả về `409 ALREADY_INSTALLED`. Unique index `extensions_site_marketplace_slug_uq` trên `(site_id, marketplace_slug)` (migration `0095`) bảo đảm điều này cả khi hai lần cài chạy cùng lúc.
 
-Migration `0095` xoá các bản cài trùng có từ trước. Sao lưu database trước khi chạy. Với mỗi site và slug, một bản được giữ lại: bản đang bật trước bản đang tắt, rồi bản có version cao nhất, rồi bản mới nhất. Bản được giữ lại giữ nguyên capability đã cấp của chính nó; capability đã cấp cho các bản bị xoá không được chuyển sang, hãy cấp lại nếu cần. Mỗi dòng bị xoá được chép nguyên vẹn vào bảng `lumibase_extensions_dedupe_0095` cùng `kept_id` (bản được giữ lại) và `removed_at`; bảng chỉ được tạo khi có dòng bị xoá, chỉ owner của database và role `BYPASSRLS` đọc được, và có thể drop sau khi đã xem. `lumibase_agent_tools.extension_id` trỏ tới bản bị xoá được chuyển sang bản được giữ lại. Migration chạy được với owner không phải superuser khi `lumibase_extensions` đang `FORCE ROW LEVEL SECURITY`.
+Migration `0095` thêm index trước. Nếu không có bản cài trùng thì nó dừng ở đó. Nếu có, nó xoá các bản trùng rồi thêm index. Sao lưu database trước khi chạy. Với mỗi site và slug, một bản được giữ lại, là bản đứng đầu theo thứ tự:
+
+1. Bản đang bật trước bản đang tắt.
+2. Version, đọc theo dạng `[v]MAJOR.MINOR.PATCH[-prerelease][+build]`: version đúng dạng này trước version không đúng dạng (ví dụ `latest`, `3.1` hoặc chuỗi rỗng); rồi `MAJOR`, `MINOR`, `PATCH` lớn hơn (so sánh theo số); rồi bản release trước bản pre-release có cùng ba số. Chữ `v` ở đầu và phần `+build` bị bỏ qua.
+3. Bản mới nhất theo `created_at`. Bước này cũng quyết định giữa hai bản pre-release cùng ba số và giữa các version không đúng dạng.
+4. `id` lớn nhất.
+
+Bản được giữ lại giữ nguyên capability đã cấp của chính nó; capability đã cấp cho các bản bị xoá không được chuyển sang, hãy cấp lại nếu cần. Không dòng nào bị mất:
+
+- Mỗi dòng extension bị xoá được chép nguyên vẹn (cột `row`, kiểu jsonb) vào bảng `lumibase_extensions_dedupe_0095` cùng `kept_id` (bản được giữ lại) và `removed_at`.
+- Dòng `lumibase_agent_tools` của bản bị xoá: với mỗi tên tool mà bản được giữ lại chưa có, dòng mới nhất được chuyển sang bản được giữ lại. Mọi dòng khác được chuyển vào bảng `lumibase_agent_tools_dedupe_0095` (cột `row`), để định nghĩa tool của bản được giữ lại vẫn là định nghĩa có hiệu lực.
+
+Hai bảng này chỉ được tạo khi có dòng để chép, chỉ owner của database và role `BYPASSRLS` đọc được, và có thể drop sau khi đã xem.
+
+Migration chạy được với owner không phải superuser khi `lumibase_extensions` đang `FORCE ROW LEVEL SECURITY`: chỉ trong trường hợp đó, và chỉ khi có bản trùng, nó bỏ `FORCE` trong transaction của mình rồi đặt lại, và giữ khoá `ACCESS EXCLUSIVE` trên bảng cho tới khi lượt migration commit. Migration chờ khoá tối đa 30 giây; nếu bảng đang bận, nó dừng với một lỗi nêu rõ lý do và không thay đổi gì, hãy chạy lại.
 
 ## Publish flow
 

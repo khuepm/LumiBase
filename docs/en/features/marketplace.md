@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-26T17:13:47.156Z
+version: 11
+lastUpdated: 2026-12-26T17:27:27.794Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 7e310264095ff49b
+sourceHash: 61568f4c636b3be9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:13:47.156Z
-codeVerifiedHash: 7e310264095ff49b
+codeVerified: 2026-12-26T17:27:27.794Z
+codeVerifiedHash: 61568f4c636b3be9
 codeVerifiedClaims: 36
 ---
 
@@ -156,7 +156,21 @@ On `POST /install`:
 
 The version installed is the newest published one for the slug. A site holds one copy of an extension: a second install answers `409 ALREADY_INSTALLED`. The unique index `extensions_site_marketplace_slug_uq` on `(site_id, marketplace_slug)` (migration `0095`) guarantees it even when two installs run at the same time.
 
-Migration `0095` deletes duplicate installed copies that already exist. Back up the database before running it. For each site and slug one copy stays: an enabled copy before a disabled one, then the highest version, then the newest. The copy that stays keeps its own granted capabilities; capabilities granted to the deleted copies are not carried over, grant them again if needed. Each deleted row is copied whole into the table `lumibase_extensions_dedupe_0095` with `kept_id` (the copy that stayed) and `removed_at`; the table is created only when a row is deleted, only the database owner and `BYPASSRLS` roles can read it, and it can be dropped once reviewed. `lumibase_agent_tools.extension_id` that pointed at a deleted copy is moved to the copy that stayed. The migration runs with a non-superuser owner while `lumibase_extensions` has `FORCE ROW LEVEL SECURITY`.
+Migration `0095` adds the index first. With no duplicate installed copies it stops there. Otherwise it deletes the duplicates and then adds the index. Back up the database before running it. For each site and slug one copy stays, the first in this order:
+
+1. An enabled copy before a disabled one.
+2. Version, read as `[v]MAJOR.MINOR.PATCH[-prerelease][+build]`: a version of this form before one that is not (for example `latest`, `3.1` or an empty string); then the higher `MAJOR`, `MINOR`, `PATCH` (compared as numbers); then a release before a pre-release with the same three numbers. A leading `v` and the `+build` part are ignored.
+3. The newest by `created_at`. This step also decides between two pre-releases with the same three numbers and between versions that are not of the form.
+4. The highest `id`.
+
+The copy that stays keeps its own granted capabilities; capabilities granted to the deleted copies are not carried over, grant them again if needed. No row is lost:
+
+- Each deleted extension row is copied whole (column `row`, jsonb) into the table `lumibase_extensions_dedupe_0095` with `kept_id` (the copy that stayed) and `removed_at`.
+- `lumibase_agent_tools` rows of a deleted copy: for each tool name the kept copy does not have yet, the newest row is moved to the kept copy. Every other row is moved into the table `lumibase_agent_tools_dedupe_0095` (column `row`), so the kept copy's tool definition stays the effective one.
+
+The two tables are created only when there is a row to copy, only the database owner and `BYPASSRLS` roles can read them, and they can be dropped once reviewed.
+
+The migration runs with a non-superuser owner while `lumibase_extensions` has `FORCE ROW LEVEL SECURITY`: only in that case, and only when there are duplicates, it lifts `FORCE` inside its transaction and puts it back, and holds an `ACCESS EXCLUSIVE` lock on the table until the migration run commits. The migration waits at most 30 seconds for a lock; when the table is busy it stops with an error that says so and changes nothing, run it again.
 
 ## Publish flow
 

@@ -98,8 +98,11 @@ describe('Marketplace publish', () => {
     await screen.findByRole('option', { name: 'My Hook 1.0.0' });
     expect(screen.queryByRole('option', { name: /Live Hook|Installed Hook/ })).toBeNull();
 
+    // Free until a row is picked; then locked to the slug the row was submitted with.
+    expect(screen.getByPlaceholderText('my-extension')).not.toHaveAttribute('readonly');
     fireEvent.change(screen.getByLabelText('Extension to publish'), { target: { value: 'ext_1' } });
     expect(screen.getByPlaceholderText('my-extension')).toHaveValue('my-hook');
+    expect(screen.getByPlaceholderText('my-extension')).toHaveAttribute('readonly');
     expect(screen.getByLabelText(/^Publisher \*/)).toHaveValue('acme');
     expect(screen.getByLabelText(/Bundle SHA-256/)).toHaveValue(SHA);
   });
