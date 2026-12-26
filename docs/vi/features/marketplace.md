@@ -1,10 +1,10 @@
 ---
-version: 8
-lastUpdated: 2026-12-26T16:43:40.805Z
+version: 9
+lastUpdated: 2026-12-26T17:13:47.156Z
 sourceLang: vi
-contentHash: e61e431d59d176f7
-codeVerified: 2026-12-26T16:43:40.805Z
-codeVerifiedHash: e61e431d59d176f7
+contentHash: 7e310264095ff49b
+codeVerified: 2026-12-26T17:13:47.156Z
+codeVerifiedHash: 7e310264095ff49b
 codeVerifiedClaims: 36
 ---
 
@@ -124,13 +124,19 @@ công khai cho tới khi moderator duyệt (`/submissions/:id/review`) **và** m
 `extensions:configure`.
 
 Giới hạn của `/submit`: slug tối đa 100 ký tự, `bundleUrl` và `repositoryUrl` tối đa
-2048 ký tự, tối đa 50 capability, mỗi capability tối đa 100 ký tự. Một tài khoản có
-tối đa 10 submission đang chờ duyệt; submission tiếp theo trả về
-`429 SUBMISSION_LIMIT` cho tới khi moderator duyệt hoặc từ chối một submission.
+2048 ký tự, tối đa 50 capability, mỗi capability tối đa 100 ký tự.
+
+Quy tắc của `/submit` về slug và số lượng (kiểm tra và ghi trong một transaction, có khoá theo tài khoản và theo slug):
+
+- Slug đã publish chỉ nhận submission từ tài khoản đã submit phiên bản đang publish (phiên bản tiếp theo của chính họ); tài khoản khác nhận `409 SLUG_TAKEN`.
+- Slug chưa publish mà tài khoản khác đang có submission `pending` hoặc `approved`: `409 SLUG_TAKEN`. Submission bị từ chối thì slug được dùng lại.
+- Mỗi tài khoản có một dòng chưa publish cho mỗi slug: submit lại slug đó sẽ thay dòng cũ (kể cả dòng đã `approved` hoặc `rejected`), đưa nó về `pending`, và trả về `200` thay cho `201`.
+- Mỗi tài khoản có tối đa 10 submission chưa publish ở trạng thái `pending` hoặc `approved`; submission tiếp theo trả về `429 SUBMISSION_LIMIT` cho tới khi một submission được publish hoặc bị từ chối.
+- Mỗi tài khoản giữ 20 submission `rejected` mới nhất; các dòng cũ hơn bị xoá ở lần submit kế tiếp.
 
 `GET /submissions` trả về từng trang, mới nhất trước: `status` là `pending` (mặc
 định), `approved` hoặc `rejected` (giá trị khác trả về `400`); `published=false` chỉ
-lấy dòng chưa publish, `published=true` chỉ lấy dòng đã publish; `page` bắt đầu từ 1,
+lấy dòng chưa publish, `published=true` chỉ lấy dòng đã publish; `page` bắt đầu từ 1 (tối đa 10000),
 `perPage` mặc định 50, tối đa 100. Response có `meta` gồm `page`, `perPage`, `total`
 và `totalPages`.
 
@@ -147,6 +153,8 @@ Khi `POST /install`:
 
 Bản được cài là phiên bản đã publish mới nhất của slug. Mỗi site chỉ có một bản của một extension: cài lần thứ hai trả về `409 ALREADY_INSTALLED`. Unique index `extensions_site_marketplace_slug_uq` trên `(site_id, marketplace_slug)` (migration `0095`) bảo đảm điều này cả khi hai lần cài chạy cùng lúc.
 
+Migration `0095` xoá các bản cài trùng có từ trước. Sao lưu database trước khi chạy. Với mỗi site và slug, một bản được giữ lại: bản đang bật trước bản đang tắt, rồi bản có version cao nhất, rồi bản mới nhất. Bản được giữ lại giữ nguyên capability đã cấp của chính nó; capability đã cấp cho các bản bị xoá không được chuyển sang, hãy cấp lại nếu cần. Mỗi dòng bị xoá được chép nguyên vẹn vào bảng `lumibase_extensions_dedupe_0095` cùng `kept_id` (bản được giữ lại) và `removed_at`; bảng chỉ được tạo khi có dòng bị xoá, chỉ owner của database và role `BYPASSRLS` đọc được, và có thể drop sau khi đã xem. `lumibase_agent_tools.extension_id` trỏ tới bản bị xoá được chuyển sang bản được giữ lại. Migration chạy được với owner không phải superuser khi `lumibase_extensions` đang `FORCE ROW LEVEL SECURITY`.
+
 ## Publish flow
 
 `POST /publish` yêu cầu:
@@ -156,14 +164,19 @@ Bản được cài là phiên bản đã publish mới nhất của slug. Mỗi
 - Signature + `publisherKeyId`.
 - Slug duy nhất + `publisher` info.
 
+Slug của `/publish` là slug của dòng được publish: nếu dòng đã có `marketplaceSlug` mà request gửi slug khác, `/publish` trả về `409 SLUG_MISMATCH`. Slug bắt đầu bằng `lumibase-` cần chữ ký official, giống như tên bắt đầu bằng `lumibase-`.
+
 Slug thuộc về publisher đã publish nó. Khi slug đã có phiên bản được publish, `/publish` trả về `409 SLUG_TAKEN` trừ khi phiên bản mới đến từ cùng publisher:
 
-- Các phiên bản đã publish có chữ ký đã verify: chữ ký mới cũng phải verify, bằng cùng `publisherKeyId`, hoặc bằng một key chưa bị revoke được đăng ký trong `lumibase_publisher_keys` với cùng `publisher` (đổi key).
+- Các phiên bản đã publish có chữ ký đã verify: chữ ký mới cũng phải verify, và đến từ cùng `publisherKeyId`, hoặc từ tài khoản đã submit một phiên bản đang publish (đổi key, kể cả key chỉ khai báo trong `MARKETPLACE_PUBLIC_KEYS`), hoặc từ một key chưa bị revoke có cùng `publisher` trong `lumibase_publisher_keys`.
 - Các phiên bản đã publish chưa từng được verify (chỉ có khi `LUMIBASE_EXT_SIGNATURE_POLICY=warn`): dòng được publish phải có cùng `submittedBy`.
+- Dòng không có `submittedBy` (được ghi thẳng vào DB) chỉ publish được dưới một slug đang có chủ bằng key của chủ.
+
+Việc kiểm tra và ghi chạy trong một transaction có khoá theo slug, nên hai dòng không thể cùng lúc nhận một slug còn trống.
 
 Chỉ moderator có permission `extensions:configure` được phép — cùng guard với `/submissions/:id/review`, vì publish ghi vào catalog global dùng chung cho mọi tenant.
 
-Trong Studio, hộp thoại **Publish extension** liệt kê các submission đã duyệt mà chưa publish, và điền sẵn slug, publisher cùng SHA-256 đã gửi. Studio chưa có màn hình duyệt submission; hãy duyệt bằng `/submissions/:id/review`.
+Trong Studio, hộp thoại **Publish extension** liệt kê các submission đã duyệt mà chưa publish (đọc tối đa 1000 dòng), và điền sẵn slug, publisher cùng SHA-256 đã gửi. Khi không có submission nào, ô chọn bị khoá với mục "No item" và có hướng dẫn bên dưới. Studio chưa có màn hình duyệt submission; hãy duyệt bằng `/submissions/:id/review`.
 
 ## Roadmap
 

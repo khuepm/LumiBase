@@ -15,7 +15,7 @@
 
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Database } from '@lumibase/database';
-import { extensions } from '@lumibase/database';
+import { extensions, extensionsSiteSlugConflict } from '@lumibase/database';
 import type { Bindings } from '../env';
 import { ExtensionVerifierService } from './extension-verifier';
 import { OFFICIAL_EXTENSIONS } from '../modules/setup/official-extensions';
@@ -116,7 +116,7 @@ export async function reconcileOfficialExtensions(
       })
         // A concurrent reconcile or a manual install of the slug got there
         // first (unique index `extensions_site_marketplace_slug_uq`).
-        .onConflictDoNothing()
+        .onConflictDoNothing(extensionsSiteSlugConflict)
         .returning({ id: extensions.id });
       if (inserted.length === 0) {
         skipped += 1;

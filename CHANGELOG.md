@@ -17,12 +17,15 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - Marketplace: a bundle that cannot be downloaded is reported as `BUNDLE_UNAVAILABLE` instead of a bad signature.
 - Marketplace: two installs of one extension running at the same time no longer leave two rows on the site; a unique
   index refuses the second.
-- Marketplace: `POST /marketplace/publish` answers `409 SLUG_TAKEN` for a slug that another publisher has published.
+- Marketplace: `POST /marketplace/publish` answers `409 SLUG_TAKEN` for a slug that another publisher has published,
+  `409 SLUG_MISMATCH` for a slug other than the one the row was submitted under, and holds a `lumibase-` slug to an
+  official signature. Two rows can no longer take one free slug at the same time.
 - Marketplace: `GET /marketplace/submissions` is paged (`page`, `perPage`, at most 100 rows) and takes
-  `published=true|false`; `POST /marketplace/submit` bounds its string lengths and answers `429 SUBMISSION_LIMIT` when
-  the account already has 10 submissions waiting for review.
-- Sending domains: adding a domain or rotating its DKIM key on a deployment without `ENCRYPTION_KEY` answers
-  `503 KEYS_NOT_CONFIGURED` instead of `500`.
+  `published=true|false`. `POST /marketplace/submit` bounds its string lengths, keeps one unpublished row per account
+  and slug (a repeat replaces it and answers `200`), refuses a slug in another account's open submission, and answers
+  `429 SUBMISSION_LIMIT` when the account already has 10 submissions waiting for review or publication.
+- Studio: the **Publish extension** dialog reads every page of approved submissions and shows a disabled "No item"
+  entry with a hint when there is none.
 - **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
   seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
   could arrive reversed; on a database whose time zone is not UTC events arrived hours late. A subscription that had
@@ -39,8 +42,15 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Upgrade
 - Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`. Re-apply
   `packages/database/migrations/rls-policies.sql` after it.
-- Migration `0095` adds a unique index on installed extensions (`site_id`, `marketplace_slug`). Where a site holds
-  several copies of one marketplace extension, it keeps one (an enabled copy first, then the oldest) and deletes the rest.
+- Migration `0095` adds a unique index on installed extensions (`site_id`, `marketplace_slug`) and first deletes
+  duplicate installed copies. **Back up the database before it.** Per site and slug it keeps one copy: an enabled copy
+  before a disabled one, then the highest version, then the newest. The kept copy keeps its own granted capabilities;
+  grants on a deleted copy are not carried over, so grant them again if needed. Every deleted row is copied whole to
+  `lumibase_extensions_dedupe_0095` (`kept_id`, `removed_at`), a table created only when something is deleted, readable
+  by the database owner and `BYPASSRLS` roles; drop it once reviewed. `lumibase_agent_tools.extension_id` of a deleted
+  copy moves to the kept copy. The migration works with a non-superuser owner under `FORCE ROW LEVEL SECURITY`.
+- `POST /marketplace/publish` no longer accepts a slug that differs from the submitted one, and
+  `POST /marketplace/submit` answers `200` when it replaces the account's earlier submission of the slug.
 - `GET /marketplace/submissions` returns at most 100 rows per request; read further pages with `page`.
 
 ## [2.6.1] - 2026-12-25

@@ -483,6 +483,16 @@ export const extensions = pgTable(
 );
 
 /**
+ * The partial unique index `extensions_site_marketplace_slug_uq`, as an
+ * ON CONFLICT target: only a second copy of the slug on the site is absorbed,
+ * any other violation still raises.
+ */
+export const extensionsSiteSlugConflict = {
+  target: [extensions.siteId, extensions.marketplaceSlug],
+  where: sql`"site_id" is not null and "marketplace_slug" is not null`,
+};
+
+/**
  * Publisher signing keys registry. Merged with the `MARKETPLACE_PUBLIC_KEYS`
  * env map at verification time, with DB rows overriding env for the `official`
  * and `revoked` flags (a tampered env var cannot mark a key official or

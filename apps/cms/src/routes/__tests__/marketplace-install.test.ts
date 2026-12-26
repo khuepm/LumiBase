@@ -118,15 +118,26 @@ describe('marketplace publish: slug ownership', () => {
   };
   const target: Row = { ...listing('2.0.0'), id: 'ext_new', publishedAt: null, submissionStatus: 'approved', submittedBy: 'user_2' };
   const holder = (over: Row): Row => ({ ...listing('1.0.0'), id: 'ext_old', submittedBy: 'user_1', ...over });
+  type Key = { publicKeyPem: string; publisher: string; official: boolean; revoked: boolean };
+  const key = (publisher: string, revoked = false): Key => ({ publicKeyPem: 'pem', publisher, official: false, revoked });
+  /** A key that exists only in MARKETPLACE_PUBLIC_KEYS: `resolveKey` names it after its id. */
+  const envKeys: Record<string, Key> = { key_old: key('key_old'), key_new: key('key_new') };
 
-  /** Selects in order: target row, rows holding the slug, registry keys, installed copies. */
-  function makePublishApp(answers: Row[][], verified: boolean) {
-    vi.spyOn(ExtensionVerifierService.prototype, 'verifyByMetadata').mockResolvedValue(
+  /** Selects in order: target row, rows holding the slug, installed copies. */
+  function makePublishApp(answers: Row[][], verified: boolean, keys: Record<string, Key> = envKeys, request: Row = body) {
+    const verify = vi.spyOn(ExtensionVerifierService.prototype, 'verifyByMetadata').mockResolvedValue(
       verified ? { ok: true, reason: 'ok', isOfficial: false } : { ok: false, reason: 'bad-signature', isOfficial: false },
     );
+    vi.spyOn(ExtensionVerifierService.prototype, 'resolveKey').mockImplementation(async (id) => keys[id] ?? null);
     const updates: Row[] = [];
+    const locks: unknown[] = [];
     const db = {
       select: () => ({ from: () => ({ where: () => Promise.resolve(answers.shift() ?? []) }) }),
+      execute: (query: unknown) => {
+        locks.push(query);
+        return Promise.resolve([]);
+      },
+      transaction: (run: (tx: unknown) => unknown) => run(db),
       update: () => ({
         set: (patch: Row) => ({
           where: () => ({
@@ -150,25 +161,48 @@ describe('marketplace publish: slug ownership', () => {
     const publish = async () => {
       const res = await app.request(
         '/marketplace/publish',
-        { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } },
+        { method: 'POST', body: JSON.stringify(request), headers: { 'Content-Type': 'application/json' } },
         // `warn`: an unverified signature does not stop the publish on its own.
         { LUMIBASE_EXT_SIGNATURE_POLICY: 'warn' },
       );
       return { status: res.status, body: (await res.json()) as { errors?: Array<{ code: string }> } };
     };
-    return { publish, updates };
+    return { publish, updates, locks, verify };
   }
 
   const verifiedAt = new Date('2026-12-01T00:00:00.000Z');
 
-  it('publishes a slug nobody holds', async () => {
-    const { publish, updates } = makePublishApp([[target], []], true);
+  it('publishes a slug nobody holds, under a lock on the slug', async () => {
+    const { publish, updates, locks } = makePublishApp([[target], []], true);
     expect((await publish()).status).toBe(200);
     expect(updates).toHaveLength(1);
+    expect(locks).toHaveLength(1);
+  });
+
+  it('refuses a slug other than the one the row was submitted under', async () => {
+    const { publish, updates, verify } = makePublishApp([[{ ...target, marketplaceSlug: 'something-else' }]], true);
+    const res = await publish();
+    expect(res.status).toBe(409);
+    expect(res.body.errors?.[0]?.code).toBe('SLUG_MISMATCH');
+    expect(verify).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
+  });
+
+  it('holds a reserved slug to an official signature, whatever the name', async () => {
+    const { publish, updates } = makePublishApp(
+      [[{ ...target, marketplaceSlug: null }]],
+      true,
+      envKeys,
+      { ...body, marketplaceSlug: 'lumibase-pageview-counter' },
+    );
+    const res = await publish();
+    expect(res.status).toBe(400);
+    expect(res.body.errors?.[0]?.code).toBe('RESERVED_NAMESPACE');
+    expect(updates).toEqual([]);
   });
 
   it('refuses a slug held by another publisher key', async () => {
-    const { publish, updates } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_old' })], []], true);
+    const { publish, updates } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_old' })]], true);
     const res = await publish();
     expect(res.status).toBe(409);
     expect(res.body.errors?.[0]?.code).toBe('SLUG_TAKEN');
@@ -187,20 +221,25 @@ describe('marketplace publish: slug ownership', () => {
     expect(updates).toHaveLength(1);
   });
 
+  it('accepts a rotated key that exists only in the env map, from the account that holds the slug', async () => {
+    const mine = holder({ verifiedAt, publisherKeyId: 'key_old', submittedBy: 'user_2' });
+    expect((await makePublishApp([[target], [mine]], true).publish()).status).toBe(200);
+    // The same rotation without a signature that verifies proves nothing.
+    expect((await makePublishApp([[target], [mine]], false).publish()).status).toBe(409);
+  });
+
   it('accepts a rotated key registered under the same publisher', async () => {
-    const registry = [
-      { keyId: 'key_old', publisher: 'Acme', revoked: true },
-      { keyId: 'key_new', publisher: 'Acme', revoked: false },
-    ];
-    const { publish } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_old' })], registry], true);
+    const keys = { key_old: key('Acme', true), key_new: key('Acme') };
+    const { publish } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_old' })]], true, keys);
     expect((await publish()).status).toBe(200);
   });
 
   it.each([
-    ['another publisher', [{ keyId: 'key_old', publisher: 'Acme', revoked: false }, { keyId: 'key_new', publisher: 'Mallory', revoked: false }]],
-    ['a revoked key', [{ keyId: 'key_old', publisher: 'Acme', revoked: false }, { keyId: 'key_new', publisher: 'Acme', revoked: true }]],
-  ])('refuses a key registered under %s', async (_label, registry) => {
-    const { publish, updates } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_old' })], registry], true);
+    ['another publisher', { key_old: key('Acme'), key_new: key('Mallory') }],
+    ['a revoked key', { key_old: key('Acme'), key_new: key('Acme', true) }],
+    ['no known key', { key_old: key('Acme') }],
+  ])('refuses a key registered under %s', async (_label, keys) => {
+    const { publish, updates } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_old' })]], true, keys);
     expect((await publish()).status).toBe(409);
     expect(updates).toEqual([]);
   });
@@ -212,5 +251,14 @@ describe('marketplace publish: slug ownership', () => {
 
     const same = makePublishApp([[target], [holder({ verifiedAt: null, publisherKeyId: null, submittedBy: 'user_2' })]], false);
     expect((await same.publish()).status).toBe(200);
+  });
+
+  it('does not treat two rows without a submitter as the same publisher', async () => {
+    const { publish, updates } = makePublishApp(
+      [[{ ...target, submittedBy: null }], [holder({ verifiedAt: null, publisherKeyId: null, submittedBy: null })]],
+      false,
+    );
+    expect((await publish()).status).toBe(409);
+    expect(updates).toEqual([]);
   });
 });

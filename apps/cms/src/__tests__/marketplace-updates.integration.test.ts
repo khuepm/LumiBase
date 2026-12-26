@@ -392,40 +392,109 @@ describe('Marketplace Versioning & Updates — integration', () => {
     expect((await get('status=everything')).status).toBe(400);
   });
 
-  it('caps pending submissions per submitter', async () => {
+  const submitReq = (slug: string, version = '1.0.0') =>
+    app.request(
+      '/api/v1/marketplace/submit',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'One More', version, type: 'module', marketplaceSlug: slug, bundleUrl: `https://cdn.example/${slug}.js` }),
+      },
+      PUBLISH_ENV,
+    );
+
+  it('survives a page number far past the end', async () => {
+    if (!canConnect) return;
+    const { userId } = await seedAdmin('mod@example.com');
+    actingUserId = userId;
+    await seedDraft({ submissionStatus: 'pending', submittedBy: userId });
+    const res = await app.request('/api/v1/marketplace/submissions?page=99999999999999999999&perPage=100', {}, PUBLISH_ENV);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { data: unknown[]; meta: { total: number } })).toMatchObject({ data: [], meta: { total: 1 } });
+  });
+
+  it('caps open submissions per submitter', async () => {
     if (!canConnect) return;
     const { userId } = await seedAdmin('author@example.com');
     const [other] = await db.insert(users).values({ email: 'other@example.com', status: 'active' }).returning();
     actingUserId = userId;
-    for (let i = 0; i < 10; i += 1) {
+    for (let i = 0; i < 9; i += 1) {
       await seedDraft({ marketplaceSlug: `mine-${i}`, submissionStatus: 'pending', submittedBy: userId });
     }
-    const submit = () =>
-      app.request(
-        '/api/v1/marketplace/submit',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            name: 'One More', version: '1.0.0', type: 'module', marketplaceSlug: 'one-more', bundleUrl: 'https://cdn.example/one-more.js',
-          }),
-        },
-        PUBLISH_ENV,
-      );
-    expect((await submit()).status).toBe(429);
+    // An approved row that is not published yet still occupies a slot.
+    await seedDraft({ marketplaceSlug: 'mine-9', submissionStatus: 'approved', submittedBy: userId });
+    expect((await submitReq('one-more')).status).toBe(429);
+    // Replacing one of the ten is not an eleventh.
+    expect((await submitReq('mine-3', '1.0.1')).status).toBe(200);
 
     // Another account is not affected, and a reviewed submission frees a slot.
     actingUserId = other!.id;
-    expect((await submit()).status).toBe(201);
+    expect((await submitReq('theirs')).status).toBe(201);
     actingUserId = userId;
     await db
       .update(extensions)
       .set({ submissionStatus: 'rejected' })
       .where(eq(extensions.marketplaceSlug, 'mine-0'));
-    expect((await submit()).status).toBe(201);
+    expect((await submitReq('one-more')).status).toBe(201);
+  });
+
+  it('holds the cap when many submissions arrive at once', async () => {
+    if (!canConnect) return;
+    const { userId } = await seedAdmin('burst@example.com');
+    actingUserId = userId;
+    const responses = await Promise.all(Array.from({ length: 20 }, (_, i) => submitReq(`burst-${i}`)));
+    const statuses = responses.map((r) => r.status);
+    expect(statuses.filter((status) => status === 201)).toHaveLength(10);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(10);
+    const rows = await db.select().from(extensions).where(eq(extensions.submittedBy, userId));
+    expect(rows).toHaveLength(10);
+  });
+
+  it('keeps one row per submitter and slug, and one open submission per slug', async () => {
+    if (!canConnect) return;
+    const { userId: first } = await seedAdmin('first@example.com');
+    const { userId: second } = await seedAdmin('second@example.com');
+    actingUserId = first;
+    const responses = await Promise.all([submitReq('same-slug'), submitReq('same-slug', '1.0.1'), submitReq('same-slug', '1.0.2')]);
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 200, 201]);
+    expect(await db.select().from(extensions).where(eq(extensions.marketplaceSlug, 'same-slug'))).toHaveLength(1);
+
+    actingUserId = second;
+    expect((await submitReq('same-slug')).status).toBe(409);
+
+    // Rejected submissions are kept, the newest 20 per account.
+    actingUserId = first;
+    for (let i = 0; i < 25; i += 1) {
+      await seedDraft({
+        marketplaceSlug: `old-${i}`, submissionStatus: 'rejected', submittedBy: first,
+        installedAt: new Date(Date.UTC(2026, 0, 1 + i)),
+      });
+    }
+    expect((await submitReq('fresh')).status).toBe(201);
+    const rejected = await db
+      .select()
+      .from(extensions)
+      .where(and(eq(extensions.submittedBy, first), eq(extensions.submissionStatus, 'rejected')));
+    expect(rejected.map((r) => r.marketplaceSlug).sort()).toEqual(Array.from({ length: 20 }, (_, i) => `old-${i + 5}`).sort());
   });
 
   // ── A published slug stays with its publisher ──────────────────────────────
+
+  function publishAs(extensionId: string, marketplaceSlug: string) {
+    return app.request(
+      '/api/v1/marketplace/publish',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          extensionId, marketplaceSlug, publisher: 'Acme Corp', signature: 'sig-abc-123', signatureAlg: 'ed25519',
+          publisherKeyId: 'acme-key-2025', bundleSha256: 'a'.repeat(64),
+        }),
+      },
+      PUBLISH_ENV,
+    );
+  }
+  const errorCode = async (res: Response) => ((await res.json()) as { errors: Array<{ code: string }> }).errors[0]!.code;
 
   it('refuses to publish under a slug another submitter already published', async () => {
     if (!canConnect) return;
@@ -433,20 +502,60 @@ describe('Marketplace Versioning & Updates — integration', () => {
     const { userId: intruder } = await seedAdmin('intruder@example.com');
     await seedDraft({ version: '1.0.0', submissionStatus: 'approved', submittedBy: owner, publishedAt: new Date() });
 
-    // The intruder's approved submission sits under another slug; /publish
-    // takes the slug from the request body.
+    // The intruder's approved submission sits under another slug: the request
+    // cannot move it onto the owner's.
     const theirs = await seedDraft({ version: '9.0.0', marketplaceSlug: 'something-else', submissionStatus: 'approved', submittedBy: intruder });
     actingUserId = intruder;
-    const refused = await publishReq(theirs);
+    const moved = await publishAs(theirs, 'analytics-tool');
+    expect(moved.status).toBe(409);
+    expect(await errorCode(moved)).toBe('SLUG_MISMATCH');
+    // Nor can they submit the owner's slug ...
+    expect((await submitReq('analytics-tool', '9.0.0')).status).toBe(409);
+    // ... and a row that carries it anyway (written before these checks) stays out.
+    const planted = await seedDraft({ version: '9.0.1', submissionStatus: 'approved', submittedBy: intruder });
+    const refused = await publishAs(planted, 'analytics-tool');
     expect(refused.status).toBe(409);
-    expect(((await refused.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('SLUG_TAKEN');
-    const [row] = await db.select().from(extensions).where(eq(extensions.id, theirs));
-    expect(row!.publishedAt).toBeNull();
-    expect(row!.marketplaceSlug).toBe('something-else');
+    expect(await errorCode(refused)).toBe('SLUG_TAKEN');
+    for (const id of [theirs, planted]) {
+      const [row] = await db.select().from(extensions).where(eq(extensions.id, id));
+      expect(row!.publishedAt).toBeNull();
+    }
 
-    // The owner's next version goes through.
-    const next = await seedDraft({ version: '1.1.0', marketplaceSlug: 'analytics-tool-next', submissionStatus: 'approved', submittedBy: owner });
+    // The owner submits and publishes the next version under the same slug.
     actingUserId = owner;
-    expect((await publishReq(next)).status).toBe(200);
+    const submitted = await submitReq('analytics-tool', '1.1.0');
+    expect(submitted.status).toBe(201);
+    const next = ((await submitted.json()) as { data: { id: string } }).data.id;
+    expect((await publishAs(next, 'analytics-tool')).status).toBe(409); // still pending
+    await db.update(extensions).set({ submissionStatus: 'approved' }).where(eq(extensions.id, next));
+    expect((await publishAs(next, 'analytics-tool')).status).toBe(200);
+  });
+
+  it('lets one of two rows take a free slug when both are published at once', async () => {
+    if (!canConnect) return;
+    const { userId: one } = await seedAdmin('one@example.com');
+    const { userId: two } = await seedAdmin('two@example.com');
+    const a = await seedDraft({ submissionStatus: 'approved', submittedBy: one });
+    const b = await seedDraft({ submissionStatus: 'approved', submittedBy: two });
+    actingUserId = one;
+    const responses = await Promise.all([publishAs(a, 'analytics-tool'), publishAs(b, 'analytics-tool')]);
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+    const live = await db
+      .select()
+      .from(extensions)
+      .where(and(eq(extensions.marketplaceSlug, 'analytics-tool'), sql`${extensions.publishedAt} is not null`));
+    expect(live).toHaveLength(1);
+  });
+
+  it('does not publish a reserved slug without an official signature', async () => {
+    if (!canConnect) return;
+    const { userId } = await seedAdmin('mod@example.com');
+    actingUserId = userId;
+    // A row that was never given a slug: the request names a reserved one.
+    const id = await seedDraft({ marketplaceSlug: null, submissionStatus: 'approved', submittedBy: userId });
+    const res = await publishAs(id, 'lumibase-pageview-counter');
+    expect(res.status).toBe(400);
+    const [row] = await db.select().from(extensions).where(eq(extensions.id, id));
+    expect(row!.publishedAt).toBeNull();
   });
 });

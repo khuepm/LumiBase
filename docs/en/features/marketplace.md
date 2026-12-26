@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-12-26T16:43:40.805Z
+version: 10
+lastUpdated: 2026-12-26T17:13:47.156Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: e61e431d59d176f7
+sourceHash: 7e310264095ff49b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T16:43:40.805Z
-codeVerifiedHash: e61e431d59d176f7
+codeVerified: 2026-12-26T17:13:47.156Z
+codeVerifiedHash: 7e310264095ff49b
 codeVerifiedClaims: 36
 ---
 
@@ -127,13 +127,19 @@ it (`/submissions/:id/review`) **and** a signed bundle is published via
 `/publish`. Moderation endpoints require the `extensions:configure` permission.
 
 Limits of `/submit`: a slug of at most 100 characters, `bundleUrl` and `repositoryUrl` of at most
-2048 characters, at most 50 capabilities of at most 100 characters each. An account has
-at most 10 submissions waiting for review; the next one answers
-`429 SUBMISSION_LIMIT` until a moderator approves or rejects one.
+2048 characters, at most 50 capabilities of at most 100 characters each.
+
+Rules of `/submit` for slugs and counts (checked and written in one transaction, under a lock per account and per slug):
+
+- A published slug only takes a submission from the account that submitted a published version (their own next version); any other account gets `409 SLUG_TAKEN`.
+- An unpublished slug for which another account has a `pending` or `approved` submission: `409 SLUG_TAKEN`. A rejected submission frees the slug.
+- An account has one unpublished row per slug: submitting the slug again replaces the earlier row (an `approved` or `rejected` one included), sends it back to `pending`, and answers `200` instead of `201`.
+- An account has at most 10 unpublished submissions in `pending` or `approved`; the next one answers `429 SUBMISSION_LIMIT` until one is published or rejected.
+- An account keeps its 20 newest `rejected` submissions; older ones are deleted on the next submit.
 
 `GET /submissions` answers a page at a time, newest first: `status` is `pending` (the
 default), `approved` or `rejected` (any other value answers `400`); `published=false` keeps
-only rows that are not published yet, `published=true` only published ones; `page` starts at 1,
+only rows that are not published yet, `published=true` only published ones; `page` starts at 1 (at most 10000),
 `perPage` defaults to 50 and is capped at 100. The response carries a `meta` with `page`, `perPage`, `total`
 and `totalPages`.
 
@@ -150,6 +156,8 @@ On `POST /install`:
 
 The version installed is the newest published one for the slug. A site holds one copy of an extension: a second install answers `409 ALREADY_INSTALLED`. The unique index `extensions_site_marketplace_slug_uq` on `(site_id, marketplace_slug)` (migration `0095`) guarantees it even when two installs run at the same time.
 
+Migration `0095` deletes duplicate installed copies that already exist. Back up the database before running it. For each site and slug one copy stays: an enabled copy before a disabled one, then the highest version, then the newest. The copy that stays keeps its own granted capabilities; capabilities granted to the deleted copies are not carried over, grant them again if needed. Each deleted row is copied whole into the table `lumibase_extensions_dedupe_0095` with `kept_id` (the copy that stayed) and `removed_at`; the table is created only when a row is deleted, only the database owner and `BYPASSRLS` roles can read it, and it can be dropped once reviewed. `lumibase_agent_tools.extension_id` that pointed at a deleted copy is moved to the copy that stayed. The migration runs with a non-superuser owner while `lumibase_extensions` has `FORCE ROW LEVEL SECURITY`.
+
 ## Publish flow
 
 `POST /publish` requires:
@@ -159,14 +167,19 @@ The version installed is the newest published one for the slug. A site holds one
 - A signature + `publisherKeyId`.
 - A unique slug + `publisher` info.
 
+The slug of `/publish` is the slug of the row being published: when the row already has a `marketplaceSlug` and the request sends another, `/publish` answers `409 SLUG_MISMATCH`. A slug that starts with `lumibase-` needs an official signature, the same as a name that starts with `lumibase-`.
+
 A slug belongs to the publisher that published it. Once a slug has a published version, `/publish` answers `409 SLUG_TAKEN` unless the new version comes from the same publisher:
 
-- Published versions with a verified signature: the new signature must verify too, with the same `publisherKeyId`, or with a non-revoked key registered in `lumibase_publisher_keys` under the same `publisher` (key rotation).
+- Published versions with a verified signature: the new signature must verify too, and come from the same `publisherKeyId`, or from the account that submitted a published version (key rotation, including a key declared only in `MARKETPLACE_PUBLIC_KEYS`), or from a non-revoked key with the same `publisher` in `lumibase_publisher_keys`.
 - Published versions that were never verified (only with `LUMIBASE_EXT_SIGNATURE_POLICY=warn`): the row being published must have the same `submittedBy`.
+- A row without `submittedBy` (written straight into the DB) is published under a held slug only with the holder's key.
+
+The check and the write run in one transaction under a lock per slug, so two rows cannot take a free slug at the same time.
 
 Only a moderator with the `extensions:configure` permission is allowed — the same gate as `/submissions/:id/review`, since publishing writes the shared global catalog every tenant reads.
 
-In Studio, the **Publish extension** dialog lists approved submissions that are not published yet, and fills in the slug, publisher and submitted SHA-256. Studio has no screen for reviewing submissions yet; use `/submissions/:id/review`.
+In Studio, the **Publish extension** dialog lists approved submissions that are not published yet (it reads at most 1000 rows), and fills in the slug, publisher and submitted SHA-256. When there is none, the select is locked with a "No item" entry and a hint below it. Studio has no screen for reviewing submissions yet; use `/submissions/:id/review`.
 
 ## Roadmap
 
