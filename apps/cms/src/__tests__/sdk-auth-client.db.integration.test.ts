@@ -176,7 +176,10 @@ describe.skipIf(!hasDbIntegrationUrl)('SDK auth client against the real CMS (Pos
     await expect(auth.mfa.totp.enroll({ password: 'wrong-password' })).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
     const { secret, otpauthUrl } = await auth.mfa.totp.enroll({ password: MEMBER.password });
     expect(otpauthUrl).toMatch(/^otpauth:\/\/totp\//);
-    const { recoveryCodes } = await auth.mfa.totp.confirm({ secret, code: await totp(secret) });
+    // One code for both uses below: computed twice, it changes when the test
+    // crosses a 30-second boundary, and the replay is then a valid new code.
+    const enrolmentCode = await totp(secret);
+    const { recoveryCodes } = await auth.mfa.totp.confirm({ secret, code: enrolmentCode });
     expect(recoveryCodes.length).toBeGreaterThan(0);
     await expect(auth.mfa.totp.status()).resolves.toMatchObject({ enabled: true });
     await auth.signOut();
@@ -190,7 +193,7 @@ describe.skipIf(!hasDbIntegrationUrl)('SDK auth client against the real CMS (Pos
     // A wrong code leaves the challenge usable (#1250); the enrolment code's
     // time step is spent (replay protection), so it is refused on its own.
     await expect(
-      auth.mfa.verifyTotp({ challengeToken: challenge.challenge.challengeToken, code: await totp(secret) }),
+      auth.mfa.verifyTotp({ challengeToken: challenge.challenge.challengeToken, code: enrolmentCode }),
     ).rejects.toMatchObject({ code: 'INVALID_CODE' });
     // The next time step signs in on the same challenge, which a right answer spends.
     const session = await auth.mfa.verifyTotp({
