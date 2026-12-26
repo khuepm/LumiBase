@@ -1,6 +1,6 @@
 import { patchSchema } from '../utils/patch-schema';
 import { translations, scopeSite } from '@lumibase/database';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
@@ -15,6 +15,9 @@ import {
   translationsToCsv,
   translationsToJson,
 } from '../services/translation-strings';
+import { parseTranslationsXliff, translationsToXliff } from '../services/translation-xliff';
+import { readLanguageRegistry } from '../services/language-registry';
+import { canonicalizeLanguageCode } from '@lumibase/contracts/field';
 
 export const translationsRouter = new Hono<AppEnv>();
 
@@ -71,22 +74,52 @@ translationsRouter.post('/bulk', async (c) => {
 });
 
 const exportQuerySchema = z.object({
-  format: z.enum(['json', 'csv']).default('json'),
+  format: z.enum(['json', 'csv', 'xliff12', 'xliff20']).default('json'),
   namespace: z.string().optional(),
   language: z.string().optional(),
+  /** XLIFF only: the language of `<source>`. Defaults to the site's default language. */
+  source: z.string().optional(),
 });
+
+const XLIFF_VERSION = { xliff12: '1.2', xliff20: '2.0' } as const;
 
 translationsRouter.get('/export', async (c) => {
   const query = exportQuerySchema.safeParse(c.req.query());
-  if (!query.success) return c.json({ errors: [{ code: 'VALIDATION', message: 'format must be "json" or "csv"' }] }, 400);
-  const { format, namespace, language } = query.data;
-  const rows = await c
-    .get('db')
+  if (!query.success) return c.json({ errors: [{ code: 'VALIDATION', message: 'format must be "json", "csv", "xliff12" or "xliff20"' }] }, 400);
+  const { format, namespace } = query.data;
+  const db = c.get('db');
+  const siteId = c.get('siteId');
+  const language = query.data.language ? (canonicalizeLanguageCode(query.data.language) ?? query.data.language) : undefined;
+  if (format === 'xliff12' || format === 'xliff20') {
+    // XLIFF is bilingual: one target language, read against one source language.
+    if (!language) return c.json({ errors: [{ code: 'VALIDATION', message: 'XLIFF export needs ?language= (the target language)' }] }, 400);
+    const source = query.data.source
+      ? (canonicalizeLanguageCode(query.data.source) ?? query.data.source)
+      : (await readLanguageRegistry(db, siteId)).defaultLanguage;
+    if (source === language) {
+      return c.json({ errors: [{ code: 'VALIDATION', message: `The target language "${language}" is the source language; pass ?source= with another language` }] }, 400);
+    }
+    const rows = await db
+      .select()
+      .from(translations)
+      .where(
+        and(
+          scopeSite(translations.siteId, siteId),
+          namespace ? eq(translations.namespace, namespace) : undefined,
+          inArray(translations.language, [source, language]),
+        ),
+      );
+    const xliff = translationsToXliff(rows, { version: XLIFF_VERSION[format], sourceLanguage: source, targetLanguage: language });
+    return c.json({
+      data: { format, filename: `translations.${source}-${language}.${format === 'xliff12' ? 'xlf' : 'xliff'}`, count: xliff.count, content: xliff.content },
+    });
+  }
+  const rows = await db
     .select()
     .from(translations)
     .where(
       and(
-        scopeSite(translations.siteId, c.get('siteId')),
+        scopeSite(translations.siteId, siteId),
         namespace ? eq(translations.namespace, namespace) : undefined,
         language ? eq(translations.language, language) : undefined,
       ),
@@ -96,7 +129,8 @@ translationsRouter.get('/export', async (c) => {
 });
 
 const importSchema = z.object({
-  format: z.enum(['json', 'csv']),
+  /** `xliff` reads XLIFF 1.2 or 2.0; `xliff12` / `xliff20` also refuse the other version. */
+  format: z.enum(['json', 'csv', 'xliff', 'xliff12', 'xliff20']),
   content: z.string().min(1).max(5_000_000),
   /** Validate and count without writing. */
   dryRun: z.boolean().optional(),
@@ -105,10 +139,16 @@ const importSchema = z.object({
 translationsRouter.post('/import', async (c) => {
   const parsed = importSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
-    return c.json({ errors: [{ code: 'VALIDATION', message: 'Expected { format: "json" | "csv", content }', details: parsed.error.issues }] }, 400);
+    return c.json({ errors: [{ code: 'VALIDATION', message: 'Expected { format: "json" | "csv" | "xliff" | "xliff12" | "xliff20", content }', details: parsed.error.issues }] }, 400);
   }
   try {
-    const entries = parsed.data.format === 'csv' ? parseTranslationsCsv(parsed.data.content) : parseTranslationsJson(parsed.data.content);
+    const { format, content } = parsed.data;
+    const entries =
+      format === 'csv'
+        ? parseTranslationsCsv(content)
+        : format === 'json'
+          ? parseTranslationsJson(content)
+          : parseTranslationsXliff(content, format === 'xliff' ? undefined : XLIFF_VERSION[format]);
     if (parsed.data.dryRun) return c.json({ data: { created: 0, updated: 0, total: entries.length, dryRun: true } });
     const result = await bulkUpsertTranslations(c.get('db'), c.get('siteId'), entries);
     return c.json({ data: { ...result, dryRun: false } });

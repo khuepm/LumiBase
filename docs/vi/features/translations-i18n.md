@@ -1,10 +1,10 @@
 ---
-version: 16
-lastUpdated: 2026-12-20T08:38:47.562Z
+version: 17
+lastUpdated: 2026-12-26T20:24:34.838Z
 sourceLang: vi
-contentHash: c48d37c15304ac49
-codeVerified: 2026-12-20T08:38:47.562Z
-codeVerifiedHash: c48d37c15304ac49
+contentHash: 5623251da957b3e2
+codeVerified: 2026-12-26T20:24:34.838Z
+codeVerifiedHash: 5623251da957b3e2
 codeVerifiedClaims: 50
 ---
 
@@ -197,8 +197,8 @@ Có ba cách dịch nội dung:
 |---|---|---|
 | `GET` | `/api/v1/translations` | Lọc bằng `?namespace=ui&language=vi`. Thêm `fallback=true` để lấy key còn thiếu từ chuỗi fallback của ngôn ngữ. `?missing=vi` liệt kê các chuỗi mà ngôn ngữ đó còn thiếu. |
 | `POST` | `/api/v1/translations/bulk` | Tạo hoặc cập nhật tối đa 2000 chuỗi trong một lần gọi. |
-| `GET` | `/api/v1/translations/export` | Trả về toàn bộ chuỗi dưới dạng một tài liệu `json` hoặc `csv` (`?format=`). |
-| `POST` | `/api/v1/translations/import` | Upsert các chuỗi của một tài liệu `json` hoặc `csv`. |
+| `GET` | `/api/v1/translations/export` | Trả về toàn bộ chuỗi dưới dạng một tài liệu `json` hoặc `csv`, hoặc chuỗi của một ngôn ngữ dưới dạng XLIFF `xliff12` / `xliff20` (`?format=`). |
+| `POST` | `/api/v1/translations/import` | Upsert các chuỗi của một tài liệu `json`, `csv` hoặc XLIFF. |
 | `POST` | `/api/v1/translations` | Tạo một chuỗi. |
 | `PATCH` | `/api/v1/translations/:id` | Sửa một chuỗi. |
 | `DELETE` | `/api/v1/translations/:id` | Xóa một chuỗi. |
@@ -209,7 +209,18 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 - **Còn thiếu**: `?missing=vi` trả về các key đã có chuỗi ở một ngôn ngữ khác nhưng `vi` chưa có, có giá trị rỗng, hoặc có status `missing`. Mỗi dòng là chuỗi dùng để dịch, ưu tiên chuỗi của ngôn ngữ mặc định.
 - **Upsert hàng loạt**: body là `{ "entries": [{ "language", "namespace", "key", "value", "status" }] }`. Chuỗi được xác định bằng `language` + `namespace` + `key`. Entry không có `status` giữ status của chuỗi đã có. Một entry không hợp lệ làm cả lần gọi bị từ chối và không có gì được ghi. Response là `{ created, updated, total }`.
 - **Export**: response là `{ format, filename, count, content }`. Dạng `json` nhóm theo ngôn ngữ rồi namespace. Dạng `csv` có các cột `namespace,key,language,value,status`.
-- **Import**: body là `{ "format": "json" | "csv", "content": "…", "dryRun": false }`. JSON lồng nhau dưới một namespace được chuyển thành key có dấu chấm. `dryRun: true` kiểm tra và đếm mà không ghi. Khi có dòng sai, response `400` nêu số dòng và không có gì được import. XLIFF chưa được hỗ trợ.
+- **Import**: body là `{ "format": "json" | "csv" | "xliff" | "xliff12" | "xliff20", "content": "…", "dryRun": false }`. JSON lồng nhau dưới một namespace được chuyển thành key có dấu chấm. `dryRun: true` kiểm tra và đếm mà không ghi. Khi có dòng sai, response `400` nêu số dòng và không có gì được import.
+- **XLIFF 1.2 và 2.0**: XLIFF là định dạng song ngữ, nên export cần `?language=` (ngôn ngữ đích) và đọc `?source=` (mặc định là ngôn ngữ mặc định của site); hai ngôn ngữ phải khác nhau, nếu không response là `400`. Mỗi namespace là một `<file>`, mỗi key là một unit có chuỗi của ngôn ngữ nguồn trong `<source>` và chuỗi của ngôn ngữ đích, khi có, trong `<target>`. Ở 1.2 key nằm trong `id` và `resname` của `<trans-unit>`; ở 2.0 key nằm trong `name` của `<unit>`. Tên file là `translations.<source>-<language>.xlf` (1.2) hoặc `.xliff` (2.0). Import chỉ ghi chuỗi `<target>`; `<source>` là văn bản tham khảo và không bao giờ được lưu. `format: "xliff"` đọc cả 1.2 lẫn 2.0; `xliff12` và `xliff20` từ chối file của phiên bản kia. Unit không có `<target>` là chưa dịch và được bỏ qua. Số dòng trong lỗi là vị trí của unit trong file. Văn bản trong `<g>`, `<mrk>` và `<pc>` được giữ, còn placeholder như `<x/>` hay `<ph/>` làm unit đó bị từ chối vì translation string là văn bản thuần. File có DOCTYPE bị từ chối.
+
+| `status` | XLIFF 1.2 `state` | XLIFF 2.0 `state` |
+|---|---|---|
+| `missing` | `new` | `initial` |
+| `machine` | `needs-review-translation` + `state-qualifier="mt-suggestion"` | `initial` |
+| `draft` | `translated` | `translated` |
+| `review` | `needs-review-translation` | `reviewed` |
+| `approved` | `final` | `final` |
+
+Ở 2.0, export còn ghi `subState="lumibase:<status>"` và import đọc nó trước `state`, nên status đi vòng không đổi. Khi import, `signed-off` của 1.2 cũng là `approved`. Unit không có `state` giữ status của chuỗi đã có.
 
 ```json
 { "vi": { "ui": { "save": "Lưu", "nav.home": "Trang chủ" } } }
@@ -223,7 +234,7 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 - Trình sửa item hiển thị field có cờ bằng interface của chính field đó, mỗi lần một ngôn ngữ, với một tab cho mỗi ngôn ngữ của site. Field trong block và repeater dùng cùng cách hiển thị.
 - **Ngôn ngữ của item**: phía trên form có một bộ chọn ngôn ngữ cho cả item. Chọn một ngôn ngữ ở đó, hoặc ở tab của bất kỳ field nào, sẽ đổi mọi field `translatable` sang ngôn ngữ đó. Mỗi ngôn ngữ hiển thị phần trăm field `translatable` đã có giá trị, tính trên mọi kiểu field. Vùng nhập của field dùng hướng chữ (`ltr` hoặc `rtl`) của ngôn ngữ đang chọn theo danh mục.
 - **Ngôn ngữ khi mở item**: mặc định là ngôn ngữ mặc định của site. Tùy chọn "Open items in my language" mở item bằng ngôn ngữ giao diện Studio của người dùng khi ngôn ngữ đó thuộc danh mục của site. Link có `?locale=` luôn thắng. Lựa chọn này và lựa chọn mở sẵn chế độ Translation cho từng collection được lưu trong trình duyệt, không lưu trên server.
-- Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, có bộ lọc "Missing only" để chỉ xem chuỗi ngôn ngữ đang chọn còn thiếu và dịch từng chuỗi, nút export JSON và CSV, nút import một file; trang Translation memory và trang Locale generator. Tab **Content** là ma trận item × ngôn ngữ của một collection: mỗi ô là phần trăm field `translatable` của item đã có giá trị ở ngôn ngữ đó, và mở trình sửa item ở ngôn ngữ đó khi được chọn.
+- Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, có bộ lọc "Missing only" để chỉ xem chuỗi ngôn ngữ đang chọn còn thiếu và dịch từng chuỗi, nút export JSON và CSV, nút export ngôn ngữ đang chọn dưới dạng XLIFF 1.2 hoặc 2.0 với ngôn ngữ mặc định làm nguồn (bị tắt khi đang chọn ngôn ngữ mặc định), nút import một file JSON, CSV hoặc XLIFF (`.xlf`, `.xliff`); trang Translation memory và trang Locale generator. Tab **Content** là ma trận item × ngôn ngữ của một collection: mỗi ô là phần trăm field `translatable` của item đã có giá trị ở ngôn ngữ đó, và mở trình sửa item ở ngôn ngữ đó khi được chọn.
 - Trình sửa item: chế độ Translation hiển thị ngôn ngữ nguồn và ngôn ngữ đích cạnh nhau, có gợi ý từ translation memory và phần trăm hoàn thành.
 - Trình sửa item hiển thị trạng thái của ngôn ngữ đang sửa và cho người có quyền ghi chuyển nó sang `review` hoặc `approved`. Ngôn ngữ không được ghi hiển thị ở chế độ chỉ đọc. Giá trị do "Translate with AI" điền và được lưu nguyên vẹn nhận trạng thái `machine`.
 - Mọi danh sách ngôn ngữ trong Studio đọc từ danh mục của site. Studio không có danh sách ngôn ngữ dựng sẵn.
@@ -235,7 +246,6 @@ Những phần sau không nằm trong epic #1164 và chưa được làm:
 
 - Chế độ Translation và translation memory chỉ làm việc với field có giá trị là chuỗi. Phần trăm trong chế độ Translation cũng chỉ tính các field đó.
 - `locale` trên export. API đó vẫn trả về toàn bộ map theo ngôn ngữ. Preview có bộ chọn ngôn ngữ và biến `{locale}` trong URL template, xem [Visual editing](./visual-editing.md).
-- Import và export translation string ở định dạng XLIFF.
 - Badge hoàn thành ở list view của collection. Ma trận ở module Translations hiển thị cùng số liệu.
 - Tool MCP riêng cho danh mục ngôn ngữ. Agent quản lý danh mục qua REST `/api/v1/languages`.
 - Trạng thái bản dịch cho giá trị nằm trong blocks. Trạng thái chỉ theo dõi field `translatable` ở cấp cao nhất.

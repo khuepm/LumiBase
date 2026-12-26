@@ -91,7 +91,7 @@ export function TranslationsPage() {
             <input type="checkbox" checked={missingOnly} onChange={(e) => setMissingOnly(e.target.checked)} />
             {languagesT('strings.missingOnly')}
           </label>
-          <TranslationFileActions onImported={() => { qc.invalidateQueries({ queryKey: ['translations'] }); initI18n(); }} />
+          <TranslationFileActions language={lang} sourceLanguage={defaultLanguage ?? ''} onImported={() => { qc.invalidateQueries({ queryKey: ['translations'] }); initI18n(); }} />
           <button
             type="button"
             onClick={() => setCreating(true)}
@@ -282,16 +282,30 @@ function TranslationEditor({
   );
 }
 
-/** Export the site's strings as JSON or CSV, and import a file of either kind (#1164 LM10). */
-function TranslationFileActions({ onImported }: { onImported: () => void }) {
+/** The import format a file name stands for. XLIFF 1.2 and 2.0 are told apart by the server. */
+export function importFormatOf(name: string): 'json' | 'csv' | 'xliff' {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.csv')) return 'csv';
+  if (lower.endsWith('.xlf') || lower.endsWith('.xliff')) return 'xliff';
+  return 'json';
+}
+
+const MIME: Record<string, string> = { csv: 'text/csv', json: 'application/json', xliff12: 'application/xliff+xml', xliff20: 'application/xliff+xml' };
+
+/**
+ * Export the site's strings as JSON or CSV, or the selected language as XLIFF
+ * against the default language, and import a file of any of these (#1164 LM10, #1362).
+ */
+function TranslationFileActions({ language, sourceLanguage, onImported }: { language: string; sourceLanguage: string; onImported: () => void }) {
   const t = useLanguagesT();
   const client = getApiClient();
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const exportMutation = useMutation({
-    mutationFn: async (format: 'json' | 'csv') => (await client.translations.export({ format })).data,
+    mutationFn: async (format: 'json' | 'csv' | 'xliff12' | 'xliff20') =>
+      (await client.translations.export(format === 'json' || format === 'csv' ? { format } : { format, language })).data,
     onSuccess: (file) => {
-      const url = URL.createObjectURL(new Blob([file.content], { type: file.format === 'csv' ? 'text/csv' : 'application/json' }));
+      const url = URL.createObjectURL(new Blob([file.content], { type: MIME[file.format] ?? 'application/octet-stream' }));
       const link = document.createElement('a');
       link.href = url;
       link.download = file.filename;
@@ -303,7 +317,7 @@ function TranslationFileActions({ onImported }: { onImported: () => void }) {
   });
   const importMutation = useMutation({
     mutationFn: async (file: File) =>
-      (await client.translations.import({ format: file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json', content: await file.text() })).data,
+      (await client.translations.import({ format: importFormatOf(file.name), content: await file.text() })).data,
     onSuccess: (result) => {
       setMessage({ kind: 'ok', text: t('strings.imported', { created: result.created, updated: result.updated }) });
       onImported();
@@ -319,11 +333,27 @@ function TranslationFileActions({ onImported }: { onImported: () => void }) {
       <button type="button" onClick={() => exportMutation.mutate('csv')} disabled={exportMutation.isPending} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-sm disabled:opacity-50">
         <Download aria-hidden className="h-4 w-4" /> {t('strings.exportCsv')}
       </button>
+      {(['xliff12', 'xliff20'] as const).map((format) => {
+        // XLIFF pairs the selected language with the default one, so it needs another language.
+        const unavailable = language === '' || language === sourceLanguage;
+        return (
+          <button
+            key={format}
+            type="button"
+            onClick={() => exportMutation.mutate(format)}
+            disabled={exportMutation.isPending || unavailable}
+            title={unavailable ? t('strings.xliffNeedsLanguage') : t('strings.xliffTitle', { source: sourceLanguage, target: language })}
+            className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-sm disabled:opacity-50"
+          >
+            <Download aria-hidden className="h-4 w-4" /> {t(format === 'xliff12' ? 'strings.exportXliff12' : 'strings.exportXliff20')}
+          </button>
+        );
+      })}
       <label className={cn('inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1.5 text-sm', importMutation.isPending && 'opacity-50')}>
         <Upload aria-hidden className="h-4 w-4" /> {t('strings.import')}
         <input
           type="file"
-          accept=".json,.csv,application/json,text/csv"
+          accept=".json,.csv,.xlf,.xliff,application/json,text/csv,application/xliff+xml"
           className="sr-only"
           disabled={importMutation.isPending}
           onChange={(e) => {

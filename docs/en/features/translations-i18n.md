@@ -1,13 +1,13 @@
 ---
-version: 16
-lastUpdated: 2026-12-20T08:38:47.562Z
+version: 17
+lastUpdated: 2026-12-26T20:24:34.838Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: c48d37c15304ac49
+sourceHash: 5623251da957b3e2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T08:38:47.562Z
-codeVerifiedHash: c48d37c15304ac49
+codeVerified: 2026-12-26T20:24:34.838Z
+codeVerifiedHash: 5623251da957b3e2
 codeVerifiedClaims: 50
 ---
 
@@ -200,8 +200,8 @@ There are three ways to translate content:
 |---|---|---|
 | `GET` | `/api/v1/translations` | Filter with `?namespace=ui&language=vi`. Add `fallback=true` to take missing keys from the language's fallback chain. `?missing=vi` lists the strings that language lacks. |
 | `POST` | `/api/v1/translations/bulk` | Create or update up to 2000 strings in one call. |
-| `GET` | `/api/v1/translations/export` | Returns every string as one `json` or `csv` document (`?format=`). |
-| `POST` | `/api/v1/translations/import` | Upserts the strings of a `json` or `csv` document. |
+| `GET` | `/api/v1/translations/export` | Returns every string as one `json` or `csv` document, or the strings of one language as XLIFF `xliff12` / `xliff20` (`?format=`). |
+| `POST` | `/api/v1/translations/import` | Upserts the strings of a `json`, `csv` or XLIFF document. |
 | `POST` | `/api/v1/translations` | Create one string. |
 | `PATCH` | `/api/v1/translations/:id` | Change one string. |
 | `DELETE` | `/api/v1/translations/:id` | Delete one string. |
@@ -212,7 +212,18 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 - **Missing**: `?missing=vi` returns the keys that have a string in another language but that `vi` lacks, has as a blank value, or has with status `missing`. Each row is the string to translate from, the default language's when there is one.
 - **Bulk upsert**: the body is `{ "entries": [{ "language", "namespace", "key", "value", "status" }] }`. A string is identified by `language` + `namespace` + `key`. An entry without `status` keeps the status of the existing string. One invalid entry refuses the whole call and nothing is written. The response is `{ created, updated, total }`.
 - **Export**: the response is `{ format, filename, count, content }`. The `json` form is grouped by language, then namespace. The `csv` form has the columns `namespace,key,language,value,status`.
-- **Import**: the body is `{ "format": "json" | "csv", "content": "…", "dryRun": false }`. Nested JSON under a namespace becomes dotted keys. `dryRun: true` validates and counts without writing. When a row is wrong, the `400` response names the row numbers and nothing is imported. XLIFF is not supported yet.
+- **Import**: the body is `{ "format": "json" | "csv" | "xliff" | "xliff12" | "xliff20", "content": "…", "dryRun": false }`. Nested JSON under a namespace becomes dotted keys. `dryRun: true` validates and counts without writing. When a row is wrong, the `400` response names the row numbers and nothing is imported.
+- **XLIFF 1.2 and 2.0**: XLIFF is a bilingual format, so export needs `?language=` (the target language) and reads `?source=` (by default the site's default language); the two languages must differ, or the response is `400`. Each namespace is one `<file>`, each key is one unit with the source language's string in `<source>` and the target language's string, when there is one, in `<target>`. In 1.2 the key is in the `id` and `resname` of `<trans-unit>`; in 2.0 the key is in the `name` of `<unit>`. The file name is `translations.<source>-<language>.xlf` (1.2) or `.xliff` (2.0). Import writes only the `<target>` strings; `<source>` is reference text and is never stored. `format: "xliff"` reads both 1.2 and 2.0; `xliff12` and `xliff20` refuse a file of the other version. A unit without `<target>` is untranslated and is skipped. The row number in an error is the position of the unit in the file. Text inside `<g>`, `<mrk>` and `<pc>` is kept, while a placeholder such as `<x/>` or `<ph/>` refuses that unit, because translation strings are plain text. A file with a DOCTYPE is refused.
+
+| `status` | XLIFF 1.2 `state` | XLIFF 2.0 `state` |
+|---|---|---|
+| `missing` | `new` | `initial` |
+| `machine` | `needs-review-translation` + `state-qualifier="mt-suggestion"` | `initial` |
+| `draft` | `translated` | `translated` |
+| `review` | `needs-review-translation` | `reviewed` |
+| `approved` | `final` | `final` |
+
+In 2.0, export also writes `subState="lumibase:<status>"` and import reads it before `state`, so the status survives a round trip. On import, 1.2 `signed-off` is also `approved`. A unit without `state` keeps the status of the existing string.
 
 ```json
 { "vi": { "ui": { "save": "Lưu", "nav.home": "Trang chủ" } } }
@@ -226,7 +237,7 @@ The namespace is `ui`, `field` or `content`. Every string has a `status`: `missi
 - The item editor shows a flagged field with the field's own interface, one language at a time, with one tab for each language of the site. Fields inside blocks and repeaters are shown the same way.
 - **Language of the item**: a language switcher for the whole item sits above the form. Picking a language there, or on the tab of any field, moves every `translatable` field to that language. Each language shows the percentage of `translatable` fields that have a value, counted over every field type. A field's input area uses the text direction (`ltr` or `rtl`) the registry gives the selected language.
 - **Opening language**: an item opens in the site's default language. The "Open items in my language" option opens items in the person's Studio interface language when that language is in the site's registry. A link with `?locale=` always wins. This choice, and the choice to open a collection on Translation mode, are stored in the browser, not on the server.
-- The **Translations** module: the list of translation strings by namespace and language, with a "Missing only" filter that shows just the strings the selected language lacks and lets each be translated, buttons to export JSON and CSV, and a button to import a file; the Translation memory page and the Locale generator page. The **Content** tab is the item × language matrix of one collection: each cell is the percentage of the item's `translatable` fields that have a value in that language, and opens the item editor on that language when selected.
+- The **Translations** module: the list of translation strings by namespace and language, with a "Missing only" filter that shows just the strings the selected language lacks and lets each be translated, buttons to export JSON and CSV, buttons to export the selected language as XLIFF 1.2 or 2.0 with the default language as the source (disabled while the default language is selected), and a button to import a JSON, CSV or XLIFF (`.xlf`, `.xliff`) file; the Translation memory page and the Locale generator page. The **Content** tab is the item × language matrix of one collection: each cell is the percentage of the item's `translatable` fields that have a value in that language, and opens the item editor on that language when selected.
 - The item editor: Translation mode shows the source and the target language side by side, with suggestions from translation memory and a completion percentage.
 - The item editor shows the status of the language being edited and lets someone who may write it move it to `review` or `approved`. A language that may not be written is shown read-only. Values that "Translate with AI" filled in and that are saved unchanged get the status `machine`.
 - Every language list in Studio is read from the site's registry. Studio has no built-in list of languages.
@@ -238,7 +249,6 @@ These parts are outside epic #1164 and have not been built:
 
 - Translation mode and translation memory work only with fields whose value is a string. The percentage inside Translation mode counts only those fields too.
 - `locale` on export. That API still returns the whole per-language map. Preview has a language switcher and a `{locale}` variable in the URL template, see [Visual editing](./visual-editing.md).
-- Import and export of translation strings as XLIFF.
 - The completion badge in a collection's list view. The matrix in the Translations module shows the same figures.
 - Dedicated MCP tools for the language registry. Agents manage the registry through REST `/api/v1/languages`.
 - Translation status for values inside blocks. Status is tracked for top-level `translatable` fields only.

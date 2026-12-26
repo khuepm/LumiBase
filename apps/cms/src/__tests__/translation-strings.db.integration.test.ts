@@ -234,6 +234,51 @@ describe.skipIf(!hasDbIntegrationUrl)('translation strings (real PostgreSQL)', (
       expect(await stored()).toEqual(before);
     });
 
+    it('exports XLIFF 1.2 against the default language and imports the target back (#1362)', async () => {
+      const { status, body } = await get('/export?format=xliff12&language=pt-br');
+      expect(status).toBe(200);
+      const data = body.data as { format: string; count: number; content: string; filename: string };
+      // Units: every ui key en or pt-BR has; pt (another language) is not read.
+      expect(data).toMatchObject({ format: 'xliff12', count: 3, filename: 'translations.en-pt-BR.xlf' });
+      expect(data.content).toContain('source-language="en" target-language="pt-BR"');
+      expect(data.content).not.toContain('Guardar');
+      await db.delete(translations).where(eq(translations.siteId, OTHER));
+      const imported = await post('/import', { format: 'xliff', content: data.content }, OTHER);
+      expect(imported.body.data).toMatchObject({ created: 2, updated: 0, total: 2, dryRun: false });
+      expect(await stored(OTHER)).toEqual((await stored()).filter((r) => r.language === 'pt-BR'));
+    });
+
+    it('exports XLIFF 2.0 with ?source=, and a dry run writes nothing', async () => {
+      const { body } = await get('/export?format=xliff20&language=pt-BR&source=pt');
+      const content = (body.data as { content: string }).content;
+      expect(content).toContain('srcLang="pt" trgLang="pt-BR"');
+      expect(content).toContain('<source>Guardar</source>');
+      const before = await stored();
+      const dry = await post('/import', { format: 'xliff20', content, dryRun: true });
+      expect(dry.body.data).toEqual({ created: 0, updated: 0, total: 2, dryRun: true });
+      expect(await stored()).toEqual(before);
+      const wrong = await post('/import', { format: 'xliff12', content });
+      expect(wrong.status).toBe(400);
+      expect(wrong.body.errors?.[0]?.message).toBe('The file is XLIFF 2.0, not 1.2.');
+    });
+
+    it('XLIFF export needs a target language other than the source', async () => {
+      expect((await get('/export?format=xliff12')).status).toBe(400);
+      const same = await get('/export?format=xliff20&language=en');
+      expect(same.status).toBe(400);
+      expect(same.body.errors?.[0]?.message).toContain('is the source language');
+    });
+
+    it('names the XLIFF units that are wrong and imports nothing', async () => {
+      const before = await stored();
+      const content = '<xliff version="1.2"><file original="ui" target-language="vi"><body><trans-unit id="ok"><source>a</source><target>b</target></trans-unit><trans-unit id="ph"><source>a</source><target>x<ph id="1"/></target></trans-unit></body></file></xliff>';
+      const { status, body } = await post('/import', { format: 'xliff', content });
+      expect(status).toBe(400);
+      expect(body.errors?.[0]?.message).toBe('1 of 2 strings are not valid; nothing was imported.');
+      expect(body.errors?.[0]?.details).toEqual([expect.objectContaining({ row: 2 })]);
+      expect(await stored()).toEqual(before);
+    });
+
     it('refuses a CSV without the needed columns, and broken JSON', async () => {
       const csv = await post('/import', { format: 'csv', content: 'key,value\nsave,Lưu\n' });
       expect(csv.body.errors?.[0]?.message).toBe('The CSV header is missing: namespace, language.');
