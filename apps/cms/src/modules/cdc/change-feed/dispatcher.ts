@@ -58,6 +58,13 @@ export const DEAD_FAILURE_THRESHOLD = 10;
 export const SWEEP_INTERVAL_MS = 30_000;
 /** Sites one sweep serves side by side. */
 export const SWEEP_CONCURRENCY = 20;
+/**
+ * Lanes of one site that run side by side. Each lane holds a batch of up to
+ * `DISPATCH_BATCH_SIZE` events with their snapshots, so a sweep keeps at most
+ * `SWEEP_CONCURRENCY * SITE_LANE_CONCURRENCY` batches in memory, where it used
+ * to keep one per subscription of every site it was serving.
+ */
+export const SITE_LANE_CONCURRENCY = 5;
 
 /** Delay before retry attempt `attempt` (attempt 2 → 30s, 3 → 60s, …). Pure — P7. */
 export function retryDelayMs(attempt: number, baseMs = RETRY_BASE_DELAY_MS): number {
@@ -142,6 +149,8 @@ export interface DispatcherDeps {
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
   batchSize?: number;
+  /** Lanes of one site that run side by side; default {@link SITE_LANE_CONCURRENCY}. */
+  laneConcurrency?: number;
   maxAttempts?: number;
   retryBaseMs?: number;
   safetyLagMs?: number;
@@ -184,9 +193,18 @@ export class CdcDispatcher {
 
   async dispatchSite(siteId: string): Promise<void> {
     const subs = await this.deps.subscriptions.listDispatchable(siteId);
-    // One lane per subscription, side by side: a consumer that is down backs
-    // off for minutes and must not hold up the others (Req 5.4).
-    await Promise.all(subs.map((sub) => this.dispatchSubscription(sub)));
+    // A few lanes side by side: a consumer that is down backs off for minutes
+    // and must not hold up the others (Req 5.4). Lanes that failed last time
+    // go last, so they are the ones that wait when every slot is backing off.
+    const queue = [...subs].sort((a, b) => a.consecutiveFailures - b.consecutiveFailures);
+    const lanes = this.deps.laneConcurrency ?? SITE_LANE_CONCURRENCY;
+    await Promise.all(
+      Array.from({ length: Math.min(lanes, queue.length) }, async () => {
+        for (let sub = queue.shift(); sub !== undefined; sub = queue.shift()) {
+          await this.dispatchSubscription(sub);
+        }
+      }),
+    );
   }
 
   async dispatchSubscriptionById(siteId: string, id: string): Promise<boolean> {
