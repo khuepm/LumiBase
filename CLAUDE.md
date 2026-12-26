@@ -125,7 +125,7 @@ Mọi feature trước khi đánh dấu hoàn thành phải qua checklist `.kiro
 
 Ngoài Setup impact, DoD còn có **§2d Native host (desktop/mobile) impact**: feature đụng auth/token, API base URL, build/dev của Studio, hoặc thêm endpoint mà SPA gọi phải giữ các contract mà bản desktop/mobile (một native host Tauri, build và phát hành ngoài repo này) phụ thuộc — xem bảng "Contracts future work must not break" trong `apps/studio/NATIVE_HOST_CONTRACT.md`. Thay đổi có thể hỏng bản desktop/mobile mà không hỏng bản trình duyệt.
 
-Điều kiện thoát cho một **release major** (v1.0.0 và các major sau) nằm ở `.kiro/steering/v1-release-criteria.md` — checklist ở cấp release, tách khỏi DoD per-feature: security audit, scope freeze, quality gate, upgrade-path test, docs/release mechanics và semver policy. Khi bàn "lên v1/major chưa", đối chiếu file đó thay vì khảo sát lại từ đầu.
+Điều kiện thoát cho **release major tiếp theo (v3.0.0)** nằm ở `.kiro/steering/v3-release-criteria.md` — checklist ở cấp release, tách khỏi DoD per-feature: security audit, scope freeze, quality gate, upgrade-path test, docs/release mechanics. `.kiro/steering/v1-release-criteria.md` là bản lưu trữ của đợt v1.0.0 (đã release 2026-11-09) và là template cho các major sau; mục 6 của nó (semver policy sau v1) vẫn áp dụng. Khi bàn "lên major chưa", đối chiếu file v3 thay vì khảo sát lại từ đầu.
 
 ## Key docs
 
