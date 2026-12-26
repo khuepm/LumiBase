@@ -2,7 +2,7 @@ import type { Database } from '@lumibase/database';
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { AppEnv } from '../../env';
-import { releasesRouter } from '../releases';
+import { RELEASE_ITEMS_PER_PATCH, releasesRouter } from '../releases';
 
 /**
  * Route-wiring + validation tests for /api/v1/releases (Phase C). The create
@@ -76,6 +76,23 @@ describe('POST /api/v1/releases', () => {
       body: JSON.stringify({ addItems: [{ collection: 'a', itemId: 'i', targetStatus: 'bogus' }] }),
     });
     expect(res.status).toBe(422);
+  });
+
+  it.each(['addItems', 'removeItems'] as const)('refuses more than the per-request cap in %s, before any work', async (field) => {
+    const items = Array.from({ length: RELEASE_ITEMS_PER_PATCH + 1 }, (_, i) => ({ collection: 'a', itemId: `i${i}` }));
+    const patch = (list: unknown[]) =>
+      // No select/insert fake is reached on a refusal: a 422 here means the cap ran first.
+      buildApp({} as Database).request('/api/v1/releases/rel_1', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ [field]: list }),
+      });
+    const res = await patch(items);
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { errors: Array<{ code: string; message: string }> };
+    expect(body.errors[0]?.message).toContain(String(RELEASE_ITEMS_PER_PATCH));
+    // Exactly the cap is still a valid body (it fails later, on the empty fake).
+    expect((await patch(items.slice(1))).status).not.toBe(422);
   });
 });
 

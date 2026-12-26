@@ -29,6 +29,15 @@ const itemInputSchema = z.object({
   revisionId: z.string().nullable().optional(),
 });
 
+/**
+ * Most items one PATCH may add or remove. Every added item costs a permission
+ * check and a row, one after another, so an unbounded array lets a single
+ * request hold a worker for as long as the caller likes. A larger release is
+ * built with several requests.
+ */
+export const RELEASE_ITEMS_PER_PATCH = 200;
+const tooManyItems = { message: `At most ${RELEASE_ITEMS_PER_PATCH} items per request; send the rest in another request.` };
+
 export const createSchema = z.object({
   name: z.string().min(1),
   description: z.string().nullable().optional(),
@@ -43,8 +52,11 @@ export const patchSchema = z.object({
   atomicityMode: z.enum(['all_or_nothing', 'best_effort']).optional(),
   publishAt: z.union([z.string(), z.null()]).optional(),
   maintenanceWindow: z.unknown().optional(),
-  addItems: z.array(itemInputSchema).optional(),
-  removeItems: z.array(z.object({ collection: z.string(), itemId: z.string() })).optional(),
+  addItems: z.array(itemInputSchema).max(RELEASE_ITEMS_PER_PATCH, tooManyItems).optional(),
+  removeItems: z
+    .array(z.object({ collection: z.string(), itemId: z.string() }))
+    .max(RELEASE_ITEMS_PER_PATCH, tooManyItems)
+    .optional(),
 });
 
 function buildService(c: Context<AppEnv>): ReleaseService {
