@@ -20,6 +20,7 @@ const PREFIXABLE_SEGMENTS = new Set([
   'automation',
   'mission-control',
   'insights',
+  // Moved to Settings → Data sync (#1254); old bookmarks still resolve here.
   'cdc',
   'settings',
   'recovery',

@@ -9,7 +9,16 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Changed
+
+- **Studio: CDC is now Data sync, under Settings → Integrations.** The separate CDC item is gone from the main
+  navigation. Setup is three steps (Data, Destination, Review), in English and Vietnamese, and the pages say
+  what is known: one-way PostgreSQL → ClickHouse, whole tables, and no copying until the sync is started.
+  Only administrators of the site can open it. The `/api/v1/cdc` API, the SDK, the MCP tools and existing
+  pipelines are unchanged. **Upgrade note:** bookmarks to `/cdc`, `/cdc/new` and `/cdc/<id>` (with or without
+  the admin path) redirect to `/settings/data-sync`. Known limitation, unchanged by this work: the CMS does not
+  create the replication engine for a saved sync, so starting a new one is refused with `CONNECTOR_ERROR`
+  (#1254).
 
 ## [2.6.0] - 2026-12-24
 
