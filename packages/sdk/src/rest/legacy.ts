@@ -84,6 +84,7 @@ import {
   TranslationBulkResult,
   TranslationExportResource,
   TranslationFileFormat,
+  TranslationImportFormat,
   ContentVersion,
   VersionCompare,
   TmEntry,
@@ -763,17 +764,21 @@ export function legacyRest() {
           method: "POST",
           body: JSON.stringify({ entries }),
         }),
-      /** The site's strings as one JSON or CSV document. */
-      export: (params?: { format?: TranslationFileFormat; namespace?: string; language?: string }) => {
+      /**
+       * The site's strings as one JSON, CSV or XLIFF document. XLIFF needs
+       * `language` (the target) and reads `source` (default: the site's default language).
+       */
+      export: (params?: { format?: TranslationFileFormat; namespace?: string; language?: string; source?: string }) => {
         const qs = new URLSearchParams();
         if (params?.format) qs.set("format", params.format);
         if (params?.namespace) qs.set("namespace", params.namespace);
         if (params?.language) qs.set("language", params.language);
+        if (params?.source) qs.set("source", params.source);
         const s = qs.toString();
         return client.rawRequest<TranslationExportResource>(`/api/v1/translations/export${s ? `?${s}` : ""}`);
       },
-      /** Upsert the strings of a JSON or CSV document. `dryRun` validates and counts without writing. */
-      import: (input: { format: TranslationFileFormat; content: string; dryRun?: boolean }) =>
+      /** Upsert the strings of a JSON, CSV or XLIFF document. `dryRun` validates and counts without writing. */
+      import: (input: { format: TranslationImportFormat; content: string; dryRun?: boolean }) =>
         client.rawRequest<TranslationBulkResult & { dryRun: boolean }>("/api/v1/translations/import", {
           method: "POST",
           body: JSON.stringify(input),

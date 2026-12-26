@@ -1,7 +1,7 @@
 /**
  * Translation strings (`lumibase_translations`) beyond single-row CRUD
  * (#1164 LM10): fallback along the language registry, bulk upsert, and
- * import / export as JSON and CSV.
+ * import / export as JSON and CSV (XLIFF: `translation-xliff.ts`).
  */
 import { translations, scopeSite, type Database } from '@lumibase/database';
 import { canonicalizeLanguageCode } from '@lumibase/contracts/field';
@@ -197,7 +197,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function validate(raw: Array<{ row: number; entry: unknown }>): TranslationEntry[] {
+/**
+ * Validate parsed import rows against {@link translationEntrySchema}. Throws a
+ * {@link TranslationImportError} naming every bad row, so nothing is written.
+ */
+export function validateTranslationImport(raw: Array<{ row: number; entry: unknown }>): TranslationEntry[] {
   if (raw.length === 0) throw new TranslationImportError('The file has no translation strings.');
   if (raw.length > TRANSLATION_BULK_MAX) {
     throw new TranslationImportError(`The file has ${raw.length} strings; one import takes at most ${TRANSLATION_BULK_MAX}.`);
@@ -239,7 +243,7 @@ export function parseTranslationsJson(content: string): TranslationEntry[] {
       walk(language, namespace, '', strings);
     }
   }
-  return validate(raw);
+  return validateTranslationImport(raw);
 }
 
 /** Undo the spreadsheet-formula guard the CSV export adds to a cell. */
@@ -268,5 +272,5 @@ export function parseTranslationsCsv(content: string): TranslationEntry[] {
       },
     };
   });
-  return validate(raw);
+  return validateTranslationImport(raw);
 }

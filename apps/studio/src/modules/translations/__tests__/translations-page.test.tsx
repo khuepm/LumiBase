@@ -109,4 +109,28 @@ describe('TranslationsPage', () => {
     expect(click).toHaveBeenCalled();
     click.mockRestore();
   });
+  it('exports the selected language as XLIFF against the default language (#1362)', async () => {
+    translations.export.mockResolvedValue({ data: { format: 'xliff20', filename: 'translations.en-vi.xliff', count: 2, content: '<xliff/>' } });
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(<TranslationsPage />, { wrapper: QueryWrapper });
+    await screen.findByText('Save');
+    // On the default language there is nothing to pair it with.
+    expect((screen.getByRole('button', { name: 'XLIFF 2.0' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getAllByRole('combobox')[0]!, { target: { value: 'vi' } });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'XLIFF 2.0' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'XLIFF 2.0' }));
+    expect(await screen.findByText('Exported 2 strings.')).toBeTruthy();
+    expect(translations.export).toHaveBeenCalledWith({ format: 'xliff20', language: 'vi' });
+    click.mockRestore();
+  });
+
+  it('imports an .xlf file as XLIFF', async () => {
+    translations.import.mockResolvedValue({ data: { created: 1, updated: 0, total: 1, dryRun: false } });
+    render(<TranslationsPage />, { wrapper: QueryWrapper });
+    await screen.findByText('Save');
+    fireEvent.change(screen.getByLabelText(/Import/), { target: { files: [new File(['<xliff/>'], 'strings.XLF')] } });
+    expect(await screen.findByText('Imported: 1 new, 0 updated.')).toBeTruthy();
+    expect(translations.import).toHaveBeenCalledWith({ format: 'xliff', content: '<xliff/>' });
+  });
 });
