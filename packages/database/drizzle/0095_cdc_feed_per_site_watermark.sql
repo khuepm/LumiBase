@@ -93,6 +93,10 @@ $$;
 -- it refuses to fire for any other table, and nobody but the owner may execute
 -- it, which is also what attaching it to a table as a trigger requires. Firing
 -- the trigger on the outbox needs no such privilege.
+--
+-- The schema is fixed when this migration runs. After moving or renaming the
+-- schema of the outbox (ALTER TABLE … SET SCHEMA, ALTER SCHEMA … RENAME), run
+-- this statement again: until then every commit that wrote an event fails.
 DO $do$
 DECLARE
   outbox_schema text;

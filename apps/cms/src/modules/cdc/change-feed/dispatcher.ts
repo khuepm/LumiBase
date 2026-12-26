@@ -80,23 +80,34 @@ export const SITE_FAILING_LANE_CONCURRENCY = 2;
  * its slot when the lease runs out instead of holding it for good.
  */
 export const SITE_LANE_LEASE_MS = 6 * 60_000;
+/**
+ * TTL of the cross-process lane lock, refreshed with the lease before every
+ * attempt. It has to outlast the longest backoff sleep (240s); it used to be
+ * 60s and was never refreshed, so a second lane took over a batch that was
+ * still being retried. A lane that dies leaves its lock for this long.
+ */
+const LANE_LOCK_TTL_S = SITE_LANE_LEASE_MS / 1_000;
 /** How long a subscription that just failed is treated as failing by this process. */
 const SUSPECT_MS = 10 * 60_000;
 
 interface LaneLease {
   siteId: string;
+  subscriptionId: string;
   failing: boolean;
   expiresAtMs: number;
 }
 
 /** One lane's slot. */
 export interface LanePermit {
-  /** Extends the lease; call before each delivery attempt. */
-  renew(): void;
+  /**
+   * Extends the lease; call before each delivery attempt. False when the
+   * lease ran out and the slot was given away: the lane has to stop.
+   */
+  renew(): boolean;
   /**
    * The lane's consumer just failed: move the slot to the failing kind.
-   * False when the site has no failing slot free; the lane then has to stop
-   * and leave the retries to a later pass.
+   * False when the site has no failing slot free, or the lease ran out; the
+   * lane then has to stop and leave the retries to a later pass.
    */
   markFailing(): boolean;
   release(): void;
@@ -114,19 +125,25 @@ export class SiteLaneLimiter {
     private readonly now: () => number = Date.now,
   ) {}
 
-  private count(siteId: string): { total: number; failing: number } {
+  private count(siteId: string, subscriptionId?: string): { total: number; failing: number; sameLane: boolean } {
     const nowMs = this.now();
     let total = 0;
     let failing = 0;
+    let sameLane = false;
     for (const lease of this.leases) {
       if (lease.expiresAtMs <= nowMs) {
         this.leases.delete(lease);
       } else if (lease.siteId === siteId) {
         total += 1;
         if (lease.failing) failing += 1;
+        if (lease.subscriptionId === subscriptionId) sameLane = true;
       }
     }
-    return { total, failing };
+    return { total, failing, sameLane };
+  }
+
+  private live(lease: LaneLease): boolean {
+    return this.leases.has(lease) && lease.expiresAtMs > this.now();
   }
 
   /** Whether this process saw the subscription fail recently. */
@@ -139,19 +156,23 @@ export class SiteLaneLimiter {
     return false;
   }
 
-  /** Takes a slot for the lane, or returns null when its site has none free. */
+  /**
+   * Takes a slot for the lane, or returns null when its site has none free or
+   * the subscription already has a lane in this process.
+   */
   tryAcquire(siteId: string, subscriptionId: string, failing: boolean): LanePermit | null {
-    const used = this.count(siteId);
+    const used = this.count(siteId, subscriptionId);
+    if (used.sameLane) return null;
     if (used.total >= this.limit) return null;
     if (failing && used.failing >= this.failingLimit) return null;
-    const lease: LaneLease = { siteId, failing, expiresAtMs: this.now() + this.leaseMs };
+    const lease: LaneLease = { siteId, subscriptionId, failing, expiresAtMs: this.now() + this.leaseMs };
     this.leases.add(lease);
     return {
       renew: () => {
         // An expired lease was given away; taking it back could exceed the limit.
-        if (this.leases.has(lease) && lease.expiresAtMs > this.now()) {
-          lease.expiresAtMs = this.now() + this.leaseMs;
-        }
+        if (!this.live(lease)) return false;
+        lease.expiresAtMs = this.now() + this.leaseMs;
+        return true;
       },
       markFailing: () => {
         const nowMs = this.now();
@@ -159,6 +180,7 @@ export class SiteLaneLimiter {
           for (const [key, until] of this.suspects) if (until <= nowMs) this.suspects.delete(key);
         }
         this.suspects.set(`${siteId}:${subscriptionId}`, nowMs + SUSPECT_MS);
+        if (!this.live(lease)) return false;
         if (lease.failing) return true;
         if (this.count(siteId).failing >= this.failingLimit) return false;
         lease.failing = true;
@@ -343,7 +365,11 @@ export class CdcDispatcher {
   async dispatchSubscription(sub: DispatchableSubscription, permit?: LanePermit): Promise<void> {
     const sender = this.deps.senders[sub.kind];
     if (!sender) return;
-    if (!(await this.acquireLock(sub))) return;
+    const lockToken = await this.acquireLock(sub);
+    if (lockToken === null) return;
+    // Before every attempt: the lane goes on only while it still holds its
+    // slot and its lock.
+    const keepAlive = async () => (permit ? permit.renew() : true) && (await this.refreshLock(sub, lockToken));
     try {
       let cursor = sub.cursor;
       // Bounded loop: a lane drains at most 1000 batches per run.
@@ -361,7 +387,7 @@ export class CdcDispatcher {
         if (events.length === 0) return;
 
         const envelopes = events.map((e) => buildEnvelope(e, sub.payloadMode));
-        const delivered = await this.deliverWithRetry(sender, sub, events, envelopes, permit);
+        const delivered = await this.deliverWithRetry(sender, sub, events, envelopes, permit, keepAlive);
         // No failing slot was free: stop without counting a failure. The
         // batch is retried, with its backoff, by a later pass.
         if (delivered === 'yielded') return;
@@ -391,7 +417,7 @@ export class CdcDispatcher {
         cursor = keyset;
       }
     } finally {
-      await this.releaseLock(sub);
+      await this.releaseLock(sub, lockToken);
     }
   }
 
@@ -401,6 +427,7 @@ export class CdcDispatcher {
     events: StoredChangeEvent[],
     envelopes: CdcEventEnvelope[],
     permit?: LanePermit,
+    keepAlive?: () => Promise<boolean>,
   ): Promise<boolean | 'yielded'> {
     const maxAttempts = this.deps.maxAttempts ?? MAX_DELIVERY_ATTEMPTS;
     const first = events[0]!;
@@ -409,7 +436,7 @@ export class CdcDispatcher {
       if (attempt > 1) {
         await this.sleep(retryDelayMs(attempt, this.deps.retryBaseMs ?? RETRY_BASE_DELAY_MS));
       }
-      permit?.renew();
+      if (keepAlive && !(await keepAlive())) return 'yielded';
       const started = this.now().getTime();
       let outcome: WebhookSendOutcome;
       try {
@@ -443,22 +470,44 @@ export class CdcDispatcher {
     return `cdc:dispatch:${sub.siteId}:${sub.id}`; // tenant-prefixed (DoD §2b)
   }
 
-  private async acquireLock(sub: DispatchableSubscription): Promise<boolean> {
-    if (!this.deps.cache) return true;
+  /**
+   * Best-effort lock of one lane across processes (get-then-set, not atomic).
+   * The value names its holder, so a lane refreshes and deletes only its own
+   * lock. Returns the holder token, '' when there is no cache to lock in, or
+   * null when another lane holds the subscription.
+   */
+  private async acquireLock(sub: DispatchableSubscription): Promise<string | null> {
+    if (!this.deps.cache) return '';
     try {
       const key = this.lockKey(sub);
-      if ((await this.deps.cache.get(key)) === 'locked') return false;
-      await this.deps.cache.set(key, 'locked', { ttl: 60 });
-      return true;
+      if ((await this.deps.cache.get(key)) != null) return null;
+      const token = `lane:${crypto.randomUUID()}`;
+      await this.deps.cache.set(key, token, { ttl: LANE_LOCK_TTL_S });
+      return token;
     } catch {
-      return true; // lock is an optimization, never a correctness gate
+      return ''; // lock is an optimization, never a correctness gate
     }
   }
 
-  private async releaseLock(sub: DispatchableSubscription): Promise<void> {
-    if (!this.deps.cache) return;
+  /** Extends the lane's lock; false when another lane holds it by now. */
+  private async refreshLock(sub: DispatchableSubscription, token: string): Promise<boolean> {
+    if (!this.deps.cache || token === '') return true;
     try {
-      await this.deps.cache.delete(this.lockKey(sub));
+      const key = this.lockKey(sub);
+      const holder = await this.deps.cache.get(key);
+      if (holder != null && holder !== token) return false;
+      await this.deps.cache.set(key, token, { ttl: LANE_LOCK_TTL_S });
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  private async releaseLock(sub: DispatchableSubscription, token: string): Promise<void> {
+    if (!this.deps.cache || token === '') return;
+    try {
+      const key = this.lockKey(sub);
+      if ((await this.deps.cache.get(key)) === token) await this.deps.cache.delete(key);
     } catch {
       /* TTL expires it */
     }

@@ -439,6 +439,97 @@ describe('Change Feed dispatcher: lanes of one site', () => {
     expect(limiter.running('site_A')).toBe(2);
   });
 
+  it('one subscription never has two lanes in a process, and does not take a second failing slot', () => {
+    const limiter = new SiteLaneLimiter();
+    const first = limiter.tryAcquire('site_A', 'sub_1', true)!;
+    expect(limiter.tryAcquire('site_A', 'sub_1', true)).toBeNull();
+    expect(limiter.tryAcquire('site_A', 'sub_2', true)).not.toBeNull(); // the other failing slot stays usable
+    first.release();
+    expect(limiter.tryAcquire('site_A', 'sub_1', true)).not.toBeNull();
+  });
+
+  it('a lane whose lease ran out stops at its next attempt', async () => {
+    let nowMs = NOW_MS;
+    const limiter = new SiteLaneLimiter(SITE_LANE_CONCURRENCY, SITE_FAILING_LANE_CONCURRENCY, SITE_LANE_LEASE_MS, () => nowMs);
+    const store = new InMemorySubscriptionDispatchStore([makeSub()]);
+    let attempts = 0;
+    const dispatcher = new CdcDispatcher({
+      eventStore: new InMemoryCdcEventStore([makeEvent(NOW_MS - 60_000)]),
+      subscriptions: store,
+      deliveryLog: new InMemoryDeliveryLog(),
+      senders: {
+        webhook: {
+          deliver: async () => {
+            attempts += 1;
+            return { ok: false, httpStatus: 500, errorMessage: 'boom' };
+          },
+        },
+      },
+      laneLimiter: limiter,
+      // The lane stalls for longer than its lease during the first backoff.
+      sleep: async () => {
+        nowMs += SITE_LANE_LEASE_MS + 1;
+      },
+      now: () => new Date(NOW_MS),
+    });
+
+    await dispatcher.dispatchSite('site_A');
+
+    expect(attempts).toBe(1);
+    expect(store.subs[0]!.consecutiveFailures).toBe(0);
+    expect(store.subs[0]!.cursor).toBeNull();
+  });
+
+  it('across processes a lane keeps its lock through the backoff and only ever deletes its own', async () => {
+    const values = new Map<string, { value: string; ttl: number | undefined }>();
+    const cache = {
+      get: async (key: string) => values.get(key)?.value ?? null,
+      set: async (key: string, value: string, opts?: { ttl?: number }) => void values.set(key, { value, ttl: opts?.ttl }),
+      delete: async (key: string) => void values.delete(key),
+    } as unknown as NonNullable<ConstructorParameters<typeof CdcDispatcher>[0]['cache']>;
+    const key = 'cdc:dispatch:site_A:sub1';
+    const posts: string[] = [];
+    let wake!: () => void;
+    const backoff = new Promise<void>((resolve) => (wake = resolve));
+    // Two processes: each has its own limiter, they share the cache.
+    const processDispatcher = (name: string, sleep: () => Promise<void>) =>
+      new CdcDispatcher({
+        eventStore: new InMemoryCdcEventStore([makeEvent(NOW_MS - 60_000)]),
+        subscriptions: new InMemorySubscriptionDispatchStore([makeSub()]),
+        deliveryLog: new InMemoryDeliveryLog(),
+        senders: {
+          webhook: {
+            deliver: async () => {
+              posts.push(name);
+              return { ok: false, httpStatus: 500, errorMessage: 'boom' };
+            },
+          },
+        },
+        cache,
+        laneLimiter: new SiteLaneLimiter(),
+        sleep,
+        maxAttempts: 2,
+        now: () => new Date(NOW_MS),
+      });
+
+    const first = processDispatcher('first', () => backoff).dispatchSite('site_A');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const held = values.get(key)!;
+    expect(held.ttl).toBeGreaterThanOrEqual(240); // outlasts the longest backoff sleep
+
+    // The next sweep of another process, while the first is still backing off.
+    await processDispatcher('second', async () => undefined).dispatchSite('site_A');
+    expect(posts).toEqual(['first']);
+
+    // The lock ran out and the other process took the subscription over:
+    // the first lane stops at its next attempt and leaves that lock alone.
+    values.set(key, { value: 'lane:someone-else', ttl: 360 });
+    wake();
+    await first;
+    expect(posts).toEqual(['first']);
+    expect(values.get(key)?.value).toBe('lane:someone-else');
+  });
+
   it('one site at its limit does not take lanes from another site', async () => {
     const h = siteHarness([
       ...Array.from({ length: 8 }, (_, n) => makeSub({ id: `a_${n}` })),

@@ -1,13 +1,13 @@
 ---
-version: 8
-lastUpdated: 2026-12-26T18:13:27.940Z
+version: 9
+lastUpdated: 2026-12-26T18:24:37.342Z
 sourceLang: en
 translatedFrom: en
-sourceHash: d9f5bccbbf1454da
+sourceHash: 77bd6105ff9ef945
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T18:13:27.940Z
-codeVerifiedHash: d9f5bccbbf1454da
+codeVerified: 2026-12-26T18:24:37.342Z
+codeVerifiedHash: 77bd6105ff9ef945
 codeVerifiedClaims: 16
 ---
 
@@ -41,13 +41,14 @@ ItemService mutation ──(cùng request)──▶ lumibase_cdc_change_events (
   - Từ lúc một transaction bắt đầu commit, reader chờ nó **không giới hạn thời gian**. Một lệnh commit mà database không hoàn tất được sẽ giữ feed của riêng site đó cho tới khi xong. Nguyên nhân thường gặp là synchronous standby không trả lời (`synchronous_commit` cùng `synchronous_standby_names`): session đó hiện `wait_event = 'SyncRep'` trong `pg_stat_activity`. Hãy đưa standby trở lại hoặc huỷ session đó; cả hai cách đều không mất event. Hãy đặt `idle_in_transaction_session_timeout` để database tự kết thúc các transaction bị bỏ quên.
   - Bảo đảm này dựa trên các điều sau:
     - các trigger của `lumibase_cdc_change_events` đang bật. Một session chạy với `session_replication_role = replica`, hoặc một lần restore tắt trigger, sẽ ghi các event mà reader không chờ;
+    - `lumibase_cdc_change_events` vẫn nằm trong schema lúc nó được migrate. Sau khi chuyển bảng hoặc đổi tên schema đó, hãy áp lại migration `0095`; cho tới lúc đó mọi lệnh commit có ghi event đều thất bại;
     - đồng hồ database không lùi;
     - reader chạy trên primary, ở mức isolation mặc định `READ COMMITTED`;
     - writer để database tự đóng dấu `occurred_at`. Một lệnh insert tự đưa giá trị này sẽ được lưu nguyên như vậy và không được chờ;
     - writer không sửa các setting `lumibase.cdc_feed_*` của chính transaction của mình. Sửa chúng chỉ có thể làm event của chính transaction đó bị trễ hoặc bị bỏ sót, không ảnh hưởng site khác.
   - Những điều không được bảo đảm:
     - lock được đặt tên theo hash 32-bit của site id, nên hai site có thể trùng tên; khi đó chúng chờ transaction đang mở của nhau, trong cùng các giới hạn trên;
-    - một database role chạy được SQL có thể tự tay giữ advisory lock của một site và làm feed của site đó đứng lại. Các database role được tin cậy về mặt availability;
+    - bất kỳ database role nào connect được đều có thể tự tay giữ advisory lock của một site, kể cả commit lock không bao giờ bị bỏ qua, và làm feed của site đó đứng lại bao lâu tuỳ ý. Các database role được tin cậy về mặt availability;
     - một transaction giữ hai lock cho mỗi site mà nó ghi. Transaction ghi event cho hàng nghìn site có thể làm đầy bảng lock dùng chung và khi đó thất bại lúc commit; các job hàng loạt trên nhiều site nên commit theo từng site.
 - **Runtime** — trên Docker/Node, sweep chốt hạ chạy mỗi 30s. Trên Cloudflare Workers, nó chạy từ Cron Trigger mỗi phút (mỗi năm phút với các profile không có trigger mỗi phút), và queue `cdc-dispatch` của đường độ trễ không được bind, nên Workers gửi trong khoảng một phút thay vì vài giây (backlog B131). Workers chỉ gửi tới subscription **webhook**: một extension subscriber nạp bundle của nó bằng `import()` động mà runtime Workers không cho phép, nên lane extension bị bỏ qua ở đó (không tính là lỗi, nên không bao giờ bị đánh dấu dead) và được gửi bởi một bản triển khai Docker/Node.
 - **Ngữ nghĩa gửi** — at-least-once, không bao giờ exactly-once. `event.id` là idempotency key; consumer **bắt buộc** phải dedupe theo nó. Một cursor chỉ tiến qua một batch đã gửi thành công, nên event không bao giờ bị bỏ sót. Về lâu dài: trên driver HTTP (Workers), việc ghi outbox là best-effort sau commit — hãy hoà giải bằng cách so `updatedAt` của item với feed nếu bạn cần một đảm bảo chắc chắn.

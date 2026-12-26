@@ -1,10 +1,10 @@
 ---
-version: 8
-lastUpdated: 2026-12-26T18:13:27.940Z
+version: 9
+lastUpdated: 2026-12-26T18:24:37.342Z
 sourceLang: en
-contentHash: d9f5bccbbf1454da
-codeVerified: 2026-12-26T18:13:27.940Z
-codeVerifiedHash: d9f5bccbbf1454da
+contentHash: 77bd6105ff9ef945
+codeVerified: 2026-12-26T18:24:37.342Z
+codeVerifiedHash: 77bd6105ff9ef945
 codeVerifiedClaims: 16
 ---
 
@@ -35,13 +35,14 @@ ItemService mutation ──(same request)──▶ lumibase_cdc_change_events (o
   - From the moment a transaction starts to commit, the reader waits for it **with no time limit**. A commit that the database cannot finish holds the feed of that one site until it does. The usual cause is a synchronous standby that does not answer (`synchronous_commit` with `synchronous_standby_names`): the session shows `wait_event = 'SyncRep'` in `pg_stat_activity`. Bring the standby back or cancel that session; nothing is lost either way. Set `idle_in_transaction_session_timeout` so that forgotten transactions are ended by the database.
   - What the guarantee rests on:
     - the triggers of `lumibase_cdc_change_events` are enabled. A session that runs with `session_replication_role = replica`, or a restore that disables triggers, writes events the reader does not wait for;
+    - `lumibase_cdc_change_events` stays in the schema it was migrated in. After moving it or renaming that schema, apply migration `0095` again; until then every commit that wrote an event fails;
     - the database clock does not step backwards;
     - readers run on the primary, in the default `READ COMMITTED` isolation;
     - writers leave `occurred_at` to the database. An insert that supplies its own value is stored as given and is not waited for;
     - a writer does not tamper with its own transaction's `lumibase.cdc_feed_*` settings. Changing them can only make that transaction's own events late or missed, never another site's.
   - What it does not promise:
     - the lock is named after a 32-bit hash of the site id, so two sites can share a name; they then wait for each other's open transactions, within the same limits;
-    - a database role that can run SQL can take a site's advisory lock by hand and hold that site's feed. Database roles are trusted for availability;
+    - any database role that can connect can take a site's advisory lock by hand, the never-ignored commit lock included, and hold that site's feed for as long as it likes. Database roles are trusted for availability;
     - a transaction holds two locks per site it writes to. One that writes events for thousands of sites can exhaust the shared lock table and then fails at commit; bulk jobs across sites should commit per site.
 - **Runtime** — on Docker/Node the backstop sweep runs every 30s. On Cloudflare Workers it runs from the Cron Trigger every minute (every five minutes on profiles without the minute trigger), and the latency-path `cdc-dispatch` queue is not bound, so Workers delivers within about a minute instead of seconds (backlog B131). Workers delivers to **webhook** subscriptions only: an extension subscriber loads its bundle with a dynamic `import()` the Workers runtime does not allow, so extension lanes are skipped there (not failed, so they are never marked dead) and are delivered by a Docker/Node deployment.
 - **Delivery semantics** — at-least-once, never exactly-once. `event.id` is the idempotency key; consumers MUST dedupe on it. A cursor only advances past a successfully delivered batch, so events are never skipped. Long-lived: on the HTTP driver (Workers) the outbox write is post-commit best-effort — reconcile by comparing item `updatedAt` against the feed if you need a hard guarantee.
