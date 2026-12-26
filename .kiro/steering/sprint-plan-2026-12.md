@@ -54,10 +54,10 @@ Mọi slice con của các epic đã đóng đều có code trên `main`. Lỗ h
   - #887, #888 (đã ship qua #895, #896)
   - #1032 (R05, không cần nữa vì Gate A đã qua)
   - #454, #455 (đã làm trong #481)
-  - #724 (code ActivityPub đã có trên `main`)
+- **Chưa đóng:** #724 (code ActivityPub đã có trên `main` nhưng chưa thử với một server Mastodon thật). Body của #1254 chưa tick được vì PR #1255 chưa merge.
 - **Đóng PR lỗi thời:** #1344 (bump lên v2.5.2, trong khi `main` đã ở 2.6.1).
 - **Ô của #892 cần tick:** `@lumibase/mcp-server` 2.6.0 đã publish nhưng ô "publish" chưa tick.
-- **Checkbox trong body epic chưa tick** dù code đã ship: #669, #670, #668, #671, #900, #667, #674, #676, #677, #853, #672, #1254. #900 không có danh sách sub-issue.
+- **Checkbox trong body epic chưa tick** dù code đã ship: #669, #670, #668, #671, #900, #667, #674, #676, #677, #853, #672. #900 không có danh sách sub-issue.
 - **Epic đã đóng nhưng con vẫn mở:**
   - #674: #734 (image cứng hoá) và B210 còn mở.
   - #363: phần còn lại của #1317 còn mở.
