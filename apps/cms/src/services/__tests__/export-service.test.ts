@@ -11,6 +11,7 @@ import {
   parseCsv,
   parseExport,
   planExport,
+  shapeRecord,
   streamExport,
   toCsvRow,
   type ExportOptions,
@@ -81,6 +82,20 @@ describe('planExport', () => {
     expect(plan({ format: 'json', locales: ['vi'] }).locales).toEqual(['vi']);
   });
 
+  it('with one locale, translatable fields are one plain column and no map is filtered (#1362)', () => {
+    const p = plan({ locale: { locale: 'vi', fallback: ['en'] } });
+    expect(p.columns.map((c) => c.header)).toEqual(['title', 'price', 'in_stock', 'meta', 'note', 'author_id']);
+    expect(p.locales).toBeNull();
+    expect(p.locale).toEqual({ locale: 'vi', fallback: ['en'] });
+    // The list already resolved `title`; the plan writes it as it came.
+    expect(shapeRecord(row('a', { title: 'Cà phê' }), p).data.title).toBe('Cà phê');
+    expect(plan().locale).toBeNull();
+  });
+
+  it('refuses locale together with locales', () => {
+    expect(() => plan({ locale: { locale: 'vi', fallback: [] }, locales: ['vi'] })).toThrow(/cannot be combined/);
+  });
+
   it('rejects unknown fields and malformed locales', () => {
     expect(() => plan({ fields: ['nope'] })).toThrow(ExportError);
     expect(() => plan({ fields: ['divider'] })).toThrow(ExportError);
@@ -143,6 +158,11 @@ describe('CSV encoding', () => {
 });
 
 describe('parseExport', () => {
+  it('refuses a JSON export made with locale (#1362)', () => {
+    const body = JSON.stringify({ collection: 'products', locale: { locale: 'vi', fallback: [] }, items: [{ data: { title: 'x' } }] });
+    expect(() => parseExport(body, 'json', FIELDS)).toThrow(/made with `locale`/);
+  });
+
   const p = plan();
   const record: ExportRecord = {
     id: 'i1',

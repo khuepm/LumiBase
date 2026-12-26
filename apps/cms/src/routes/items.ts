@@ -255,6 +255,10 @@ const exportQuerySchema = z.object({
   format: z.enum(['csv', 'json']).default('csv'),
   fields: z.string().optional(),
   locales: z.string().optional(),
+  // One value per translatable field, resolved as on reads (#1362, #1164 LM6).
+  locale: z.string().max(64).optional(),
+  fallback: z.string().max(512).optional(),
+  translations: z.string().max(16).optional(),
   relations: z.enum(['id', 'slug', 'embed']).default('id'),
   filter: z.string().optional(),
   sort: z.string().optional(),
@@ -283,10 +287,20 @@ itemsRouter.get('/:collection/export', async (c) => {
   } catch {
     return c.json({ errors: [{ code: 'VALIDATION', message: 'Invalid filter: expected JSON or filter[field][_op]=value syntax.' }] }, 400);
   }
+  let locale: Awaited<ReturnType<typeof resolveLocaleRequest>>;
+  try {
+    locale = await resolveLocaleRequest(c.get('db'), c.get('siteId'), parsed.data);
+  } catch (err) {
+    const { status, body } = toError(err);
+    return c.json(body, status as 400);
+  }
+  // A fresh fallback record per page, so a long export does not collect one per item.
+  const localeForPage = () => (locale ? { ...locale, fallbacks: new Map<string, Record<string, string>>() } : undefined);
   const options: ExportOptions = {
     format: parsed.data.format,
     fields: csvList(parsed.data.fields),
     locales: csvList(parsed.data.locales),
+    ...(locale ? { locale: { locale: locale.locale, fallback: locale.chain.slice(1), ...(locale.approvedOnly ? { approvedOnly: true } : {}) } } : {}),
     relations: parsed.data.relations,
     filter,
     sort: csvList(parsed.data.sort),
@@ -317,6 +331,7 @@ itemsRouter.get('/:collection/export', async (c) => {
       deep: plan.deep,
       limit: 1,
       withTotal: false,
+      locale: localeForPage(),
     });
     transform = await svc.exportRowTransformer(collection);
   } catch (err) {
@@ -340,6 +355,7 @@ itemsRouter.get('/:collection/export', async (c) => {
       format: plan.format,
       fields: plan.fields,
       locales: plan.locales,
+      ...(plan.locale ? { locale: plan.locale.locale } : {}),
       relations: plan.relations,
       filtered: Boolean(filter),
       apiKeyId: auth?.apiKeyId ?? null,
@@ -347,7 +363,7 @@ itemsRouter.get('/:collection/export', async (c) => {
   });
 
   const body = streamExport(plan, options, {
-    list: async (params) => (await svc.list(collection, params)).data as never,
+    list: async (params) => (await svc.list(collection, { ...params, locale: localeForPage() })).data as never,
     transform: transform
       ? async (record) => {
           const out = (await transform!(record as unknown as Record<string, unknown>)) as Partial<ExportRecord>;
@@ -364,7 +380,7 @@ itemsRouter.get('/:collection/export', async (c) => {
     status: 200,
     headers: {
       'content-type': plan.format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
-      'content-disposition': `attachment; filename="${safeName}-${stamp}.${plan.format}"`,
+      'content-disposition': `attachment; filename="${safeName}${plan.locale ? `-${plan.locale.locale}` : ''}-${stamp}.${plan.format}"`,
       'cache-control': 'no-store',
     },
   });

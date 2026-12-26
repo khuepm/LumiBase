@@ -612,6 +612,13 @@ export interface ExportItemsParams {
   fields?: string[];
   /** Locales for translatable fields. CSV writes one `field.locale` column each. */
   locales?: string[];
+  /**
+   * One language (#1362): each translatable field is written as one value,
+   * resolved as `list({ locale })` does. Not with `locales`; not re-importable.
+   */
+  locale?: string;
+  /** With `locale`: `false` for no fallback, or the languages to try instead of the registry chain. */
+  fallback?: false | string[];
   /** `id` (default) keeps foreign ids; `slug` swaps in the related slug; `embed` adds the related record. */
   relations?: 'id' | 'slug' | 'embed';
   filter?: ItemFilter;

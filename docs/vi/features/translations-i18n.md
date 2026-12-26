@@ -1,11 +1,11 @@
 ---
-version: 16
-lastUpdated: 2026-12-20T08:38:47.562Z
+version: 17
+lastUpdated: 2026-12-26T20:37:21.799Z
 sourceLang: vi
-contentHash: c48d37c15304ac49
-codeVerified: 2026-12-20T08:38:47.562Z
-codeVerifiedHash: c48d37c15304ac49
-codeVerifiedClaims: 50
+contentHash: c24ed1a3fa434520
+codeVerified: 2026-12-26T20:37:21.799Z
+codeVerifiedHash: c24ed1a3fa434520
+codeVerifiedClaims: 52
 ---
 
 # Translations & i18n
@@ -147,6 +147,7 @@ Các điểm cần biết:
 - **REST.** `GET /api/v1/items/:collection` và `GET /api/v1/items/:collection/:id` nhận `locale` và `fallback`. Khi có `locale`, `GET /items/:collection/:id` không gửi `ETag`, vì bản đã làm phẳng không dùng làm cơ sở cho `If-Match` khi ghi.
 - **GraphQL.** `<collection>` và `<collection>_by_id` nhận hai tham số `locale: String` và `fallback: String`. Chúng áp dụng cho cả quan hệ lồng bên dưới. Field `translatable` có kiểu `JSON`: map khi không có `locale`, một giá trị khi có. Field `_locale` của mỗi item trả về `{ locale, fallbacks }`, hoặc `null` khi truy vấn không có `locale`.
 - **Delivery.** `GET /api/v1/deliver/page/:site_id/:slug` nhận `locale` và `fallback`. Payload có thêm khóa `locale` cùng cấu trúc với `meta.locale`. Khóa cache và `ETag` dùng chuỗi ngôn ngữ đã phân giải, nên `fr-ca` và `fr-CA` dùng chung một bản, còn `fallback=false` là bản khác. Ngôn ngữ không hợp lệ trả về `400` với `Cache-Control: no-store` trước mọi tầng cache, nên không tạo ra biến thể cache mới. Thông báo lỗi ở endpoint công khai này không liệt kê các ngôn ngữ của site.
+- **Export.** `GET /api/v1/items/:collection/export` nhận `locale`, `fallback` và `translations`: mỗi trường `translatable` được ghi thành một giá trị, như khi đọc danh sách. File đó không import lại được, xem [Data export](./data-export.md#một-ngôn-ngữ).
 - **SDK.** `items(name).list({ locale, fallback })`, `items(name).detail(id, fields, { locale, fallback })`, `readItems` và `readItem` gửi hai tham số này. `fallback` nhận `false` hoặc một mảng mã ngôn ngữ.
 - **Search.** `GET /api/v1/search?locale=vi` tìm và trả về field `translatable` theo một ngôn ngữ, xem [Search](./search.md).
 - **Typegen.** Với mỗi collection có field `translatable`, `lumibase types` sinh thêm kiểu `<Collection>Localized`, trong đó field `translatable` là một giá trị. Truyền kiểu đó khi đọc có `locale`: `list<PostsLocalized>({ locale: "vi" })`. Field `translatable` nằm trong block vẫn giữ kiểu map trong kiểu sinh ra.
@@ -234,7 +235,6 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 Những phần sau không nằm trong epic #1164 và chưa được làm:
 
 - Chế độ Translation và translation memory chỉ làm việc với field có giá trị là chuỗi. Phần trăm trong chế độ Translation cũng chỉ tính các field đó.
-- `locale` trên export. API đó vẫn trả về toàn bộ map theo ngôn ngữ. Preview có bộ chọn ngôn ngữ và biến `{locale}` trong URL template, xem [Visual editing](./visual-editing.md).
 - Import và export translation string ở định dạng XLIFF.
 - Badge hoàn thành ở list view của collection. Ma trận ở module Translations hiển thị cùng số liệu.
 - Tool MCP riêng cho danh mục ngôn ngữ. Agent quản lý danh mục qua REST `/api/v1/languages`.
