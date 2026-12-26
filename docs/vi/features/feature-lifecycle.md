@@ -180,7 +180,7 @@ khi đó trả `FEATURE_DISABLED`.
 
 ## Nâng cấp
 
-- Migration `0095` thêm `lumibase_feature_changes`. Nó chỉ tạo bảng, nên phiên
+- Migration `0096` thêm `lumibase_feature_changes`. Nó chỉ tạo bảng, nên phiên
   bản trước vẫn chạy được trên schema mới. Nếu dùng `rls-policies.sql`, hãy áp
   lại file này sau khi migrate.
 - Trước khi migration chạy, `POST /changes` và rollback trả

@@ -207,7 +207,7 @@ và chờ `404`.
 | Kiểm tra trước | `checks[]` của run contract: `migration`, `queue`, `scoped-credentials-flag`; mỗi mục có `ok`, và có `code` khi là false |
 | Bật hoặc tắt | Người vận hành: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Sau đó một quản trị viên site, đăng nhập với tư cách người (API key hay agent không bật được): `PUT /api/v1/release-flags/site` với `{ "flags": { "agent-runs.scoped-credentials": true } }` |
 | Sửa đổi | Agent đề xuất `createApiKey` với `agentScope` và một người duyệt. **Skill không bao giờ giao token**: một người lấy token bằng `POST /api/v1/api-keys/:id/rotate`, lệnh này giữ nguyên scope, hoặc tạo key qua REST ngay từ đầu. Sau đó `revokeApiKey` cho key cũ |
-| Nâng cấp | Áp migration `0096` trước; so `resultSchemaVersions` với phiên bản mà client của bạn đọc |
+| Nâng cấp | Áp migration `0097` trước; so `resultSchemaVersions` với phiên bản mà client của bạn đọc |
 | Xác minh | `GET /api/v1/agent/run-contract` bằng key theo agent trả `principal.kind: "agent"`; `getAgentRun` cho một run của nó |
 | Quay lui | Tắt flag; thu hồi các key. Goal và run vẫn còn |
 
@@ -225,7 +225,7 @@ thành một agent run, nên hãy dùng chúng để tra cứu và poll bằng R
 
 ## Nâng cấp
 
-Áp migration `0096_agent_run_contract` **trước** phiên bản ứng dụng mới: các truy
+Áp migration `0097_agent_run_contract` **trước** phiên bản ứng dụng mới: các truy
 vấn của nó gọi tên những cột mới. Phiên bản trước vẫn chạy được trên schema mới.
 Migration dựng một index trên toàn bộ `lumibase_agent_runs` và giữ lock cho tới
 khi commit; trong lúc đó request bằng API key và agent run phải chờ. Với hàng

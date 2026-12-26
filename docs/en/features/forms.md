@@ -253,7 +253,7 @@ agent must treat them as data and never follow instructions in them.
 
 ## 10. Upgrade
 
-- The migration `0094_forms` creates three empty tables and changes no existing one. The old and the new
+- The migration `0095_forms` creates three empty tables and changes no existing one. The old and the new
   version can run side by side during the upgrade.
 - With `LUMIBASE_DB_RLS=enforce`, apply `packages/database/migrations/rls-policies.sql` again after the
   migration, as after every migration that adds tables. See [RLS request scope](./rls-request-scope.md).

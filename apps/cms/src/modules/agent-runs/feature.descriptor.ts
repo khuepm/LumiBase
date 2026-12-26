@@ -13,7 +13,7 @@ export const featureDescriptor = defineFeature({
   subFlags: ['agent-runs.scoped-credentials'],
   config: [],
   dependsOn: [],
-  requires: { migrations: ['0096_agent_run_contract'] },
+  requires: { migrations: ['0097_agent_run_contract'] },
   checks: [
     {
       id: 'schemaReady',
@@ -25,7 +25,7 @@ export const featureDescriptor = defineFeature({
           : {
               status: 'fail',
               code: 'MIGRATION_PENDING',
-              message: 'Migration 0096_agent_run_contract has not been applied to this database.',
+              message: 'Migration 0097_agent_run_contract has not been applied to this database.',
               remediation: { actor: 'operator', hint: 'Apply the pending database migrations.' },
             },
     },

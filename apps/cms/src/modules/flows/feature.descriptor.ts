@@ -66,7 +66,7 @@ export const featureDescriptor = defineFeature({
     },
   ],
   dependsOn: [],
-  requires: { migrations: ['0097_flow_revisions_mail_sends'] },
+  requires: { migrations: ['0098_flow_revisions_mail_sends'] },
   checks: [
     {
       id: 'mailTransport',

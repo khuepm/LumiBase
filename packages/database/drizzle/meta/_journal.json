@@ -664,35 +664,42 @@
       "idx": 94,
       "version": "7",
       "when": 1799654400007,
-      "tag": "0094_forms",
+      "tag": "0094_cdc_feed_no_lost_events",
       "breakpoints": true
     },
     {
       "idx": 95,
       "version": "7",
       "when": 1799654400008,
-      "tag": "0095_feature_changes",
+      "tag": "0095_forms",
       "breakpoints": true
     },
     {
       "idx": 96,
       "version": "7",
       "when": 1799654400009,
-      "tag": "0096_agent_run_contract",
+      "tag": "0096_feature_changes",
       "breakpoints": true
     },
     {
       "idx": 97,
       "version": "7",
       "when": 1799654400010,
-      "tag": "0097_flow_revisions_mail_sends",
+      "tag": "0097_agent_run_contract",
       "breakpoints": true
     },
     {
       "idx": 98,
       "version": "7",
       "when": 1799654400011,
-      "tag": "0098_release_principals",
+      "tag": "0098_flow_revisions_mail_sends",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1799654400012,
+      "tag": "0099_release_principals",
       "breakpoints": true
     }
   ]

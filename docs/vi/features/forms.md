@@ -256,7 +256,7 @@ của người lạ: agent phải coi đó là dữ liệu và không bao giờ 
 
 ## 10. Nâng cấp
 
-- Migration `0094_forms` tạo ba bảng trống và không đổi bảng có sẵn nào. Phiên bản cũ và mới chạy song song được
+- Migration `0095_forms` tạo ba bảng trống và không đổi bảng có sẵn nào. Phiên bản cũ và mới chạy song song được
   trong lúc nâng cấp.
 - Với `LUMIBASE_DB_RLS=enforce`, hãy áp lại `packages/database/migrations/rls-policies.sql` sau migration, như
   sau mọi migration có thêm bảng. Xem [RLS request scope](./rls-request-scope.md).

@@ -37,7 +37,7 @@ _No unreleased changes yet._
   checks as the REST routes.
 
 ### Upgrade notes
-- Apply the migrations `0094`–`0098`, then re-apply `rls-policies.sql` if you use it.
+- Apply the migrations `0095`–`0099`, then re-apply `rls-policies.sql` if you use it.
 - **Support window.** Fixes, security fixes included, now ship only for the latest minor of the current major and are not
   backported. The earlier commitment to security fixes for `1.0.x` until 2027-05-10 ends with this release; upgrade to stay
   covered. See `SECURITY.md`.
@@ -112,7 +112,7 @@ _No unreleased changes yet._
   `503 LLM_NOT_CONFIGURED` instead of the keyword stub. Fix the variable, or set `LLM_PROVIDER=echo` to keep the stub.
 - With an active constitution that has an `llm_judge` evaluator, publishing an artifact now calls the site's model and is
   charged to its generation quota. Content over 48,000 characters is refused, not judged in part.
-- Forms (#870) ship switched off. The migration `0094_forms` adds three empty tables; no site changes until an operator
+- Forms (#870) ship switched off. The migration `0095_forms` adds three empty tables; no site changes until an operator
   releases forms and a site admin switches them on. With `LUMIBASE_DB_RLS=enforce`, apply `rls-policies.sql` again after
   migrating.
 - Only for a database that ran the unreleased branch `epic/870-forms`: its migration was numbered `0085_forms`, so the
@@ -131,7 +131,7 @@ _No unreleased changes yet._
 - **Email templates.** A value inserted into a template is sent as it is; placeholders inside a value are no longer
   replaced. Templates render the same as before unless a variable's value itself contains `{{ name }}` or `{{{ name }}}` and
   relied on that: put the placeholder in the template or the layout instead.
-- Apply migration `0096_agent_run_contract` before deploying the new version, whose queries name its columns. It builds an
+- Apply migration `0097_agent_run_contract` before deploying the new version, whose queries name its columns. It builds an
   index over the whole of `lumibase_agent_runs`, and API key requests and agent runs wait until it commits: with millions of
   runs, use a maintenance window. Do not drop the columns when rolling back.
 - `GET /api/v1/agent/runs` now answers `400` for an invalid query parameter and returns pages (`meta.nextCursor`).
@@ -141,7 +141,7 @@ _No unreleased changes yet._
   `content-os.agent-review` or `content-os.veto-window`, through `PUT /api/v1/release-flags/site` or through
   `POST /api/v1/settings` (`403 HUMAN_REQUIRED`). A signed-in admin can, and anyone who could before can still switch
   them off.
-- Migration `0095` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
+- Migration `0096` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
 - **Search: reindex after upgrading.** Run `lumibase reindex`, or `POST /api/v1/search/reindex` until `nextCursor` is
   `null`, for every collection that has encrypted fields or from which items were erased, shredded or removed by a
   retention policy. Until then the engine keeps the documents the earlier version wrote. These changes are not
@@ -159,7 +159,7 @@ _No unreleased changes yet._
 - **Flows send real mail (`flows.mail`, off by default).** The Send Mail step takes a template or its own subject and text,
   writes only to active users of the site and to `flowsMail.allowedRecipients`, stays within a budget per flow and per site,
   and sends at most once per run. New optional environment variables `FLOW_MAIL_SITE_RECIPIENTS_PER_DAY` and
-  `FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR`. Migration `0097` adds `lumibase_flow_revisions` and `lumibase_flow_mail_sends`.
+  `FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR`. Migration `0098` adds `lumibase_flow_revisions` and `lumibase_flow_mail_sends`.
 - **Earlier versions of a flow.** Each edit keeps the state before it; `GET /api/v1/flows/:id/revisions` lists them and
   `POST …/revisions/:revisionId/revert` goes back. `baseUpdatedAt` on a write answers `409 FLOW_VERSION_CONFLICT` instead of
   overwriting someone else's edit. Studio uses both.
@@ -345,12 +345,12 @@ _No unreleased changes yet._
   `docs/en/architecture/decisions/adr-870-forms.md`.
 
 ### Migrations
-- `0094_forms`: three new tables for forms.
-- `0095_feature_changes`: the history of feature changes.
-- `0096_agent_run_contract`: columns and indexes on `lumibase_agent_goals`, `lumibase_agent_runs` and API keys. Apply it before the new version serves
+- `0095_forms`: three new tables for forms.
+- `0096_feature_changes`: the history of feature changes.
+- `0097_agent_run_contract`: columns and indexes on `lumibase_agent_goals`, `lumibase_agent_runs` and API keys. Apply it before the new version serves
   requests; see the upgrade notes for large tables.
-- `0097_flow_revisions_mail_sends`: earlier versions of flows and the mail ledger.
-- `0098_release_principals`: two nullable columns on `lumibase_releases`, who created and who scheduled a release.
+- `0098_flow_revisions_mail_sends`: earlier versions of flows and the mail ledger.
+- `0099_release_principals`: two nullable columns on `lumibase_releases`, who created and who scheduled a release.
 
 ## [2.6.1] - 2026-12-25
 

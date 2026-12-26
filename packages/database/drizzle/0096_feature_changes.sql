@@ -1,4 +1,4 @@
--- 0095_feature_changes — history of feature changes (feature-lifecycle, v2.7.0).
+-- 0096_feature_changes — history of feature changes (feature-lifecycle, v2.7.0).
 --
 -- One new site-scoped table; additive only, no backfill: history starts with
 -- the first change made on this version. Code of the previous version does not
