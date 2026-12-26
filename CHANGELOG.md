@@ -117,8 +117,8 @@ _No unreleased changes yet._
   value, or `null` for no deadline, in Mission Control or with `PUT /api/v1/agent/approvals/policy`. Approvals that were
   already pending never expire; `pendingWithoutExpiry` counts them.
 - One agent may have 500 approvals with a deadline waiting on a site. At the limit its next run is deferred with
-  `APPROVAL_BACKLOG_FULL` until some are decided or expire, so split a job that asks for more. Approvals from before the
-  upgrade do not count.
+  `APPROVAL_BACKLOG_FULL` until some are decided or expire, so split a job that asks for more. A site has 5,000 over all
+  its agents. Approvals from before the upgrade do not count. `assigneeAgent` of a goal is at most 100 characters.
 - Cancelling a run now closes the approvals it was waiting on as `cancelled`.
 - If `LLM_PROVIDER` names an unknown provider or one without its credentials, the Copilot now answers
   `503 LLM_NOT_CONFIGURED` instead of the keyword stub. Fix the variable, or set `LLM_PROVIDER=echo` to keep the stub.

@@ -7,7 +7,7 @@ import { EXPIRY_PROBE, HOUR, ago, ahead, approvalFixture } from '../../__tests__
 import { CORE_SKILLS } from '../ai-harness';
 import { AgentRunService } from '../agent-run-service';
 import { processAgentRunJob } from '../agent-run-worker';
-import { MAX_PENDING_APPROVALS_PER_AGENT, sweepExpiredApprovals } from '../approval-claim-sweeper';
+import { MAX_PENDING_APPROVALS_PER_AGENT, MAX_PENDING_APPROVALS_PER_SITE, sweepExpiredApprovals } from '../approval-claim-sweeper';
 import { DriftService } from '../drift-service';
 import { GoalDispatchService } from '../goal-dispatch-service';
 import { ReconcilerService } from '../reconciler-service';
@@ -384,6 +384,26 @@ describe.skipIf(!hasDbIntegrationUrl)('approval expiry sweep — DB integration'
 
       await db.update(agentApprovals).set({ status: 'rejected' }).where(eq(agentApprovals.id, first.agentId));
       expect((await ask()).status).toBe('pending_approval');
+    });
+
+    it('🔒 bounds the site over all agent names, since the caller of a goal chooses the name', async () => {
+      const first = await f.park();
+      const template = { ...(await f.approval(first.agentId)) };
+      const rows = Array.from({ length: MAX_PENDING_APPROVALS_PER_SITE - 1 }, (_, i) => ({
+        ...template,
+        id: uuidv7(),
+        legacyApprovalId: null,
+        requestedByAgent: `rotating-${i % 50}`,
+      }));
+      for (let i = 0; i < rows.length; i += 1_000) await db.insert(agentApprovals).values(rows.slice(i, i + 1_000));
+      // A name nobody used yet has no backlog of its own, and is refused all the same.
+      const refused = await ask('never-seen-before');
+      expect(refused).toMatchObject({ status: 'denied', code: 'APPROVAL_BACKLOG_FULL' });
+      expect(refused.message).toContain(`this site already has ${MAX_PENDING_APPROVALS_PER_SITE}`);
+      expect(await f.run(refused.runId!)).toMatchObject({ status: 'cancelled', metrics: { stopReason: 'deferred' } });
+      expect((await ask('never-seen-before', f.OTHER)).status).toBe('pending_approval');
+      await db.update(agentApprovals).set({ status: 'rejected' }).where(eq(agentApprovals.id, first.agentId));
+      expect((await ask('never-seen-before')).status).toBe('pending_approval');
     });
 
     it('does not stop another agent of the site, or the same agent on another site', async () => {

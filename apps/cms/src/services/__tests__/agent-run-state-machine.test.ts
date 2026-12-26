@@ -32,6 +32,8 @@ function fakeRunsDb(initial: RunRow | null): Database & { row: () => RunRow | nu
   let current = initial;
   const db = {
     row: () => current,
+    // `cancelRun` closes the run's approvals in one transaction; here it is the same stand-in.
+    transaction: <T>(run: (tx: unknown) => Promise<T>): Promise<T> => run(db),
     select: () => ({
       from: () => ({
         where: () => {

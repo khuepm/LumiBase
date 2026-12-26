@@ -104,7 +104,7 @@ const createGoalSchema = z.object({
   title: z.string().min(1).max(200),
   description: z.string().max(2000).optional(),
   source: z.enum(['user', 'flow', 'api', 'schedule']).default('api'),
-  assigneeAgent: z.string().default('lumibase-copilot'),
+  assigneeAgent: z.string().trim().min(1).max(100).default('lumibase-copilot'),
   priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'),
   successCriteria: z.record(z.string(), z.unknown()).default({}),
   /** `async` enqueues a run via the QueueProvider and returns immediately (Req 3.2). */

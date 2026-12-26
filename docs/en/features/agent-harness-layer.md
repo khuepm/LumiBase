@@ -1,10 +1,10 @@
 ---
-version: 19
-lastUpdated: 2026-12-26T17:33:31.660Z
+version: 20
+lastUpdated: 2026-12-26T18:35:23.644Z
 sourceLang: en
-contentHash: a136ca9694b25df3
-codeVerified: 2026-12-26T17:33:31.660Z
-codeVerifiedHash: a136ca9694b25df3
+contentHash: eab8847011cae0db
+codeVerified: 2026-12-26T18:35:23.644Z
+codeVerifiedHash: eab8847011cae0db
 codeVerifiedClaims: 45
 ---
 
@@ -226,6 +226,7 @@ external-action tool does.
   deferred, not failed: the tool call is denied with `APPROVAL_BACKLOG_FULL` and the run ends `cancelled` with
   `stopReason: deferred`. Reconciler work is tried again on its own with growing pauses; any other caller tries again
   after some were decided, rejected or expired. Other agents are not affected, and approvals without a deadline do not count.
+  A site as a whole has at most 5,000, over all its agents, and answers the same way at that number.
 - `expired` is final: it cannot be reopened. Reopening a `failed` approval gives it a new deadline.
 - An expired approval breaks the agent's streak of succeeded runs, as an expired question does. It does not count as a
   rejection.

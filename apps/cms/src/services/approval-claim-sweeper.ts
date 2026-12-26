@@ -449,7 +449,10 @@ async function expireApproval(db: Database, siteId: string, approvalId: string, 
  */
 export async function closeOpenApprovalsForRun(db: Database, siteId: string, runId: string, reason: string): Promise<number> {
   const now = new Date();
-  const closed = await db
+  // One unit: an approval closed without its tool call would leave that call
+  // `pending_approval` with nothing left that could ever decide it.
+  const closed = await db.transaction(async (tx) => {
+  const rows = await tx
     .update(agentApprovals)
     .set({ status: 'cancelled', decidedAt: now, decisionReason: `run cancelled: ${reason}`.slice(0, 1000) })
     .where(
@@ -461,26 +464,28 @@ export async function closeOpenApprovalsForRun(db: Database, siteId: string, run
       ),
     )
     .returning();
-  for (const approval of closed) {
+  for (const approval of rows) {
     if (approval.legacyApprovalId) {
-      await db
+      await tx
         .update(aiApprovals)
         .set({ status: 'cancelled', decidedAt: now })
         .where(and(eq(aiApprovals.id, approval.legacyApprovalId), eq(aiApprovals.siteId, siteId), eq(aiApprovals.status, 'pending')));
     }
-    await db
+    await tx
       .update(agentToolCalls)
       .set({ status: 'denied', error: `Run was cancelled (${reason}) before the approval was decided.`, finishedAt: now })
       .where(
         and(eq(agentToolCalls.id, approval.subjectId), eq(agentToolCalls.siteId, siteId), eq(agentToolCalls.status, 'pending_approval')),
       );
-    await db.insert(activity).values({
+    await tx.insert(activity).values({
       siteId,
       action: 'approval.cancelled',
       payload: { approvalId: approval.id, legacyApprovalId: approval.legacyApprovalId, runId, reason },
     });
-    observeApprovalDecision(approval);
   }
+  return rows;
+  });
+  for (const approval of closed) observeApprovalDecision(approval);
   return closed.length;
 }
 
@@ -492,6 +497,13 @@ export async function closeOpenApprovalsForRun(db: Database, siteId: string, run
  * agent's backlog does not stop the others.
  */
 export const MAX_PENDING_APPROVALS_PER_AGENT = 500;
+
+/**
+ * Most approvals with a deadline one site may have waiting, over all its
+ * agents. The limit per agent alone bounds nothing for a caller who may name
+ * the agent of a goal freely: every new name would be a new backlog.
+ */
+export const MAX_PENDING_APPROVALS_PER_SITE = 5_000;
 
 /** In the message of a deferral for a full backlog; the queue worker reads it. */
 export const APPROVAL_BACKLOG_MARKER = 'approval_backlog_full';
@@ -515,6 +527,23 @@ export async function approvalBacklogHasRoom(
       and(
         eq(agentApprovals.siteId, siteId),
         eq(agentApprovals.requestedByAgent, agentName),
+        eq(agentApprovals.kind, 'approval'),
+        inArray(agentApprovals.status, ['pending', 'deciding']),
+        isNotNull(agentApprovals.expiresAt),
+      ),
+    )
+    .limit(max);
+  return waiting.length < max;
+}
+
+/** Whether the site as a whole may park one more approval. Counts as {@link approvalBacklogHasRoom} does. */
+export async function siteApprovalBacklogHasRoom(db: Database, siteId: string, max = MAX_PENDING_APPROVALS_PER_SITE): Promise<boolean> {
+  const waiting = await db
+    .select({ id: agentApprovals.id })
+    .from(agentApprovals)
+    .where(
+      and(
+        eq(agentApprovals.siteId, siteId),
         eq(agentApprovals.kind, 'approval'),
         inArray(agentApprovals.status, ['pending', 'deciding']),
         isNotNull(agentApprovals.expiresAt),

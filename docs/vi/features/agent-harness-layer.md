@@ -1,13 +1,13 @@
 ---
-version: 19
-lastUpdated: 2026-12-26T17:33:31.660Z
+version: 20
+lastUpdated: 2026-12-26T18:35:23.644Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a136ca9694b25df3
+sourceHash: eab8847011cae0db
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:33:31.660Z
-codeVerifiedHash: a136ca9694b25df3
+codeVerified: 2026-12-26T18:35:23.644Z
+codeVerifiedHash: eab8847011cae0db
 codeVerifiedClaims: 45
 ---
 
@@ -376,6 +376,7 @@ cách này.
   không bị coi là thất bại: tool call bị từ chối với `APPROVAL_BACKLOG_FULL` và run kết thúc ở `cancelled` với
   `stopReason: deferred`. Việc của reconciler tự được thử lại với khoảng chờ tăng dần; bên gọi khác thử lại sau khi một
   số approval đã được duyệt, từ chối hoặc hết hạn. Agent khác không bị ảnh hưởng, và approval không có hạn thì không tính.
+  Cả site có tối đa 5.000, tính trên mọi agent của nó, và trả lời theo cùng cách khi tới con số đó.
 - `expired` là trạng thái cuối: không reopen được. Reopen một approval `failed` thì nó nhận hạn mới.
 - Approval hết hạn làm đứt chuỗi run thành công của agent, như câu hỏi hết hạn. Nó không bị tính là một lần từ chối.
 - Trước hạn (24 giờ, hoặc nửa thời hạn nếu ngắn hơn) site nhận một thông báo `approval` kèm link tới inbox. Inbox hiện

@@ -95,8 +95,10 @@ import { ApprovalPolicyService, approvalDeadline, approvalNotExpired } from './a
 import {
   APPROVAL_BACKLOG_MARKER,
   MAX_PENDING_APPROVALS_PER_AGENT,
+  MAX_PENDING_APPROVALS_PER_SITE,
   approvalBacklogHasRoom,
   closeOpenApprovalsForRun,
+  siteApprovalBacklogHasRoom,
 } from './approval-claim-sweeper';
 import { approvalPolicySkills, type ApprovedBy } from '../modules/approvals/skills';
 import { evaluateExternalActionPolicy, type ExternalActionPolicyVerdict } from './external-action-policy';
@@ -3937,9 +3939,12 @@ export class AISecureHarness {
     // together; the bound is about the size of the backlog, not an exact count.
     // The run is deferred like one over its write budget, not failed: people
     // deciding, or the deadlines passing, make room without anyone retrying it.
-    if (expiresAt && !(await approvalBacklogHasRoom(this.db, this.siteId, run.agentName))) {
+    const agentFull = expiresAt !== null && !(await approvalBacklogHasRoom(this.db, this.siteId, run.agentName));
+    // Over all agents too: the name of an agent is the caller's to choose.
+    const siteFull = expiresAt !== null && !agentFull && !(await siteApprovalBacklogHasRoom(this.db, this.siteId));
+    if (agentFull || siteFull) {
       const message =
-        `${APPROVAL_BACKLOG_MARKER}: this agent already has ${MAX_PENDING_APPROVALS_PER_AGENT} approvals waiting for a decision. ` +
+        `${APPROVAL_BACKLOG_MARKER}: ${agentFull ? `this agent already has ${MAX_PENDING_APPROVALS_PER_AGENT}` : `this site already has ${MAX_PENDING_APPROVALS_PER_SITE}`} approvals waiting for a decision. ` +
         'Decide or reject some in Mission Control, or let them expire, before it asks for another.';
       await this.runService.finishToolCall(toolCallId, { status: 'denied', error: message, latencyMs: Date.now() - startedAt });
       await this.runService.cancelRun(run.runId, DEFERRED_STOP_REASON_VALUE);
