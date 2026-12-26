@@ -21,7 +21,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   open transactions of its own site, and for at most 60 seconds before they commit. A transaction that stays open
   longer loses no event: its events are stamped again when it commits, so their `occurred_at` is the time of the
   commit. A commit the database cannot finish (a synchronous standby that does not answer) holds the feed of that one
-  site until it does.
+  site until it does. A transaction that writes events for several sites holds each of them.
 - Change Feed readers of one site share one open-transaction lookup per second per process, a transaction takes its
   feed locks once instead of once per second, and a process delivers on at most five lanes of one site at a time.
 

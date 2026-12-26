@@ -33,6 +33,13 @@
 -- their protection while the new one rolls out. New readers ignore that class
 -- once this migration is in. Remove it in a later migration.
 --
+-- Lock table: a transaction holds two locks per site it writes to, plus one,
+-- and takes half of them when it commits. A single transaction that writes
+-- events for thousands of sites can exhaust the shared lock table
+-- (max_locks_per_transaction * max_connections) and then fails as a whole at
+-- commit. No code path of the application writes events for more than a few
+-- sites in one transaction; a bulk job across sites must commit per site.
+--
 -- Only DDL: runs as a NOSUPERUSER owner under FORCE ROW LEVEL SECURITY.
 
 CREATE OR REPLACE FUNCTION lumibase_cdc_stamp_event() RETURNS trigger
@@ -80,9 +87,16 @@ $$;
 -- `app.site_id` at commit, and without either it would fail the commit or
 -- change nothing. The owner is still bound by a forced row policy, so the
 -- row's site is put in scope for that one statement.
-CREATE OR REPLACE FUNCTION lumibase_cdc_restamp_event() RETURNS trigger
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-SET search_path = pg_catalog, pg_temp AS $$
+--
+-- Because it runs as its owner, the function is bound to the outbox: the table
+-- it updates is written into its body here, with the schema the outbox is in,
+-- it refuses to fire for any other table, and nobody but the owner may execute
+-- it, which is also what attaching it to a table as a trigger requires. Firing
+-- the trigger on the outbox needs no such privilege.
+DO $do$
+DECLARE
+  outbox_schema text;
+  body text := $fn$
 DECLARE
   first_stamp text := coalesce(current_setting('lumibase.cdc_feed_first', true), '');
   first_ms bigint;
@@ -91,6 +105,10 @@ DECLARE
   decision text;
   scope text;
 BEGIN
+  IF TG_TABLE_SCHEMA <> __SCHEMA__ OR TG_TABLE_NAME <> 'lumibase_cdc_change_events' THEN
+    RAISE EXCEPTION 'lumibase_cdc_restamp_event() serves lumibase_cdc_change_events only'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
   IF first_stamp = '' THEN
     RETURN NULL; -- this transaction stamped nothing
   END IF;
@@ -129,16 +147,26 @@ BEGIN
     scope := current_setting('app.site_id', true);
     PERFORM set_config('app.site_id', NEW.site_id, true);
     -- Changes no row when the transaction deleted the event again.
-    EXECUTE format(
-      'UPDATE %I.%I SET occurred_at = date_trunc(''milliseconds'', clock_timestamp() AT TIME ZONE ''UTC'')'
-        || ' WHERE id = $1 AND site_id = $2',
-      TG_TABLE_SCHEMA, TG_TABLE_NAME
-    ) USING NEW.id, NEW.site_id;
+    UPDATE __OUTBOX__
+       SET occurred_at = date_trunc('milliseconds', clock_timestamp() AT TIME ZONE 'UTC')
+     WHERE id = NEW.id AND site_id = NEW.site_id;
     PERFORM set_config('app.site_id', coalesce(scope, ''), true);
   END IF;
   RETURN NULL;
 END;
-$$;
+$fn$;
+BEGIN
+  SELECT n.nspname INTO STRICT outbox_schema
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.oid = 'lumibase_cdc_change_events'::regclass;
+  body := replace(body, '__SCHEMA__', quote_literal(outbox_schema));
+  body := replace(body, '__OUTBOX__', quote_ident(outbox_schema) || '.lumibase_cdc_change_events');
+  EXECUTE 'CREATE OR REPLACE FUNCTION lumibase_cdc_restamp_event() RETURNS trigger'
+    || ' LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS '
+    || quote_literal(body);
+  REVOKE ALL ON FUNCTION lumibase_cdc_restamp_event() FROM PUBLIC;
+END;
+$do$;
 --> statement-breakpoint
 
 -- The table changes need a lock that waits for every open transaction that

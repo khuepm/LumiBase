@@ -132,15 +132,18 @@ describe.skipIf(!hasDbIntegrationUrl)('Change Feed watermark (migration 0095)', 
         const outbox = writer(tx, A);
         expect((await outbox.write(mutation('slow_1'), SYSTEM, 'api')).written).toBe(true);
         await outbox.write(mutation('slow_2'), SYSTEM, 'api');
-        await wait((WATERMARK_MAX_HOLD_S + 3) * 1_000);
+        await wait((WATERMARK_MAX_HOLD_S + 7) * 1_000);
         committedAt = Date.now();
       });
+      const startedAt = Date.now();
       await wait(1_200);
       await writer(sysDb, A).write(mutation('meanwhile'), SYSTEM, 'api');
 
       await wait(8_000);
       expect(await feed.poll()).toEqual([]); // inside the limit: the site waits
-      await wait((WATERMARK_MAX_HOLD_S - 8) * 1_000);
+      // The lock is named after a whole second, so "past the limit" is certain
+      // only two seconds after it.
+      await wait(Math.max(0, startedAt + (WATERMARK_MAX_HOLD_S + 3) * 1_000 - Date.now()));
       expect(await feed.poll()).toEqual(['meanwhile']); // past it: the consumer reads on
 
       await open;
@@ -168,10 +171,10 @@ describe.skipIf(!hasDbIntegrationUrl)('Change Feed watermark (migration 0095)', 
         await wait(33_000);
       });
 
-      // Site C: commits at once, but the commit takes 66 seconds to finish.
+      // Site C: commits at once, but the commit takes 68 seconds to finish.
       const feedC = consumer(C);
       const openC = appTransaction(C, async (tx) => {
-        await tx.execute(sql`SELECT set_config('test.slow_commit', '66', true)`);
+        await tx.execute(sql`SELECT set_config('test.slow_commit', '68', true)`);
         await writer(tx, C).write(mutation('c_slow'), SYSTEM, 'api');
       });
 
@@ -187,9 +190,9 @@ describe.skipIf(!hasDbIntegrationUrl)('Change Feed watermark (migration 0095)', 
       expect(feedB.items()).toEqual(['b_meanwhile', 'b_1', 'b_2']);
       expect(feedB.seen[1]!.occurredAt.getTime() - writtenB).toBeGreaterThan(30_000);
 
-      // 63 seconds in: the write lock of site C is past the limit, the commit
+      // 64 seconds in: the write lock of site C is past the limit, the commit
       // is not finished. The consumer must not read past the event in flight.
-      await wait(Math.max(0, startedAt + 63_000 - Date.now()));
+      await wait(Math.max(0, startedAt + 64_000 - Date.now()));
       expect(await feedC.poll()).toEqual([]);
       await openC;
       await wait(2_500);
@@ -236,6 +239,105 @@ describe.skipIf(!hasDbIntegrationUrl)('Change Feed watermark (migration 0095)', 
     });
     await wait(2_500);
     expect(await consumer(A).poll()).toEqual(['kept']);
+  });
+
+  it('a transaction that fires the commit trigger early and then stays open keeps its site waiting', async () => {
+    await writer(sysDb, A).write(mutation('before'), SYSTEM, 'api');
+    await wait(1_200);
+    await appTransaction(A, async (tx) => {
+      await writer(tx, A).write(mutation('first'), SYSTEM, 'api');
+      await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      // Written after the trigger fired, to a second site as well.
+      await writer(tx, A).write(mutation('second'), SYSTEM, 'api');
+      const commitLocks = (await tx.execute(sql`
+        SELECT count(*)::int AS n FROM pg_locks
+        WHERE locktype = 'advisory' AND objsubid = 2 AND pid = pg_backend_pid() AND objid::bigint >= 1073741824
+      `)) as unknown as Array<{ n: number }>;
+      expect(commitLocks[0]!.n).toBe(1);
+      await wait(100);
+      await writer(sysDb, A).write(mutation('after'), SYSTEM, 'api');
+      await wait(2_500);
+      expect(await consumer(A).poll()).toEqual(['before']);
+    });
+    await wait(2_500);
+    expect(await consumer(A).poll()).toEqual(['before', 'first', 'second', 'after']);
+  });
+
+  it('a second site written after the commit trigger fired is held as well', async () => {
+    for (const site of [A, B]) await writer(sysDb, site).write(mutation(`before_${site}`), SYSTEM, 'api');
+    await wait(1_200);
+    await sysDb.transaction(async (tx) => {
+      await writer(tx as unknown as Database, A).write(mutation('in_a'), SYSTEM, 'api');
+      await tx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
+      await writer(tx as unknown as Database, B).write(mutation('in_b'), SYSTEM, 'api');
+      const commitLocks = (await tx.execute(sql`
+        SELECT count(*)::int AS n FROM pg_locks
+        WHERE locktype = 'advisory' AND objsubid = 2 AND pid = pg_backend_pid() AND objid::bigint >= 1073741824
+      `)) as unknown as Array<{ n: number }>;
+      expect(commitLocks[0]!.n).toBe(2);
+      await wait(100);
+      await writer(sysDb, B).write(mutation('after_b'), SYSTEM, 'api');
+      await wait(2_500);
+      expect(await consumer(B).poll()).toEqual([`before_${B}`]);
+    });
+    await wait(2_500);
+    expect(await consumer(B).poll()).toEqual([`before_${B}`, 'in_b', 'after_b']);
+  });
+
+  it('rolling back the savepoint of the first event leaves the later ones protected', async () => {
+    await writer(sysDb, A).write(mutation('before'), SYSTEM, 'api');
+    await wait(1_200);
+    await appTransaction(A, async (tx) => {
+      await (tx as unknown as { transaction: (run: (inner: Database) => Promise<void>) => Promise<void> })
+        .transaction(async (inner) => {
+          await writer(inner, A).write(mutation('rolled_back'), SYSTEM, 'api');
+          throw new Error('roll back the savepoint');
+        })
+        .catch(() => undefined);
+      const afterRollback = (await tx.execute(sql`
+        SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 AND pid = pg_backend_pid()
+      `)) as unknown as Array<{ n: number }>;
+      expect(afterRollback[0]!.n).toBe(0); // the locks went with the savepoint
+
+      await writer(tx, A).write(mutation('kept'), SYSTEM, 'api');
+      await wait(100);
+      await writer(sysDb, A).write(mutation('after'), SYSTEM, 'api');
+      await wait(2_500);
+      expect(await consumer(A).poll()).toEqual(['before']);
+    });
+    await wait(2_500);
+    expect(await consumer(A).poll()).toEqual(['before', 'kept', 'after']);
+  });
+
+  it('the function that stamps again at commit cannot be used on any other table or by any other role', async () => {
+    const appRole = new URL(fx.appUrl).username;
+    const [privilege] = await owner<{ app: boolean; everyone: boolean }[]>`
+      SELECT has_function_privilege(${appRole}, 'lumibase_cdc_restamp_event()', 'EXECUTE') AS app,
+             EXISTS (
+               SELECT 1 FROM pg_proc p, aclexplode(p.proacl) AS acl
+               WHERE p.proname = 'lumibase_cdc_restamp_event' AND acl.grantee = 0
+             ) AS everyone`;
+    expect(privilege).toEqual({ app: false, everyone: false });
+
+    // The app role cannot attach it to a table of its own.
+    const attach = appSql.begin(async (tx) => {
+      await tx.unsafe(`CREATE TEMP TABLE own_events (id text, site_id text, occurred_at timestamp(3))`);
+      await tx.unsafe(`
+        CREATE CONSTRAINT TRIGGER borrowed AFTER INSERT ON own_events
+          DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lumibase_cdc_restamp_event()`);
+    });
+    await expect(attach).rejects.toMatchObject({ code: '42501' });
+
+    // And where it is attached elsewhere by its owner, it refuses to run.
+    const misuse = owner.begin(async (tx) => {
+      await tx.unsafe(`CREATE TEMP TABLE other_events (id text, site_id text, occurred_at timestamp(3))`);
+      await tx.unsafe(`
+        CREATE CONSTRAINT TRIGGER borrowed AFTER INSERT ON other_events
+          DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lumibase_cdc_restamp_event()`);
+      await tx.unsafe(`INSERT INTO other_events VALUES ('e', 's', now())`);
+      await tx.unsafe(`SET CONSTRAINTS ALL IMMEDIATE`);
+    });
+    await expect(misuse).rejects.toMatchObject({ code: '42501' });
   });
 
   // ── Rolling upgrade ──────────────────────────────────────────────────

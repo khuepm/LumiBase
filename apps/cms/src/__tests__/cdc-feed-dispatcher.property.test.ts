@@ -10,6 +10,7 @@ import {
   RETRY_BASE_DELAY_MS,
   SITE_FAILING_LANE_CONCURRENCY,
   SITE_LANE_CONCURRENCY,
+  SITE_LANE_LEASE_MS,
   SiteLaneLimiter,
   type DispatchableSubscription,
   type DeadSubscriptionNotice,
@@ -371,6 +372,71 @@ describe('Change Feed dispatcher: lanes of one site', () => {
 
     h.open();
     await Promise.all([stuck, next]);
+  });
+
+  it('a consumer that starts failing gives its slot up when the failing slots are taken', async () => {
+    // Five consumers that looked healthy and are all down.
+    const subs = Array.from({ length: 5 }, (_, n) => makeSub({ id: `down_${n}` }));
+    const store = new InMemorySubscriptionDispatchStore([...subs, makeSub({ id: 'up' })]);
+    const limiter = new SiteLaneLimiter();
+    const sleeping = new Set<string>();
+    let wake!: () => void;
+    const backoff = new Promise<void>((resolve) => (wake = resolve));
+    const delivered: string[] = [];
+    let current = '';
+    const dispatcher = new CdcDispatcher({
+      eventStore: new InMemoryCdcEventStore([makeEvent(NOW_MS - 60_000)]),
+      subscriptions: store,
+      deliveryLog: new InMemoryDeliveryLog(),
+      senders: {
+        webhook: {
+          deliver: async (sub) => {
+            current = sub.id;
+            if (sub.id.startsWith('down_')) return { ok: false, httpStatus: 500, errorMessage: 'boom' };
+            delivered.push(sub.id);
+            return { ok: true, httpStatus: 200, errorMessage: null };
+          },
+        },
+      },
+      laneLimiter: limiter,
+      sleep: async () => {
+        sleeping.add(current);
+        await backoff;
+      },
+      now: () => new Date(NOW_MS),
+    });
+
+    const pass = dispatcher.dispatchSite('site_A');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Two keep retrying in the failing slots; the other three stopped, and
+    // the healthy consumer was served meanwhile.
+    expect(limiter.running('site_A')).toBe(SITE_FAILING_LANE_CONCURRENCY);
+    expect(delivered).toEqual(['up']);
+    // Stopping early is not a counted failure and moves no checkpoint.
+    expect(store.subs.filter((sub) => sub.id.startsWith('down_')).every((sub) => sub.cursor === null && sub.consecutiveFailures === 0)).toBe(true);
+    // This process now treats all five as failing.
+    expect(subs.every((sub) => limiter.isSuspect('site_A', sub.id))).toBe(true);
+    wake();
+    await pass;
+  });
+
+  it('a slot whose lane never came back is free again when its lease runs out', () => {
+    let nowMs = 0;
+    const limiter = new SiteLaneLimiter(SITE_LANE_CONCURRENCY, SITE_FAILING_LANE_CONCURRENCY, SITE_LANE_LEASE_MS, () => nowMs);
+    const lost = Array.from({ length: SITE_LANE_CONCURRENCY }, (_, n) => limiter.tryAcquire('site_A', `sub_${n}`, false)!);
+    expect(limiter.tryAcquire('site_A', 'next', false)).toBeNull();
+
+    // One lane is alive and renews; the others were cut off by the runtime.
+    nowMs = SITE_LANE_LEASE_MS - 1;
+    lost[0]!.renew();
+    nowMs = SITE_LANE_LEASE_MS;
+    expect(limiter.running('site_A')).toBe(1);
+    expect(limiter.tryAcquire('site_A', 'next', false)).not.toBeNull();
+
+    // A lane that wakes up after its lease ran out does not take the slot back.
+    lost[1]!.renew();
+    lost[1]!.release();
+    expect(limiter.running('site_A')).toBe(2);
   });
 
   it('one site at its limit does not take lanes from another site', async () => {

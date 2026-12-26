@@ -68,45 +68,110 @@ export const SWEEP_CONCURRENCY = 20;
  */
 export const SITE_LANE_CONCURRENCY = 5;
 /**
- * Of those, the lanes that may belong to subscriptions whose last run failed.
- * The other slots stay free for healthy consumers (Req 5.4).
+ * Of those, the lanes that may belong to subscriptions that are failing. The
+ * other slots stay free for healthy consumers (Req 5.4).
  */
 export const SITE_FAILING_LANE_CONCURRENCY = 2;
+/**
+ * A slot is a lease. A lane renews it before every delivery attempt; the
+ * longest it then goes without renewing is one backoff sleep (240s) plus one
+ * delivery. A lane that never comes back, because the runtime ended the
+ * invocation it ran in (Cloudflare Workers) while the isolate lived on, loses
+ * its slot when the lease runs out instead of holding it for good.
+ */
+export const SITE_LANE_LEASE_MS = 6 * 60_000;
+/** How long a subscription that just failed is treated as failing by this process. */
+const SUSPECT_MS = 10 * 60_000;
 
-interface SiteLanes {
-  total: number;
-  failing: number;
+interface LaneLease {
+  siteId: string;
+  failing: boolean;
+  expiresAtMs: number;
+}
+
+/** One lane's slot. */
+export interface LanePermit {
+  /** Extends the lease; call before each delivery attempt. */
+  renew(): void;
+  /**
+   * The lane's consumer just failed: move the slot to the failing kind.
+   * False when the site has no failing slot free; the lane then has to stop
+   * and leave the retries to a later pass.
+   */
+  markFailing(): boolean;
+  release(): void;
 }
 
 /** Lanes running per site, shared by every dispatcher of this process. */
 export class SiteLaneLimiter {
-  private readonly sites = new Map<string, SiteLanes>();
+  private readonly leases = new Set<LaneLease>();
+  private readonly suspects = new Map<string, number>();
 
   constructor(
     private readonly limit = SITE_LANE_CONCURRENCY,
     private readonly failingLimit = SITE_FAILING_LANE_CONCURRENCY,
+    private readonly leaseMs = SITE_LANE_LEASE_MS,
+    private readonly now: () => number = Date.now,
   ) {}
 
+  private count(siteId: string): { total: number; failing: number } {
+    const nowMs = this.now();
+    let total = 0;
+    let failing = 0;
+    for (const lease of this.leases) {
+      if (lease.expiresAtMs <= nowMs) {
+        this.leases.delete(lease);
+      } else if (lease.siteId === siteId) {
+        total += 1;
+        if (lease.failing) failing += 1;
+      }
+    }
+    return { total, failing };
+  }
+
+  /** Whether this process saw the subscription fail recently. */
+  isSuspect(siteId: string, subscriptionId: string): boolean {
+    const key = `${siteId}:${subscriptionId}`;
+    const until = this.suspects.get(key);
+    if (until === undefined) return false;
+    if (until > this.now()) return true;
+    this.suspects.delete(key);
+    return false;
+  }
+
   /** Takes a slot for the lane, or returns null when its site has none free. */
-  tryAcquire(siteId: string, failing: boolean): (() => void) | null {
-    const lanes = this.sites.get(siteId) ?? { total: 0, failing: 0 };
-    if (lanes.total >= this.limit) return null;
-    if (failing && lanes.failing >= this.failingLimit) return null;
-    lanes.total += 1;
-    if (failing) lanes.failing += 1;
-    this.sites.set(siteId, lanes);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      lanes.total -= 1;
-      if (failing) lanes.failing -= 1;
-      if (lanes.total === 0) this.sites.delete(siteId);
+  tryAcquire(siteId: string, subscriptionId: string, failing: boolean): LanePermit | null {
+    const used = this.count(siteId);
+    if (used.total >= this.limit) return null;
+    if (failing && used.failing >= this.failingLimit) return null;
+    const lease: LaneLease = { siteId, failing, expiresAtMs: this.now() + this.leaseMs };
+    this.leases.add(lease);
+    return {
+      renew: () => {
+        // An expired lease was given away; taking it back could exceed the limit.
+        if (this.leases.has(lease) && lease.expiresAtMs > this.now()) {
+          lease.expiresAtMs = this.now() + this.leaseMs;
+        }
+      },
+      markFailing: () => {
+        const nowMs = this.now();
+        if (this.suspects.size >= 10_000) {
+          for (const [key, until] of this.suspects) if (until <= nowMs) this.suspects.delete(key);
+        }
+        this.suspects.set(`${siteId}:${subscriptionId}`, nowMs + SUSPECT_MS);
+        if (lease.failing) return true;
+        if (this.count(siteId).failing >= this.failingLimit) return false;
+        lease.failing = true;
+        return true;
+      },
+      release: () => {
+        this.leases.delete(lease);
+      },
     };
   }
 
   running(siteId: string): number {
-    return this.sites.get(siteId)?.total ?? 0;
+    return this.count(siteId).total;
   }
 }
 
@@ -242,12 +307,14 @@ export class CdcDispatcher {
     // A few lanes side by side: a consumer that is down backs off for minutes
     // and must not hold up the others (Req 5.4). Healthy lanes go first. A lane
     // that finds no free slot for its site is left for a later pass.
-    const queue = [...subs].sort((a, b) => a.consecutiveFailures - b.consecutiveFailures);
     const limiter = this.deps.laneLimiter ?? processLaneLimiter;
-    const next = (): { sub: DispatchableSubscription; release: () => void } | null => {
+    const failing = (sub: DispatchableSubscription) =>
+      sub.consecutiveFailures > 0 || limiter.isSuspect(siteId, sub.id);
+    const queue = [...subs].sort((a, b) => Number(failing(a)) - Number(failing(b)));
+    const next = (): { sub: DispatchableSubscription; permit: LanePermit } | null => {
       for (let sub = queue.shift(); sub !== undefined; sub = queue.shift()) {
-        const release = limiter.tryAcquire(siteId, sub.consecutiveFailures > 0);
-        if (release) return { sub, release };
+        const permit = limiter.tryAcquire(siteId, sub.id, failing(sub));
+        if (permit) return { sub, permit };
       }
       return null;
     };
@@ -255,9 +322,9 @@ export class CdcDispatcher {
       Array.from({ length: Math.min(SITE_LANE_CONCURRENCY, queue.length) }, async () => {
         for (let lane = next(); lane !== null; lane = next()) {
           try {
-            await this.dispatchSubscription(lane.sub);
+            await this.dispatchSubscription(lane.sub, lane.permit);
           } finally {
-            lane.release();
+            lane.permit.release();
           }
         }
       }),
@@ -273,7 +340,7 @@ export class CdcDispatcher {
   }
 
   /** One sequential lane; never throws — failures land in the delivery log. */
-  async dispatchSubscription(sub: DispatchableSubscription): Promise<void> {
+  async dispatchSubscription(sub: DispatchableSubscription, permit?: LanePermit): Promise<void> {
     const sender = this.deps.senders[sub.kind];
     if (!sender) return;
     if (!(await this.acquireLock(sub))) return;
@@ -294,7 +361,10 @@ export class CdcDispatcher {
         if (events.length === 0) return;
 
         const envelopes = events.map((e) => buildEnvelope(e, sub.payloadMode));
-        const delivered = await this.deliverWithRetry(sender, sub, events, envelopes);
+        const delivered = await this.deliverWithRetry(sender, sub, events, envelopes, permit);
+        // No failing slot was free: stop without counting a failure. The
+        // batch is retried, with its backoff, by a later pass.
+        if (delivered === 'yielded') return;
         if (!delivered) {
           const failures = await this.deps.subscriptions.recordFailure(sub.siteId, sub.id);
           if (failures >= DEAD_FAILURE_THRESHOLD) {
@@ -330,7 +400,8 @@ export class CdcDispatcher {
     sub: DispatchableSubscription,
     events: StoredChangeEvent[],
     envelopes: CdcEventEnvelope[],
-  ): Promise<boolean> {
+    permit?: LanePermit,
+  ): Promise<boolean | 'yielded'> {
     const maxAttempts = this.deps.maxAttempts ?? MAX_DELIVERY_ATTEMPTS;
     const first = events[0]!;
     const last = events[events.length - 1]!;
@@ -338,6 +409,7 @@ export class CdcDispatcher {
       if (attempt > 1) {
         await this.sleep(retryDelayMs(attempt, this.deps.retryBaseMs ?? RETRY_BASE_DELAY_MS));
       }
+      permit?.renew();
       const started = this.now().getTime();
       let outcome: WebhookSendOutcome;
       try {
@@ -362,6 +434,7 @@ export class CdcDispatcher {
         durationMs: Math.max(0, this.now().getTime() - started),
       });
       if (outcome.ok) return true;
+      if (permit && !permit.markFailing()) return 'yielded';
     }
     return false;
   }
