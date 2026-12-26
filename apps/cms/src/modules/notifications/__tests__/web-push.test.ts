@@ -10,6 +10,7 @@ import {
   sendWebPush,
   type VapidKeys,
 } from '../web-push';
+import { configureOutboundGuard } from '../../../services/ssrf-guard';
 
 /**
  * Web Push crypto unit tests (push-noti feature). The deterministic pieces are
@@ -166,6 +167,26 @@ describe('sendWebPush', () => {
       expect(result, endpoint).toMatchObject({ ok: false, status: 0, expired: true });
     }
     expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing to a name that resolves to an address inside the network', async () => {
+    const vapid = await generateVapid();
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 201 }));
+    const pinned = vi.fn(async () => new Response(null, { status: 201 }));
+    let address = '10.0.0.5';
+    configureOutboundGuard({ transport: { resolve: async () => [address], fetch: pinned } });
+    try {
+      const target = await subscription('https://push.example/abc');
+      // Not reported as gone: a name can resolve wrongly for a while.
+      expect(await sendWebPush(target, '{}', vapid)).toMatchObject({ ok: false, expired: false });
+      expect(pinned).not.toHaveBeenCalled();
+      address = '93.184.216.34';
+      expect(await sendWebPush(target, '{}', vapid)).toMatchObject({ ok: true });
+      expect(pinned).toHaveBeenCalledTimes(1);
+      expect(fetched).not.toHaveBeenCalled();
+    } finally {
+      configureOutboundGuard({ transport: null });
+    }
   });
 
   it('posts to a public endpoint without following redirects, with a time limit', async () => {

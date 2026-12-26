@@ -21,7 +21,7 @@
  */
 
 import { pushSubscriptions, type Database } from '@lumibase/database';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { readVapidKeys, sendWebPush, type VapidKeys } from './web-push';
 import { EffectiveCapabilityService } from '../../services/effective-capability-service';
 import { itemServiceForPrincipal } from '../../services/item-service-factory';
@@ -124,7 +124,10 @@ async function publishInApp(deps: EmitNotificationDeps, notification: AgentNotif
  * The subscriptions of people who may use Studio on this site now. Access can
  * end after a browser subscribed, so it is asked at every send.
  */
-async function staffSubscriptions<T extends { userId: string | null }>(deps: EmitNotificationDeps, subs: T[]): Promise<T[]> {
+export async function staffSubscriptions<T extends { userId: string | null }>(
+  deps: Pick<EmitNotificationDeps, 'db' | 'siteId'>,
+  subs: T[],
+): Promise<T[]> {
   const people = [...new Set(subs.flatMap(({ userId }) => (userId ? [userId] : [])))];
   const capabilities = new EffectiveCapabilityService({ db: deps.db, siteId: deps.siteId });
   const staff = new Set<string>();
@@ -162,7 +165,7 @@ async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNot
         auth: pushSubscriptions.auth,
       })
       .from(pushSubscriptions)
-      .where(eq(pushSubscriptions.siteId, deps.siteId))
+      .where(and(eq(pushSubscriptions.siteId, deps.siteId), isNotNull(pushSubscriptions.userId)))
       // The route stores no more than this per site; the newest win if older rows exceed it.
       .orderBy(desc(pushSubscriptions.updatedAt))
       .limit(PUSH_FANOUT_MAX);

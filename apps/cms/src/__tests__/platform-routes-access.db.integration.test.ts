@@ -84,6 +84,8 @@ describe.skipIf(!hasDbIntegrationUrl)('push, utils and translation strings: acce
 
   describe('push: what a subscription may be, and how many', () => {
     const keys = { p256dh: 'p', auth: 'a' };
+    const anyVapid = { publicKey: 'x', privateKey: 'y', subject: 'mailto:ops@example.com' };
+    const notification = { kind: 'run', severity: 'info', title: 't', body: 'b', entityId: 'e' } as const;
     const stored = () => db.select().from(pushSubscriptions).where(eq(pushSubscriptions.siteId, site)).orderBy(asc(pushSubscriptions.endpoint));
     const row = (n: string | number, userId: string | null) => ({ siteId: site, userId, endpoint: `https://push.example/${n}`, ...keys });
 
@@ -133,6 +135,57 @@ describe.skipIf(!hasDbIntegrationUrl)('push, utils and translation strings: acce
       expect(errors[0]!.code).toBe('PUSH_SUBSCRIPTION_LIMIT');
       expect(errors[0]!.message).toContain(String(PUSH_SUBSCRIPTIONS_PER_SITE));
       expect(await stored()).toHaveLength(PUSH_SUBSCRIPTIONS_PER_SITE);
+    });
+
+    it('a full site makes room by removing subscriptions nothing is sent to', async () => {
+      const old = new Date(Date.now() - 86_400_000);
+      await db.insert(pushSubscriptions).values([
+        { ...row('nobody', null), updatedAt: old },
+        { ...row('noapp', uid('noapp')), updatedAt: old },
+        { ...row('staff', uid('admin')), updatedAt: old },
+        ...Array.from({ length: PUSH_SUBSCRIPTIONS_PER_SITE - 3 }, (_, i) => row(`full${i}`, uid('admin'))),
+      ]);
+      expect((await call(await session('member'), 'POST', '/push/subscriptions', { endpoint: 'https://push.example/one-more', keys })).status).toBe(201);
+      const endpoints = (await stored()).map((r) => r.endpoint);
+      expect(endpoints).toHaveLength(PUSH_SUBSCRIPTIONS_PER_SITE - 1);
+      expect(endpoints).not.toContain('https://push.example/nobody');
+      expect(endpoints).not.toContain('https://push.example/noapp');
+      expect(endpoints).toContain('https://push.example/staff');
+    });
+
+    it('a notification goes to a bounded number of subscriptions, the newest, not counting rows without a user', async () => {
+      const at = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+      await db.insert(pushSubscriptions).values([
+        { ...row('oldest', uid('admin')), updatedAt: at(60) },
+        ...Array.from({ length: PUSH_SUBSCRIPTIONS_PER_SITE }, (_, i) => ({ ...row(`s${i}`, uid('admin')), updatedAt: at(30) })),
+        ...Array.from({ length: 5 }, (_, i) => ({ ...row(`nobody${i}`, null), updatedAt: at(1) })),
+      ]);
+      await emitAgentNotification({ db, siteId: site, vapid: anyVapid }, notification);
+      const sent = sendWebPush.mock.calls.map(([sub]) => (sub as { endpoint: string }).endpoint);
+      expect(sent).toHaveLength(PUSH_SUBSCRIPTIONS_PER_SITE);
+      expect(sent).not.toContain('https://push.example/oldest');
+    });
+
+    it('a notification stops sending when its time is up', async () => {
+      await db.insert(pushSubscriptions).values(Array.from({ length: 40 }, (_, i) => row(`t${i}`, uid('admin'))));
+      const real = Date.now.bind(Date);
+      let late = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + late);
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      sendWebPush.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        late = 60_000;
+        return { ok: true, expired: false };
+      });
+      try {
+        await emitAgentNotification({ db, siteId: site, vapid: anyVapid }, notification);
+        expect(sendWebPush).toHaveBeenCalledTimes(PUSH_SEND_CONCURRENCY);
+        expect(warned).toHaveBeenCalledWith(expect.stringContaining('time limit'), expect.objectContaining({ of: 40 }));
+      } finally {
+        clock.mockRestore();
+        warned.mockRestore();
+        sendWebPush.mockImplementation(async () => ({ ok: true, expired: false }));
+      }
     });
 
     it('a notification is sent a few at a time, and rows that are gone are removed', async () => {
