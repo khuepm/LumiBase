@@ -56,3 +56,36 @@
 4. **SEC-08**: người giữ `cdc:subscribe` đọc được event `form:<key>` mà không cần quyền trên submission (B302).
 5. Tắt cờ theo site có độ trễ tới 60 giây trên instance khác (cache của release flags, có sẵn) và bản cache dùng chung của form sống tới 5 phút; submission trong lúc đó bị từ chối.
 6. Chưa thử trên Workers thật, chưa thử provider challenge thật, chưa thử Studio trong trình duyệt.
+
+## Bổ sung 2026-12-26 — commit `4abd9d8a` trên PR #1348 (head `c2dbd64a`)
+
+Review chỉ đọc; không đẩy gì lên nhánh PR. **Verdict cho `4abd9d8a`: `accepted`**, không có blocker trong commit này. **Blocker nằm ở PR #1353** (xem cuối mục).
+
+Đã chạy tại `c2dbd64a`: `pnpm db:migrate` trên database sạch (101 migration); `modules/forms` + wiring test liên quan: 21 file, 286 test xanh; 19 đột biến của tôi lên các kiểm soát mới, 17 bị bắt. Chưa chạy: full suite, Workers thật, mail server thật, và **chưa chạy với role `NOBYPASSRLS`** (phần RLS dưới đây là đọc code).
+
+| Điểm được hỏi | Kết luận |
+|---|---|
+| Người nhận, lúc lưu và lúc gửi | Có cả hai (`routes.ts` `requireOwnRecipients`, `routing.ts` `notify`). Đột biến bỏ từng cái, bỏ điều kiện site, bỏ điều kiện `active`: đều đỏ |
+| Ngân sách theo site/ngày | Đếm theo người nhận trên quota ledger; không có cache thì không gửi; setting `formsMail` chỉ hạ được (kiểm lúc ghi và lúc đọc). Bốn đột biến đều đỏ |
+| Mỗi người một thư, thử lại | Thử lại chỉ gửi cho người chưa nhận; phần mail server từ chối được hoàn vào ngân sách. Đột biến đỏ |
+| IP không xác định | Xem L4 |
+| Năm lần thử, `dispatch_failed` | Có, kèm audit; event không ghi lại khi thử lại. Đột biến đỏ. Phụ thuộc cache, xem L3 |
+| Chia đều giữa các site | `row_number() over (partition by site_id …)`. Đột biến đỏ |
+| Ngân sách retention | Dừng theo thời gian và số batch. Đột biến đỏ |
+| Hai runtime | `serve.ts` và `cloudflare-cron-parity.ts` đều truyền `cache`, `rateLimiter`, hai trần; test parity xanh |
+| RLS enforce | Tra người nhận đọc `lumibase_user_sites` (theo site, có RLS) và `lumibase_users` (toàn cục, ngoài RLS) trên kết nối của site: đọc được. Quản trị viên có site **qua tổ chức** (không có dòng `user_sites`) không được tính là người nhận, có RLS hay không: xem L2 |
+
+Không chặn:
+
+- **L1 — tập người nhận rộng hơn PR #1353.** Ở đây: mọi user `active`, không ẩn danh của site (kể cả thành viên website đã xác minh email) hoặc địa chỉ trong `flowsMail.allowedRecipients`. Ở #1353: chỉ staff (`admin` hoặc `appAccess`). Câu "the same changes" trong commit message vì vậy không chính xác. Rủi ro thực tế thấp: địa chỉ phải được chính chủ xác minh, và người thêm người nhận mới đã cần quyền đọc submission.
+- **L2 — quản trị viên cấp tổ chức** bị từ chối làm người nhận (`422`) trừ khi nằm trong allow-list. Fail closed; khác cách commit `34e3bb45` xử lý cho push.
+- **L3 — trạng thái thử lại nằm trong cache (TTL 24 giờ), không nằm trên row.** Mất cache: thử lại gửi trùng cho người đã nhận (vẫn trong ngân sách ngày), event ghi trùng, và routing không bao giờ "bỏ cuộc". #1353 lưu ba thứ này thành cột.
+- **L4 — IP không xác định.** Chỉ xảy ra khi không có địa chỉ socket (không phải khi proxy chưa khai: lúc đó IP là của proxy và mọi người chung một bucket, như commit docs ở head đã ghi). Khi xảy ra: không còn trần theo IP nào, nên một client gửi được 300/phút/form và dùng hết trần ngày của site (5 000) trong khoảng 17 phút nếu form không có challenge; request sai cũng giữ được một form ở `429`; đường đọc không còn trần. Đổi lại, các site không còn dùng chung một bucket. Status check vẫn cảnh báo `CLIENT_IP_UNKNOWN`.
+- **L5 — hai chỗ chưa có test** (đột biến sống sót): kiểm người nhận trong agent tool `createForm`/`updateForm` (kiểm lúc gửi vẫn chặn), và khớp `@domain` của allow-list (đổi thành khớp hậu tố bất kỳ không làm test nào đỏ).
+
+### PR #1353 (`epic/870-forms`, head `df65f59e`) và việc merge cả hai
+
+- **Blocker cho #1353: không có release flag.** Merge nó vào `main` là mở endpoint ghi ẩn danh trên mọi deployment, trái D6 ("Forms ship dark"). Nó cũng thiếu: bản sửa F1 (U+0000 → `500`), che theo định nghĩa hiện tại, từ chối khi limiter đếm theo instance, ràng buộc challenge, agent tool, status check, feature descriptor, config-as-code theo cờ.
+- **Migration đụng nhau.** #1353 mang `0094_forms` (`when` …007) và `0095_form_submission_routing_state` (…010). `main` đã có `0094_cdc_feed_no_lost_events` (…007); #1348 có `0095_forms` (…008) và `0097_agent_run_contract` (…010). Migrator theo dõi bằng `when`, nên database đã áp bản của một bên sẽ lặng lẽ bỏ qua migration cùng hoặc nhỏ `when` của bên kia.
+- **Merge cả hai:** git dừng ở khoảng 80 file conflict (toàn bộ module forms, journal, schema). Thứ merge "sạch" mà sai: ba file migration forms cùng tồn tại (`0094_forms`, `0095_forms`, `0095_form_submission_routing_state`) và `index.ts` tự merge.
+- **Đề nghị:** chỉ merge #1348; đóng #1353. Nếu owner muốn người nhận chỉ là staff và trạng thái thử lại bền (hai điểm #1353 làm tốt hơn), đưa chúng vào #1348 bằng một commit riêng với migration số mới.
