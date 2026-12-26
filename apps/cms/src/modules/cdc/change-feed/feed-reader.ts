@@ -9,12 +9,13 @@
  * Two ordering rules from the design apply to every read path:
  * - order/compare by the composite keyset `(occurred_at, id)` (§3.1);
  * - a **safety lag** (default 2s, §6): never read past `now - lag`, so a
- *   long transaction holding an earlier `now()` cannot be overtaken and
- *   then skipped.
+ *   event being committed cannot be overtaken and then skipped. For
+ *   transactions longer than the lag the store also stops before the oldest
+ *   event that is not committed yet ({@link CdcEventStore.listAfter}).
  */
 
-import { and, asc, count, desc, eq, gt, inArray, lt, notInArray, or, type SQL } from 'drizzle-orm';
-import { cdcChangeEvents, type Database } from '@lumibase/database';
+import { and, asc, count, desc, eq, gt, inArray, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { cdcChangeEvents, cdcPruned, type Database } from '@lumibase/database';
 import {
   CDC_NAMED_ONLY_RESOURCES,
   encodeCdcCursor,
@@ -24,6 +25,10 @@ import {
 import { compareKeyset } from './subscription-state';
 
 export const SAFETY_LAG_MS = 2_000;
+
+/** Must match `lumibase_cdc_event_time()` in migration 0094. */
+const WRITER_LOCK_CLASS = 1_667_522_659;
+const WRITER_LOCK_EPOCH_S = 1_767_225_600;
 
 export interface StoredChangeEvent {
   id: string;
@@ -52,7 +57,7 @@ export interface CdcEventStore {
   /**
    * Events strictly after `after` (exclusive keyset), matching the filters,
    * with `occurredAt < notAfter`, ordered by `(occurredAt, id)` asc, at most
-   * `limit` rows.
+   * `limit` rows. Never returns an event later than one still uncommitted.
    */
   listAfter(
     siteId: string,
@@ -65,6 +70,8 @@ export interface CdcEventStore {
   earliest(siteId: string): Promise<StoredChangeEvent | null>;
   /** Latest event for the site, or null — the feed head (lag denominator). */
   latest(siteId: string): Promise<StoredChangeEvent | null>;
+  /** Newest event retention has deleted for the site, or null. */
+  lastPruned(siteId: string): Promise<CdcCursor | null>;
   /** Number of events strictly after `after` (null = everything). Drives Req 3.5 lag. */
   countAfter(siteId: string, after: CdcCursor | null): Promise<number>;
 }
@@ -76,7 +83,14 @@ export function eventKeyset(event: Pick<StoredChangeEvent, 'id' | 'occurredAt'>)
 }
 
 export class InMemoryCdcEventStore implements CdcEventStore {
-  constructor(private readonly events: StoredChangeEvent[] = []) {}
+  constructor(
+    private readonly events: StoredChangeEvent[] = [],
+    private readonly pruned: Record<string, CdcCursor> = {},
+  ) {}
+
+  async lastPruned(siteId: string): Promise<CdcCursor | null> {
+    return this.pruned[siteId] ?? null;
+  }
 
   add(event: StoredChangeEvent): void {
     this.events.push(event);
@@ -127,6 +141,32 @@ export class InMemoryCdcEventStore implements CdcEventStore {
 export class DrizzleCdcEventStore implements CdcEventStore {
   constructor(private readonly db: Database) {}
 
+  /**
+   * Start of the second in which the oldest uncommitted event was written, or
+   * null when there is none. Every event written later carries a later
+   * `occurred_at`, so what lies before this instant is complete. Has to run
+   * BEFORE the page is read: a transaction gives its lock up only once its
+   * rows are visible.
+   */
+  private async oldestUncommitted(): Promise<Date | null> {
+    const rows = (await this.db.execute(sql`
+      SELECT min(objid::bigint)::int AS second FROM pg_locks
+      WHERE locktype = 'advisory' AND classid = ${WRITER_LOCK_CLASS}::oid AND objsubid = 2
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    `)) as unknown as Array<{ second: number | null }>;
+    const second = rows[0]?.second;
+    return second == null ? null : new Date((WRITER_LOCK_EPOCH_S + second) * 1_000);
+  }
+
+  async lastPruned(siteId: string): Promise<CdcCursor | null> {
+    const [row] = await this.db
+      .select()
+      .from(cdcPruned)
+      .where(eq(cdcPruned.siteId, siteId))
+      .limit(1);
+    return row ? { occurredAtMs: row.occurredAt.getTime(), eventId: row.eventId } : null;
+  }
+
   async listAfter(
     siteId: string,
     after: CdcCursor | null,
@@ -134,9 +174,10 @@ export class DrizzleCdcEventStore implements CdcEventStore {
     limit: number,
     notAfter: Date,
   ): Promise<StoredChangeEvent[]> {
+    const uncommitted = await this.oldestUncommitted();
     const conditions: (SQL | undefined)[] = [
       eq(cdcChangeEvents.siteId, siteId),
-      lt(cdcChangeEvents.occurredAt, notAfter),
+      lt(cdcChangeEvents.occurredAt, uncommitted && uncommitted < notAfter ? uncommitted : notAfter),
     ];
     if (after) {
       const afterDate = new Date(after.occurredAtMs);
@@ -246,10 +287,15 @@ export class FeedReader {
     const now = (this.deps.now ?? (() => new Date()))();
     const floorMs = now.getTime() - this.deps.retentionDays * 86_400_000;
     if (cursor && cursor.occurredAtMs < floorMs) {
-      const earliest = await this.deps.store.earliest(this.deps.siteId);
-      throw new CursorExpiredError(
-        earliest ? encodeCdcCursor(eventKeyset(earliest)) : null,
-      );
+      // An old cursor on a quiet site has missed nothing. Only an event deleted
+      // after the cursor makes it unusable.
+      const pruned = await this.deps.store.lastPruned(this.deps.siteId);
+      if (pruned && compareKeyset(pruned, cursor) > 0) {
+        const earliest = await this.deps.store.earliest(this.deps.siteId);
+        throw new CursorExpiredError(
+          earliest ? encodeCdcCursor(eventKeyset(earliest)) : null,
+        );
+      }
     }
 
     const notAfter = new Date(now.getTime() - (this.deps.safetyLagMs ?? SAFETY_LAG_MS));

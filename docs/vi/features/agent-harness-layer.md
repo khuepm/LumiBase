@@ -1,13 +1,13 @@
 ---
-version: 17
-lastUpdated: 2026-12-26T17:12:49.381Z
+version: 18
+lastUpdated: 2026-12-26T17:20:23.266Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ce1cd8b0ff71caaf
+sourceHash: 5979a496713b17c4
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:12:49.381Z
-codeVerifiedHash: ce1cd8b0ff71caaf
+codeVerified: 2026-12-26T17:20:23.266Z
+codeVerifiedHash: 5979a496713b17c4
 codeVerifiedClaims: 45
 ---
 
@@ -393,7 +393,7 @@ chat trả `503 LLM_NOT_CONFIGURED` khi `LLM_PROVIDER` là tên lạ hoặc thi�
 
 #### Lưu ý khi nâng cấp
 
-- Migration `0099_agent_approvals_expiry_idx` thêm một partial index cho sweep; dữ liệu không đổi. Approval đang chờ từ trước khi nâng cấp không có hạn và không bao giờ hết hạn;
+- Migration `0100_agent_approvals_expiry_idx` thêm một partial index cho sweep; dữ liệu không đổi. Approval đang chờ từ trước khi nâng cấp không có hạn và không bao giờ hết hạn;
   `pendingWithoutExpiry` trong policy đếm chúng. Hãy tự duyệt hoặc từ chối.
 - Approval mới hết hạn sau 168 giờ. Đặt `ttlHours` thành `null` để giữ cách làm cũ.
 - Trong lúc nâng cấp cuốn chiếu, instance bản cũ vẫn giữ approval không hạn và vẫn cho agent reviewer quyết định kỹ năng

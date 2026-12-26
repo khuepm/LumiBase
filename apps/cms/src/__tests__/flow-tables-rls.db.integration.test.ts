@@ -4,7 +4,7 @@ import { createRlsTestDatabase, type RlsTestDatabase } from '../test-utils/rls-r
 import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl } from './helpers/db-harness';
 
 /**
- * Migration 0097: `lumibase_flow_revisions` and `lumibase_flow_mail_sends` are
+ * Migration 0098: `lumibase_flow_revisions` and `lumibase_flow_mail_sends` are
  * isolated by site at the database, for a role without BYPASSRLS (Req 6.7).
  */
 const TABLES = ['lumibase_flow_revisions', 'lumibase_flow_mail_sends'] as const;

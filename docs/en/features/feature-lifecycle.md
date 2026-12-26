@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 7
-lastUpdated: 2026-12-25T08:02:33.154Z
-contentHash: c8fd1f7bc35e560c
-codeVerified: 2026-12-25T08:02:33.154Z
-codeVerifiedHash: c8fd1f7bc35e560c
+version: 8
+lastUpdated: 2026-12-26T17:14:51.633Z
+contentHash: df59d141c4e7f8fc
+codeVerified: 2026-12-26T17:14:51.633Z
+codeVerifiedHash: df59d141c4e7f8fc
 codeVerifiedClaims: 24
 ---
 
@@ -177,7 +177,7 @@ approving one then answers `FEATURE_DISABLED`.
 
 ## Upgrade
 
-- Migration `0095` adds `lumibase_feature_changes`. It only creates the table, so
+- Migration `0096` adds `lumibase_feature_changes`. It only creates the table, so
   the previous version keeps running on the new schema. If you use
   `rls-policies.sql`, apply it again after migrating.
 - Until the migration has run, `POST /changes` and rollback answer

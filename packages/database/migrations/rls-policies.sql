@@ -104,7 +104,7 @@ DECLARE
     -- Per-site user metadata (the private half is for site admins and auth hooks).
     'lumibase_user_metadata',
     -- Change Feed (outbox + subscriptions + delivery log, site-isolated).
-    'lumibase_cdc_change_events', 'lumibase_cdc_subscriptions', 'lumibase_cdc_deliveries',
+    'lumibase_cdc_change_events', 'lumibase_cdc_subscriptions', 'lumibase_cdc_deliveries', 'lumibase_cdc_pruned',
     -- Git integration (GitHub / GitLab) — site-isolated.
     'lumibase_git_integrations', 'lumibase_git_pull_requests', 'lumibase_git_ci_runs',
     'lumibase_git_webhook_events', 'lumibase_git_preview_envs', 'lumibase_git_provenance',
@@ -115,7 +115,7 @@ DECLARE
     'lumibase_backend_template_installations',
     -- Flow engine (visual-flow-builder + high-load async runs).
     'lumibase_flows', 'lumibase_flow_runs',
-    -- Flow history and flow mail ledger (E06, 0097).
+    -- Flow history and flow mail ledger (E06, 0098).
     'lumibase_flow_revisions', 'lumibase_flow_mail_sends',
     -- Draft review profiles, runs and feedback (Jev J05, site-isolated). The
     -- retention purge (apps/cms/src/services/review-run-retention.ts) runs one

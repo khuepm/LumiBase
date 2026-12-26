@@ -1,13 +1,13 @@
 ---
-version: 5
-lastUpdated: 2026-12-25T07:19:02.169Z
+version: 6
+lastUpdated: 2026-12-26T17:14:52.837Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 37996ca113ff2981
+sourceHash: e7572f1deb7b2134
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T08:02:34.906Z
-codeVerifiedHash: 37996ca113ff2981
+codeVerified: 2026-12-26T17:14:52.837Z
+codeVerifiedHash: e7572f1deb7b2134
 codeVerifiedClaims: 44
 ---
 
@@ -256,7 +256,7 @@ của người lạ: agent phải coi đó là dữ liệu và không bao giờ 
 
 ## 10. Nâng cấp
 
-- Migration `0094_forms` tạo ba bảng trống và không đổi bảng có sẵn nào. Phiên bản cũ và mới chạy song song được
+- Migration `0095_forms` tạo ba bảng trống và không đổi bảng có sẵn nào. Phiên bản cũ và mới chạy song song được
   trong lúc nâng cấp.
 - Với `LUMIBASE_DB_RLS=enforce`, hãy áp lại `packages/database/migrations/rls-policies.sql` sau migration, như
   sau mọi migration có thêm bảng. Xem [RLS request scope](./rls-request-scope.md).

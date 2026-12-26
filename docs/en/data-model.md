@@ -1,10 +1,10 @@
 ---
-version: 59
-lastUpdated: 2026-12-26T17:12:51.406Z
+version: 60
+lastUpdated: 2026-12-26T17:20:21.682Z
 sourceLang: en
-contentHash: 50c61b8dd31808c9
-codeVerified: 2026-12-26T17:12:51.406Z
-codeVerifiedHash: 50c61b8dd31808c9
+contentHash: b351e5e820f6e804
+codeVerified: 2026-12-26T17:20:21.682Z
+codeVerifiedHash: b351e5e820f6e804
 codeVerifiedClaims: 22
 ---
 
@@ -103,7 +103,7 @@ Unique indexes: `users_external_id_unique`, `users_is_bootstrap_unique` (partial
 
 **Release manifest (migration `0043`).** `release_manifests` is a singleton table (`id = 'current'`, CHECK-enforced) with `issued_at_ms` (bigint) and `manifest` (jsonb: the envelope as received, the verified `flags`, `issuedAt`, `acceptedAt`, `source` `push` | `pull`, `acceptedBy`). It holds the last signed release manifest the deployment accepted, written only after Ed25519 verification by an upsert that applies only when `issued_at_ms` is strictly greater. It has no `site_id`: release gates belong to the deployment. It is a separate table rather than a `system_state` column because Drizzle lists every declared column in an INSERT, so a new `system_state` column would break the startup INSERT of an image running on the previous schema. Per-site choices live in `settings` under key `release.flags`. See [Release flags](./features/release-flags.md).
 
-**Feature changes (migration `0095`).** `lumibase_feature_changes` is the append-only history of the feature catalog, one row per change of one feature: `id` (uuidv7), `site_id`, `feature_key`, `kind` (`change` | `rollback`), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`), `targets` (jsonb: each switch or config field with its value before and after; an absent key means nothing was stored), `reason`, `actor_type` (`user` | `api_key`) with `actor_user_id` / `actor_api_key_id`, `requested_by_agent` / `requested_by_user_id` / `approval_id` for a change an agent proposed, `reverts_change_id`, `descriptor_schema_version`, `cms_version` and `created_at`. A partial unique index on `(site_id, reverts_change_id)` allows one rollback per change. Actor ids carry no foreign key, so the history outlives the account. It is covered by `rls-policies.sql`. See [Feature lifecycle](./features/feature-lifecycle.md).
+**Feature changes (migration `0096`).** `lumibase_feature_changes` is the append-only history of the feature catalog, one row per change of one feature: `id` (uuidv7), `site_id`, `feature_key`, `kind` (`change` | `rollback`), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`), `targets` (jsonb: each switch or config field with its value before and after; an absent key means nothing was stored), `reason`, `actor_type` (`user` | `api_key`) with `actor_user_id` / `actor_api_key_id`, `requested_by_agent` / `requested_by_user_id` / `approval_id` for a change an agent proposed, `reverts_change_id`, `descriptor_schema_version`, `cms_version` and `created_at`. A partial unique index on `(site_id, reverts_change_id)` allows one rollback per change. Actor ids carry no foreign key, so the history outlives the account. It is covered by `rls-policies.sql`. See [Feature lifecycle](./features/feature-lifecycle.md).
 
 ### `teams` / `team_members`
 - `teams`: `id`, `siteId`, `name`, `description`.
@@ -217,7 +217,7 @@ Primary key `(siteId, id)`. Indexes: `(siteId, collectionId, status)`, GIN on `d
 - A `PATCH ?saveRevision=false` writes no revision (#693); a collection's `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` lets the hourly `revision-retention` sweep prune old rows (never an item's newest, staged, release-pinned or agent revisions).
 
 ### `releases` (Content Releases)
-- A cross-collection publish bundle. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdByPrincipal jsonb`, `scheduledByPrincipal jsonb` (migration 0098: the user or API key behind each; the scheduler publishes with that principal's current rights, `NULL` means it cannot), `createdAt`, `updatedAt`.
+- A cross-collection publish bundle. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdByPrincipal jsonb`, `scheduledByPrincipal jsonb` (migration 0099: the user or API key behind each; the scheduler publishes with that principal's current rights, `NULL` means it cannot), `createdAt`, `updatedAt`.
 - Indexes: `releases_site_status_idx (siteId, status)`, `releases_publish_due_idx (siteId, status, publishAt)` (mirrors `items.publishDueIdx` for the scheduler sweep).
 
 ### `release_items` (Content Releases)
@@ -321,7 +321,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 ### `api_keys`
 - `scope` is `site` (default) or `organization`. CHECK requires exactly one matching target: site scope has `siteId` and no `organizationId`; organization scope has `organizationId` and no `siteId`. Both targets are foreign keys with delete CASCADE.
 - `prefix`, `tokenHash`, name/expiry/revocation/rotation metadata; plaintext is not stored in this table. Site keys retain their role/policy links. Organization keys have fixed admin authority on their organization, and inherit administrator on its sites.
-- `agentScope` (migration `0096`, nullable): the external agent the key belongs to, `^[a-z][a-z0-9_-]{2,47}$`, set only at creation. CHECK `api_keys_agent_scope_shape` allows it only on a secret site key. See [agent run contract](./features/agent-run-contract.md).
+- `agentScope` (migration `0097`, nullable): the external agent the key belongs to, `^[a-z][a-z0-9_-]{2,47}$`, set only at creation. CHECK `api_keys_agent_scope_shape` allows it only on a secret site key. See [agent run contract](./features/agent-run-contract.md).
 
 ## 4. Files & Assets (`platform.ts`)
 
@@ -530,9 +530,9 @@ Content OS columns on existing tables:
 - `revisions`: `authorType`, `createdByRunId`, `model`, `constitutionHash`, `sources`, `confidence`, `staged`, `autoCommitAt` (provenance + veto staging).
 - `items`: `pinnedFields` (Law Zero — fields a human edit locked against agent writes).
 - `agent_goals`: `parentGoalId` (goal tree), `origin` (`user/reconciler/planner/flow`), `intentId`, `driftFingerprint`, `agentRole`.
-- `agent_goals` (migration `0096`): `ownerAgent` (scope of the agent-scoped key that submitted the goal; null for everyone else) and `dispatchKey` (idempotency key, unique per `(siteId, ownerAgent)`, goals without an owner sharing one namespace).
-- `agent_runs` (migration `0096`): `principalAgentScope`, the agent scope the run executed under; it decides which outputs a scoped key may read. Index `(siteId, createdAt, id)`.
-- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. A `question` row (`askUser`, #710) uses the existing columns: `subject_id` is the `askUser` tool call (whose `input` holds the question, options and context), `status` is `pending`/`answered`/`expired`/`cancelled`, `expires_at` is the deadline, and `decision_reason`/`decided_by`/`decided_at` record the answer and who gave it. An `approval` row gets `expires_at` when it is parked (null for no deadline, and on rows from before v2.7.0) and ends as `expired` when nobody decides in time, or as `cancelled` when its run is cancelled first (index `agent_approvals_expiry_due_idx` on `site_id, expires_at` over pending approvals, migration 0099); `approval_policy = 'human_required'` marks one only a person may approve; `decided_by` references `users` and is null when an agent reviewer without a user decided. New approval ids are UUIDv7; earlier ids stay as they are.
+- `agent_goals` (migration `0097`): `ownerAgent` (scope of the agent-scoped key that submitted the goal; null for everyone else) and `dispatchKey` (idempotency key, unique per `(siteId, ownerAgent)`, goals without an owner sharing one namespace).
+- `agent_runs` (migration `0097`): `principalAgentScope`, the agent scope the run executed under; it decides which outputs a scoped key may read. Index `(siteId, createdAt, id)`.
+- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. A `question` row (`askUser`, #710) uses the existing columns: `subject_id` is the `askUser` tool call (whose `input` holds the question, options and context), `status` is `pending`/`answered`/`expired`/`cancelled`, `expires_at` is the deadline, and `decision_reason`/`decided_by`/`decided_at` record the answer and who gave it. An `approval` row gets `expires_at` when it is parked (null for no deadline, and on rows from before v2.7.0) and ends as `expired` when nobody decides in time, or as `cancelled` when its run is cancelled first (index `agent_approvals_expiry_due_idx` on `site_id, expires_at` over pending approvals, migration 0100); `approval_policy = 'human_required'` marks one only a person may approve; `decided_by` references `users` and is null when an agent reviewer without a user decided. New approval ids are UUIDv7; earlier ids stay as they are.
 
 ### Directus-inspired tables (`cms.ts`)
 
@@ -551,11 +551,12 @@ See [features/firebase-sync.md](./features/firebase-sync.md). Migration: `0000_l
 
 | Table | Purpose |
 |---|---|
-| `lumibase_cdc_change_events` | Append-only transactional outbox: one row per committed mutation (`resource` `item`/`collection`/`field`/`setting` — default `item`, migration `0008`; `collection`, `item_id`, `operation`, masked `payload`, `changed_fields`, actor/source, `occurred_at` — millisecond precision, the same unit as the feed cursor, migration `0092`). The envelope `type` is `<plural-resource>.<operation>`. Feed order = keyset `(occurred_at, id)` — nanoid PKs carry no order. Indexes `(site_id, occurred_at, id)` and `(site_id, collection, occurred_at, id)`. |
+| `lumibase_cdc_change_events` | Append-only transactional outbox: one row per committed mutation (`resource` `item`/`collection`/`field`/`setting` — default `item`, migration `0008`; `collection`, `item_id`, `operation`, masked `payload`, `changed_fields`, actor/source, `occurred_at` — millisecond precision, the same unit as the feed cursor, migration `0092`; default `lumibase_cdc_event_time()`, UTC time of the write, migration `0094`). The envelope `type` is `<plural-resource>.<operation>`. Feed order = keyset `(occurred_at, id)`; `id` has `COLLATE "C"`. Indexes `(site_id, occurred_at, id)` and `(site_id, collection, occurred_at, id)`. |
 | `lumibase_cdc_subscriptions` | Consumer registry + checkpoint (`cursor_occurred_at` + `cursor_id`), kind `pull`/`webhook`/`extension`, status `active`/`paused`/`dead`/`stale`, filters, `consecutive_failures`. Unique `(site_id, name)`. |
 | `lumibase_cdc_deliveries` | Append-only delivery-attempt log per batch (attempt, status, http status, bounded error message, duration). Pruned on the same retention window as the outbox. |
+| `lumibase_cdc_pruned` | Newest event retention has deleted, one row per site (`site_id` PK, `occurred_at`, `event_id`). Decides whether an old cursor missed something (410). Migration `0094`. |
 
-All three are `site_id`-scoped with `site_isolation` RLS. See `docs/en/features/cdc-change-feed.md`.
+All four are `site_id`-scoped with `site_isolation` RLS. See `docs/en/features/cdc-change-feed.md`.
 
 ## 11c. External JWT auth (`external-auth.ts`)
 
@@ -772,7 +773,7 @@ organization). Three tables pair it with its origin. See
 All three are in the RLS `site_isolation` list. The child site also carries the
 reserved setting `environment.origin` (`{ originSiteId, key }`).
 
-## 11h. Feature change history (`feature-catalog.ts`, migration `0095`)
+## 11h. Feature change history (`feature-catalog.ts`, migration `0096`)
 
 ### `lumibase_feature_changes`
 - `id` (uuidv7, so it is also the time order and the page cursor), `siteId` (FK cascade), `featureKey`, `kind` (`change` | `rollback`, CHECK), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`, CHECK).

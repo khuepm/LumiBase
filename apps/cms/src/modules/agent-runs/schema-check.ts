@@ -1,7 +1,7 @@
 import type { Database } from '@lumibase/database';
 import { sql } from 'drizzle-orm';
 
-/** Columns migration `0096_agent_run_contract` adds. */
+/** Columns migration `0097_agent_run_contract` adds. */
 const COLUMNS = [
   'lumibase_api_keys.agent_scope',
   'lumibase_agent_goals.owner_agent',

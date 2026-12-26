@@ -1,10 +1,10 @@
 ---
-version: 17
-lastUpdated: 2026-12-26T17:12:49.381Z
+version: 18
+lastUpdated: 2026-12-26T17:20:23.266Z
 sourceLang: en
-contentHash: ce1cd8b0ff71caaf
-codeVerified: 2026-12-26T17:12:49.381Z
-codeVerifiedHash: ce1cd8b0ff71caaf
+contentHash: 5979a496713b17c4
+codeVerified: 2026-12-26T17:20:23.266Z
+codeVerifiedHash: 5979a496713b17c4
 codeVerifiedClaims: 45
 ---
 
@@ -238,7 +238,7 @@ feature `approvals` of the [feature catalog](feature-lifecycle.md) checks the po
 
 #### Upgrade notes
 
-- Migration `0099_agent_approvals_expiry_idx` adds one partial index for the sweep; no data changes. Approvals that were pending before the upgrade have no deadline and never expire;
+- Migration `0100_agent_approvals_expiry_idx` adds one partial index for the sweep; no data changes. Approvals that were pending before the upgrade have no deadline and never expire;
   `pendingWithoutExpiry` in the policy counts them. Decide or reject them by hand.
 - New approvals expire after 168 hours. Set `ttlHours` to `null` to keep the earlier behaviour.
 - During a rolling upgrade, instances on the earlier version still park approvals without a deadline and still let the

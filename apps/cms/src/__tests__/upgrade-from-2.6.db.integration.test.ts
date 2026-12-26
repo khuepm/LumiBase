@@ -265,7 +265,13 @@ describe.skipIf(!hasDbIntegrationUrl)('upgrade of a 2.6 database — DB integrat
       'lumibase_form_definitions', 'lumibase_form_consent_versions', 'lumibase_form_submissions',
       'lumibase_feature_changes', 'lumibase_flow_revisions', 'lumibase_flow_mail_sends',
     ]));
-    for (const table of added) expect(after[table], `${table} starts empty`).toEqual([]);
+    // 0094 marks every existing site as pruned up to the upgrade, so a cursor from
+    // before it keeps the old expiry rule. Every other new table starts empty.
+    const pruned = 'lumibase_cdc_pruned';
+    expect(added).toContain(pruned);
+    expect(after[pruned]!.map((row) => [row.site_id, row.event_id]).sort())
+      .toEqual(before['lumibase_sites']!.map((row) => [row.id, '']).sort());
+    for (const table of added.filter((name) => name !== pruned)) expect(after[table], `${table} starts empty`).toEqual([]);
   });
 
   // @covers flows-reliability 3.4

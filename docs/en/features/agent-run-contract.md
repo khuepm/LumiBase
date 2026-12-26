@@ -1,10 +1,10 @@
 ---
-version: 7
+version: 8
 sourceLang: en
-lastUpdated: 2026-12-25T07:19:00.763Z
-contentHash: 000d9fff166f5172
-codeVerified: 2026-12-25T08:02:22.512Z
-codeVerifiedHash: 000d9fff166f5172
+lastUpdated: 2026-12-26T17:14:50.437Z
+contentHash: c5a1bc30a2ec51c3
+codeVerified: 2026-12-26T17:14:50.437Z
+codeVerifiedHash: c5a1bc30a2ec51c3
 codeVerifiedClaims: 22
 ---
 
@@ -209,7 +209,7 @@ expect `404`.
 | Preflight | `checks[]` of the run contract: `migration`, `queue`, `scoped-credentials-flag`; each has `ok`, and a `code` when it is false |
 | Enable or disable | Operator: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Then a site administrator, signed in as a person (an API key or agent cannot turn it on): `PUT /api/v1/release-flags/site` with `{ "flags": { "agent-runs.scoped-credentials": true } }` |
 | Modify | An agent proposes `createApiKey` with `agentScope` and a person approves it. **The skill never hands over the token**: a person gets one with `POST /api/v1/api-keys/:id/rotate`, which keeps the scope, or creates the key over REST in the first place. Then `revokeApiKey` for the old key |
-| Upgrade | Apply migration `0096` first; compare `resultSchemaVersions` with what your client reads |
+| Upgrade | Apply migration `0097` first; compare `resultSchemaVersions` with what your client reads |
 | Verify | `GET /api/v1/agent/run-contract` with the scoped key answers `principal.kind: "agent"`; `getAgentRun` for one of its runs |
 | Roll back | Turn the flag off; revoke the keys. Goals and runs stay |
 
@@ -228,7 +228,7 @@ REST.
 
 ## Upgrade
 
-Apply migration `0096_agent_run_contract` **before** the new application version:
+Apply migration `0097_agent_run_contract` **before** the new application version:
 its queries name the new columns. The previous version keeps working on the new
 schema. The migration builds an index over the whole of `lumibase_agent_runs` and
 holds its locks until it commits, during which API key requests and agent runs

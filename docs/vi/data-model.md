@@ -1,13 +1,13 @@
 ---
-version: 59
-lastUpdated: 2026-12-26T17:12:51.406Z
+version: 60
+lastUpdated: 2026-12-26T17:20:21.682Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 50c61b8dd31808c9
+sourceHash: b351e5e820f6e804
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:12:51.406Z
-codeVerifiedHash: 50c61b8dd31808c9
+codeVerified: 2026-12-26T17:20:21.682Z
+codeVerifiedHash: b351e5e820f6e804
 codeVerifiedClaims: 22
 ---
 
@@ -107,7 +107,7 @@ Unique index: `users_external_id_unique`, `users_is_bootstrap_unique` (partial, 
 
 **Release manifest (migration `0043`).** `release_manifests` là bảng một dòng (`id = 'current'`, ép bằng CHECK) với `issued_at_ms` (bigint) và `manifest` (jsonb: envelope như khi nhận, `flags` đã xác minh, `issuedAt`, `acceptedAt`, `source` `push` | `pull`, `acceptedBy`). Bảng giữ manifest phát hành có chữ ký gần nhất mà deployment đã chấp nhận, chỉ được ghi sau khi xác minh Ed25519 bằng một câu upsert chỉ cập nhật khi `issued_at_ms` lớn hơn hẳn. Bảng không có `site_id`: cổng phát hành thuộc về deployment. Đây là bảng riêng chứ không phải một cột của `system_state` vì Drizzle liệt kê mọi cột đã khai báo trong câu INSERT, nên thêm cột vào `system_state` sẽ làm hỏng câu INSERT lúc khởi động của image chạy trên schema trước đó. Lựa chọn theo site nằm trong `settings` với key `release.flags`. Xem [Release flags](./features/release-flags.md).
 
-**Thay đổi tính năng (migration `0095`).** `lumibase_feature_changes` là lịch sử chỉ thêm của feature catalog, mỗi dòng là một thay đổi của một tính năng: `id` (uuidv7), `site_id`, `feature_key`, `kind` (`change` | `rollback`), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`), `targets` (jsonb: từng công tắc hoặc trường cấu hình với giá trị trước và sau; vắng key nghĩa là không có gì được lưu), `reason`, `actor_type` (`user` | `api_key`) cùng `actor_user_id` / `actor_api_key_id`, `requested_by_agent` / `requested_by_user_id` / `approval_id` cho thay đổi do agent đề xuất, `reverts_change_id`, `descriptor_schema_version`, `cms_version` và `created_at`. Unique index một phần trên `(site_id, reverts_change_id)` chỉ cho một lần hoàn tác mỗi thay đổi. Id của người thực hiện không có khoá ngoại, nên lịch sử còn lại sau khi tài khoản bị xoá. Bảng có trong `rls-policies.sql`. Xem [Vòng đời tính năng](./features/feature-lifecycle.md).
+**Thay đổi tính năng (migration `0096`).** `lumibase_feature_changes` là lịch sử chỉ thêm của feature catalog, mỗi dòng là một thay đổi của một tính năng: `id` (uuidv7), `site_id`, `feature_key`, `kind` (`change` | `rollback`), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`), `targets` (jsonb: từng công tắc hoặc trường cấu hình với giá trị trước và sau; vắng key nghĩa là không có gì được lưu), `reason`, `actor_type` (`user` | `api_key`) cùng `actor_user_id` / `actor_api_key_id`, `requested_by_agent` / `requested_by_user_id` / `approval_id` cho thay đổi do agent đề xuất, `reverts_change_id`, `descriptor_schema_version`, `cms_version` và `created_at`. Unique index một phần trên `(site_id, reverts_change_id)` chỉ cho một lần hoàn tác mỗi thay đổi. Id của người thực hiện không có khoá ngoại, nên lịch sử còn lại sau khi tài khoản bị xoá. Bảng có trong `rls-policies.sql`. Xem [Vòng đời tính năng](./features/feature-lifecycle.md).
 
 ### `teams` / `team_members`
 - `teams`: `id`, `siteId`, `name`, `description`.
@@ -221,7 +221,7 @@ Primary key `(siteId, id)`. Index: `(siteId, collectionId, status)`, GIN trên `
 - `PATCH ?saveRevision=false` không ghi revision (#693); `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` của collection cho phép lượt quét `revision-retention` mỗi giờ xoá dòng cũ (không bao giờ xoá revision mới nhất của một item, revision đang staged, revision được release ghim hay revision của agent).
 
 ### `releases` (Content Releases)
-- Một bundle publish xuyên collection. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdByPrincipal jsonb`, `scheduledByPrincipal jsonb` (migration 0098: người dùng hoặc API key đứng sau mỗi thao tác; scheduler xuất bản với quyền hiện tại của principal đó, `NULL` nghĩa là không thể), `createdAt`, `updatedAt`.
+- Một bundle publish xuyên collection. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdByPrincipal jsonb`, `scheduledByPrincipal jsonb` (migration 0099: người dùng hoặc API key đứng sau mỗi thao tác; scheduler xuất bản với quyền hiện tại của principal đó, `NULL` nghĩa là không thể), `createdAt`, `updatedAt`.
 - Index: `releases_site_status_idx (siteId, status)`, `releases_publish_due_idx (siteId, status, publishAt)` (đối xứng với `items.publishDueIdx` cho vòng quét của scheduler).
 
 ### `release_items` (Content Releases)
@@ -325,7 +325,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 ### `api_keys`
 - `scope` là `site` (mặc định) hoặc `organization`. CHECK yêu cầu đúng một đích tương ứng: phạm vi site có `siteId` và không có `organizationId`; phạm vi organization có `organizationId` và không có `siteId`. Cả hai đích là khóa ngoại xóa CASCADE.
 - `prefix`, `tokenHash`, metadata tên/hết hạn/thu hồi/xoay; token rõ không được lưu trong bảng này. Site key giữ liên kết role/policy. Organization key có quyền admin cố định tại organization và kế thừa administrator trên các site của nó.
-- `agentScope` (migration `0096`, cho phép null): agent bên ngoài mà key thuộc về, `^[a-z][a-z0-9_-]{2,47}$`, chỉ đặt lúc tạo. CHECK `api_keys_agent_scope_shape` chỉ cho phép nó trên site key bí mật. Xem [hợp đồng agent run](./features/agent-run-contract.md).
+- `agentScope` (migration `0097`, cho phép null): agent bên ngoài mà key thuộc về, `^[a-z][a-z0-9_-]{2,47}$`, chỉ đặt lúc tạo. CHECK `api_keys_agent_scope_shape` chỉ cho phép nó trên site key bí mật. Xem [hợp đồng agent run](./features/agent-run-contract.md).
 
 ## 4. Files & Assets (`platform.ts`)
 
@@ -533,9 +533,9 @@ Các cột Content OS thêm vào bảng có sẵn:
 - `revisions`: `authorType`, `createdByRunId`, `model`, `constitutionHash`, `sources`, `confidence`, `staged`, `autoCommitAt` (provenance + staging cho veto).
 - `items`: `pinnedFields` (Law Zero — các field mà một lần sửa của con người đã khoá lại, chặn agent ghi).
 - `agent_goals`: `parentGoalId` (cây goal), `origin` (`user/reconciler/planner/flow`), `intentId`, `driftFingerprint`, `agentRole`.
-- `agent_goals` (migration `0096`): `ownerAgent` (scope của key theo agent đã gửi goal; null với mọi bên khác) và `dispatchKey` (khoá chống trùng, duy nhất theo `(siteId, ownerAgent)`, các goal không có owner dùng chung một không gian tên).
-- `agent_runs` (migration `0096`): `principalAgentScope`, agent scope mà run đã thực thi dưới quyền; nó quyết định key theo agent được đọc output nào. Index `(siteId, createdAt, id)`.
-- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. Dòng `question` (`askUser`, #710) dùng các cột sẵn có: `subject_id` là tool call `askUser` (`input` của nó chứa câu hỏi, options và context), `status` là `pending`/`answered`/`expired`/`cancelled`, `expires_at` là hạn chót, còn `decision_reason`/`decided_by`/`decided_at` ghi câu trả lời và người trả lời. Dòng `approval` nhận `expires_at` khi được giữ lại (null là không hạn, cũng là giá trị của dòng có từ trước v2.7.0) và kết thúc ở `expired` khi không ai quyết định kịp, hoặc ở `cancelled` khi run của nó bị huỷ trước (index `agent_approvals_expiry_due_idx` trên `site_id, expires_at` cho approval đang chờ, migration 0099); `approval_policy = 'human_required'` đánh dấu approval chỉ người mới duyệt được; `decided_by` tham chiếu `users` và là null khi agent reviewer không có user đã quyết định. Id approval mới là UUIDv7; id cũ giữ nguyên.
+- `agent_goals` (migration `0097`): `ownerAgent` (scope của key theo agent đã gửi goal; null với mọi bên khác) và `dispatchKey` (khoá chống trùng, duy nhất theo `(siteId, ownerAgent)`, các goal không có owner dùng chung một không gian tên).
+- `agent_runs` (migration `0097`): `principalAgentScope`, agent scope mà run đã thực thi dưới quyền; nó quyết định key theo agent được đọc output nào. Index `(siteId, createdAt, id)`.
+- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. Dòng `question` (`askUser`, #710) dùng các cột sẵn có: `subject_id` là tool call `askUser` (`input` của nó chứa câu hỏi, options và context), `status` là `pending`/`answered`/`expired`/`cancelled`, `expires_at` là hạn chót, còn `decision_reason`/`decided_by`/`decided_at` ghi câu trả lời và người trả lời. Dòng `approval` nhận `expires_at` khi được giữ lại (null là không hạn, cũng là giá trị của dòng có từ trước v2.7.0) và kết thúc ở `expired` khi không ai quyết định kịp, hoặc ở `cancelled` khi run của nó bị huỷ trước (index `agent_approvals_expiry_due_idx` trên `site_id, expires_at` cho approval đang chờ, migration 0100); `approval_policy = 'human_required'` đánh dấu approval chỉ người mới duyệt được; `decided_by` tham chiếu `users` và là null khi agent reviewer không có user đã quyết định. Id approval mới là UUIDv7; id cũ giữ nguyên.
 
 ### Các bảng lấy cảm hứng từ Directus (`cms.ts`)
 
@@ -554,11 +554,12 @@ Xem [features/firebase-sync.md](./features/firebase-sync.md). Migration: `0000_l
 
 | Bảng | Mục đích |
 |---|---|
-| `lumibase_cdc_change_events` | Outbox transactional chỉ-ghi-thêm: một row cho mỗi mutation đã commit (`resource` `item`/`collection`/`field`/`setting` — mặc định `item`, migration `0008`; `collection`, `item_id`, `operation`, `payload` đã mask, `changed_fields`, actor/source, `occurred_at` — độ chính xác mili giây, cùng đơn vị với cursor của feed, migration `0092`). `type` của envelope là `<plural-resource>.<operation>`. Thứ tự feed = keyset `(occurred_at, id)` — PK nanoid không mang thứ tự. Index `(site_id, occurred_at, id)` và `(site_id, collection, occurred_at, id)`. |
+| `lumibase_cdc_change_events` | Outbox transactional chỉ-ghi-thêm: một row cho mỗi mutation đã commit (`resource` `item`/`collection`/`field`/`setting` — mặc định `item`, migration `0008`; `collection`, `item_id`, `operation`, `payload` đã mask, `changed_fields`, actor/source, `occurred_at` — độ chính xác mili giây, cùng đơn vị với cursor của feed, migration `0092`; mặc định `lumibase_cdc_event_time()`, giờ UTC lúc ghi, migration `0094`). `type` của envelope là `<plural-resource>.<operation>`. Thứ tự feed = keyset `(occurred_at, id)`; `id` có `COLLATE "C"`. Index `(site_id, occurred_at, id)` và `(site_id, collection, occurred_at, id)`. |
 | `lumibase_cdc_subscriptions` | Registry consumer + checkpoint (`cursor_occurred_at` + `cursor_id`), kind `pull`/`webhook`/`extension`, status `active`/`paused`/`dead`/`stale`, filters, `consecutive_failures`. Unique `(site_id, name)`. |
 | `lumibase_cdc_deliveries` | Log chỉ-ghi-thêm cho từng lần thử gửi theo batch (attempt, status, http status, error message có giới hạn độ dài, duration). Được prune theo cùng cửa sổ retention với outbox. |
+| `lumibase_cdc_pruned` | Event mới nhất mà retention đã xoá, một row cho mỗi site (`site_id` PK, `occurred_at`, `event_id`). Quyết định một cursor cũ có bỏ lỡ gì không (410). Migration `0094`. |
 
-Cả ba đều scope theo `site_id` với RLS `site_isolation`. Xem `docs/vi/features/cdc-change-feed.md`.
+Cả bốn đều scope theo `site_id` với RLS `site_isolation`. Xem `docs/vi/features/cdc-change-feed.md`.
 
 ## 11c. External JWT auth (`external-auth.ts`)
 
@@ -775,7 +776,7 @@ organization của origin). Ba bảng ghép nó với origin. Xem
 Cả ba bảng nằm trong danh sách RLS `site_isolation`. Site con còn mang setting
 dành riêng `environment.origin` (`{ originSiteId, key }`).
 
-## 11h. Lịch sử thay đổi tính năng (`feature-catalog.ts`, migration `0095`)
+## 11h. Lịch sử thay đổi tính năng (`feature-catalog.ts`, migration `0096`)
 
 ### `lumibase_feature_changes`
 - `id` (uuidv7, nên cũng là thứ tự thời gian và con trỏ phân trang), `siteId` (FK cascade), `featureKey`, `kind` (`change` | `rollback`, CHECK), `source` (`agent_approval` | `rest_catalog` | `rest_flags` | `settings_api`, CHECK).

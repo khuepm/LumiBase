@@ -1,4 +1,4 @@
--- 0097_flow_revisions_mail_sends — flow history and the flow mail ledger (E06, v2.7.0).
+-- 0098_flow_revisions_mail_sends — flow history and the flow mail ledger (E06, v2.7.0).
 --
 -- Additive only: two new tables, no backfill, lumibase_flows and
 -- lumibase_flow_runs are not altered. `lumibase_flow_revisions` holds

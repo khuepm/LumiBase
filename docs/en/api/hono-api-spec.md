@@ -1,10 +1,10 @@
 ---
-version: 117
-lastUpdated: 2026-12-25T08:02:08.009Z
+version: 118
+lastUpdated: 2026-12-26T17:14:59.501Z
 sourceLang: en
-contentHash: 593b60b68385e498
-codeVerified: 2026-12-25T08:02:08.009Z
-codeVerifiedHash: 593b60b68385e498
+contentHash: e2bf6e2ba9e023da
+codeVerified: 2026-12-26T17:14:59.501Z
+codeVerifiedHash: e2bf6e2ba9e023da
 codeVerifiedClaims: 1008
 ---
 
@@ -2666,7 +2666,7 @@ Mounted on the authenticated `api` app BEFORE the ClickHouse CDC control-plane r
 | GET | `/cdc/stream` | capability `cdc:subscribe` (admin implies) | The same feed over Server-Sent Events. Query: `cursor` (or header `Last-Event-ID`), `from` (`earliest`\|`now`), `collections` (CSV), `operations` (CSV), `payload` (`snapshot`\|`reference`), `heartbeat` (seconds, 5–60). Events: `change` (data = envelope, SSE `id` = its cursor), `end` after five minutes (reconnect), `error`. At-least-once; resume with the last id. 400 malformed cursor; 410 `CURSOR_EXPIRED` + `earliestCursor` before the stream opens. |
 | GET/POST | `/cdc/subscriptions` | site admin | List (with per-subscription lag) / create (max 50 per site → 403; duplicate name → 409; `kind=webhook` requires a webhook **with a secret** → 400). |
 | GET/PATCH/DELETE | `/cdc/subscriptions/:id` | site admin | Detail / update filters + pause/resume (invalid transition → 409) / delete (audited). |
-| POST | `/cdc/subscriptions/:id/ack` | capability `cdc:subscribe` | Commit a pull checkpoint. Forward-only — rewind → 409 `ACK_REGRESSION`. |
+| POST | `/cdc/subscriptions/:id/ack` | capability `cdc:subscribe` | Commit a pull checkpoint. Forward-only — rewind → 409 `ACK_REGRESSION`. Other kinds → 409 `ACK_NOT_ALLOWED`. |
 | POST | `/cdc/subscriptions/:id/replay` | site admin | Rewind inside retention (`{cursor}` xor `{occurred_after}`); resets dead/stale → active. Audited. |
 | POST | `/cdc/subscriptions/:id/dispatch` | site admin | On-demand dispatch (no-queue fallback). 202. |
 | GET | `/cdc/subscriptions/:id/deliveries` | site admin | Delivery-attempt history, newest first (`limit`, `page`; `meta.total`). |

@@ -10,7 +10,7 @@ export const featureDescriptor = defineFeature({
   subFlags: ['feature-lifecycle.agent-writes'],
   config: [],
   dependsOn: [],
-  requires: { migrations: ['0095_feature_changes'] },
+  requires: { migrations: ['0096_feature_changes'] },
   checks: [],
   disable: {
     effect: 'Agents can no longer propose feature changes or rollbacks.',

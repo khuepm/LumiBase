@@ -23,7 +23,9 @@
  * snapshot, so sensitive values never exist in the outbox at rest.
  */
 
-import { and, eq } from 'drizzle-orm';
+import { and, eq, is } from 'drizzle-orm';
+import { PgTransaction } from 'drizzle-orm/pg-core';
+import { nanoid } from 'nanoid';
 import {
   cdcChangeEvents,
   cdcSubscriptions,
@@ -42,6 +44,26 @@ import type { CacheProvider } from '@lumibase/runtime';
 export const MASKED_VALUE = '[masked]';
 /** Feed-flag cache TTL — subscription CRUD invalidates eagerly (Req 1.5). */
 export const FLAG_TTL_SECONDS = 60;
+/** Rows per insert statement in {@link OutboxWriter.writeMany}. */
+const INSERT_BATCH_ROWS = 500;
+
+let lastIdMs = 0;
+let idSequence = 0;
+
+/**
+ * Event id that sorts (bytewise) after every id this process made before, so
+ * events of one item written in the same millisecond keep the order they were
+ * written in. Across processes the DB clock decides and this only breaks ties.
+ */
+export function nextEventId(nowMs = Date.now()): string {
+  if (nowMs > lastIdMs) {
+    lastIdMs = nowMs;
+    idSequence = 0;
+  } else {
+    idSequence += 1; // same millisecond, or the clock stepped back
+  }
+  return `${lastIdMs.toString(36).padStart(9, '0')}${idSequence.toString(36).padStart(5, '0')}${nanoid(10)}`;
+}
 
 export interface OutboxActor {
   type: CdcActorType;
@@ -165,7 +187,14 @@ export class OutboxWriter {
       try {
         await this.deps.cache.set(key, String(enabled), { ttl: FLAG_TTL_SECONDS });
       } catch {
-        // cache write is best-effort
+        return enabled; // cache write is best-effort
+      }
+      // A subscription created between the query and the cache write already
+      // dropped the key, and the stale "off" would hide its first minute of
+      // events. Look once more.
+      if (!enabled && (await this.queryFeedEnabled())) {
+        await invalidateFeedFlagCache(this.deps.cache, this.deps.siteId);
+        return true;
       }
     }
     return enabled;
@@ -196,37 +225,48 @@ export class OutboxWriter {
     return parsed.success ? parsed.data.enabled : false;
   }
 
-  /**
-   * Append one Change_Event for a committed mutation. Masks pii/phi before
-   * the insert; never throws (Req 1.3). `occurred_at` is intentionally left
-   * to the column's Postgres `now()` default — one DB clock feeds the keyset.
-   */
+  /** Append one Change_Event for a committed mutation. See {@link writeMany}. */
   async write(
     mutation: OutboxMutationInput,
     actor: OutboxActor,
     source: CdcSource,
   ): Promise<OutboxWriteResult> {
+    return this.writeMany([mutation], actor, source);
+  }
+
+  /**
+   * Append one Change_Event per mutation, in order. Masks pii/phi before the
+   * insert; never throws (Req 1.3). `occurred_at` is left to the column
+   * default, which stamps the DB clock and keeps the reader behind this
+   * transaction until it commits (migration 0094). `eventId` is the first one.
+   */
+  async writeMany(
+    mutations: OutboxMutationInput[],
+    actor: OutboxActor,
+    source: CdcSource,
+  ): Promise<OutboxWriteResult> {
+    if (mutations.length === 0) return { written: false };
     try {
       if (!(await this.isFeedEnabled())) return { written: false };
 
-      const resource = mutation.resource ?? 'item';
-      let payload: Record<string, unknown> | null = null;
-      if (mutation.payload && mutation.operation !== 'delete') {
-        // pii/phi classification is a property of collection fields, so masking
-        // only applies to item snapshots; schema/setting payloads are stored
-        // verbatim (they carry no per-field classified data).
-        payload =
-          resource === 'item'
-            ? maskChangeEventPayload(
-                mutation.payload,
-                await this.deps.getSensitiveFields(mutation.collection),
-              )
-            : mutation.payload;
-      }
-
-      const [row] = await this.deps.db
-        .insert(cdcChangeEvents)
-        .values({
+      const rows: (typeof cdcChangeEvents.$inferInsert)[] = [];
+      for (const mutation of mutations) {
+        const resource = mutation.resource ?? 'item';
+        let payload: Record<string, unknown> | null = null;
+        if (mutation.payload && mutation.operation !== 'delete') {
+          // pii/phi classification is a property of collection fields, so masking
+          // only applies to item snapshots; schema/setting payloads are stored
+          // verbatim (they carry no per-field classified data).
+          payload =
+            resource === 'item'
+              ? maskChangeEventPayload(
+                  mutation.payload,
+                  await this.deps.getSensitiveFields(mutation.collection),
+                )
+              : mutation.payload;
+        }
+        rows.push({
+          id: nextEventId(),
           siteId: this.deps.siteId,
           resource,
           collection: mutation.collection,
@@ -237,22 +277,37 @@ export class OutboxWriter {
           actorType: actor.type,
           actorId: actor.id ?? null,
           source,
-        })
-        .returning({ id: cdcChangeEvents.id });
-      return { written: true, eventId: row?.id };
+        });
+      }
+
+      const insert = async (db: Database) => {
+        for (let start = 0; start < rows.length; start += INSERT_BATCH_ROWS) {
+          await db.insert(cdcChangeEvents).values(rows.slice(start, start + INSERT_BATCH_ROWS));
+        }
+      };
+      // Inside a caller's transaction a failed statement would abort all of it,
+      // so the insert gets a savepoint. Several batches go in together or not.
+      if (is(this.deps.db, PgTransaction) || rows.length > INSERT_BATCH_ROWS) {
+        await this.deps.db.transaction((tx) => insert(tx as unknown as Database));
+      } else {
+        await insert(this.deps.db);
+      }
+      return { written: true, eventId: rows[0]!.id };
     } catch (err) {
       const warn = this.deps.auditWarn ?? defaultAuditWarn;
-      try {
-        await warn({
-          event: 'cdc_event_write_failed',
-          siteId: this.deps.siteId,
-          collection: mutation.collection,
-          itemId: mutation.itemId,
-          operation: mutation.operation,
-          reason: err instanceof Error ? err.message : String(err),
-        });
-      } catch {
-        // the warning sink must never take the mutation down either
+      for (const mutation of mutations) {
+        try {
+          await warn({
+            event: 'cdc_event_write_failed',
+            siteId: this.deps.siteId,
+            collection: mutation.collection,
+            itemId: mutation.itemId,
+            operation: mutation.operation,
+            reason: err instanceof Error ? err.message : String(err),
+          });
+        } catch {
+          // the warning sink must never take the mutation down either
+        }
       }
       return { written: false, failed: true };
     }

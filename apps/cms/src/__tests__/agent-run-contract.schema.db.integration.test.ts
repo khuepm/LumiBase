@@ -5,11 +5,11 @@ import { inArray, sql } from 'drizzle-orm';
 import { agentGoals, apiKeys, organizations, sites, type Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from './helpers/db-harness';
 
-/** Migration 0096 (#1116): what the database itself guarantees, on REAL PostgreSQL. */
+/** Migration 0097 (#1116): what the database itself guarantees, on REAL PostgreSQL. */
 
 const ORG = 'org_1116_schema';
 const SITE = 'site_1116_schema';
-const MIGRATION = resolve(__dirname, '../../../../packages/database/drizzle/0096_agent_run_contract.sql');
+const MIGRATION = resolve(__dirname, '../../../../packages/database/drizzle/0097_agent_run_contract.sql');
 
 /** The constraint a rejected statement violated, wherever the driver put it. */
 async function violated(statement: Promise<unknown>): Promise<string | undefined> {

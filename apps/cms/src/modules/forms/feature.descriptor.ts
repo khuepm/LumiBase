@@ -19,7 +19,7 @@ export const featureDescriptor = defineFeature({
   // Each form carries its own settings; an agent changes them with `updateForm`.
   config: [],
   dependsOn: [],
-  requires: { migrations: ['0094_forms'] },
+  requires: { migrations: ['0095_forms'] },
   checks: [
     {
       id: 'sharedLimits',

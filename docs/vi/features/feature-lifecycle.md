@@ -1,13 +1,13 @@
 ---
 sourceLang: en
 translatedFrom: en
-version: 7
-lastUpdated: 2026-12-25T08:02:33.154Z
-sourceHash: c8fd1f7bc35e560c
+version: 8
+lastUpdated: 2026-12-26T17:14:51.633Z
+sourceHash: df59d141c4e7f8fc
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T08:02:33.154Z
-codeVerifiedHash: c8fd1f7bc35e560c
+codeVerified: 2026-12-26T17:14:51.633Z
+codeVerifiedHash: df59d141c4e7f8fc
 codeVerifiedClaims: 24
 ---
 
@@ -180,7 +180,7 @@ khi đó trả `FEATURE_DISABLED`.
 
 ## Nâng cấp
 
-- Migration `0095` thêm `lumibase_feature_changes`. Nó chỉ tạo bảng, nên phiên
+- Migration `0096` thêm `lumibase_feature_changes`. Nó chỉ tạo bảng, nên phiên
   bản trước vẫn chạy được trên schema mới. Nếu dùng `rls-policies.sql`, hãy áp
   lại file này sau khi migrate.
 - Trước khi migration chạy, `POST /changes` và rollback trả
