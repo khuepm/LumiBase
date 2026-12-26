@@ -8,8 +8,10 @@
 import postgres from 'postgres';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '@lumibase/database';
+import type { RuntimeContext } from '@lumibase/runtime';
 import { PostgresDatabaseProvider } from '@lumibase/runtime/docker';
 import { dbReadsTotal } from '../routes/metrics';
+import { REVALIDATION_DISPATCH_QUEUE } from '../services/content-invalidation';
 import { lastReplicaStatus, resetReadRouting } from '../services/read-routing';
 import { connectDbIntegration, dbIntegrationUrl, hasDbIntegrationUrl, hasReplicaIntegrationUrl } from './helpers/db-harness';
 import { COLLECTION, createFixtureApp, itemId, READER, seedItemReadFixture, SITE_A, SITE_B, WRITER, type FixtureApp } from './helpers/item-read-fixture';
@@ -48,10 +50,14 @@ describe.skipIf(!hasDbIntegrationUrl)('item reads with a read replica (#928)', (
       }, 15_000);
       dbReadsTotal.reset();
     };
-    const start = async (env: Record<string, string>, urls: { primary: string; read: string }) => {
+    const start = async (
+      env: Record<string, string>,
+      urls: { primary: string; read: string },
+      overrides: Partial<RuntimeContext> = {},
+    ) => {
       await provider?.close();
       provider = new PostgresDatabaseProvider(urls.primary, fx.sysUrl, { url: standby.rewrite(urls.read) });
-      app = createFixtureApp(provider, env);
+      app = createFixtureApp(provider, env, overrides);
       resetReadRouting();
     };
 
@@ -82,17 +88,47 @@ describe.skipIf(!hasDbIntegrationUrl)('item reads with a read replica (#928)', (
       await (db as unknown as { $client: postgres.Sql }).$client.end({ timeout: 5 });
     }, 60_000);
 
-    it('PATCH then GET: the writer sees the write, another principal may see the replica', async () => {
+    it('PATCH then GET: everybody reads the write from the primary, in that site and collection only', async () => {
       await ready();
+      // The administrator can ask for the primary at any time.
+      await title(READER, undefined, { 'x-lumibase-read-primary': '1' });
+      expect(await counts()).toEqual({ 'primary:override': 1 });
+      dbReadsTotal.reset();
+
       await fx.pauseReplay();
-      const before = await title(READER);
+      expect(await title(READER)).not.toBe('after the write');
       await rename(WRITER, 'after the write');
       expect(await title(WRITER)).toBe('after the write');
-      expect(await title(READER)).toBe(before);
-      expect(await counts()).toEqual({ 'replica:healthy': 2, 'primary:recent_write': 1 });
+      expect(await title(READER)).toBe('after the write');
+      // The other site was not written: its reads stay on the replica.
+      expect((await app.request(LIST, { user: READER, site: SITE_B })).status).toBe(200);
+      expect(await counts()).toEqual({ 'replica:healthy': 2, 'primary:collection_write': 2 });
+    });
 
-      // The administrator can ask for the primary.
-      expect(await title(READER, undefined, { 'x-lumibase-read-primary': '1' })).toBe('after the write');
+    it('a page rebuilt on revalidation right after a publish gets the new content, list and detail', async () => {
+      // The frontend: told to revalidate, it reads the list and the item again at once, as itself.
+      const rebuilt: { list?: string[]; detail?: string } = {};
+      const queue = {
+        enqueue: async (name: string) => {
+          if (name === REVALIDATION_DISPATCH_QUEUE) {
+            const list = await app.request(LIST, { user: READER });
+            rebuilt.list = ((await list.json()) as { data: Array<{ data: { title: string } }> }).data.map((row) => row.data.title);
+            rebuilt.detail = await title(READER);
+          }
+          return 'job';
+        },
+      };
+      await start(
+        { LUMIBASE_DB_RLS: 'enforce' },
+        { primary: fx.appUrl, read: fx.onStandby(fx.appUrl) },
+        { queue } as unknown as Partial<RuntimeContext>,
+      );
+      await ready();
+      await fx.pauseReplay();
+      await rename(WRITER, 'published just now');
+      expect(rebuilt.detail).toBe('published just now');
+      expect(rebuilt.list).toContain('published just now');
+      expect(await counts()).toEqual({ 'primary:collection_write': 2 });
     });
 
     it('a list on the replica holds the request site only, and its total', async () => {
@@ -106,12 +142,28 @@ describe.skipIf(!hasDbIntegrationUrl)('item reads with a read replica (#928)', (
       expect(await counts()).toEqual({ 'replica:healthy': 2 });
     });
 
-    it('a new item is never reported missing to somebody else', async () => {
+    it('a new item is readable by somebody else at once', async () => {
       await ready();
       await fx.pauseReplay();
       const created = await app.request(LIST, { user: WRITER, method: 'POST', body: { data: { title: 'brand new' } } });
       const { data } = (await created.json()) as { data: { id: string } };
       expect(await title(READER, `${LIST}/${data.id}`)).toBe('brand new');
+      expect(await counts()).toEqual({ 'primary:collection_write': 1 });
+    });
+
+    it('an item the replica does not have is looked up on the primary', async () => {
+      await ready();
+      await fx.pauseReplay();
+      // Written past the item service, so nothing marks the collection.
+      const owner = postgres(fx.ownerUrl, { max: 1, prepare: false, onnotice: () => {} });
+      try {
+        await owner`
+          INSERT INTO lumibase_items (id, site_id, collection_id, status, data)
+          VALUES ('replica_unmarked', ${SITE_A}, ${`col_${SITE_A}`}, 'published', ${owner.json({ title: 'not replayed yet' })})`;
+      } finally {
+        await owner.end({ timeout: 5 });
+      }
+      expect(await title(READER, `${LIST}/replica_unmarked`)).toBe('not replayed yet');
       expect(await counts()).toEqual({ 'primary:not_found': 1 });
     });
 

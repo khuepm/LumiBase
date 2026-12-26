@@ -7,6 +7,8 @@
  *
  * - a read connection is configured and the last probe found it healthy;
  * - the principal has not written within the read-your-writes window;
+ * - nobody has written the collection within that window (see
+ *   `collection-write-marker.ts`): a write makes other parties read again;
  * - an administrator did not ask for the primary (`x-lumibase-read-primary: 1`).
  *
  * {@link withReadYourWrites} records writes. It marks the principal after ANY
@@ -34,6 +36,7 @@ import { runDetached } from '../lib/detached';
 import { isSiteAdmin } from '../middleware/site-admin';
 import { dbClientOf, readReplicaSql } from '../middleware/db';
 import { dbReadsTotal, dbReplicaLagSeconds, dbReplicaUsable } from '../routes/metrics';
+import { collectionWriteUnrecordedUntil, recentCollectionWrite, resetCollectionWriteMarkers } from './collection-write-marker';
 import type { DbReadDecision, PrimaryReason, ReadDatabase } from './read-database';
 import { probeReplica, type ProbeSql, type ReplicaStatus } from './replica-probe';
 
@@ -65,6 +68,7 @@ export function resetReadRouting(): void {
   monitor.status = null;
   monitor.probingSince = 0;
   monitor.suspendedUntil = 0;
+  resetCollectionWriteMarkers();
 }
 
 /** Last known verdict. */
@@ -197,7 +201,7 @@ function readAfterHeader(c: Ctx): number | null {
   return raw !== undefined && /^\d{1,15}$/.test(raw) ? Number(raw) : null;
 }
 
-async function decide(c: Ctx): Promise<DbReadDecision> {
+async function decide(c: Ctx, collection: string | undefined): Promise<DbReadDecision> {
   const primary = (reason: PrimaryReason): DbReadDecision => ({ connection: 'primary', reason });
   const now = Date.now();
 
@@ -206,7 +210,14 @@ async function decide(c: Ctx): Promise<DbReadDecision> {
 
   const readAfter = readAfterHeader(c);
   if (readAfter !== null && readAfter > now) return primary('recent_write');
-  if (monitor.suspendedUntil > now) return primary('marker_unavailable');
+  if (Math.max(monitor.suspendedUntil, collectionWriteUnrecordedUntil()) > now) return primary('marker_unavailable');
+
+  // Before the principal's own marker: it also applies to anonymous readers.
+  if (collection) {
+    const written = await recentCollectionWrite(c.get('runtime')?.cache, c.get('siteId'), collection, now);
+    if (written === 'unavailable') return primary('marker_unavailable');
+    if (written === 'recent') return primary('collection_write');
+  }
 
   const key = markerKey(c);
   if (key !== null) {
@@ -296,15 +307,22 @@ const isNotFound = (err: unknown) => (err as { code?: unknown } | null)?.code ==
  * does not have is looked up on the primary too, so a record somebody just
  * created and linked to is never reported as missing.
  *
+ * `collection` is the collection the request reads. Without it a write by
+ * another principal is not taken into account.
+ *
  * GET handlers only.
  */
-export async function serveItemRead<T>(c: Ctx, read: (readDb?: ReadDatabase) => Promise<T>): Promise<T> {
+export async function serveItemRead<T>(
+  c: Ctx,
+  read: (readDb?: ReadDatabase) => Promise<T>,
+  collection?: string,
+): Promise<T> {
   const readDb = c.get('readDb');
   if (!readDb) return read();
 
   // Tells a client to take part in the header protocol; it keeps the largest value.
   c.header(READ_AFTER_HEADER, '0');
-  const decision = await decide(c);
+  const decision = await decide(c, collection);
   if (decision.connection === 'primary') {
     record(c, decision);
     return read();

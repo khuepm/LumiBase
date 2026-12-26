@@ -208,7 +208,7 @@ itemsRouter.get('/:collection', async (c) => {
       withTotal: parsed.data.meta !== 'none',
       tree,
       modifiedSincePublish: parsed.data.modifiedSincePublish === 'true',
-    }));
+    }), c.req.param('collection'));
     // `meta.locale` says which language each fallen-back field came from.
     if (locale) return c.json({ ...result, meta: { ...result.meta, locale: localeMetaOf(locale) } });
     return c.json(result);
@@ -384,8 +384,10 @@ itemsRouter.get('/:collection/:id', async (c) => {
       translations: c.req.query('translations'),
     });
     const meta: ItemDetailMeta = { locale };
-    const data = await serveItemRead(c, (readDb) =>
-      buildService(c, readDb).detail(c.req.param('collection'), c.req.param('id'), fields, deep, meta),
+    const data = await serveItemRead(
+      c,
+      (readDb) => buildService(c, readDb).detail(c.req.param('collection'), c.req.param('id'), fields, deep, meta),
+      c.req.param('collection'),
     );
     // A flattened read is not the basis of a write, so it carries no ETag for If-Match.
     if (locale) return c.json({ data, meta: { locale: localeMetaOf(locale) } });

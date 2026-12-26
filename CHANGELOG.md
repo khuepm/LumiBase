@@ -12,7 +12,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Added
 - **Read replica connection** (#872): `DATABASE_READ_URL` (Docker) or a `HYPERDRIVE_READ` binding (Workers) names an
   optional streaming standby. Item lists and single items (`GET /api/v1/items/…`) are served from it while it is
-  healthy; after a write, the caller's own reads stay on the primary for 15 seconds. Permissions, writes, exports,
+  healthy; after a write, the caller's own reads stay on the primary for 15 seconds, and on Docker so do everybody's
+  reads of the written collection, so a page rebuilt on revalidation gets the new content. Permissions, writes, exports,
   GraphQL and workers always use the primary. `lumibase_db_reads_total` and the request log show what served a read,
   and `/health` and the ops diagnostics report the replica's state and lag (a dead replica never fails
   `/health/ready`). `LUMIBASE_REGION` labels the deployment in `/health`. Without a replica nothing changes. See

@@ -1,10 +1,10 @@
 ---
-version: 4
+version: 5
 sourceLang: en
-lastUpdated: 2026-12-15T21:13:05.967Z
-contentHash: c404d979f4da2c07
-codeVerified: 2026-12-15T21:13:05.967Z
-codeVerifiedHash: c404d979f4da2c07
+lastUpdated: 2026-12-26T03:56:38.255Z
+contentHash: 474af5eca61bc937
+codeVerified: 2026-12-26T03:56:38.255Z
+codeVerifiedHash: 474af5eca61bc937
 codeVerifiedClaims: 18
 ---
 
@@ -63,9 +63,10 @@ Only `GET /api/v1/items/:collection` and `GET /api/v1/items/:collection/:id`. Pe
 | Reader | May see |
 |---|---|
 | Someone who just wrote | Never data older than their own write |
+| Anyone reading a collection that was just written (Docker) | Never data older than that write |
 | Anyone else | Data up to the maximum lag plus one 5-second check behind: 10 seconds by default |
 
-An item the replica does not have yet is looked up on the primary, so a new record is not reported as missing. A list can miss it until the replica catches up.
+An item the replica does not have yet is looked up on the primary, so a new record is not reported as missing.
 
 ### After a write
 
@@ -73,6 +74,13 @@ After any request that is not a `GET`, the item reads of that user or API key go
 
 - **Docker (Redis).** The write is recorded in Redis and holds for every client of that user or key.
 - **Workers.** Workers KV is too slow to share this, so the client carries it: LumiBase answers with an `X-LumiBase-Read-After` header, and the client sends the largest value it has received with each request. `@lumibase/sdk` does this. The guarantee then covers the client that wrote, not a second browser of the same user. A signed-in client that does not send the header always reads from the primary. Anonymous visitors need no header.
+
+A write also sends other readers to the primary. When an item is written, a frontend may be told to revalidate, or a webhook or realtime consumer may read the item back. That read must not reach a replica that has not replayed the write.
+
+- **Docker (Redis).** Each item write marks its site and collection in Redis. For the same window, every item read of that collection in that site goes to the primary, for every caller, signed in or not. This also holds for writes made by workers and cron. A page rebuilt right after a publish therefore gets the new content.
+- **Workers.** There is no such mark. A revalidation handler or webhook consumer that reads right after a write must send `X-LumiBase-Read-After` with a time a few seconds ahead (epoch milliseconds, for example now plus 15 000). Any client may send it.
+
+The mark follows the collection in the request URL. A read of another collection that expands a relation into the written one can still come from the replica. A row changed by direct SQL leaves no mark.
 
 An administrator can send `x-lumibase-read-primary: 1` to read from the primary once. For everyone else the header has no effect.
 
@@ -85,8 +93,9 @@ An administrator can send `x-lumibase-read-primary: 1` to read from the primary 
 |---|---|
 | `healthy` | Served by the replica |
 | `recent_write` | The caller wrote within the window |
+| `collection_write` | Somebody wrote this collection within the window |
 | `no_marker` | The caller cannot be tracked: the header is missing (Workers), or the login has no stable id |
-| `marker_unavailable` | The shared cache did not answer |
+| `marker_unavailable` | The shared cache did not answer, or a write could not be recorded in it |
 | `replica_unknown` | No check result from the last 5 seconds, for example on the first request of a process |
 | `replica_unhealthy` | The last check refused the replica |
 | `not_found` | The replica did not have the item; the primary answered |

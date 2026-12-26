@@ -23,6 +23,8 @@ export type SelectDatabase = Pick<Database, 'select'>;
 // `env.ts` needs the type and must not import the middleware graph.
 export type PrimaryReason =
   | 'recent_write'
+  /** Somebody wrote this collection within the window; see `collection-write-marker.ts`. */
+  | 'collection_write'
   | 'override'
   /** A signed-in client that did not send the header, on a cache without strong reads. */
   | 'no_marker'

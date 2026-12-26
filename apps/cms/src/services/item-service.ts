@@ -1,3 +1,4 @@
+import { createCollectionWriteMarker, type CollectionWriteMarker } from './collection-write-marker';
 import type { SelectDatabase } from './read-database';
 import {
   activity,
@@ -1028,6 +1029,8 @@ export class ItemService {
   private outboxWriter: OutboxWriter | null = null;
   private provenance: ItemProvenance;
   private writeCoalescer: WriteCoalescer | null = null;
+  /** Sends the reads that follow a write to the primary (ADR-872). */
+  private collectionWrites: CollectionWriteMarker;
   /** Memoized per-site envelope-write decision (resolved at most once). */
   private envelopeWritePromise: Promise<boolean> | null = null;
   /** Realtime permission groups per collection, memoized for this instance (#353). */
@@ -1038,6 +1041,7 @@ export class ItemService {
 
   constructor(private readonly deps: ItemServiceDeps) {
     this.provenance = deps.provenance ?? { authorType: 'human' };
+    this.collectionWrites = createCollectionWriteMarker({ cache: deps.cache, siteId: deps.siteId });
     this.schemaService = new SchemaService({
       db: deps.db,
       siteId: deps.siteId,
@@ -4145,6 +4149,8 @@ export class ItemService {
 
   /** Per-write invalidation: immediate normally, deferred while coalescing. */
   private async afterWriteInvalidation(collectionName: string): Promise<void> {
+    // First: whoever is told about this write below may read it back at once.
+    await this.collectionWrites.mark(collectionName);
     if (this.writeCoalescer) {
       this.writeCoalescer.record(collectionName);
       return;
@@ -4155,6 +4161,8 @@ export class ItemService {
 
   /** Tag purge + ISR revalidation after published content changes (Req 8). */
   private async invalidateContentCache(collectionName: string): Promise<void> {
+    // Again here: a coalesced batch reaches this long after its first write.
+    await this.collectionWrites.mark(collectionName);
     await invalidateItemsTag(
       this.deps.cache,
       this.deps.siteId,

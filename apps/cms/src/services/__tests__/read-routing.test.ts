@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryCacheProvider, type CacheProvider } from '@lumibase/runtime';
 import type { AppEnv, AuthPrincipal } from '../../env';
+import { createCollectionWriteMarker } from '../collection-write-marker';
 import {
   READ_AFTER_HEADER,
   READ_PRIMARY_HEADER,
@@ -47,16 +48,20 @@ function setup(opts: { cache?: CacheProvider; replica?: boolean } = {}) {
   });
   app.use('*', withReadYourWrites());
   app.get('/', async (c) => {
-    const served = await serveItemRead(c, async (readDb) => {
-      if (readDb && failWith) throw failWith;
-      return readDb ? 'replica' : 'primary';
-    });
+    const served = await serveItemRead(
+      c,
+      async (readDb) => {
+        if (readDb && failWith) throw failWith;
+        return readDb ? 'replica' : 'primary';
+      },
+      c.req.query('collection'),
+    );
     return c.json({ served });
   });
   app.all('/write', (c) => c.json({}, 201));
 
-  const read = async (who?: string, headers: Record<string, string> = {}) => {
-    const res = await app.request('/', { headers: { ...(who ? { 'x-who': who } : {}), ...headers } });
+  const read = async (who?: string, headers: Record<string, string> = {}, collection?: string) => {
+    const res = await app.request(collection ? `/?collection=${collection}` : '/', { headers: { ...(who ? { 'x-who': who } : {}), ...headers } });
     const { served } = (await res.json()) as { served: string };
     return { served, readAfter: res.headers.get(READ_AFTER_HEADER) };
   };
@@ -188,6 +193,72 @@ describe('item read routing (#928)', () => {
     await t.ready();
     vi.spyOn(cache, 'getEntry').mockResolvedValue({ state: 'unavailable' });
     expect((await t.read('a')).served).toBe('primary');
+  });
+
+  describe('after a write to the collection (ADR-872)', () => {
+    const marker = (cache: CacheProvider, siteId = 'site-a') => createCollectionWriteMarker({ cache, siteId });
+
+    it('every reader of that collection uses the primary for the window, signed in or not', async () => {
+      const t = setup();
+      await t.ready();
+      await marker(t.cache).mark('articles');
+      expect((await t.read('b', {}, 'articles')).served).toBe('primary');
+      expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'collection_write' });
+      expect((await t.read(undefined, {}, 'articles')).served).toBe('primary');
+
+      await vi.advanceTimersByTimeAsync(14_000);
+      await t.read('b');
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await t.read('b', {}, 'articles')).served).toBe('primary');
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect((await t.read('b', {}, 'articles')).served).toBe('replica');
+    });
+
+    it('another collection and another site keep the replica', async () => {
+      const t = setup();
+      await t.ready();
+      await marker(t.cache).mark('articles');
+      await marker(t.cache, 'site-b').mark('pages');
+      expect((await t.read('b', {}, 'pages')).served).toBe('replica');
+    });
+
+    it('a bulk write stores the mark once, and again once it would age', async () => {
+      const t = setup();
+      const set = vi.spyOn(t.cache, 'set');
+      const m = marker(t.cache);
+      for (let i = 0; i < 50; i += 1) await m.mark('articles');
+      expect(set).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await m.mark('articles');
+      expect(set).toHaveBeenCalledTimes(2);
+    });
+
+    it('when the mark cannot be stored, this process stops using the replica for the window', async () => {
+      const t = setup();
+      await t.ready();
+      vi.spyOn(t.cache, 'set').mockResolvedValue(undefined); // fails soft, like Redis
+      await marker(t.cache).mark('articles');
+      expect((await t.read('b', {}, 'pages')).served).toBe('primary');
+      expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'marker_unavailable' });
+    });
+
+    it('when the mark cannot be read, the read uses the primary', async () => {
+      const t = setup();
+      await t.ready();
+      vi.spyOn(t.cache, 'getEntry').mockResolvedValue({ state: 'unavailable' });
+      expect((await t.read(undefined, {}, 'articles')).served).toBe('primary');
+      expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'marker_unavailable' });
+    });
+
+    it('a cache without strong reads carries no mark', async () => {
+      const cache = new KvLikeCache();
+      const t = setup({ cache });
+      await t.ready();
+      const set = vi.spyOn(cache, 'set');
+      await marker(cache).mark('articles');
+      expect(set).not.toHaveBeenCalled();
+      expect((await t.read(undefined, {}, 'articles')).served).toBe('replica');
+    });
   });
 
   describe('on a cache without strong reads (Workers KV)', () => {

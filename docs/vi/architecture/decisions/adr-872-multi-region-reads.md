@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-12-15T20:48:14.741Z
+version: 3
+lastUpdated: 2026-12-26T03:56:37.887Z
 sourceLang: en
 translatedFrom: en
-sourceHash: b1f7a14db977afc0
+sourceHash: 047680da22be7a01
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T21:33:20.512Z
-codeVerifiedHash: b1f7a14db977afc0
+codeVerified: 2026-12-26T03:56:37.887Z
+codeVerifiedHash: 047680da22be7a01
 codeVerifiedClaims: 10
 ---
 
@@ -67,7 +67,8 @@ Mọi thứ khác ở lại primary:
 |---|---|
 | Delivery | Giống như trước quyết định này |
 | Principal vừa ghi | Không bao giờ cũ hơn lần ghi đã hoàn tất gần nhất của chính họ |
-| Principal khác | Chậm hơn tối đa bằng độ trễ cho phép cộng một chu kỳ probe (mặc định 10 giây) |
+| Bất kỳ ai đọc một collection vừa được ghi trong cửa sổ thời gian (cache dùng chung có đọc nhất quán mạnh) | Không bao giờ cũ hơn lần ghi đó |
+| Principal khác, trong các trường hợp còn lại | Chậm hơn tối đa bằng độ trễ cho phép cộng một chu kỳ probe (mặc định 10 giây) |
 | Kiểm tra quyền | Không bao giờ cũ vì replica |
 
 ### 5. Đọc lại thứ mình vừa ghi: cửa sổ thời gian
@@ -75,6 +76,19 @@ Mọi thứ khác ở lại primary:
 Sau một request có thay đổi dữ liệu, các lượt đọc item của principal đó đi tới primary trong một khoảng thời gian (`LUMIBASE_DB_READ_YOUR_WRITES_MS`, mặc định 15 giây). Cửa sổ này không bao giờ ngắn hơn độ trễ tối đa được chấp nhận cộng chu kỳ probe. Giá trị cấu hình ngắn hơn sẽ được nâng lên, vì nếu không thì cam kết không còn đúng.
 
 Dấu mốc được giữ trong cache dùng chung khi cache đó cho phép đọc nhất quán mạnh (Redis). Workers KV không làm được: một key ghi ở nơi này có thể chưa thấy ở nơi khác trong cả phút. Ở đó, một header của response (`X-LumiBase-Read-After`) mang dấu mốc và client gửi nó trở lại. Client đã đăng nhập mà không gửi header thì luôn được primary phục vụ, nên khi thiếu header hệ quả là "không nhanh hơn", không phải "đọc dữ liệu cũ". Vì vậy trên Workers cam kết áp dụng cho client đã ghi; một client khác của cùng người dùng theo dòng "principal khác" ở bảng trên.
+
+#### Một lần ghi khiến các bên khác đọc lại
+
+Dấu mốc của principal là chưa đủ. Một lần ghi báo cho các bên khác đọc lại: ISR revalidation, webhook, sự kiện realtime. Lượt đọc của họ mang principal khác hoặc không mang principal nào. Trên replica, lượt đọc đó có thể tới trước khi lần ghi được replay, và frontend sẽ dựng lại trang từ dòng cũ rồi giữ nó tới lần ghi sau.
+
+Vì vậy mỗi lần ghi item còn đánh dấu site và collection của nó, trong cùng cache dùng chung và cùng cửa sổ thời gian, trước khi bất cứ thứ gì được gửi đi. Khi dấu còn hiệu lực, mọi lượt đọc item của collection đó trong site đó dùng primary, bất kể ai hỏi. Item service là nơi ghi dấu, nên lần ghi do queue worker hoặc cron thực hiện cũng được tính như một HTTP request. Một lượt ghi hàng loạt lưu dấu nhiều nhất một lần mỗi giây.
+
+Giới hạn của dấu này:
+
+- Nó cần cache có đọc nhất quán mạnh. Trên Workers KV không có dấu, và dòng "principal khác" được áp dụng. Bên nào đọc ngay sau một lần ghi thì gửi `X-LumiBase-Read-After` với một thời điểm trong tương lai gần, điều mà client nào cũng được làm.
+- Nó đi theo collection nêu trong request. Lượt đọc một collection khác có mở rộng relation sang collection vừa ghi thì không được tính.
+- Một dòng bị sửa không qua item service (SQL trực tiếp) không để lại dấu.
+- Nếu không lưu được dấu, tiến trình vừa ghi ngừng dùng replica trong cửa sổ thời gian. Các tiến trình khác không biết về lần ghi đó.
 
 So sánh log sequence number (LSN) theo từng principal sẽ cho kết quả chính xác. Cách đó được ghi lại như một lựa chọn tương lai, chưa chọn lúc này: LSN của commit phải được đọc trong chính phiên đã ghi, mà các kết nối pool theo transaction như Hyperdrive không giữ phiên đó cho request sau khi commit.
 

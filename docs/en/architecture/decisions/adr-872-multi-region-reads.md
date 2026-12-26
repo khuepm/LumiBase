@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-12-15T20:48:14.741Z
+version: 3
+lastUpdated: 2026-12-26T03:56:37.887Z
 sourceLang: en
-contentHash: b1f7a14db977afc0
-codeVerified: 2026-12-15T21:33:20.512Z
-codeVerifiedHash: b1f7a14db977afc0
+contentHash: 047680da22be7a01
+codeVerified: 2026-12-26T03:56:37.887Z
+codeVerifiedHash: 047680da22be7a01
 codeVerifiedClaims: 10
 ---
 
@@ -64,7 +64,8 @@ Everything else stays on the primary:
 |---|---|
 | Delivery | The same as before this decision |
 | The principal that just wrote | Never older than its own last completed write |
-| Another principal | Up to the maximum lag plus one probe interval behind (10 seconds by default) |
+| Anyone reading a collection that was written within the window (shared cache with strong reads) | Never older than that write |
+| Another principal, otherwise | Up to the maximum lag plus one probe interval behind (10 seconds by default) |
 | Permission checks | Never stale because of a replica |
 
 ### 5. Read-your-writes: a time window
@@ -72,6 +73,19 @@ Everything else stays on the primary:
 After a mutating request, the principal's item reads go to the primary for a window (`LUMIBASE_DB_READ_YOUR_WRITES_MS`, default 15 seconds). The window is never shorter than the maximum accepted lag plus the probe interval. A shorter configured value is raised, because otherwise the guarantee would not hold.
 
 The marker is kept in the shared cache when that cache gives strongly consistent reads (Redis). Workers KV does not: a key written in one place can stay invisible for a minute. There, a response header (`X-LumiBase-Read-After`) carries the marker and the client sends it back. A signed-in client that does not send the header is always served by the primary, so the failure mode is "no speed-up", not "stale read". On Workers the guarantee therefore covers the client that wrote; another client of the same user follows the "another principal" row above.
+
+#### A write makes other parties read again
+
+The principal's marker is not enough. A write tells other parties to read: ISR revalidation, a webhook, a realtime event. Their read carries another principal or none. On the replica it could come before the write is replayed, and a frontend would rebuild its page from the old row and keep it until the next write.
+
+So every item write also marks its site and collection, in the same shared cache and for the same window, before anything is dispatched. While the mark is live, every item read of that collection in that site uses the primary, whoever asks. The item service writes the mark, so a write made by a queue worker or a cron sweep is covered like an HTTP request. A bulk write stores it at most once a second.
+
+Limits of this mark:
+
+- It needs a cache with strong reads. On Workers KV there is none, and the "another principal" row applies. A consumer that reads right after a write sends `X-LumiBase-Read-After` with a time in the near future, which any client may do.
+- It follows the collection named in the request. A read of another collection that expands a relation into the written one is not covered.
+- A row changed without the item service (direct SQL) leaves no mark.
+- If the mark cannot be stored, the writing process stops using the replica for the window. Other processes do not know about the write.
 
 Comparing log sequence numbers (LSN) per principal would be exact. It is recorded as a future option, not chosen now: the commit LSN has to be read in the writing session, and transaction-pooled connections such as Hyperdrive do not give the request that session after the commit.
 
