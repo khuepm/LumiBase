@@ -126,6 +126,20 @@ describe.skipIf(!hasDbIntegrationUrl)('push, utils and translation strings: acce
       expect((await stored()).filter((r) => r.userId === uid('member'))).toHaveLength(PUSH_SUBSCRIPTIONS_PER_USER);
     });
 
+    it('🔒 holds both limits when the requests arrive together', async () => {
+      const member = await session('member');
+      await db.insert(pushSubscriptions).values(Array.from({ length: PUSH_SUBSCRIPTIONS_PER_SITE - 3 }, (_, i) => row(`held${i}`, uid('admin'))));
+      const results = await Promise.all(
+        Array.from({ length: 30 }, (_, i) => call(member, 'POST', '/push/subscriptions', { endpoint: `https://push.example/burst${i}`, keys })),
+      );
+      expect(results.every((r) => r.status === 201 || r.status === 409)).toBe(true);
+      const rows = await stored();
+      expect(rows.filter((r) => r.userId === uid('member')).length).toBeLessThanOrEqual(PUSH_SUBSCRIPTIONS_PER_USER);
+      expect(rows.length).toBeLessThanOrEqual(PUSH_SUBSCRIPTIONS_PER_SITE);
+      // Nobody else's subscription made room for the burst.
+      expect(rows.filter((r) => r.userId === uid('admin'))).toHaveLength(PUSH_SUBSCRIPTIONS_PER_SITE - 3);
+    });
+
     it('a site holds a bounded number of subscriptions and says so', async () => {
       await db.insert(pushSubscriptions).values(Array.from({ length: PUSH_SUBSCRIPTIONS_PER_SITE }, (_, i) => row(`full${i}`, uid('admin'))));
       const member = await session('member');

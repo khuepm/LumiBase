@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { emitAgentNotification, type EmitNotificationDeps } from '../agent-notifications';
+import { emitAgentNotification, roundRobinByUser, type EmitNotificationDeps } from '../agent-notifications';
 
 /**
  * Broadcaster unit tests (push-noti feature). The two transports are exercised
@@ -67,5 +67,17 @@ describe('emitAgentNotification', () => {
     // One read for the Content Environments marker (#853: an environment
     // sends no push), one for the subscriptions.
     expect((db as unknown as { select: ReturnType<typeof vi.fn> }).select).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('roundRobinByUser', () => {
+  it('gives everyone a first turn before anyone a second, newest first within a person', () => {
+    const subs = [
+      ...Array.from({ length: 4 }, (_, i) => ({ id: `slow${i}`, userId: 'u_slow' })),
+      { id: 'a0', userId: 'u_a' },
+      { id: 'b0', userId: 'u_b' },
+      { id: 'a1', userId: 'u_a' },
+    ];
+    expect(roundRobinByUser(subs).map((s) => s.id)).toEqual(['slow0', 'a0', 'b0', 'slow1', 'a1', 'slow2', 'slow3']);
   });
 });

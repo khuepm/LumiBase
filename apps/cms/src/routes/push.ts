@@ -193,25 +193,41 @@ pushRouter.post('/subscriptions', async (c) => {
   }
 
   // A new row. This person's oldest ones make room first; then the site's limit
-  // decides. Read then write, so two requests at once can pass together: the
-  // limits bound the table, they are not an exact count.
-  const mine = await db
-    .select({ id: pushSubscriptions.id })
-    .from(pushSubscriptions)
-    .where(
-      and(eq(pushSubscriptions.siteId, siteId), userId === null ? isNull(pushSubscriptions.userId) : eq(pushSubscriptions.userId, userId)),
-    )
-    .orderBy(asc(pushSubscriptions.updatedAt), asc(pushSubscriptions.id));
-  const replaced = mine.slice(0, Math.max(0, mine.length - PUSH_SUBSCRIPTIONS_PER_USER + 1)).map((row) => row.id);
-  if (replaced.length > 0) {
-    await db.delete(pushSubscriptions).where(and(eq(pushSubscriptions.siteId, siteId), inArray(pushSubscriptions.id, replaced)));
-  }
-  let stored = await siteSubscriptionCount(db, siteId);
-  if (stored >= PUSH_SUBSCRIPTIONS_PER_SITE) {
-    await removeUnusedSubscriptions(db, systemDbFor(c), siteId);
-    stored = await siteSubscriptionCount(db, siteId);
-  }
-  if (stored >= PUSH_SUBSCRIPTIONS_PER_SITE) {
+  // decides. One subscribe at a time per site: without the lock, requests sent
+  // together would all read the same count and pass both limits.
+  const id = await db.transaction(async (tx) => {
+    const scoped = tx as unknown as Database;
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`push-subscriptions:${siteId}`}, 0))`);
+    // The same browser may have subscribed while this request waited.
+    const [raced] = await tx
+      .select({ id: pushSubscriptions.id })
+      .from(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.siteId, siteId), eq(pushSubscriptions.endpoint, endpoint)));
+    if (raced) return raced.id;
+    const mine = await tx
+      .select({ id: pushSubscriptions.id })
+      .from(pushSubscriptions)
+      .where(
+        and(eq(pushSubscriptions.siteId, siteId), userId === null ? isNull(pushSubscriptions.userId) : eq(pushSubscriptions.userId, userId)),
+      )
+      .orderBy(asc(pushSubscriptions.updatedAt), asc(pushSubscriptions.id));
+    const replaced = mine.slice(0, Math.max(0, mine.length - PUSH_SUBSCRIPTIONS_PER_USER + 1)).map((row) => row.id);
+    if (replaced.length > 0) {
+      await tx.delete(pushSubscriptions).where(and(eq(pushSubscriptions.siteId, siteId), inArray(pushSubscriptions.id, replaced)));
+    }
+    let stored = await siteSubscriptionCount(scoped, siteId);
+    if (stored >= PUSH_SUBSCRIPTIONS_PER_SITE) {
+      await removeUnusedSubscriptions(scoped, systemDbFor(c), siteId);
+      stored = await siteSubscriptionCount(scoped, siteId);
+    }
+    if (stored >= PUSH_SUBSCRIPTIONS_PER_SITE) return null;
+    const [row] = await tx
+      .insert(pushSubscriptions)
+      .values({ siteId, userId, endpoint, p256dh: keys.p256dh, auth: keys.auth, userAgent })
+      .returning({ id: pushSubscriptions.id });
+    return row!.id;
+  });
+  if (id === null) {
     return c.json(
       {
         errors: [
@@ -224,12 +240,7 @@ pushRouter.post('/subscriptions', async (c) => {
       409,
     );
   }
-
-  const [row] = await db
-    .insert(pushSubscriptions)
-    .values({ siteId, userId, endpoint, p256dh: keys.p256dh, auth: keys.auth, userAgent })
-    .returning({ id: pushSubscriptions.id });
-  return c.json({ data: { id: row!.id } }, 201);
+  return c.json({ data: { id } }, 201);
 });
 
 const unsubscribeSchema = z.object({ endpoint: z.string().url().max(PUSH_ENDPOINT_MAX_LENGTH) });

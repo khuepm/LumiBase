@@ -134,11 +134,14 @@ async function publishInApp(deps: EmitNotificationDeps, notification: AgentNotif
 export async function staffSubscriptions<T extends { userId: string | null }>(
   deps: Pick<EmitNotificationDeps, 'db' | 'authorizationDb' | 'siteId'>,
   subs: T[],
+  /** Epoch ms after which nobody else is looked up. Who was not looked up gets nothing. */
+  until = Number.POSITIVE_INFINITY,
 ): Promise<T[]> {
   const people = [...new Set(subs.flatMap(({ userId }) => (userId ? [userId] : [])))];
   const capabilities = new EffectiveCapabilityService({ db: deps.db, authorizationDb: deps.authorizationDb, siteId: deps.siteId });
   const staff = new Set<string>();
   for (const userId of people) {
+    if (Date.now() > until) break;
     const grant = await capabilities.resolve({ type: 'user', userId, siteId: deps.siteId });
     if (!grant.allowed) continue;
     const access = await itemServiceForPrincipal({ db: deps.db, siteId: deps.siteId, userId }, grant.permissionContext).principalAccess();
@@ -154,6 +157,23 @@ export const PUSH_SEND_CONCURRENCY = 8;
 /** Longest one notification spends on Web Push before it leaves the rest unsent. */
 const PUSH_FANOUT_BUDGET_MS = 25_000;
 
+/**
+ * Everyone's newest subscription first, then everyone's second, and so on.
+ * Endpoints that never answer cost their timeout each; in this order one
+ * person's slow endpoints cannot use the time before the others had a turn.
+ */
+export function roundRobinByUser<T extends { userId: string | null }>(newestFirst: T[]): T[] {
+  const turn = new Map<string | null, number>();
+  return newestFirst
+    .map((sub, index) => {
+      const n = turn.get(sub.userId) ?? 0;
+      turn.set(sub.userId, n + 1);
+      return { sub, n, index };
+    })
+    .sort((a, b) => a.n - b.n || a.index - b.index)
+    .map(({ sub }) => sub);
+}
+
 async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNotification): Promise<void> {
   const vapid = deps.vapid ?? readVapidKeys(deps.env ?? {});
   if (!vapid) return;
@@ -161,6 +181,8 @@ async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNot
   // its admin turns `environments.sideEffects.notifications` on.
   if (!(await environmentNotificationsAllowed(deps.db, deps.siteId))) return;
 
+  // The clock covers the lookup of who is staff as well as the sends.
+  const started = Date.now();
   let subs: Array<{ id: string; userId: string | null; endpoint: string; p256dh: string; auth: string }>;
   try {
     subs = await deps.db
@@ -176,7 +198,7 @@ async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNot
       // The route stores no more than this per site; the newest win if older rows exceed it.
       .orderBy(desc(pushSubscriptions.updatedAt))
       .limit(PUSH_FANOUT_MAX);
-    subs = await staffSubscriptions(deps, subs);
+    subs = roundRobinByUser(await staffSubscriptions(deps, subs, started + PUSH_FANOUT_BUDGET_MS / 2));
   } catch (err) {
     console.error('[agent-notifications] subscription lookup failed', {
       siteId: deps.siteId,
@@ -192,7 +214,6 @@ async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNot
   // A few at a time, and for a bounded time in all: one notification must not
   // open a connection per subscriber at once, nor hold its caller for as long
   // as the slowest push services take one after another.
-  const started = Date.now();
   let next = 0;
   const worker = async () => {
     while (next < subs.length && Date.now() - started < PUSH_FANOUT_BUDGET_MS) {

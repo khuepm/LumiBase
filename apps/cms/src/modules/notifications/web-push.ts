@@ -28,7 +28,7 @@ const encoder = new TextEncoder();
 /** Longest endpoint stored or sent to. Real ones are a few hundred characters. */
 export const PUSH_ENDPOINT_MAX_LENGTH = 2_048;
 /** How long one push service may take to answer. */
-const PUSH_SEND_TIMEOUT_MS = 10_000;
+const PUSH_SEND_TIMEOUT_MS = 5_000;
 
 /**
  * Why `endpoint` cannot be a push endpoint, or `null` when it can.
@@ -36,8 +36,10 @@ const PUSH_SEND_TIMEOUT_MS = 10_000;
  * The browser hands the endpoint to the page and the page posts it here, so it
  * is whatever the caller typed. The server later POSTs to it from inside the
  * deployment's network: it must be an https URL that is not a loopback,
- * private, link-local or metadata address. A name that only resolves to such an
- * address is caught at send time, by `guardedFetch`.
+ * private, link-local or metadata address. On Node a name that only resolves to
+ * such an address is caught at send time, by `guardedFetch`. On Workers there
+ * is no lookup to check: only the URL as written is, and what stands behind
+ * that is the platform, whose `fetch` does not reach a private network.
  */
 export function pushEndpointProblem(endpoint: string): string | null {
   if (endpoint.length > PUSH_ENDPOINT_MAX_LENGTH) return `A push endpoint is at most ${PUSH_ENDPOINT_MAX_LENGTH} characters.`;
