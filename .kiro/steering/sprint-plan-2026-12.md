@@ -31,19 +31,19 @@ Mọi slice con của các epic đã đóng đều có code trên `main`. Lỗ h
 - tính năng ship `dark` nhưng không có đường bật;
 - những thứ chưa từng được chạy thật.
 
-### 1a. Chưa có issue theo dõi (cần tạo issue)
+### 1a. Lỗ hổng chưa có issue theo dõi (issue tạo ngày 2026-12-26: #1359–#1367)
 
 | # | Epic | Lỗ hổng | Bằng chứng |
 |---|---|---|---|
-| G1 | #869 | Kênh "bật bằng lệnh" (signed manifest) **chưa từng chạy**. Các bước của owner trong #897 (environment `release-manifest`, khoá ký offline, secrets) chưa làm, nhưng #897 đã đóng. Vì vậy #854 co-editing và #853 environments không có đường bật nào ngoài env var. | `release-manifest.yml`: 0 lần chạy; flag `co-editing` là `stage: 'dark'` (`release-flags/registry.ts:84`) |
-| G2 | #677 | Template Next.js của `create-lumibase` còn ở `next ^15.5.4`. Policy ghi phải lên Next 16 **trước 2027-01-31**. | `templates/nextjs/package.json.hbs:19`; `docs/en/contributing/supported-runtimes.md:149` |
-| G3 | #676 | OpenAPI trả schema rỗng `{}` cho `geopoint`, `blocks`, `richtext` và datetime có timezone. DSL quyền chưa có `_near` / `_within_bbox` (chưa xác minh bằng code). | `apps/cms/src/services/openapi/field-schema.ts` |
-| G4 | #1164 | Sáu hạng mục hoãn chỉ ghi trong docs, không có issue hay dòng backlog: tool MCP cho language registry, XLIFF, badge độ đầy đủ, trạng thái dịch trong block, translation mode chỉ cho string, export thiếu `locale`. Epic hứa đóng B26 nhưng B26 vẫn mở. | `docs/en/features/translations-i18n.md` §7 |
-| G5 | #361 | Chưa có issue cho các phần hoãn trong #1288: `resourcesListChanged`, `resourceSubscriptions`, và server stdio vẫn dùng protocol cũ. | #1288 |
-| G6 | #363 | Chưa ai kiểm: hai container CMS sau load balancer, masking của `SiteRoom` trong workerd, SSE sau proxy hoặc trên Workers, k6. | #1298 mục "Not verified" |
-| G7 | #670 | Video pipeline chưa từng chạy với provider thật (Mux, Cloudflare Stream). | closing comment #871 |
-| G8 | #900 | BT09-AC07 còn "pending sign-off". E2E chỉ chạy với API giả. Chưa rõ lock cài template có chặn các lệnh ghi schema thường không. | `.kiro/specs/backend-templates/evidence.md:66,73,112,114`; `installer.ts:212` |
-| G9 | #669 | Editor chưa hiện preview cho thẻ nhúng (được ghi là follow-up), không có issue. | comment release 2026-11-17 |
+| G1 (#1359) | #869 | Kênh "bật bằng lệnh" (signed manifest) **chưa từng chạy**. Các bước của owner trong #897 (environment `release-manifest`, khoá ký offline, secrets) chưa làm, nhưng #897 đã đóng. Vì vậy #854 co-editing và #853 environments không có đường bật nào ngoài env var. | `release-manifest.yml`: 0 lần chạy; flag `co-editing` là `stage: 'dark'` (`release-flags/registry.ts:84`) |
+| G2 (#1360) | #677 | Template Next.js của `create-lumibase` còn ở `next ^15.5.4`. Policy ghi phải lên Next 16 **trước 2027-01-31**. | `templates/nextjs/package.json.hbs:19`; `docs/en/contributing/supported-runtimes.md:149` |
+| G3 (#1361) | #676 | OpenAPI trả schema rỗng `{}` cho `geopoint`, `blocks`, `richtext` và datetime có timezone. DSL quyền chưa có `_near` / `_within_bbox` (chưa xác minh bằng code). | `apps/cms/src/services/openapi/field-schema.ts` |
+| G4 (#1362) | #1164 | Sáu hạng mục hoãn chỉ ghi trong docs, không có issue hay dòng backlog: tool MCP cho language registry, XLIFF, badge độ đầy đủ, trạng thái dịch trong block, translation mode chỉ cho string, export thiếu `locale`. Epic hứa đóng B26 nhưng B26 vẫn mở. | `docs/en/features/translations-i18n.md` §7 |
+| G5 (#1363) | #361 | Chưa có issue cho các phần hoãn trong #1288: `resourcesListChanged`, `resourceSubscriptions`, và server stdio vẫn dùng protocol cũ. | #1288 |
+| G6 (#1364) | #363 | Chưa ai kiểm: hai container CMS sau load balancer, masking của `SiteRoom` trong workerd, SSE sau proxy hoặc trên Workers, k6. | #1298 mục "Not verified" |
+| G7 (#1365) | #670 | Video pipeline chưa từng chạy với provider thật (Mux, Cloudflare Stream). | closing comment #871 |
+| G8 (#1366) | #900 | BT09-AC07 còn "pending sign-off". E2E chỉ chạy với API giả. Chưa rõ lock cài template có chặn các lệnh ghi schema thường không. | `.kiro/specs/backend-templates/evidence.md:66,73,112,114`; `installer.ts:212` |
+| G9 (#1367) | #669 | Editor chưa hiện preview cho thẻ nhúng (được ghi là follow-up), không có issue. | comment release 2026-11-17 |
 
 ### 1b. Có issue nhưng sổ sách sai
 
