@@ -16,7 +16,7 @@ import { OutboxWriter } from '../cdc/change-feed/outbox-writer';
 import { SuppressionService } from '../email/suppression';
 import { maskAnswers } from './crypto';
 import { HOUR_S, notifyHourlyLimit } from './limits';
-import { NotifyBudgetError, notifyMailsPerDay, siteStaffRecipients, takeNotifyBudget } from './notify-policy';
+import { LEFT_OUT_NOTE, NotifyBudgetError, notifyMailsPerDay, siteStaffRecipients, takeNotifyBudget } from './notify-policy';
 import { FormService, type FormDefinition } from './service';
 
 /**
@@ -31,7 +31,21 @@ import { FormService, type FormDefinition } from './service';
  * Neither step is tried for ever, and what a retry must not repeat is kept on
  * the row. The email has `NOTIFY_MAX_ATTEMPTS`; the event
  * and the flows have `DISPATCH_MAX_ATTEMPTS`, after which the submission gets
- * the flag `dispatch_failed`, an audit entry, and leaves the queue.
+ * the flag `dispatch_failed`, an audit entry, and leaves the queue. A try is
+ * counted in the database before the work it stands for, so a worker that
+ * hangs or dies has used one, and both ends are checked before anything that
+ * can throw.
+ *
+ * The lease is also the fence. `route_after` as the claim wrote it names the
+ * worker that holds the row; a worker whose lease ran out and was taken by
+ * another finds a different value, and stops: it sends no further email and
+ * does not write a status. What has happened is written without the fence (a
+ * recipient reached, the event written), since it stays true whoever holds
+ * the row.
+ *
+ * What cannot be ruled out: a worker that dies between a send and the write
+ * that records it leaves a recipient who is written to again on the retry, at
+ * most once per try (`NOTIFY_MAX_ATTEMPTS` in all).
  */
 
 const LEASE_MS = 5 * 60_000;
@@ -40,6 +54,11 @@ const RETRY_MINUTES = [1, 5, 30, 120];
 /** Tries of the event and the flows of one submission, five minutes apart. */
 export const DISPATCH_MAX_ATTEMPTS = 5;
 export const DISPATCH_FAILED_FLAG = 'dispatch_failed';
+/** How long the mail server has for one recipient. After that nobody knows whether the message left. */
+const SEND_TIMEOUT_MS = 15_000;
+/** A pass sends for this long; who is left waits for the retry. */
+const NOTIFY_PASS_MS = 60_000;
+const NO_TRY_FINISHED = 'No try to send the email finished.';
 
 export interface RoutingDeps {
   db: Database;
@@ -56,7 +75,11 @@ export interface RoutingDeps {
   /** The sweep leaves the submissions of a site that is not accepting writes (#1106). */
   tenantGate?: SiteWorkGate;
   now?: () => Date;
+  /** Time one recipient's send may take (tests). */
+  sendTimeoutMs?: number;
 }
+
+type TxDatabase = Database & { transaction?: <R>(fn: (tx: Database) => Promise<R>) => Promise<R> };
 
 type Row = typeof formSubmissions.$inferSelect;
 
@@ -72,19 +95,60 @@ function dueWhere(now: Date): SQL {
 async function claim(deps: RoutingDeps, siteId: string, id: string, now: Date): Promise<Row | null> {
   const [row] = await deps.db
     .update(formSubmissions)
-    // A try of the event and the flows is counted here, when the row is taken:
-    // a worker that hangs or dies has used one all the same.
+    // A try is counted here, when the row is taken: a worker that hangs or dies
+    // has used one all the same. The event and the flows come first; the email
+    // is counted here once they are done, and in `notify` on the pass that
+    // finishes them.
     .set({
       routeAfter: new Date(now.getTime() + LEASE_MS),
       dispatchAttempts: sql`${formSubmissions.dispatchAttempts} + case when ${formSubmissions.dispatchedAt} is null then 1 else 0 end`,
+      notifyAttempts: sql`${formSubmissions.notifyAttempts} + case when ${formSubmissions.dispatchedAt} is not null and ${formSubmissions.notifyStatus} = 'pending' then 1 else 0 end`,
     })
     .where(and(eq(formSubmissions.siteId, siteId), eq(formSubmissions.id, id), dueWhere(now)))
     .returning();
   return row ?? null;
 }
 
+const rowWhere = (row: Pick<Row, 'siteId' | 'id'>) => and(eq(formSubmissions.siteId, row.siteId), eq(formSubmissions.id, row.id))!;
+
 async function save(deps: RoutingDeps, row: Row, set: Partial<typeof formSubmissions.$inferInsert>, only?: SQL): Promise<void> {
-  await deps.db.update(formSubmissions).set(set).where(and(eq(formSubmissions.siteId, row.siteId), eq(formSubmissions.id, row.id), only));
+  await deps.db.update(formSubmissions).set(set).where(and(rowWhere(row), only));
+}
+
+/** Nobody has taken the row since this worker did. */
+const held = (row: Row): SQL => eq(formSubmissions.routeAfter, row.routeAfter);
+
+/**
+ * Keep the row for another lease, and learn who the notification has reached.
+ * `null` when another worker holds the row by now.
+ */
+async function holdOn(deps: RoutingDeps, row: Row): Promise<readonly string[] | null> {
+  const next = new Date(Math.max((deps.now?.() ?? new Date()).getTime() + LEASE_MS, row.routeAfter.getTime()));
+  const [kept] = await deps.db
+    .update(formSubmissions)
+    .set({ routeAfter: next })
+    .where(and(rowWhere(row), held(row)))
+    .returning({ reached: formSubmissions.notifiedRecipients });
+  if (!kept) return null;
+  row.routeAfter = next;
+  return kept.reached;
+}
+
+/** One more recipient reached. Added in the database, so two workers cannot undo each other's entry. */
+async function markReached(deps: RoutingDeps, row: Row, hash: string): Promise<void> {
+  const list = formSubmissions.notifiedRecipients;
+  await deps.db
+    .update(formSubmissions)
+    .set({ notifiedRecipients: sql`case when ${hash}::text = any(${list}) then ${list} else array_append(${list}, ${hash}::text) end` })
+    .where(rowWhere(row));
+}
+
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The mail server did not answer in time.')), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 async function publish(deps: RoutingDeps, form: FormDefinition, row: Row): Promise<void> {
@@ -92,21 +156,27 @@ async function publish(deps: RoutingDeps, form: FormDefinition, row: Row): Promi
   const { siteId } = row;
   const data = maskAnswers(row);
   const submittedAt = row.createdAt.toISOString();
-  // A retry after the flows failed must not write the event a second time.
+  // A retry after the flows failed must not write the event a second time. The
+  // event and its mark are one transaction: both are there, or neither.
   if (!row.feedWrittenAt) {
-    const written = await new OutboxWriter({ db, siteId, cache, getSensitiveFields: async () => new Set<string>() }).write(
-      {
-        resource: 'form',
-        collection: formEventCollection(form.key),
-        itemId: row.id,
-        operation: 'create',
-        payload: { formId: form.id, formKey: form.key, submittedAt, data },
-      },
-      { type: 'system' },
-      'system',
-    );
-    if (written.failed) throw new Error('The change feed event could not be written.');
-    await save(deps, row, { feedWrittenAt: new Date() });
+    const write = async (tx: Database) => {
+      const result = await new OutboxWriter({ db: tx, siteId, cache, getSensitiveFields: async () => new Set<string>() }).write(
+        {
+          resource: 'form',
+          collection: formEventCollection(form.key),
+          itemId: row.id,
+          operation: 'create',
+          payload: { formId: form.id, formKey: form.key, submittedAt, data },
+        },
+        { type: 'system' },
+        'system',
+      );
+      if (result.failed) throw new Error('The change feed event could not be written.');
+      await tx.update(formSubmissions).set({ feedWrittenAt: new Date() }).where(rowWhere(row));
+      return result;
+    };
+    const txDb = db as TxDatabase;
+    const written = typeof txDb.transaction === 'function' ? await txDb.transaction(write) : await write(db);
     if (written.written && queue) await queue.enqueue(CDC_DISPATCH_QUEUE, 'dispatch', { siteId }).catch(() => undefined);
   }
   const event: FormSubmissionEvent = {
@@ -147,19 +217,36 @@ async function addressHash(address: string): Promise<string> {
 
 /**
  * The notification of one submission. Each recipient gets a message of their
- * own, so a retry reaches only those an earlier try did not.
+ * own, so a retry reaches only those an earlier try did not. `counted` says
+ * the claim has counted this try (`claim`); otherwise it is counted here,
+ * before anything else.
  */
-async function notify(deps: RoutingDeps, form: FormDefinition, row: Row, now: Date): Promise<void> {
+async function notify(deps: RoutingDeps, form: FormDefinition, row: Row, now: Date, counted: boolean): Promise<void> {
+  // Every status below is written by the worker that holds the row, or not at all.
+  const finish = (set: Partial<typeof formSubmissions.$inferInsert>) => save(deps, row, set, held(row));
+  let attempts = row.notifyAttempts;
+  if (!counted) {
+    const [taken] = await deps.db
+      .update(formSubmissions)
+      .set({ notifyAttempts: sql`${formSubmissions.notifyAttempts} + 1` })
+      .where(and(rowWhere(row), held(row), eq(formSubmissions.notifyStatus, 'pending')))
+      .returning({ attempts: formSubmissions.notifyAttempts });
+    if (!taken) return;
+    attempts = taken.attempts;
+  }
+  if (attempts > NOTIFY_MAX_ATTEMPTS) return finish({ notifyStatus: 'failed', notifyError: NO_TRY_FINISHED });
+
   const chosen = form.settings.notifyEmails;
-  if (chosen.length === 0) return save(deps, row, { notifyStatus: 'none' });
+  if (chosen.length === 0) return finish({ notifyStatus: 'none' });
   // A form writes to staff of its site only; anyone else is left out, whoever saved the form.
   const own = await siteStaffRecipients(deps.db, row.siteId, chosen);
-  if (own.length === 0) return save(deps, row, { notifyStatus: 'failed', notifyError: 'No recipient is an active Studio user of this site.' });
+  if (own.length === 0) return finish({ notifyStatus: 'failed', notifyError: 'No recipient is an active Studio user of this site.' });
   const wanted = await new SuppressionService({ db: deps.db }).filter({ siteId: row.siteId, emails: own });
-  if (wanted.length === 0) return save(deps, row, { notifyStatus: 'failed', notifyError: 'Every recipient is on the suppression list.' });
-  if (!deps.emailService) return save(deps, row, { notifyStatus: 'failed', notifyError: 'Email is not configured on this deployment.' });
+  if (wanted.length === 0) return finish({ notifyStatus: 'failed', notifyError: 'Every recipient is on the suppression list.' });
+  const emailService = deps.emailService;
+  if (!emailService) return finish({ notifyStatus: 'failed', notifyError: 'Email is not configured on this deployment.' });
   const skipped = new Set(chosen.map((e) => e.trim().toLowerCase())).size - own.length;
-  const note = skipped > 0 ? `${skipped} recipient(s) left out: not an active Studio user of this site.` : null;
+  const note = skipped > 0 ? `${LEFT_OUT_NOTE}${skipped}` : null;
 
   const done = new Set(row.notifiedRecipients);
   const pending: Array<{ address: string; hash: string }> = [];
@@ -167,58 +254,77 @@ async function notify(deps: RoutingDeps, form: FormDefinition, row: Row, now: Da
     const hash = await addressHash(address);
     if (!done.has(hash)) pending.push({ address, hash });
   }
-  if (pending.length === 0) return save(deps, row, { notifyStatus: 'sent', notifyError: note });
+  if (pending.length === 0) return finish({ notifyStatus: 'sent', notifyError: note });
 
   // The visitor decides how many submissions there are, not how many emails staff
-  // get. Only a first attempt counts, so retries of one message use one unit. An
+  // get. Only the first try counts, so retries of one message use one unit. An
   // unavailable limiter lets the email out: the site's day below still bounds it.
-  if (row.notifyAttempts === 0) {
+  if (attempts === 1) {
     const verdict = await consumeRateLimit(deps.rateLimiter, `rl:${row.siteId}:forms:notify:${form.id}`, deps.notifyHourlyLimit ?? notifyHourlyLimit(undefined), HOUR_S);
     if (verdict.status === 'block') {
       await limitReached(deps, row.siteId, 'form_notifications_suppressed', { limit: 'form_hour', formId: form.id }, `${form.id}:${Math.floor(now.getTime() / 3_600_000)}`);
-      return save(deps, row, { notifyStatus: 'suppressed', notifyError: null });
+      return finish({ notifyStatus: 'suppressed', notifyError: null });
     }
   }
 
-  const attempts = row.notifyAttempts + 1;
   let error: string | null = null;
   try {
-    // The site's day, in recipients. Taken for what this try sends; what the
-    // mail server refuses is given back, so a retry does not count twice.
+    // The site's day, in recipients. Taken for what this try is about to send,
+    // right before it; given back for everyone no message was sent to (refused
+    // by the mail server, reached by another worker meanwhile, or not tried).
+    // A try that stops before this line takes nothing.
     const budget = await takeNotifyBudget(deps.cache, row.siteId, pending.length, deps.notifyMailsPerDay ?? notifyMailsPerDay(undefined), now.getTime());
     const mail = renderNotification(form, row);
-    let refused = 0;
+    const started = Date.now();
+    let unsent = pending.length;
+    let lost = false;
     for (const { address, hash } of pending) {
+      if (Date.now() - started > NOTIFY_PASS_MS) {
+        error ??= 'Sending took too long; the remaining recipients are tried again.';
+        break;
+      }
+      // Before every send: still this worker's row? That also renews the lease,
+      // so a long list on a slow mail server does not outlive it.
+      const reached = await holdOn(deps, row);
+      if (reached === null) {
+        lost = true;
+        break;
+      }
+      if (reached.includes(hash)) continue;
+      let ok = false;
       try {
-        const result = await deps.emailService.send({ to: [address], ...mail });
-        if (result.ok) {
-          // Written at once: whatever happens next, this person is not written to again.
-          done.add(hash);
-          await save(deps, row, { notifiedRecipients: [...done] });
-          continue;
-        }
-        refused += 1;
-        error ??= result.error || 'The mail server refused the message.';
+        const result = await within(emailService.send({ to: [address], ...mail }), deps.sendTimeoutMs ?? SEND_TIMEOUT_MS);
+        if (result.ok) ok = true;
+        else error ??= result.error || 'The mail server refused the message.';
       } catch (err) {
         // Not given back: nobody knows whether the message left.
+        unsent -= 1;
         error ??= err instanceof Error && err.message ? err.message : 'Sending failed.';
       }
+      if (ok) {
+        unsent -= 1;
+        // Written at once: whatever happens next, this person is not written to again.
+        await markReached(deps, row, hash).catch((err: unknown) => {
+          error ??= err instanceof Error && err.message ? err.message : 'The sent email could not be recorded.';
+        });
+      }
     }
-    if (refused > 0) await budget.refund(refused);
+    if (unsent > 0) await budget.refund(unsent);
+    // Another worker has the row and finishes it.
+    if (lost) return;
   } catch (err) {
     if (!(err instanceof NotifyBudgetError)) throw err;
     // Used up: this answer stays in the inbox without an email, like one above the hourly limit.
     if (err.reason === 'exceeded') {
       await limitReached(deps, row.siteId, 'form_notifications_suppressed', { limit: 'site_day', formId: form.id }, `day:${Math.floor(now.getTime() / 86_400_000)}`);
-      return save(deps, row, { notifyStatus: 'suppressed', notifyError: err.message });
+      return finish({ notifyStatus: 'suppressed', notifyError: err.message });
     }
     error = err.message;
   }
-  if (error === null) return save(deps, row, { notifyStatus: 'sent', notifyAttempts: attempts, notifyError: note });
+  if (error === null) return finish({ notifyStatus: 'sent', notifyError: note });
   const retry = attempts < NOTIFY_MAX_ATTEMPTS;
-  return save(deps, row, {
+  return finish({
     notifyStatus: retry ? 'pending' : 'failed',
-    notifyAttempts: attempts,
     notifyError: error.slice(0, 500),
     ...(retry ? { routeAfter: new Date(now.getTime() + RETRY_MINUTES[attempts - 1]! * 60_000) } : {}),
   });
@@ -257,6 +363,19 @@ export async function routeSubmission(deps: RoutingDeps, siteId: string, id: str
   const now = deps.now?.() ?? new Date();
   const row = await claim(deps, siteId, id, now);
   if (!row) return false;
+  // The claim counted this try. Both ends come before anything that can throw:
+  // a row whose form cannot be read, or whose worker dies every time, still
+  // reaches them.
+  const dispatchLeft = row.dispatchedAt === null;
+  if (dispatchLeft && row.dispatchAttempts > DISPATCH_MAX_ATTEMPTS) {
+    // Every try was used without an answer: workers that hung, died or could not start.
+    await giveUpDispatch(deps, row, now, new Error('No try finished.'));
+    row.dispatchedAt = now;
+  }
+  if (!dispatchLeft && row.notifyStatus === 'pending' && row.notifyAttempts > NOTIFY_MAX_ATTEMPTS) {
+    await save(deps, row, { notifyStatus: 'failed', notifyError: NO_TRY_FINISHED }, held(row));
+    return true;
+  }
   const form = await new FormService({ db: deps.db, siteId, capabilities: { encryption: false, challenge: false } }).find(row.formId);
   if (!form) return false;
   // A content environment (#853) feeds no consumer and runs no flow, and mails
@@ -267,22 +386,17 @@ export async function routeSubmission(deps: RoutingDeps, siteId: string, id: str
     return true;
   }
   if (!row.dispatchedAt) {
-    if (row.dispatchAttempts > DISPATCH_MAX_ATTEMPTS) {
-      // Every try was used without an answer: workers that hung or died.
-      await giveUpDispatch(deps, row, now, new Error('No try finished.'));
-    } else {
-      try {
-        if (!environment) await publish(deps, form, row);
-      } catch (err) {
-        // Under the cap the lease ends and the next sweep tries again.
-        if (row.dispatchAttempts < DISPATCH_MAX_ATTEMPTS) throw err;
-        await giveUpDispatch(deps, row, now, err);
-      }
-      // Outside the `try`: when only this write fails, nothing is given up.
-      if (!row.dispatchedAt) await save(deps, row, { dispatchedAt: now }, sql`${formSubmissions.dispatchedAt} is null`);
+    try {
+      if (!environment) await publish(deps, form, row);
+    } catch (err) {
+      // Under the cap the lease ends and the next sweep tries again.
+      if (row.dispatchAttempts < DISPATCH_MAX_ATTEMPTS) throw err;
+      await giveUpDispatch(deps, row, now, err);
     }
+    // Outside the `try`: when only this write fails, nothing is given up.
+    await save(deps, row, { dispatchedAt: now }, sql`${formSubmissions.dispatchedAt} is null`);
   }
-  if (row.notifyStatus === 'pending') await notify(deps, form, row, now);
+  if (row.notifyStatus === 'pending') await notify(deps, form, row, now, !dispatchLeft);
   return true;
 }
 

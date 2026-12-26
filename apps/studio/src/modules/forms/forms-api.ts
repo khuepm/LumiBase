@@ -21,7 +21,7 @@ export interface SubmissionRow {
   unreadable: boolean;
   consent: { accepted: boolean; version: number | null } | null;
   flags: string[];
-  notify: { status: string; attempts: number; error: string | null };
+  notify: { status: string; attempts: number; error: string | null; leftOut?: number };
   createdAt: string;
 }
 
@@ -45,6 +45,11 @@ export async function createForm(body: { key: string; name: string }): Promise<F
 
 export async function saveForm(id: string, body: FormCreate): Promise<FormRow> {
   return (await getApiClient().rawRequest<FormRow>(at(id), { method: 'PATCH', body: JSON.stringify(body) })).data;
+}
+
+/** Recipients on the form who get no email: not, or no longer, active Studio users of the site. */
+export async function listExcludedRecipients(id: string): Promise<string[]> {
+  return (await getApiClient().rawRequest<{ excluded: string[] }>(`${at(id)}/notify-recipients`)).data.excluded;
 }
 
 export async function deleteForm(id: string): Promise<void> {

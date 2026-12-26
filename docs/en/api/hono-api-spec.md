@@ -1,11 +1,11 @@
 ---
-version: 110
-lastUpdated: 2026-12-26T17:35:31.429Z
+version: 111
+lastUpdated: 2026-12-26T18:48:39.366Z
 sourceLang: en
-contentHash: 92b36211d4d51f97
-codeVerified: 2026-12-26T17:35:31.429Z
-codeVerifiedHash: 92b36211d4d51f97
-codeVerifiedClaims: 976
+contentHash: 57fe96fc1c4b12c6
+codeVerified: 2026-12-26T18:48:39.366Z
+codeVerifiedHash: 57fe96fc1c4b12c6
+codeVerifiedClaims: 978
 ---
 
 # Hono API Specification — LumiBase
@@ -2065,8 +2065,9 @@ Guide: [features/forms.md](../features/forms.md). `:formId` is the id or the key
 | `POST` | `/api/v1/forms` | staff | Create a form. `409 KEY_TAKEN`; `422 NOTIFY_RECIPIENT_NOT_ALLOWED` when `settings.notifyEmails` names someone who is not an active Studio user of the site; `422 ENCRYPTION_UNAVAILABLE` when it opens with personal questions and no key is configured |
 | `GET` | `/api/v1/forms/:id` | staff | One form |
 | `PATCH` | `/api/v1/forms/:id` | staff | Change a form. A changed consent text becomes a new version. `422 NOTIFY_RECIPIENT_NOT_ALLOWED` for a newly added recipient who is not an active Studio user of the site |
+| `GET` | `/api/v1/forms/:id/notify-recipients` | staff | `{ excluded }`: the addresses in the form's `settings.notifyEmails` that get no email because they are not active Studio users of the site. Needs the right to read the form |
 | `DELETE` | `/api/v1/forms/:id` | staff | Delete a form and its answers (audited) |
-| `GET` | `/api/v1/forms/:id/submissions` | staff | Answers, newest first: `?status=&from=&to=&cursor=&limit=`. Personal data is `[masked]`; `?reveal=true` needs `read_decrypted` and is audited |
+| `GET` | `/api/v1/forms/:id/submissions` | staff | Answers, newest first: `?status=&from=&to=&cursor=&limit=`. Personal data is `[masked]`; `?reveal=true` needs `read_decrypted` and is audited. Each answer has `notify: { status, attempts, error, leftOut }`; `leftOut` counts the recipients a sent email left out because they are not staff of the site |
 | `GET` | `/api/v1/forms/:id/submissions/export` | staff | `?format=csv` or `json`, same filters and masking (audited). A large export stops early; continue with `?cursor=` from the header `X-LumiBase-Next-Cursor` |
 | `PATCH` | `/api/v1/forms/:id/submissions/:submissionId` | staff | `{ status }`: `received`, `processed` or `spam` |
 | `DELETE` | `/api/v1/forms/:id/submissions/:submissionId` | staff | Delete one answer (audited) |

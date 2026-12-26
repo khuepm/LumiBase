@@ -47,11 +47,21 @@ export async function siteStaffRecipients(db: Database, siteId: string, emails: 
   return wanted.filter((a) => staff.has(a));
 }
 
+/** Those of `emails` a form of this site does not write to: not, or no longer, staff of the site. Lower case. */
+export async function refusedRecipients(db: Database, siteId: string, emails: readonly string[]): Promise<string[]> {
+  const wanted = [...new Set(emails.map((e) => normalizeEmail(e)))].filter(Boolean);
+  const own = new Set(await siteStaffRecipients(db, siteId, wanted));
+  return wanted.filter((a) => !own.has(a));
+}
+
 /** How many of `emails` a form of this site may not write to. */
 export async function refusedRecipientCount(db: Database, siteId: string, emails: readonly string[]): Promise<number> {
   const wanted = new Set(emails.map((e) => normalizeEmail(e)));
   return wanted.size - (await siteStaffRecipients(db, siteId, [...wanted])).length;
 }
+
+/** `notify_error` of a sent notification that left recipients out, with their number. The inbox reads it. */
+export const LEFT_OUT_NOTE = 'recipients_left_out:';
 
 export class NotifyBudgetError extends Error {
   constructor(readonly reason: 'exceeded' | 'unavailable') {

@@ -17,11 +17,22 @@
  * Who the client is (`clientAddress`). On Workers it is Cloudflare's
  * `CF-Connecting-IP`. On Node it is the socket peer, or the address a proxy
  * listed in `LUMIBASE_TRUSTED_PROXIES` reports. Behind a proxy that is NOT
- * listed, the peer is the proxy: a private or loopback peer is therefore never
- * counted as a visitor, or every visitor would share its bucket. Such requests
- * have no per-IP limit; the per-form limit is then taken before the human
- * check and the limits of the site still hold. A proxy with a public address
- * that is not listed cannot be told from a visitor: list it.
+ * listed, the peer is the proxy: a peer that is not a public address (private,
+ * loopback, link-local, the shared space `100.64.0.0/10` of carrier-grade NAT
+ * and overlay networks) is therefore never counted as a visitor, or every
+ * visitor would share its bucket. Such requests have no per-IP limit; the
+ * per-form limit is then taken before the human check and the limits of the
+ * site still hold. A proxy with a public address that is not listed cannot be
+ * told from a visitor: all its visitors share one address's part of the day.
+ * When one address alone uses up that part, the audit log says so and names
+ * this cause.
+ *
+ * The limits are taken one after the other and none is given back, since the
+ * limiter cannot return a unit. The order is chosen for that: the per-address
+ * limits come before the limits of the site, so an address over its share is
+ * turned away without taking anything from what all visitors share. The other
+ * way round is the cost accepted: a visitor turned away by a limit of the site
+ * has used one unit of their own address's day.
  *
  * Every limiter key has the site id as its second segment, so that Cloudflare
  * counts each site in its own Durable Object and a flood on one site cannot
@@ -101,11 +112,14 @@ async function enforceIpLimit(c: C, prefix: string, ip: string, max: number, o: 
 }
 
 /**
- * A limit of the site holds answers back. Staff are told once per limit and
- * window, in the audit log: visitors are being turned away and nothing else
- * would show it. Never fails the request.
+ * A limit of the site holds answers back. Staff are told in the audit log,
+ * about once per limit and window: visitors are being turned away and nothing
+ * else would show it. "About": the entry is remembered per calendar hour or
+ * day while the limiter counts from the first answer, so one window of the
+ * limiter can give two entries; without a cache every refusal gives one.
+ * Never fails the request.
  */
-async function siteLimitReached(c: C, limit: string, windowS: number): Promise<void> {
+async function siteLimitReached(c: C, limit: string, windowS: number, note?: string): Promise<void> {
   const siteId = c.get('siteId');
   try {
     const cache = c.get('runtime')?.cache;
@@ -113,7 +127,7 @@ async function siteLimitReached(c: C, limit: string, windowS: number): Promise<v
     const seen = cache ? await cache.increment(`fsl:${siteId}:${limit}:${window}`, 1, { ttl: 2 * windowS }).catch(() => 1) : 1;
     if (seen !== 1) return;
     console.warn('[forms] form_submission_limit_reached', { siteId, limit });
-    await new AuditLogger({ db: c.get('db'), siteId }).write({ event: 'form_submission_limit_reached', requestId: c.get('requestId') ?? null, metadata: { siteId, limit } });
+    await new AuditLogger({ db: c.get('db'), siteId }).write({ event: 'form_submission_limit_reached', requestId: c.get('requestId') ?? null, metadata: { siteId, limit, ...(note ? { note } : {}) } });
   } catch {
     // The visitor still gets the 429.
   }
@@ -128,6 +142,11 @@ async function enforceSiteLimit(c: C, limit: string, key: string, max: number, w
     throw err;
   }
 }
+
+/** One address used up its part of the site's day. Either a flood, or every visitor arrives as that address. */
+const ADDRESS_DAY_NOTE =
+  'One address reached its share of the daily submissions of this site. If the site is behind a reverse proxy or load balancer that is not listed in LUMIBASE_TRUSTED_PROXIES, every visitor is counted as that one address: list it.';
+const SPAM_DAY_NOTE = 'The daily number of stored spam submissions is reached. Until the day ends, a submission the spam checks catch is dropped and not kept for review.';
 
 /** A browser names its origin on every cross-site write; a server-side client sends none. */
 function originAllowed(c: C, form: FormDefinition): boolean {
@@ -206,6 +225,8 @@ export const postSubmission: Handler<AppEnv> = handle(async (c) => {
           } catch (err) {
             if (!(err instanceof LimitHit)) throw err;
             c.header('Retry-After', undefined);
+            // Staff are told: from here on a real answer the checks take for spam is lost.
+            await siteLimitReached(c, 'site_day_spam', DAY_S, SPAM_DAY_NOTE);
             return false;
           }
           return true;
@@ -214,7 +235,12 @@ export const postSubmission: Handler<AppEnv> = handle(async (c) => {
         // One address cannot use up the site's day alone, and nobody can within
         // the hour: a site that is flooded gets room again every hour.
         const message = 'This website has received too many submissions. Please try again later.';
-        await enforceIpLimit(c, `rl:${siteId}:forms:day-ip:`, ip, siteDailyIpLimit(c.env), { windowS: DAY_S, message });
+        try {
+          await enforceIpLimit(c, `rl:${siteId}:forms:day-ip:`, ip, siteDailyIpLimit(c.env), { windowS: DAY_S, message });
+        } catch (err) {
+          if (err instanceof LimitHit) await siteLimitReached(c, 'address_day', DAY_S, ADDRESS_DAY_NOTE);
+          throw err;
+        }
         await enforceSiteLimit(c, 'site_hour', `rl:${siteId}:forms:hour`, Math.ceil(day / HOURLY_SHARE), HOUR_S, message);
         await enforceSiteLimit(c, 'site_day', `rl:${siteId}:forms:day`, day, DAY_S, message);
         return true;

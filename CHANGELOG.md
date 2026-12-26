@@ -23,7 +23,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   spam), a 64 KiB body, `503` without a shared rate limiter (`REDIS_URL`, or the `PAGEVIEW_COUNTER` binding on
   Workers). Notification email goes to active Studio users of the site only, at most 60 answers an hour per form and
   500 recipients a day per site (`FORMS_NOTIFY_MAILS_PER_DAY`). Migration `0095_form_submission_routing_state` adds
-  three columns to `lumibase_form_submissions`.
+  three columns to `lumibase_form_submissions`. Email and dispatch tries are counted before the work, so an answer
+  whose worker dies or whose form cannot be read leaves the queue after five; the form editor lists recipients who
+  get no email (`GET /api/v1/forms/:id/notify-recipients`), and the audit log says when one address alone or kept
+  spam reaches its part of the day.
   **Upgrade note for deployments that ran the epic branch:** a recipient that is not a Studio user of the site (a shared
   mailbox such as `sales@…`) stays on the form but no longer gets email, and behind a reverse proxy
   `LUMIBASE_TRUSTED_PROXIES` must list it for the per-IP limits to see visitors.

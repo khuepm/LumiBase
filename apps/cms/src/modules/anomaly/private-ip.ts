@@ -19,10 +19,18 @@
  *     databases never resolve these; treating them as
  *     `geoLookupStatus='unavailable'` matches operator expectation.
  *   - IPv4 "unspecified" `0.0.0.0`.
+ *   - IPv4 shared address space `100.64.0.0/10` (RFC 6598: carrier-grade
+ *     NAT, and what Tailscale, cloud load balancers and some Kubernetes
+ *     networks hand out) and benchmarking `198.18.0.0/15` (RFC 2544).
+ *     Neither is a visitor's public address and no GeoIP database
+ *     resolves them. The forms limiter relies on this: a peer there is a
+ *     proxy, not a client (`modules/forms/public-routes.ts`).
  *   - IPv6 loopback `::1`.
  *   - IPv6 unspecified `::`.
  *   - IPv6 ULA `fc00::/7` (RFC 4193) — IPv6 equivalent of RFC 1918.
  *   - IPv6 link-local `fe80::/10` — same rationale as IPv4 169.254.
+ *   - IPv6 site-local `fec0::/10` (deprecated by RFC 3879, still
+ *     configured on internal networks).
  *   - The literal `'unknown'` sentinel that {@link extractClientIp}
  *     emits when no IP signal is available; treating it as private
  *     short-circuits the lookup before maxmind sees an invalid input.
@@ -92,6 +100,10 @@ function isPrivateOrLoopbackV4(ip: string): boolean {
   if (a === 172 && b! >= 16 && b! <= 31) return true;
   // 169.254.0.0/16 — link-local; GeoIP can't resolve these.
   if (a === 169 && b === 254) return true;
+  // 100.64.0.0/10 — shared address space (RFC 6598).
+  if (a === 100 && b! >= 64 && b! <= 127) return true;
+  // 198.18.0.0/15 — benchmarking (RFC 2544).
+  if (a === 198 && (b === 18 || b === 19)) return true;
 
   return false;
 }
@@ -123,6 +135,9 @@ function isPrivateOrLoopbackV6(ip: string): boolean {
   // covers `fe80::` through `febf::`. The first hex group is `fe8x`,
   // `fe9x`, `feax`, or `febx`.
   if (/^fe[89ab][0-9a-f]?:/.test(lower)) return true;
+
+  // Site-local `fec0::/10` — `fec0::` through `feff::`.
+  if (/^fe[c-f][0-9a-f]?:/.test(lower)) return true;
 
   // Fully-expanded loopback / unspecified — be defensive in case a
   // caller skipped canonicalisation. Eight zero-groups with a

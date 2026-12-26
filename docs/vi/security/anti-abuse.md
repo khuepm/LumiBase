@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 15
-lastUpdated: 2026-12-26T17:35:31.100Z
+version: 16
+lastUpdated: 2026-12-26T18:48:39.083Z
 sourceLang: en
 translatedFrom: en
-sourceHash: da6c860fe5fca996
+sourceHash: 3988b5e110f4a4fb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:35:31.100Z
-codeVerifiedHash: da6c860fe5fca996
+codeVerified: 2026-12-26T18:48:39.083Z
+codeVerifiedHash: 3988b5e110f4a4fb
 codeVerifiedClaims: 98
 ---
 
@@ -126,7 +126,8 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   đường ghi ẩn danh duy nhất lưu một dòng mà nhân viên sẽ đọc. Thứ tự kiểm tra:
   content type (chỉ JSON, nên trang lạ phải qua CORS preflight), giới hạn theo IP
   (theo dải /64 với IPv6, `LUMIBASE_FORMS_RATE_LIMIT`, theo từng site; bỏ qua khi không biết
-  địa chỉ client hoặc đó là một peer private, tức một proxy thiếu trong
+  địa chỉ client hoặc đó là một peer không phải public (private, loopback, link-local,
+  `100.64.0.0/10`), tức một proxy thiếu trong
   `LUMIBASE_TRUSTED_PROXIES`, không bao giờ gộp vào một bucket chung), giới hạn body khi đọc stream
   (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, tối đa 256 KiB), trạng thái
   biểu mẫu, origin, bước xác minh là người tuỳ chọn
@@ -138,7 +139,10 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   từ chối bằng `503` khi limiter không hoạt động hoặc chỉ đếm theo instance; mọi
   key có site id ở vị trí thứ hai, nên mỗi site có counter object riêng trên
   Cloudflare. Một giới hạn của site bị chạm sẽ chặn khách thật cho tới khi hết
-  cửa sổ và được ghi audit là `form_submission_limit_reached`.
+  cửa sổ và được ghi audit là `form_submission_limit_reached`; cũng vậy khi riêng một
+  địa chỉ dùng hết phần mười của ngày (dấu hiệu của một proxy public chưa
+  khai báo) và khi phần spam đã đầy. Các giới hạn tính theo từng site: không
+  giới hạn nào đi theo một địa chỉ qua các site của một bản cài, đó là chủ ý.
   Đọc biểu mẫu bị giới hạn theo IP và fail open. Email thông báo chỉ gửi
   tới người dùng Studio đang hoạt động của site, có trần theo biểu mẫu và giờ, và theo site và
   ngày tính bằng số người nhận (`FORMS_NOTIFY_MAILS_PER_DAY`, fail closed). Honeypot và thời gian điền tối thiểu đánh dấu

@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-26T17:35:29.968Z
+version: 5
+lastUpdated: 2026-12-26T18:48:38.058Z
 sourceLang: en
-contentHash: 13e527d5d3a937fe
-codeVerified: 2026-12-26T17:35:29.968Z
-codeVerifiedHash: 13e527d5d3a937fe
+contentHash: 9e446de7e72f53ee
+codeVerified: 2026-12-26T18:48:38.058Z
+codeVerifiedHash: 9e446de7e72f53ee
 codeVerifiedClaims: 34
 ---
 
@@ -128,7 +128,7 @@ A client that does not report the time is not marked as spam for it.
 | Limit | Default | What it bounds | When the rate limiter is down |
 |---|---|---|---|
 | `LUMIBASE_FORMS_RATE_LIMIT` | 20 | Submissions a minute from one IP address to one site | refused, `503` |
-| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | 300 | Submissions stored a minute for one form | refused, `503` |
+| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | 300 | Real answers stored a minute for one form. An answer kept as spam is not counted here, only against the spam part of the day | refused, `503` |
 | `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | 5000 | Submissions stored a day for one site. One IP address can use a tenth of it, one hour a quarter, and stored spam a fifth that is counted apart | refused, `503` |
 | `LUMIBASE_FORMS_MAX_BODY_BYTES` | 65536 | Size of one submission; above it `413` | does not apply |
 | `LUMIBASE_FORMS_READ_RATE_LIMIT` | 120 | Reads of a public form a minute from one IP address | allowed |
@@ -142,17 +142,31 @@ A client that does not report the time is not marked as spam for it.
 - **The limits of a site can be used against it.** They bound what an anonymous visitor can make the site
   store, and whoever fills them keeps real visitors out: `429` until the hour or the day is over. Three
   addresses, or one address when the deployment cannot tell visitors apart, are enough to fill an hour.
-  The hourly part means a flooded site gets room again every hour and takes at least four hours to lose
-  its day; spam that is kept does not count against real answers and is dropped unseen above its own
-  part. When a limit of the site is reached, the audit log gets `form_submission_limit_reached` once per
-  hour or day. Only the human check stops a determined sender: turn it on for a form that matters, and
-  raise `LUMIBASE_FORMS_SITE_DAILY_LIMIT` for a site with heavy legitimate traffic.
+  The hourly part means a flooded site gets room again every hour. It does not make the day last four
+  hours: an hour is counted from its first answer, so four of them fit in a little over three hours, and
+  the day can be gone that soon. Spam that is kept does not count against real answers and is dropped
+  unseen above its own part; from then on an answer the checks wrongly take for spam is lost. When a
+  limit of the site is reached, the audit log gets `form_submission_limit_reached` with the limit
+  (`site_hour`, `site_day`, `site_day_spam`, `address_day`), about once per hour or day: the entry is
+  remembered per calendar hour or day while the limit counts from its first answer, so one window can
+  give two entries. Only the human check stops a determined sender: turn it on for a form that matters,
+  and raise `LUMIBASE_FORMS_SITE_DAILY_LIMIT` for a site with heavy legitimate traffic.
 - **Behind a reverse proxy, list it in `LUMIBASE_TRUSTED_PROXIES`.** On Docker the client address is the
-  peer of the connection unless that peer is a listed proxy. An unlisted proxy with a private or
-  loopback address is not counted as a visitor: the limits per IP address are then off, the limit per
-  form is taken before the human check, so junk requests can hold that form at `429`, and the log says
-  so once. An unlisted proxy with a public address cannot be told from a visitor: all visitors then
-  share its limits, 20 a minute and a tenth of the day for each site.
+  peer of the connection unless that peer is a listed proxy. An unlisted proxy with an address that is
+  not public (private, loopback, link-local, or the shared range `100.64.0.0/10` of carrier-grade NAT,
+  Tailscale and some cloud load balancers and Kubernetes networks) is not counted as a visitor: the
+  limits per IP address are then off, the limit per form is taken before the human check, so junk
+  requests can hold that form at `429`, and the log says so once. An unlisted proxy with a public
+  address cannot be told from a visitor: all visitors then share its limits, 20 a minute and a tenth of
+  the day for each site. When one address alone uses up its tenth of the day, the audit log gets
+  `form_submission_limit_reached` with `limit: address_day` and a note that names this cause.
+- **No limit follows an address across sites.** Every limit is counted per site, so that one site cannot
+  use up or switch off the limits of another. One address can therefore send 20 a minute and store a
+  tenth of the day (500) on every site of a deployment. That is by design; a bound over the whole
+  deployment belongs to the proxy or WAF in front of it.
+- The limits are taken one after the other and none is given back. The limits per address come first,
+  so an address over its share takes nothing from what all visitors share; a visitor turned away by a
+  limit of the site has used one unit of their own address's day.
 - An attacker with many addresses can use up the limit of a form without a human check, and real visitors
   then get `429` until it resets.
 
@@ -163,13 +177,17 @@ The visitor gets their response first. After that, once per answer that is not s
 - **Email** goes to the people listed on the form. Only staff can change that list, personal data is
   hidden in the message, and suppressed addresses are skipped. A recipient must be staff of the site: an
   active user who can sign in to Studio there. A member of the website is not. Adding another address
-  answers `422 NOTIFY_RECIPIENT_NOT_ALLOWED`; a recipient who is no longer staff gets no email, and the
-  inbox says how many were left out. Each answer sends one email to each recipient. At most 60 answers an
+  answers `422 NOTIFY_RECIPIENT_NOT_ALLOWED`; a recipient who is no longer staff gets no email, the form
+  editor lists who they are, and the inbox says how many were left out. Each answer sends one email to each recipient. At most 60 answers an
   hour send email for one form, and the emails of a site reach at most 500 recipients a day
   (`FORMS_NOTIFY_MAILS_PER_DAY`; `0` sends none); the answers above that reach the inbox with the email
   status `suppressed`, and the audit log gets `form_notifications_suppressed` once per form and hour or
   per site and day. When the recipients cannot be counted, no email leaves. A failed email is tried five
-  times, only for the recipients it did not reach, and the inbox shows the error.
+  times, only for the recipients it did not reach, and the inbox shows the error. A try counts from the
+  moment a worker starts it, also when that worker dies; the hour is counted once per answer and the day
+  once per message that is sent. The mail server has 15 seconds per recipient. A worker that dies
+  between sending a message and recording it leaves a recipient who gets the same email again, at most
+  once per try.
 
   > **Upgrading a form saved before this rule.** A shared mailbox or any other address that is not a
   > Studio user of the site (`sales@…`) stays on the form and can be saved again, but it no longer gets
@@ -182,7 +200,7 @@ The visitor gets their response first. After that, once per answer that is not s
   by listing `form:<key>` in its collections. See [Change Feed](./cdc-change-feed.md).
 
 The flows and the event are tried five times, five minutes apart; a try counts from the moment a worker
-takes the answer, also when that worker dies. After that the answer is marked `dispatch_failed` in the
+takes the answer, also when that worker dies or the form cannot be read. After that the answer is marked `dispatch_failed` in the
 inbox, the audit log gets `form_submission_dispatch_failed`, and the email still goes out.
 
 Spam triggers none of this. Choosing **Not spam** in the inbox makes up for it. A submission in a

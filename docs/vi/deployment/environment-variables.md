@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 62
-lastUpdated: 2026-12-26T17:35:30.250Z
+version: 63
+lastUpdated: 2026-12-26T18:48:38.318Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 3e22f340988986d6
+sourceHash: 18cfb912048b37dc
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:35:30.250Z
-codeVerifiedHash: 3e22f340988986d6
+codeVerified: 2026-12-26T18:48:38.318Z
+codeVerifiedHash: 18cfb912048b37dc
 codeVerifiedClaims: 202
 ---
 
@@ -403,9 +403,9 @@ Import lớn có thể chạm ngân sách mặc định. Tăng `LUMIBASE_RATE_LI
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client và theo site, trên `/api/v1/ai/*`, kiểm tra trước xác thực (#564). Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_TRUSTED_PROXIES` | ✗ | (không đặt) | Danh sách IP và khối CIDR, phân tách bằng dấu phẩy (`10.0.0.0/8, 2001:db8::/32`), của các reverse proxy đứng trước CMS Docker/Node. Chỉ khi TCP peer nằm trong danh sách này, CMS mới đọc `X-Forwarded-For`, duyệt từ phải sang trái: bỏ qua các proxy có trong danh sách và lấy mục đầu tiên còn lại làm client (nếu mục đó không phải IP thì dùng socket peer). Ngược lại nó dùng socket peer, nên client không tự chọn được bucket rate limit. Trên Docker/Node, `CF-Connecting-IP` không bao giờ được tin. Một mục IPv4 cũng khớp peer dạng IPv4-mapped (`::ffff:a.b.c.d`). Mục sai cú pháp bị bỏ qua và mục `/0` tin mọi client; cả hai đều ghi cảnh báo vào log. Sau proxy mà không đặt biến này thì mọi client dùng chung bucket của proxy. `docker/docker-compose.tls.yml` mặc định đặt nó là các dải private của Docker. Không dùng trên Cloudflare Workers, nơi luôn lấy `CF-Connecting-IP`. Xem [Triển khai Docker](./docker.md). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Số request tối đa mỗi phút, theo IP client, trên inbox ActivityPub (`POST /api/ap/inbox`). Khoá chỉ theo IP, nên đổi site liên tục vẫn dùng chung một budget. Vượt → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt; bỏ qua khi không biết IP client. Kho lỗi thì theo `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. Xem [Memberships — Fediverse](../features/memberships.md). |
-| `LUMIBASE_FORMS_RATE_LIMIT` | ✗ | `20` | Số lần gửi biểu mẫu tối đa mỗi phút cho mỗi IP và mỗi site (`POST /api/v1/forms/:formId/submissions`). Vượt quá → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Xem [Biểu mẫu](../features/forms.md). |
-| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | ✗ | `300` | Số lần gửi tối đa mỗi phút cho một biểu mẫu, tính chung mọi client. `0` là tắt. |
-| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | ✗ | `5000` | Số câu trả lời tối đa được lưu cho mỗi site mỗi ngày; một IP dùng được một phần mười, một giờ một phần tư, spam được lưu một phần năm tính riêng. `0` là tắt tất cả. Giới hạn này và hai giới hạn ở trên trả `503 RATE_LIMIT_UNAVAILABLE` khi rate limiter dùng chung không đếm được: nó cần `REDIS_URL` trên Docker và binding Durable Object `PAGEVIEW_COUNTER` trên Cloudflare Workers. Sau reverse proxy hãy đặt `LUMIBASE_TRUSTED_PROXIES`, nếu không các giới hạn theo IP không thấy được khách. |
+| `LUMIBASE_FORMS_RATE_LIMIT` | ✗ | `20` | Số lần gửi biểu mẫu tối đa mỗi phút cho mỗi IP và mỗi site (`POST /api/v1/forms/:formId/submissions`). Vượt quá → `429 RATE_LIMITED` kèm `Retry-After`. `0` là tắt. Đếm theo từng site: không giới hạn nào đi theo một IP qua các site của một bản cài. Xem [Biểu mẫu](../features/forms.md). |
+| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | ✗ | `300` | Số câu trả lời thật tối đa được lưu mỗi phút cho một biểu mẫu, tính chung mọi client. Câu trả lời được giữ dưới dạng spam được tính vào phần spam của `LUMIBASE_FORMS_SITE_DAILY_LIMIT`. `0` là tắt. |
+| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | ✗ | `5000` | Số câu trả lời tối đa được lưu cho mỗi site mỗi ngày; một IP dùng được một phần mười, một giờ một phần tư, spam được lưu một phần năm tính riêng. `0` là tắt tất cả. Giới hạn này và hai giới hạn ở trên trả `503 RATE_LIMIT_UNAVAILABLE` khi rate limiter dùng chung không đếm được: nó cần `REDIS_URL` trên Docker và binding Durable Object `PAGEVIEW_COUNTER` trên Cloudflare Workers. Sau reverse proxy hãy đặt `LUMIBASE_TRUSTED_PROXIES`, nếu không các giới hạn theo IP không thấy được khách. Một giờ được tính từ câu trả lời đầu tiên của nó, nên ngày có thể bị dùng hết trong hơn ba giờ một chút. |
 | `LUMIBASE_FORMS_MAX_BODY_BYTES` | ✗ | `65536` | Body lớn nhất của một lần gửi. Luôn nằm giữa `1024` và `262144`. Vượt quá → `413 PAYLOAD_TOO_LARGE`. |
 | `LUMIBASE_FORMS_READ_RATE_LIMIT` | ✗ | `120` | Số lần đọc một biểu mẫu công khai tối đa mỗi phút cho mỗi IP (`GET /api/v1/forms/:formId/public`). `0` là tắt. |
 | `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | ✗ | `60` | Số email thông báo tối đa cho mỗi biểu mẫu mỗi giờ. Câu trả lời vượt mức vẫn vào hộp thư. `0` là tắt. |

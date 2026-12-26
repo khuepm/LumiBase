@@ -1,10 +1,10 @@
 ---
-version: 62
-lastUpdated: 2026-12-26T17:35:30.250Z
+version: 63
+lastUpdated: 2026-12-26T18:48:38.318Z
 sourceLang: en
-contentHash: 3e22f340988986d6
-codeVerified: 2026-12-26T17:35:30.250Z
-codeVerifiedHash: 3e22f340988986d6
+contentHash: 18cfb912048b37dc
+codeVerified: 2026-12-26T18:48:38.318Z
+codeVerifiedHash: 18cfb912048b37dc
 codeVerifiedClaims: 202
 ---
 
@@ -393,9 +393,9 @@ Large imports can trip the default budget. Raise `LUMIBASE_RATE_LIMIT_MAX` and p
 | `LUMIBASE_AI_IP_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP per site on `/api/v1/ai/*`, checked before authentication (#564). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. |
 | `LUMIBASE_TRUSTED_PROXIES` | ✗ | (unset) | Comma-separated IPs and CIDR blocks (`10.0.0.0/8, 2001:db8::/32`) of reverse proxies in front of the Docker/Node CMS. Only when the TCP peer is in this list does the CMS read `X-Forwarded-For`, walking it right to left: listed proxies are skipped and the first other entry is the client (if that entry is not an IP, the socket peer is used). Otherwise it uses the socket peer, so a client cannot choose its own rate-limit bucket. `CF-Connecting-IP` is never trusted on Docker/Node. An IPv4 entry also matches an IPv4-mapped peer (`::ffff:a.b.c.d`). Malformed entries are ignored and a `/0` entry trusts every client; both log a warning. Behind a proxy, leaving it unset puts every client in the proxy's bucket. `docker/docker-compose.tls.yml` defaults it to Docker's private ranges. Not used on Cloudflare Workers, which always take `CF-Connecting-IP`. See [Docker deployment](./docker.md). |
 | `LUMIBASE_AP_INBOX_RATE_LIMIT` | ✗ | `300` | Max requests per minute per client IP on the ActivityPub inbox (`POST /api/ap/inbox`). Keyed by IP only, so cycling sites shares one budget. Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables; skipped when the client IP is unknown. Store failure follows `LUMIBASE_RATE_LIMIT_FAIL_CLOSED`. See [Memberships — Fediverse](../features/memberships.md). |
-| `LUMIBASE_FORMS_RATE_LIMIT` | ✗ | `20` | Max form submissions per minute per client IP and site (`POST /api/v1/forms/:formId/submissions`). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. See [Forms](../features/forms.md). |
-| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | ✗ | `300` | Max submissions per minute for one form, from all clients together. `0` disables. |
-| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | ✗ | `5000` | Max submissions stored per site and day; one client IP can use a tenth, one hour a quarter, stored spam a fifth counted apart. `0` disables all of them. This and the two limits above answer `503 RATE_LIMIT_UNAVAILABLE` when the shared rate limiter cannot count: it needs `REDIS_URL` on Docker and the `PAGEVIEW_COUNTER` Durable Object binding on Cloudflare Workers. Behind a reverse proxy set `LUMIBASE_TRUSTED_PROXIES`, or the limits per IP do not see the visitors. |
+| `LUMIBASE_FORMS_RATE_LIMIT` | ✗ | `20` | Max form submissions per minute per client IP and site (`POST /api/v1/forms/:formId/submissions`). Over it → `429 RATE_LIMITED` with `Retry-After`. `0` disables. Counted per site: no limit follows an IP across the sites of a deployment. See [Forms](../features/forms.md). |
+| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | ✗ | `300` | Max real answers stored per minute for one form, from all clients together. An answer kept as spam is counted against the spam part of `LUMIBASE_FORMS_SITE_DAILY_LIMIT` instead. `0` disables. |
+| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | ✗ | `5000` | Max submissions stored per site and day; one client IP can use a tenth, one hour a quarter, stored spam a fifth counted apart. `0` disables all of them. This and the two limits above answer `503 RATE_LIMIT_UNAVAILABLE` when the shared rate limiter cannot count: it needs `REDIS_URL` on Docker and the `PAGEVIEW_COUNTER` Durable Object binding on Cloudflare Workers. Behind a reverse proxy set `LUMIBASE_TRUSTED_PROXIES`, or the limits per IP do not see the visitors. An hour is counted from its first answer, so the day can be used up in a little over three hours. |
 | `LUMIBASE_FORMS_MAX_BODY_BYTES` | ✗ | `65536` | Largest submission body. Kept between `1024` and `262144`. Over it → `413 PAYLOAD_TOO_LARGE`. |
 | `LUMIBASE_FORMS_READ_RATE_LIMIT` | ✗ | `120` | Max reads of a public form per minute per client IP (`GET /api/v1/forms/:formId/public`). `0` disables. |
 | `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | ✗ | `60` | Max notification emails per form and hour. Answers above it still reach the inbox. `0` disables. |

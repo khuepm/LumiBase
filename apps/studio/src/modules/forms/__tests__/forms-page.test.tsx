@@ -46,12 +46,15 @@ const submission = (over: Record<string, unknown> = {}) => ({
 });
 
 let forms: unknown[];
+let excluded: string[] = [];
+let notify: Record<string, unknown> | null = null;
 function route(path: string, init?: RequestInit) {
   if (path === '/api/v1/forms') return init?.method === 'POST' ? { data: { ...FORM, ...JSON.parse(String(init.body)), id: 'f2', fields: [] } } : { data: forms, meta: { counts: { f1: { received: 2, processed: 1, spam: 9 } } } };
   if (path === '/api/v1/forms/f1' && init?.method === 'PATCH') return { data: { ...FORM, ...JSON.parse(String(init.body)) } };
+  if (path === '/api/v1/forms/f1/notify-recipients') return { data: { excluded } };
   if (path.startsWith('/api/v1/forms/f1/submissions?')) {
     const q = new URLSearchParams(path.split('?')[1]);
-    const row = q.get('reveal') ? submission({ masked: false, data: { name: 'Ada', email: 'ada@example.com' } }) : submission();
+    const row = q.get('reveal') ? submission({ masked: false, data: { name: 'Ada', email: 'ada@example.com' } }) : submission(notify ? { notify } : {});
     return { data: [q.get('status') === 'spam' ? submission({ status: 'spam', flags: ['honeypot'] }) : row], meta: { nextCursor: null, counts: { received: 1, spam: 1 } } };
   }
   return { data: {} };
@@ -80,6 +83,8 @@ beforeEach(() => {
   rights.denied.clear();
   rawFetch.mockReset();
   rawRequest.mockReset();
+  excluded = [];
+  notify = null;
   rawRequest.mockImplementation(async (path: string, init?: RequestInit) => route(path, init));
 });
 afterEach(() => {
@@ -141,6 +146,23 @@ describe('form builder', () => {
     expect(withKind(newField([]), 'email').classification).toBe('pii');
   });
 
+  it('names the recipients on the form who get no email, and says nothing when all do', async () => {
+    forms = [{ ...FORM, settings: { ...FORM.settings, notifyEmails: ['ops@example.com', 'gone@elsewhere.example'] } }];
+    excluded = ['gone@elsewhere.example'];
+    await open();
+    const note = within(await screen.findByRole('note'));
+    expect(note.getByText(/^No email goes to these addresses/)).toBeTruthy();
+    expect(note.getByText('gone@elsewhere.example')).toBeTruthy();
+    expect(note.queryByText('ops@example.com')).toBeNull();
+  });
+
+  it('does not ask about recipients for a form that has none', async () => {
+    await open();
+    await screen.findByLabelText(/^Email these people/);
+    expect(rawRequest.mock.calls.filter((c) => String(c[0]).endsWith('/notify-recipients'))).toHaveLength(0);
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
   it('is read-only without the right to change forms', async () => {
     rights.denied = new Set(['lumibase_forms:update', 'lumibase_forms:delete', 'lumibase_form_submissions:read']);
     await open();
@@ -151,6 +173,13 @@ describe('form builder', () => {
 });
 
 describe('answers inbox', () => {
+  it('says how many recipients were left out of a sent email, in the reader\'s language', async () => {
+    notify = { status: 'sent', attempts: 1, error: null, leftOut: 2 };
+    const detail = await openInbox();
+    expect(detail.getByText('Email sent')).toBeTruthy();
+    expect(detail.getByText(/not an active Studio user of this site\): 2$/)).toBeTruthy();
+  });
+
   it('hides personal data and offers no way to show it without the right', async () => {
     rights.denied = new Set(['lumibase_form_submissions:read_decrypted', 'lumibase_form_submissions:update', 'lumibase_form_submissions:delete']);
     const detail = await openInbox();

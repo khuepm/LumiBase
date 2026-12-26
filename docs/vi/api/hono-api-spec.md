@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 109
-lastUpdated: 2026-12-26T17:35:31.429Z
+version: 110
+lastUpdated: 2026-12-26T18:48:39.366Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 92b36211d4d51f97
+sourceHash: 57fe96fc1c4b12c6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:35:31.429Z
-codeVerifiedHash: 92b36211d4d51f97
-codeVerifiedClaims: 976
+codeVerified: 2026-12-26T18:48:39.366Z
+codeVerifiedHash: 57fe96fc1c4b12c6
+codeVerifiedClaims: 978
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1824,8 +1824,9 @@ Hướng dẫn: [features/forms.md](../features/forms.md). `:formId` là id ho�
 | `POST` | `/api/v1/forms` | nhân viên | Tạo biểu mẫu. `409 KEY_TAKEN`; `422 NOTIFY_RECIPIENT_NOT_ALLOWED` khi `settings.notifyEmails` ghi người không phải người dùng Studio đang hoạt động của site; `422 ENCRYPTION_UNAVAILABLE` khi mở ngay với câu hỏi cá nhân mà chưa cấu hình khoá |
 | `GET` | `/api/v1/forms/:id` | nhân viên | Một biểu mẫu |
 | `PATCH` | `/api/v1/forms/:id` | nhân viên | Sửa biểu mẫu. Nội dung đồng ý đã sửa trở thành phiên bản mới. `422 NOTIFY_RECIPIENT_NOT_ALLOWED` với người nhận mới thêm không phải người dùng Studio đang hoạt động của site |
+| `GET` | `/api/v1/forms/:id/notify-recipients` | nhân viên | `{ excluded }`: các địa chỉ trong `settings.notifyEmails` của biểu mẫu không nhận email vì không phải người dùng Studio đang hoạt động của site. Cần quyền đọc biểu mẫu |
 | `DELETE` | `/api/v1/forms/:id` | nhân viên | Xoá biểu mẫu cùng các câu trả lời (có audit) |
-| `GET` | `/api/v1/forms/:id/submissions` | nhân viên | Câu trả lời, mới nhất trước: `?status=&from=&to=&cursor=&limit=`. Dữ liệu cá nhân là `[masked]`; `?reveal=true` cần `read_decrypted` và có audit |
+| `GET` | `/api/v1/forms/:id/submissions` | nhân viên | Câu trả lời, mới nhất trước: `?status=&from=&to=&cursor=&limit=`. Dữ liệu cá nhân là `[masked]`; `?reveal=true` cần `read_decrypted` và có audit. Mỗi câu trả lời có `notify: { status, attempts, error, leftOut }`; `leftOut` đếm số người nhận bị một email đã gửi bỏ ra vì không phải nhân viên của site |
 | `GET` | `/api/v1/forms/:id/submissions/export` | nhân viên | `?format=csv` hoặc `json`, cùng bộ lọc và cách che (có audit). Tệp lớn dừng sớm; lấy tiếp bằng `?cursor=` với giá trị ở header `X-LumiBase-Next-Cursor` |
 | `PATCH` | `/api/v1/forms/:id/submissions/:submissionId` | nhân viên | `{ status }`: `received`, `processed` hoặc `spam` |
 | `DELETE` | `/api/v1/forms/:id/submissions/:submissionId` | nhân viên | Xoá một câu trả lời (có audit) |

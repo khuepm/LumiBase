@@ -8851,6 +8851,9 @@ paths:
     get: { tags: [Forms], summary: One form, responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
     patch: { tags: [Forms], summary: Update a form; settings are merged key by key, responses: { '200': { description: OK }, '404': { description: NOT_FOUND }, '409': { description: KEY_TAKEN }, '422': { description: The form cannot be opened on this deployment } } }
     delete: { tags: [Forms], summary: Delete a form and its submissions, responses: { '200': { description: OK }, '404': { description: NOT_FOUND } } }
+  /forms/{id}/notify-recipients:
+    parameters: [{ $ref: '#/components/parameters/SiteHeader' }, { name: id, in: path, required: true, schema: { type: string } }]
+    get: { tags: [Forms], summary: 'Recipients on the form who get no email: not active Studio users of the site', responses: { '200': { description: 'data.excluded: string[]' }, '404': { description: NOT_FOUND } } }
   /forms/block/install:
     post:
       tags: [Forms]

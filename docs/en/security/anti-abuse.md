@@ -1,10 +1,10 @@
 ---
-version: 15
-lastUpdated: 2026-12-26T17:35:31.100Z
+version: 16
+lastUpdated: 2026-12-26T18:48:39.083Z
 sourceLang: en
-contentHash: da6c860fe5fca996
-codeVerified: 2026-12-26T17:35:31.100Z
-codeVerifiedHash: da6c860fe5fca996
+contentHash: 3988b5e110f4a4fb
+codeVerified: 2026-12-26T18:48:39.083Z
+codeVerifiedHash: 3988b5e110f4a4fb
 codeVerifiedClaims: 98
 ---
 
@@ -120,7 +120,8 @@ with `Retry-After`, and never let a denied request extend the window.
   only anonymous write that stores a row staff read. Its order: content type
   (JSON only, so a foreign page needs a CORS preflight), a limit per IP (per /64
   for IPv6, `LUMIBASE_FORMS_RATE_LIMIT`, per site; skipped when the client address is
-  not known or is a private peer, that is a proxy missing from
+  not known or is a peer that is not public (private, loopback, link-local,
+  `100.64.0.0/10`), that is a proxy missing from
   `LUMIBASE_TRUSTED_PROXIES`, never one shared bucket), a streamed body cap
   (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, at most 256 KiB), form
   status, origin, an
@@ -132,7 +133,10 @@ with `Retry-After`, and never let a denied request extend the window.
   refuse with `503` when the limiter is down or counts per instance; every
   key has the site id second, so each site has its own counter object on
   Cloudflare. A site limit that is reached locks real visitors out until the
-  window ends and is audited as `form_submission_limit_reached`.
+  window ends and is audited as `form_submission_limit_reached`; so is one
+  address that alone uses up its tenth of the day (the sign of a public proxy
+  that is not listed) and the spam part being full. The limits are per site: no
+  bound follows an address across the sites of a deployment, by design.
   Reading a form is limited per IP and fails open. Notification emails go only
   to active Studio users of the site, are capped per form and hour, and per site and
   day in recipients (`FORMS_NOTIFY_MAILS_PER_DAY`, fails closed). A honeypot and a minimum fill time

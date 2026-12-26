@@ -1,11 +1,11 @@
 import { FormCreateSchema, type FormCreate } from '@lumibase/contracts/schemas';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { FieldOptionControls } from '@/modules/data-model/field-option-controls';
 import { FormPreview } from './form-preview';
-import { deleteForm, FIELD_KINDS, isChoiceKind, kindOf, messageOf, newField, saveForm, setRule, withKind, type FieldKind, type FormField, type FormRow } from './forms-api';
+import { deleteForm, listExcludedRecipients, FIELD_KINDS, isChoiceKind, kindOf, messageOf, newField, saveForm, setRule, withKind, type FieldKind, type FormField, type FormRow } from './forms-api';
 import type { FormsT } from './forms-i18n';
 
 const input = 'w-full rounded-md border bg-background px-2 py-1 text-sm disabled:opacity-60';
@@ -41,6 +41,12 @@ export function FormBuilder({ form, canEdit, canDelete, onDeleted, t }: { form: 
   const [origins, setOrigins] = useState(() => form.settings.allowedOrigins.join('\n'));
   const [dirty, setDirty] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
+  // Who on the saved list gets no email. Asked again after every save (the `forms` queries are invalidated).
+  const excluded = useQuery({
+    queryKey: ['forms', form.id, 'notify-excluded', form.settings.notifyEmails.join('\n')],
+    queryFn: () => listExcludedRecipients(form.id),
+    enabled: form.settings.notifyEmails.length > 0,
+  });
 
   const change = (patch: Partial<FormCreate>) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -170,6 +176,18 @@ export function FormBuilder({ form, canEdit, canDelete, onDeleted, t }: { form: 
               }}
             />
           </Labelled>
+          {excluded.data && excluded.data.length > 0 ? (
+            <div role="note" className="space-y-1 text-[11px] text-destructive">
+              <p>{t('build.notifyExcluded')}</p>
+              <ul className="list-disc ps-4">
+                {excluded.data.map((address) => (
+                  <li key={address} className="break-all">
+                    {address}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </section>
 
         <section className="space-y-3">

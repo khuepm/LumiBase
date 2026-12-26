@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-26T17:35:29.968Z
+version: 5
+lastUpdated: 2026-12-26T18:48:38.058Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 13e527d5d3a937fe
+sourceHash: 9e446de7e72f53ee
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:35:29.968Z
-codeVerifiedHash: 13e527d5d3a937fe
+codeVerified: 2026-12-26T18:48:38.058Z
+codeVerifiedHash: 9e446de7e72f53ee
 codeVerifiedClaims: 34
 ---
 
@@ -131,7 +131,7 @@ Client không báo thời gian điền thì không bị đánh dấu spam vì l�
 | Giới hạn | Mặc định | Giới hạn cái gì | Khi rate limiter không hoạt động |
 |---|---|---|---|
 | `LUMIBASE_FORMS_RATE_LIMIT` | 20 | Số lần gửi mỗi phút từ một địa chỉ IP tới một site | từ chối, `503` |
-| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | 300 | Số câu trả lời được lưu mỗi phút cho một biểu mẫu | từ chối, `503` |
+| `LUMIBASE_FORMS_FORM_RATE_LIMIT` | 300 | Số câu trả lời thật được lưu mỗi phút cho một biểu mẫu. Câu trả lời được giữ dưới dạng spam không tính ở đây, chỉ tính vào phần spam của ngày | từ chối, `503` |
 | `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | 5000 | Số câu trả lời được lưu mỗi ngày cho một site. Một địa chỉ IP dùng được một phần mười, một giờ dùng được một phần tư, và spam được lưu có một phần năm tính riêng | từ chối, `503` |
 | `LUMIBASE_FORMS_MAX_BODY_BYTES` | 65536 | Kích thước một câu trả lời; vượt quá thì `413` | không áp dụng |
 | `LUMIBASE_FORMS_READ_RATE_LIMIT` | 120 | Số lần đọc một biểu mẫu công khai mỗi phút từ một địa chỉ IP | cho qua |
@@ -145,17 +145,31 @@ Client không báo thời gian điền thì không bị đánh dấu spam vì l�
 - **Giới hạn của một site có thể bị dùng để chống lại chính nó.** Chúng giới hạn lượng dữ liệu một khách
   ẩn danh buộc site phải lưu, và ai làm đầy chúng thì chặn khách thật: `429` cho tới khi hết giờ hoặc hết
   ngày. Ba địa chỉ, hoặc một địa chỉ khi bản cài không phân biệt được khách, là đủ để làm đầy một giờ.
-  Phần theo giờ có nghĩa là site bị flood có chỗ trở lại sau mỗi giờ và mất ít nhất bốn giờ mới hết
-  ngày; spam được lưu không tính vào phần của câu trả lời thật và bị bỏ âm thầm khi vượt phần riêng của
-  nó. Khi một giới hạn của site bị chạm, audit log nhận `form_submission_limit_reached` một lần mỗi
-  giờ hoặc mỗi ngày. Chỉ bước xác minh là người mới chặn được kẻ gửi quyết tâm: hãy bật nó cho biểu mẫu
-  quan trọng, và tăng `LUMIBASE_FORMS_SITE_DAILY_LIMIT` cho site có lưu lượng hợp lệ lớn.
+  Phần theo giờ có nghĩa là site bị flood có chỗ trở lại sau mỗi giờ. Nó không làm cho ngày kéo dài bốn
+  giờ: một giờ được tính từ câu trả lời đầu tiên của nó, nên bốn giờ như vậy nằm gọn trong hơn ba giờ một
+  chút, và ngày có thể hết sớm đến thế. Spam được lưu không tính vào phần của câu trả lời thật và bị bỏ
+  âm thầm khi vượt phần riêng của nó; từ lúc đó một câu trả lời bị các bước kiểm tra nhận nhầm là spam sẽ
+  mất. Khi một giới hạn của site bị chạm, audit log nhận `form_submission_limit_reached` kèm giới hạn
+  (`site_hour`, `site_day`, `site_day_spam`, `address_day`), khoảng một lần mỗi giờ hoặc mỗi ngày: bản
+  ghi được nhớ theo giờ hoặc ngày của lịch trong khi giới hạn tính từ câu trả lời đầu tiên, nên một cửa
+  sổ có thể cho hai bản ghi. Chỉ bước xác minh là người mới chặn được kẻ gửi quyết tâm: hãy bật nó cho
+  biểu mẫu quan trọng, và tăng `LUMIBASE_FORMS_SITE_DAILY_LIMIT` cho site có lưu lượng hợp lệ lớn.
 - **Sau reverse proxy, hãy khai báo nó trong `LUMIBASE_TRUSTED_PROXIES`.** Trên Docker, địa chỉ client là
-  peer của kết nối, trừ khi peer đó là một proxy đã khai báo. Một proxy chưa khai báo có địa chỉ private
-  hoặc loopback không bị tính là khách: khi đó các giới hạn theo địa chỉ IP tắt, giới hạn theo biểu mẫu
-  được lấy trước bước xác minh là người, nên request rác có thể giữ biểu mẫu đó ở `429`, và log ghi
-  điều này một lần. Một proxy chưa khai báo có địa chỉ public thì không phân biệt được với khách: mọi
-  khách khi đó dùng chung giới hạn của nó, 20 mỗi phút và một phần mười của ngày cho mỗi site.
+  peer của kết nối, trừ khi peer đó là một proxy đã khai báo. Một proxy chưa khai báo có địa chỉ không
+  phải public (private, loopback, link-local, hoặc dải dùng chung `100.64.0.0/10` của carrier-grade NAT,
+  Tailscale và một số cloud load balancer, mạng Kubernetes) không bị tính là khách: khi đó các
+  giới hạn theo địa chỉ IP tắt, giới hạn theo biểu mẫu được lấy trước bước xác minh là người, nên
+  request rác có thể giữ biểu mẫu đó ở `429`, và log ghi điều này một lần. Một proxy chưa khai báo có
+  địa chỉ public thì không phân biệt được với khách: mọi khách khi đó dùng chung giới hạn của nó, 20 mỗi
+  phút và một phần mười của ngày cho mỗi site. Khi riêng một địa chỉ dùng hết phần mười của ngày, audit
+  log nhận `form_submission_limit_reached` với `limit: address_day` và một ghi chú nêu nguyên nhân này.
+- **Không giới hạn nào đi theo một địa chỉ qua nhiều site.** Mọi giới hạn được đếm theo từng site, để một
+  site không dùng hết hay làm tắt giới hạn của site khác. Vì vậy một địa chỉ gửi được 20 mỗi phút và lưu
+  được một phần mười của ngày (500) trên mọi site của một bản cài. Đó là chủ ý; giới hạn trên toàn bản
+  cài thuộc về proxy hoặc WAF đứng trước nó.
+- Các giới hạn được lấy lần lượt và không giới hạn nào được trả lại. Giới hạn theo địa chỉ đứng trước,
+  nên một địa chỉ vượt phần của mình không lấy gì từ phần chung của mọi khách; một khách bị từ chối vì
+  giới hạn của site đã dùng một đơn vị trong ngày của chính địa chỉ đó.
 - Kẻ tấn công có nhiều địa chỉ có thể dùng hết giới hạn của một biểu mẫu không có bước xác minh là người,
   và khách thật sẽ nhận `429` cho tới khi giới hạn đặt lại.
 
@@ -166,13 +180,17 @@ Khách truy cập nhận phản hồi trước. Sau đó, một lần cho mỗi 
 - **Email** tới những người ghi trên biểu mẫu. Chỉ nhân viên sửa được danh sách đó, dữ liệu cá nhân bị ẩn
   trong thư, và địa chỉ đã từ chối nhận thư được bỏ qua. Người nhận phải là nhân viên của site: người
   dùng đang hoạt động và đăng nhập được Studio ở đó. Thành viên của website thì không. Thêm một địa chỉ khác
-  sẽ nhận `422 NOTIFY_RECIPIENT_NOT_ALLOWED`; người nhận không còn là nhân viên thì không nhận email, và
-  hộp thư cho biết bao nhiêu người bị bỏ ra. Mỗi câu trả lời gửi một email cho từng người nhận. Mỗi giờ tối đa 60 câu trả lời
+  sẽ nhận `422 NOTIFY_RECIPIENT_NOT_ALLOWED`; người nhận không còn là nhân viên thì không nhận email,
+  trình soạn biểu mẫu liệt kê họ, và hộp thư cho biết bao nhiêu người bị bỏ ra. Mỗi câu trả lời gửi một email cho từng người nhận. Mỗi giờ tối đa 60 câu trả lời
   gửi email cho một biểu mẫu, và email của một site tới tối đa 500 người nhận mỗi ngày
   (`FORMS_NOTIFY_MAILS_PER_DAY`; `0` là không gửi); các câu trả lời vượt mức vẫn vào hộp thư với trạng
   thái email `suppressed`, và audit log nhận `form_notifications_suppressed` một lần cho mỗi biểu mẫu mỗi giờ hoặc
   mỗi site mỗi ngày. Khi không đếm được số người nhận thì không email nào được gửi. Email lỗi được thử năm
-  lần, chỉ cho những người nhận chưa nhận được, và hộp thư hiện lỗi.
+  lần, chỉ cho những người nhận chưa nhận được, và hộp thư hiện lỗi. Một lần thử được tính từ lúc worker
+  bắt đầu nó, kể cả khi worker đó chết; giờ được tính một lần cho mỗi câu trả lời và ngày được tính một
+  lần cho mỗi thư được gửi. Máy chủ thư có 15 giây cho mỗi người nhận. Worker chết giữa lúc gửi một thư
+  và lúc ghi nhận nó sẽ để lại một người nhận nhận lại cùng email, nhiều nhất một lần cho mỗi lần
+  thử.
 
   > **Nâng cấp biểu mẫu đã lưu trước quy tắc này.** Hộp thư dùng chung hay địa chỉ nào khác không phải
   > người dùng Studio của site (`sales@…`) vẫn nằm trên biểu mẫu và lưu lại được, nhưng không còn nhận
@@ -185,7 +203,7 @@ Khách truy cập nhận phản hồi trước. Sau đó, một lần cho mỗi 
   ghi `form:<key>` trong danh sách collection của mình. Xem [Change Feed](./cdc-change-feed.md).
 
 Flow và event được thử năm lần, cách nhau năm phút; một lần thử được tính từ lúc worker
-nhận câu trả lời, kể cả khi worker đó chết. Sau đó câu trả lời được đánh dấu `dispatch_failed` trong
+nhận câu trả lời, kể cả khi worker đó chết hoặc không đọc được biểu mẫu. Sau đó câu trả lời được đánh dấu `dispatch_failed` trong
 hộp thư, audit log nhận `form_submission_dispatch_failed`, và email vẫn được gửi.
 
 Spam không kích hoạt gì trong số này. Chọn **Không phải spam** trong hộp thư sẽ chạy bù. Câu trả lời trong

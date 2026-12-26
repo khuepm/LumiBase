@@ -5,6 +5,7 @@ import type { FormSubmissionStatus } from '@lumibase/contracts/schemas';
 import { maskAnswers, openAnswers, sensitiveNames } from './crypto';
 import { applyFieldMask } from '../../services/permission-dsl';
 import { FormError } from './errors';
+import { LEFT_OUT_NOTE } from './notify-policy';
 import type { FormDefinition } from './service';
 
 /** The submission inbox for staff (#923, #924). Personal data is masked unless the caller reveals it. */
@@ -20,7 +21,8 @@ export interface SubmissionView {
   unreadable: boolean;
   consent: { accepted: boolean; version: number | null } | null;
   flags: string[];
-  notify: { status: string; attempts: number; error: string | null };
+  /** `leftOut`: recipients of the form who got no email because they are not staff of the site. */
+  notify: { status: string; attempts: number; error: string | null; leftOut: number };
   createdAt: string;
 }
 
@@ -49,6 +51,11 @@ function parseCursor(cursor: string): { createdAt: string; id: string } {
     throw new FormError('INVALID_CURSOR', 400, 'Invalid cursor.');
   }
   return { createdAt, id };
+}
+
+function notifyView(row: Pick<typeof formSubmissions.$inferSelect, 'notifyStatus' | 'notifyAttempts' | 'notifyError'>): SubmissionView['notify'] {
+  const leftOut = row.notifyError?.startsWith(LEFT_OUT_NOTE) ? Number(row.notifyError.slice(LEFT_OUT_NOTE.length)) || 0 : 0;
+  return { status: row.notifyStatus, attempts: row.notifyAttempts, error: leftOut > 0 ? null : row.notifyError, leftOut };
 }
 
 export class SubmissionInbox {
@@ -120,7 +127,7 @@ export class SubmissionInbox {
       unreadable,
       consent: row.consentAccepted === null ? null : { accepted: row.consentAccepted, version },
       flags: row.flags as string[],
-      notify: { status: row.notifyStatus, attempts: row.notifyAttempts, error: row.notifyError },
+      notify: notifyView(row),
       createdAt: row.createdAt.toISOString(),
     };
   }

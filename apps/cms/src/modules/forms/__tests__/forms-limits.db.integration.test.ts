@@ -6,9 +6,9 @@ import { CacheBackedRateLimiter, MemoryCacheProvider, MemoryRateLimiter } from '
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import type { EmailService } from '../../../services/email/email-service';
 import { bodyLimit, notifyHourlyLimit, siteDailyIpLimit, siteDailyLimit } from '../limits';
-import { notifyBudgetKey, notifyMailsPerDay } from '../notify-policy';
+import { LEFT_OUT_NOTE, notifyBudgetKey, notifyMailsPerDay } from '../notify-policy';
 import { sweepFormRetention } from '../privacy';
-import { DISPATCH_FAILED_FLAG, DISPATCH_MAX_ATTEMPTS, routeSubmission, sweepFormRouting, type RoutingDeps } from '../routing';
+import { DISPATCH_FAILED_FLAG, DISPATCH_MAX_ATTEMPTS, NOTIFY_MAX_ATTEMPTS, routeSubmission, sweepFormRouting, type RoutingDeps } from '../routing';
 import { A, B, cleanForms, CONTACT, EDITOR, OPS, publicApp, seedForms, staffApp, studioPolicy, testKeys } from './forms-harness';
 
 /** Limits of the anonymous write and of what it causes (epic #870). */
@@ -199,7 +199,9 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       // Staff are told once for each limit, however many visitors are turned away.
       await send(n++);
       const told = await db.select().from(auditLog).where(and(eq(auditLog.siteId, A), eq(auditLog.event, 'form_submission_limit_reached')));
-      expect(told.map((t) => (t.metadata as { limit: string }).limit).sort()).toEqual(['site_day', 'site_hour']);
+      expect(told.map((t) => (t.metadata as { limit: string }).limit).sort()).toEqual(['address_day', 'site_day', 'site_hour']);
+      // One address alone at its share is what a proxy that is not listed looks like: the entry says so.
+      expect((told.find((t) => (t.metadata as { limit: string }).limit === 'address_day')!.metadata as { note: string }).note).toContain('LUMIBASE_TRUSTED_PROXIES');
     } finally {
       vi.useRealTimers();
     }
@@ -217,6 +219,9 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
     }
     expect(await stored()).toBe(2);
     expect(rateLimiter.daily().filter((k) => !k.endsWith(':forms:day-spam'))).toEqual([]);
+    // Four were dropped unseen. Staff are told once: a real answer taken for spam is lost from here on.
+    const told = await db.select().from(auditLog).where(and(eq(auditLog.siteId, A), eq(auditLog.event, 'form_submission_limit_reached')));
+    expect(told.map((t) => (t.metadata as { limit: string }).limit)).toEqual(['site_day_spam']);
     // The day of real answers is untouched.
     expect((await send(2)).status).toBe(201);
     expect(await stored()).toBe(3);
@@ -230,7 +235,9 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
     // Node behind a reverse proxy at 172.18.0.5 that LUMIBASE_TRUSTED_PROXIES does not list.
     const via = (siteId: string, visitor: number) => publicApp(db, { keys, rateLimiter, siteId, env, peer: '172.18.0.5' })('POST', '/contact/submissions', { data: DATA }, { 'x-forwarded-for': `203.0.113.${visitor}` });
     for (let i = 0; i < 4; i += 1) expect((await via(i % 2 ? A : B, i)).status, String(i)).toBe(201);
-    expect(rateLimiter.keysSeen.filter((k) => /172\.18|:ip:|day-ip/.test(k))).toEqual([]);
+    // The same for a peer in the shared address space of overlay networks and cloud load balancers.
+    for (const peer of ['100.64.0.7', '100.127.3.1', 'fec0::5']) expect((await publicApp(db, { keys, rateLimiter, siteId: B, env, peer })('POST', '/contact/submissions', { data: DATA })).status, peer).toBe(201);
+    expect(rateLimiter.keysSeen.filter((k) => /172\.18|100\.|fec0|:ip:|day-ip/.test(k))).toEqual([]);
     // With the proxy listed, each visitor is counted, per site.
     const listed = (visitor: number) => publicApp(db, { keys, rateLimiter, env: { ...env, LUMIBASE_TRUSTED_PROXIES: '172.18.0.0/16' }, peer: '172.18.0.5' })('POST', '/contact/submissions', { data: DATA }, { 'x-forwarded-for': `203.0.113.${visitor}` });
     expect([(await listed(1)).status, (await listed(1)).status, (await listed(2)).status]).toEqual([201, 429, 201]);
@@ -329,7 +336,8 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       await sweepFormRouting({ ...deps, rateLimiter: new MemoryRateLimiter(), now: () => new Date(Date.now() + 2 * 3_600_000) });
       expect(send).toHaveBeenCalledTimes(2);
       const [third] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, ids[2]!));
-      expect(third).toMatchObject({ status: 'received', notifyAttempts: 0, notifyError: null });
+      // The one try it had is counted, and nothing was sent in it.
+      expect(third).toMatchObject({ status: 'received', notifyAttempts: 1, notifyError: null });
       expect(third!.dispatchedAt).not.toBeNull();
     });
 
@@ -382,12 +390,19 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       // The editor leaves the site; a recipient written straight into the form never was of it.
       await db.delete(userSites).where(and(eq(userSites.siteId, A), eq(userSites.userId, EDITOR)));
       await db.execute(sql`update lumibase_form_definitions set settings = jsonb_set(settings, '{notifyEmails}', settings->'notifyEmails' || '["victim@elsewhere.example"]'::jsonb) where site_id = ${A}`);
+      // The editor is told who they are, before any answer arrives; a form of another site is not answered about.
+      const who = await staffApp(db, { keys })('GET', `/${await formId(A)}/notify-recipients`);
+      expect(who.json.data).toEqual({ excluded: ['editor@forms.test', 'victim@elsewhere.example'] });
+      expect((await staffApp(db, { keys, siteId: B })('GET', `/${await formId(A)}/notify-recipients`)).status).toBe(404);
       const ids = await store(1);
       const send = vi.fn(async (_m: { to: readonly string[] }) => ({ ok: true }));
       await sweepFormRouting({ db, emailService: mailer(send as never), cache: new MemoryCacheProvider() });
       expect(send.mock.calls.map((c) => c[0].to)).toEqual([['ops@example.com'], ['admin@forms.test']]);
       const [row] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, ids[0]!));
-      expect(row).toMatchObject({ notifyStatus: 'sent', notifyError: expect.stringContaining('2 recipient(s) left out') });
+      expect(row).toMatchObject({ notifyStatus: 'sent', notifyError: `${LEFT_OUT_NOTE}2` });
+      // The inbox gives the number, not a sentence of the server.
+      const inbox = await staffApp(db, { keys })('GET', `/${await formId(A)}/submissions`);
+      expect(inbox.json.data[0].notify).toMatchObject({ status: 'sent', error: null, leftOut: 2 });
       // Nobody left: nothing goes out, and the inbox says why.
       await db.delete(userSites).where(and(eq(userSites.siteId, A), inArray(userSites.userId, [OPS, 'usr_forms_admin'])));
       const [next] = await store(1);
@@ -409,7 +424,7 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       expect(await today(cache)).toBe(6);
       expect((await statuses(ids)).sort()).toEqual(['sent', 'sent', 'suppressed']);
       const held = (await db.select().from(formSubmissions).where(eq(formSubmissions.siteId, A))).find((r) => r.notifyStatus === 'suppressed')!;
-      expect(held).toMatchObject({ notifyAttempts: 0, notifyError: expect.stringContaining('daily') });
+      expect(held).toMatchObject({ notifyAttempts: 1, notifyError: expect.stringContaining('daily') });
       expect(held.dispatchedAt).not.toBeNull();
       const told = () => db.select().from(auditLog).where(and(eq(auditLog.siteId, A), eq(auditLog.event, 'form_notifications_suppressed')));
       expect((await told()).map((t) => t.metadata)).toMatchObject([{ limit: 'site_day' }]);
@@ -505,7 +520,8 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       await sweepFormRouting({ db: flaky, emailService: mailer(send), cache });
       expect(send).toHaveBeenCalledTimes(3);
       const [held] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, ids[0]!));
-      expect(held).toMatchObject({ notifyStatus: 'pending', notifyAttempts: 0 });
+      // The try is counted before the first send, so it is on the row although its end was not saved.
+      expect(held).toMatchObject({ notifyStatus: 'pending', notifyAttempts: 1 });
       expect(held!.notifiedRecipients).toHaveLength(3);
       expect(held!.notifiedRecipients.join()).not.toContain('@');
       // After the lease, with no cache at all: nobody is written to again, nothing more is counted.
@@ -513,6 +529,111 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       expect(send).toHaveBeenCalledTimes(3);
       expect(await statuses(ids)).toEqual(['sent']);
       expect(await today(cache)).toBe(3);
+    });
+
+    /** A database that stops answering writes once `dead()` says so: the worker is gone. */
+    const dyingDb = (dead: () => boolean) =>
+      new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop === 'update' && dead()) return () => { throw new Error('killed'); };
+          return Reflect.get(target, prop, receiver);
+        },
+      }) as Database;
+
+    it('🔒 a worker that dies after the send has used a try: the email is not sent for ever, and the day is not used up', async () => {
+      await make({ settings: { notifyEmails: ['ops@example.com'] } });
+      const ids = await store(1);
+      const cache = new MemoryCacheProvider();
+      const rateLimiter = recorder();
+      let clock = Date.now();
+      let sends = 0;
+      // Every worker sends, and is gone before it can write anything down.
+      for (let pass = 0; pass < 12; pass += 1, clock += 6 * 60_000) {
+        let dead = false;
+        const send = async () => { sends += 1; dead = true; return { ok: true }; };
+        await sweepFormRouting({ db: dyingDb(() => dead), emailService: mailer(send), cache, rateLimiter, notifyMailsPerDay: 100, now: () => new Date(clock) });
+      }
+      // One message per try, and the tries end.
+      expect(sends).toBe(NOTIFY_MAX_ATTEMPTS);
+      const [row] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, ids[0]!));
+      expect(row).toMatchObject({ notifyStatus: 'failed', notifyError: expect.stringContaining('No try') });
+      expect(row!.notifyAttempts).toBe(NOTIFY_MAX_ATTEMPTS + 1);
+      // One unit of the hour for the message, and of the day one per message that was really sent.
+      expect(rateLimiter.keysSeen).toHaveLength(1);
+      let counted = 0;
+      for (const day of new Set([Date.now(), clock].map((t) => notifyBudgetKey(A, t)))) counted += await cache.increment(day, 0);
+      expect(counted).toBe(NOTIFY_MAX_ATTEMPTS);
+      // It has left the queue.
+      expect(await sweepFormRouting({ db, emailService: mailer(async () => ({ ok: true })), cache, now: () => new Date(clock + 86_400_000) })).toBe(0);
+    });
+
+    it('🔒 a worker that dies before it sends takes nothing from the day or the hour, and still ends', async () => {
+      await make({ settings: { notifyEmails: ['ops@example.com'] } });
+      const ids = await store(1);
+      // The event and the flows are done; only the email is left.
+      await db.update(formSubmissions).set({ dispatchedAt: new Date() }).where(eq(formSubmissions.id, ids[0]!));
+      const cache = new MemoryCacheProvider();
+      const rateLimiter = recorder();
+      const send = vi.fn(async () => ({ ok: true }));
+      // The form cannot be read: every worker stops there, every time.
+      const blind = new Proxy(db, { get: (target, prop, receiver) => (prop === 'select' ? () => { throw new Error('killed'); } : Reflect.get(target, prop, receiver)) }) as Database;
+      let clock = Date.now();
+      for (let pass = 0; pass < NOTIFY_MAX_ATTEMPTS; pass += 1, clock += 6 * 60_000) {
+        await expect(routeSubmission({ db: blind, emailService: mailer(send), cache, rateLimiter, now: () => new Date(clock) }, A, ids[0]!)).rejects.toThrow('killed');
+      }
+      expect(await statuses(ids)).toEqual(['pending']);
+      // The end is reached before the form is read, so it is reached although the form cannot be.
+      expect(await routeSubmission({ db: blind, emailService: mailer(send), cache, rateLimiter, now: () => new Date(clock) }, A, ids[0]!)).toBe(true);
+      expect(await statuses(ids)).toEqual(['failed']);
+      expect(send).not.toHaveBeenCalled();
+      expect(rateLimiter.keysSeen).toHaveLength(0);
+      expect(await today(cache)).toBe(0);
+    });
+
+    it('🔒 a worker whose lease ran out stops: it sends no more, and does not undo what the next worker wrote', async () => {
+      await make({ settings: { notifyEmails: TEAM } });
+      const ids = await store(1);
+      const cache = new MemoryCacheProvider();
+      const sent: string[] = [];
+      // The mail server hangs on the first message of the first worker.
+      let release!: () => void;
+      const hanging = new Promise<void>((resolve) => { release = resolve; });
+      let waiting!: () => void;
+      const reachedSend = new Promise<void>((resolve) => { waiting = resolve; });
+      const slow = async (m: { to: readonly string[] }) => {
+        sent.push(`first:${m.to[0]}`);
+        waiting();
+        await hanging;
+        return { ok: true };
+      };
+      const t0 = Date.now();
+      const first = routeSubmission({ db, emailService: mailer(slow as never), cache, notifyMailsPerDay: 100, now: () => new Date(t0) }, A, ids[0]!);
+      await reachedSend;
+      // Six minutes later the lease is over; a second worker takes the row and finishes it.
+      const quick = async (m: { to: readonly string[] }) => { sent.push(`second:${m.to[0]}`); return { ok: true }; };
+      expect(await routeSubmission({ db, emailService: mailer(quick as never), cache, notifyMailsPerDay: 100, now: () => new Date(t0 + 6 * 60_000) }, A, ids[0]!)).toBe(true);
+      release();
+      await first;
+      // The first worker sent the one message that was under way, and nothing after it.
+      expect(sent).toEqual(['first:ops@example.com', 'second:ops@example.com', 'second:admin@forms.test', 'second:editor@forms.test']);
+      const [row] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, ids[0]!));
+      expect(row).toMatchObject({ notifyStatus: 'sent', notifyError: null });
+      expect([...row!.notifiedRecipients].sort()).toHaveLength(3);
+      expect(new Set(row!.notifiedRecipients).size).toBe(3);
+      // Four messages left, four are counted: what the first worker did not send was given back.
+      expect(await today(cache)).toBe(4);
+    });
+
+    it('🔒 does not wait for a mail server that does not answer', async () => {
+      await make({ settings: { notifyEmails: ['ops@example.com'] } });
+      const ids = await store(1);
+      const cache = new MemoryCacheProvider();
+      const never = () => new Promise<never>(() => undefined);
+      await sweepFormRouting({ db, emailService: mailer(never), cache, sendTimeoutMs: 20 });
+      const [row] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, ids[0]!));
+      expect(row).toMatchObject({ notifyStatus: 'pending', notifyAttempts: 1, notifyError: expect.stringContaining('in time') });
+      // Nobody knows whether it left, so it stays counted.
+      expect(await today(cache)).toBe(1);
     });
 
     it('sends when the limiter is down', async () => {
@@ -583,6 +704,74 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       const [row] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, id));
       expect(row!.dispatchedAt).not.toBeNull();
       expect(row!.flags).toEqual([DISPATCH_FAILED_FLAG]);
+    });
+
+    it('🔒 gives up a submission whose form cannot be read, instead of taking it for ever', async () => {
+      await make({ settings: { notifyEmails: ['ops@example.com'] } });
+      await flow();
+      const id = await hold();
+      await db.update(formSubmissions).set({ notifyStatus: 'pending' }).where(eq(formSubmissions.id, id));
+      // What is stored for the form does not pass its schema: reading it throws, every time.
+      await db.execute(sql`update lumibase_form_definitions set fields = '"nonsense"'::jsonb where site_id = ${A}`);
+      const enqueue = vi.fn(async () => undefined);
+      const send = vi.fn(async () => ({ ok: true }));
+      let clock = Date.now();
+      const deps = (): RoutingDeps => ({ db, emailService: mailer(send), queue: { enqueue, process: () => undefined } as never, cache: new MemoryCacheProvider(), now: () => new Date(clock) });
+      for (let i = 0; i < DISPATCH_MAX_ATTEMPTS; i += 1, clock += 6 * 60_000) await expect(routeSubmission(deps(), A, id), String(i)).rejects.toThrow();
+      // The event and the flows are given up before the form is read ...
+      await expect(routeSubmission(deps(), A, id)).rejects.toThrow();
+      let [row] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, id));
+      expect(row!.dispatchedAt).not.toBeNull();
+      expect(row).toMatchObject({ flags: [DISPATCH_FAILED_FLAG], notifyStatus: 'pending' });
+      expect(await db.select().from(auditLog).where(and(eq(auditLog.siteId, A), eq(auditLog.event, 'form_submission_dispatch_failed')))).toHaveLength(1);
+      // ... and so is the email, after its own tries.
+      for (let i = 0; i < 2 * NOTIFY_MAX_ATTEMPTS; i += 1) {
+        clock += 6 * 60_000;
+        await routeSubmission(deps(), A, id).catch(() => undefined);
+      }
+      [row] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, id));
+      expect(row).toMatchObject({ notifyStatus: 'failed' });
+      expect(row!.notifyAttempts).toBe(NOTIFY_MAX_ATTEMPTS + 1);
+      clock += 86_400_000;
+      expect(await sweepFormRouting(deps())).toBe(0);
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('🔒 writes the feed event and its mark together, so a mark that fails leaves no second event', async () => {
+      await feedOn();
+      await make();
+      const id = await hold();
+      // The mark cannot be written on the first try.
+      let fail = true;
+      const wrap = <T extends object>(target: T): T =>
+        new Proxy(target, {
+          get(t, prop, receiver) {
+            if (prop === 'transaction') return (fn: (tx: Database) => Promise<unknown>) => (t as unknown as { transaction(f: (tx: Database) => Promise<unknown>): Promise<unknown> }).transaction((tx) => fn(wrap(tx)));
+            if (prop !== 'update') return Reflect.get(t, prop, receiver);
+            return (table: never) => {
+              const builder = (t as unknown as Database).update(table);
+              return new Proxy(builder, {
+                get(b, p, r) {
+                  if (p !== 'set') return Reflect.get(b, p, r);
+                  return (values: { feedWrittenAt?: Date }) => {
+                    if (fail && values.feedWrittenAt) {
+                      fail = false;
+                      throw new Error('database down');
+                    }
+                    return (b as { set(v: unknown): unknown }).set(values);
+                  };
+                },
+              });
+            };
+          },
+        });
+      let clock = Date.now();
+      await expect(routeSubmission({ db: wrap(db), emailService: null, cache: new MemoryCacheProvider(), now: () => new Date(clock) }, A, id)).rejects.toThrow('database down');
+      expect(await db.select().from(cdcChangeEvents).where(eq(cdcChangeEvents.siteId, A))).toHaveLength(0);
+      clock += 6 * 60_000;
+      expect(await routeSubmission({ db: wrap(db), emailService: null, cache: new MemoryCacheProvider(), now: () => new Date(clock) }, A, id)).toBe(true);
+      expect(await db.select().from(cdcChangeEvents).where(eq(cdcChangeEvents.siteId, A))).toHaveLength(1);
     });
 
     it('🔒 deals a batch round robin, so the queue of one site does not keep another waiting', async () => {

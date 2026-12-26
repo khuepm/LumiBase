@@ -32,7 +32,7 @@ import { FormError, formErrorResponse } from './errors';
 import { SubmissionInbox, toCsv } from './inbox';
 import { installFormBlock } from './form-block';
 import { notifyHourlyLimit } from './limits';
-import { notifyMailsPerDay, refusedRecipientCount } from './notify-policy';
+import { notifyMailsPerDay, refusedRecipientCount, refusedRecipients } from './notify-policy';
 import { purgeCachedForms } from './public-cache';
 import { routeSubmission } from './routing';
 import { FormPatchSchema, FormService, type FormDefinition } from './service';
@@ -151,6 +151,20 @@ formsRouter.post(
 formsRouter.get(
   '/:id',
   handle(async (c) => c.json({ data: await authorised(c, await formService(c), 'read') })),
+);
+
+/**
+ * The recipients on the form who get no email: not, or no longer, active
+ * Studio users of the site. The editor shows them. Only addresses that are on
+ * the form already are answered about, to someone who may read the form.
+ */
+formsRouter.get(
+  '/:id/notify-recipients',
+  handle(async (c) => {
+    const form = await authorised(c, await formService(c), 'read');
+    c.header('Cache-Control', 'no-store');
+    return c.json({ data: { excluded: await refusedRecipients(c.get('db'), c.get('siteId'), form.settings.notifyEmails) } });
+  }),
 );
 
 formsRouter.patch(
