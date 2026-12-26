@@ -17,8 +17,9 @@
  *     using WebCrypto (`subtle.verify`).
  */
 
-import { extensions, extensionVotes, userSites, notifications, roles } from "@lumibase/database";
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { extensions, extensionVotes, publisherKeys, userSites, notifications, roles } from "@lumibase/database";
+import type { Database } from "@lumibase/database";
+import { and, count, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -579,12 +580,10 @@ marketplaceRouter.post("/extensions/:slug/install", async (c) => {
     );
 
   // A site holds one row per extension; a second install would run it twice.
-  const alreadyInstalled = await db
-    .select({ id: extensions.id })
-    .from(extensions)
-    .where(and(eq(extensions.siteId, siteId), eq(extensions.marketplaceSlug, slug)));
-  if (alreadyInstalled.length > 0)
-    return c.json(
+  // This check answers early, before the bundle is fetched; the unique index
+  // `extensions_site_marketplace_slug_uq` decides for installs that race it.
+  const alreadyInstalledResponse = () =>
+    c.json(
       {
         errors: [
           {
@@ -595,6 +594,11 @@ marketplaceRouter.post("/extensions/:slug/install", async (c) => {
       },
       409,
     );
+  const alreadyInstalled = await db
+    .select({ id: extensions.id })
+    .from(extensions)
+    .where(and(eq(extensions.siteId, siteId), eq(extensions.marketplaceSlug, slug)));
+  if (alreadyInstalled.length > 0) return alreadyInstalledResponse();
 
   // Verify the bundle signature (mandatory + fail-closed for official
   // `lumibase-*`; policy-driven for third-party). The verifier fetches the
@@ -652,10 +656,70 @@ marketplaceRouter.post("/extensions/:slug/install", async (c) => {
       publisher: source.publisher,
       marketplaceSlug: source.marketplaceSlug,
     })
+    .onConflictDoNothing()
     .returning();
+
+  // No row came back: a concurrent install of this slug won the unique index.
+  if (installed.length === 0) return alreadyInstalledResponse();
 
   return c.json({ data: installed[0] }, 201);
 });
+
+// Bounds for what `/submit` (any signed-in user) may put in the shared table.
+const MAX_SLUG_LENGTH = 100;
+const MAX_URL_LENGTH = 2048;
+const MAX_CAPABILITIES = 50;
+const MAX_CAPABILITY_LENGTH = 100;
+/** Submissions one user may have waiting for review at a time. */
+const MAX_PENDING_SUBMISSIONS = 10;
+const SUBMISSIONS_DEFAULT_PER_PAGE = 50;
+const SUBMISSIONS_MAX_PER_PAGE = 100;
+
+/**
+ * Whether the publisher behind `keyId` may publish under a slug that other
+ * published rows (`holders`) already carry. Every published version of a slug
+ * is installed and offered as an update under that slug, so a new version must
+ * come from the publisher that holds it:
+ *
+ * - holders with a verified signature: the new signature must verify too, with
+ *   the same key or a key registered in `lumibase_publisher_keys` under the
+ *   same publisher (key rotation);
+ * - holders that were never verified (signature policy `warn`): no key proves
+ *   anything, so the row must come from the same submitter.
+ */
+async function holdsSlug(
+  db: Database,
+  holders: Array<typeof extensions.$inferSelect>,
+  target: typeof extensions.$inferSelect,
+  keyId: string,
+  verified: boolean,
+): Promise<boolean> {
+  if (holders.length === 0) return true;
+
+  const holderKeys = new Set<string>();
+  for (const holder of holders) {
+    if (holder.verifiedAt && holder.publisherKeyId) holderKeys.add(holder.publisherKeyId);
+  }
+  if (holderKeys.size === 0) {
+    return holders.some((holder) => holder.submittedBy === target.submittedBy);
+  }
+  if (!verified) return false;
+  if (holderKeys.has(keyId)) return true;
+
+  const registered = await db
+    .select({
+      keyId: publisherKeys.keyId,
+      publisher: publisherKeys.publisher,
+      revoked: publisherKeys.revoked,
+    })
+    .from(publisherKeys)
+    .where(inArray(publisherKeys.keyId, [keyId, ...holderKeys]));
+  const own = registered.find((row) => row.keyId === keyId && !row.revoked);
+  if (!own) return false;
+  return registered.some(
+    (row) => holderKeys.has(row.keyId) && row.publisher === own.publisher,
+  );
+}
 
 export const publishSchema = z.object({
   extensionId: z.string(),
@@ -756,6 +820,33 @@ marketplaceRouter.post("/publish", async (c) => {
         ],
       },
       400,
+    );
+  }
+
+  // The slug comes from the client. Refuse one that another publisher's
+  // published rows already carry: install and update follow the slug.
+  const holders = await db
+    .select()
+    .from(extensions)
+    .where(
+      and(
+        eq(extensions.marketplaceSlug, parsed.data.marketplaceSlug),
+        isNull(extensions.siteId),
+        isNotNull(extensions.publishedAt),
+        ne(extensions.id, target.id),
+      ),
+    );
+  if (!(await holdsSlug(db, holders, target, parsed.data.publisherKeyId, verdict.ok))) {
+    return c.json(
+      {
+        errors: [
+          {
+            code: "SLUG_TAKEN",
+            message: `Slug "${parsed.data.marketplaceSlug}" is published by another publisher.`,
+          },
+        ],
+      },
+      409,
     );
   }
 
@@ -894,16 +985,19 @@ const submitSchema = z.object({
     "panel",
     "module",
   ]),
-  marketplaceSlug: z.string().regex(/^[a-z0-9-]+$/),
-  bundleUrl: z.string().url(),
+  marketplaceSlug: z.string().max(MAX_SLUG_LENGTH).regex(/^[a-z0-9-]+$/),
+  bundleUrl: z.string().url().max(MAX_URL_LENGTH),
   bundleSha256: z
     .string()
     .regex(/^[0-9a-f]{64}$/)
     .optional(),
   description: z.string().max(2000).optional(),
   publisher: z.string().min(1).max(120).optional(),
-  repositoryUrl: z.string().url().optional(),
-  capabilities: z.array(z.string()).max(100).optional(),
+  repositoryUrl: z.string().url().max(MAX_URL_LENGTH).optional(),
+  capabilities: z
+    .array(z.string().min(1).max(MAX_CAPABILITY_LENGTH))
+    .max(MAX_CAPABILITIES)
+    .optional(),
 });
 
 marketplaceRouter.post("/submit", async (c) => {
@@ -947,6 +1041,31 @@ marketplaceRouter.post("/submit", async (c) => {
       400,
     );
   }
+
+  // A submission stays in the shared table until a moderator reviews it, so one
+  // account may only have a few waiting.
+  const pending = await db
+    .select({ id: extensions.id })
+    .from(extensions)
+    .where(
+      and(
+        isNull(extensions.siteId),
+        eq(extensions.submittedBy, userId),
+        eq(extensions.submissionStatus, "pending"),
+      ),
+    );
+  if (pending.length >= MAX_PENDING_SUBMISSIONS)
+    return c.json(
+      {
+        errors: [
+          {
+            code: "SUBMISSION_LIMIT",
+            message: `You have ${MAX_PENDING_SUBMISSIONS} submissions waiting for review. Wait for a review before submitting more.`,
+          },
+        ],
+      },
+      429,
+    );
 
   // Guard the namespace: a slug already live in the public catalog can only be
   // updated by its publisher through /publish, not re-claimed via /submit.
@@ -1006,22 +1125,64 @@ marketplaceRouter.post("/submit", async (c) => {
   return c.json({ data: submitted[0] }, 201);
 });
 
-// List submissions for moderation (defaults to pending).
+const submissionsQuerySchema = z.object({
+  status: z.enum(["pending", "approved", "rejected"]).default("pending"),
+  /** `false` = not published yet (what the Publish dialog lists); `true` = live. */
+  published: z.enum(["true", "false"]).optional(),
+});
+
+// List submissions for moderation (defaults to pending), newest first, a page
+// at a time: the rows are global and their number is not bounded by one site.
 marketplaceRouter.get("/submissions", async (c) => {
   const denied = await requireConfigurePermission(c);
   if (denied) return denied;
 
   const db = c.get("db");
-  const status = c.req.query("status") ?? "pending";
+  const parsed = submissionsQuerySchema.safeParse({
+    status: c.req.query("status"),
+    published: c.req.query("published"),
+  });
+  if (!parsed.success)
+    return c.json(
+      {
+        errors: parsed.error.issues.map((i) => ({
+          code: "VALIDATION",
+          message: `${i.path.join(".") || "(root)"}: ${i.message}`,
+        })),
+      },
+      400,
+    );
+  const page = parsePositiveInt(c.req.query("page"), DEFAULT_PAGE);
+  const perPage = parsePositiveInt(
+    c.req.query("perPage"),
+    SUBMISSIONS_DEFAULT_PER_PAGE,
+    SUBMISSIONS_MAX_PER_PAGE,
+  );
 
+  const filter = and(
+    isNull(extensions.siteId),
+    eq(extensions.submissionStatus, parsed.data.status),
+    parsed.data.published === "true"
+      ? isNotNull(extensions.publishedAt)
+      : parsed.data.published === "false"
+        ? isNull(extensions.publishedAt)
+        : undefined,
+  );
+
+  const [totalRow] = await db.select({ total: count() }).from(extensions).where(filter);
+  const total = totalRow?.total ?? 0;
   const rows = await db
     .select()
     .from(extensions)
-    .where(
-      and(isNull(extensions.siteId), eq(extensions.submissionStatus, status)),
-    );
+    .where(filter)
+    .orderBy(desc(extensions.installedAt), desc(extensions.id))
+    .limit(perPage)
+    .offset((page - 1) * perPage);
 
-  return c.json({ data: rows });
+  return c.json({
+    data: rows,
+    meta: { page, perPage, total, totalPages: Math.ceil(total / perPage) },
+  });
 });
 
 const reviewSchema = z.object({

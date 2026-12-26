@@ -19,18 +19,24 @@ const listing = (version: string): Row => ({
   publishedAt: new Date('2026-12-01T00:00:00.000Z'),
 });
 
-/** Answers the route's selects in order: catalog rows, then rows of the site. */
-function makeApp(catalog: Row[], installed: Row[]) {
+/**
+ * Answers the route's selects in order: catalog rows, then rows of the site.
+ * `conflict` plays the unique index refusing the insert: no row comes back.
+ */
+function makeApp(catalog: Row[], installed: Row[], conflict = false) {
   const answers = [catalog, installed];
   const inserted: Row[] = [];
   const db = {
     select: () => ({ from: () => ({ where: () => Promise.resolve(answers.shift() ?? []) }) }),
     insert: () => ({
       values: (row: Row) => ({
-        returning: () => {
-          inserted.push(row);
-          return Promise.resolve([row]);
-        },
+        onConflictDoNothing: () => ({
+          returning: () => {
+            if (conflict) return Promise.resolve([]);
+            inserted.push(row);
+            return Promise.resolve([row]);
+          },
+        }),
       }),
     }),
   } as unknown as Database;
@@ -77,6 +83,16 @@ describe('marketplace install', () => {
     expect(verify).not.toHaveBeenCalled();
   });
 
+  it('answers 409 when a concurrent install wins the unique index', async () => {
+    vi.spyOn(ExtensionVerifierService.prototype, 'verifyByMetadata').mockResolvedValue({ ok: true, reason: 'ok', isOfficial: false });
+    // The early check saw no row; the insert then conflicts.
+    const { install, inserted } = makeApp([listing('1.0.0')], [], true);
+    const res = await install();
+    expect(res.status).toBe(409);
+    expect(res.body.errors?.[0]?.code).toBe('ALREADY_INSTALLED');
+    expect(inserted).toEqual([]);
+  });
+
   it.each([
     ['bundle-unavailable', 'BUNDLE_UNAVAILABLE'],
     ['bad-signature', 'SIGNATURE_INVALID'],
@@ -87,5 +103,114 @@ describe('marketplace install', () => {
     expect(res.status).toBe(400);
     expect(res.body.errors?.[0]?.code).toBe(code);
     expect(inserted).toEqual([]);
+  });
+});
+
+describe('marketplace publish: slug ownership', () => {
+  const body = {
+    extensionId: 'ext_new',
+    marketplaceSlug: 'qa-tool',
+    publisher: 'Someone',
+    signature: 'sig',
+    signatureAlg: 'ed25519',
+    publisherKeyId: 'key_new',
+    bundleSha256: 'a'.repeat(64),
+  };
+  const target: Row = { ...listing('2.0.0'), id: 'ext_new', publishedAt: null, submissionStatus: 'approved', submittedBy: 'user_2' };
+  const holder = (over: Row): Row => ({ ...listing('1.0.0'), id: 'ext_old', submittedBy: 'user_1', ...over });
+
+  /** Selects in order: target row, rows holding the slug, registry keys, installed copies. */
+  function makePublishApp(answers: Row[][], verified: boolean) {
+    vi.spyOn(ExtensionVerifierService.prototype, 'verifyByMetadata').mockResolvedValue(
+      verified ? { ok: true, reason: 'ok', isOfficial: false } : { ok: false, reason: 'bad-signature', isOfficial: false },
+    );
+    const updates: Row[] = [];
+    const db = {
+      select: () => ({ from: () => ({ where: () => Promise.resolve(answers.shift() ?? []) }) }),
+      update: () => ({
+        set: (patch: Row) => ({
+          where: () => ({
+            returning: () => {
+              updates.push(patch);
+              return Promise.resolve([{ ...target, ...patch }]);
+            },
+          }),
+        }),
+      }),
+    } as unknown as Database;
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('siteId', 'site_1');
+      c.set('db', db);
+      c.set('runtime', { cache: undefined } as never);
+      c.set('auth', { userId: 'user_2' } as never);
+      await next();
+    });
+    app.route('/marketplace', marketplaceRouter);
+    const publish = async () => {
+      const res = await app.request(
+        '/marketplace/publish',
+        { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } },
+        // `warn`: an unverified signature does not stop the publish on its own.
+        { LUMIBASE_EXT_SIGNATURE_POLICY: 'warn' },
+      );
+      return { status: res.status, body: (await res.json()) as { errors?: Array<{ code: string }> } };
+    };
+    return { publish, updates };
+  }
+
+  const verifiedAt = new Date('2026-12-01T00:00:00.000Z');
+
+  it('publishes a slug nobody holds', async () => {
+    const { publish, updates } = makePublishApp([[target], []], true);
+    expect((await publish()).status).toBe(200);
+    expect(updates).toHaveLength(1);
+  });
+
+  it('refuses a slug held by another publisher key', async () => {
+    const { publish, updates } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_old' })], []], true);
+    const res = await publish();
+    expect(res.status).toBe(409);
+    expect(res.body.errors?.[0]?.code).toBe('SLUG_TAKEN');
+    expect(updates).toEqual([]);
+  });
+
+  it('refuses the holder key when the signature did not verify', async () => {
+    const { publish, updates } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_new' })]], false);
+    expect((await publish()).status).toBe(409);
+    expect(updates).toEqual([]);
+  });
+
+  it('publishes a new version signed with the holder key', async () => {
+    const { publish, updates } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_new' })]], true);
+    expect((await publish()).status).toBe(200);
+    expect(updates).toHaveLength(1);
+  });
+
+  it('accepts a rotated key registered under the same publisher', async () => {
+    const registry = [
+      { keyId: 'key_old', publisher: 'Acme', revoked: true },
+      { keyId: 'key_new', publisher: 'Acme', revoked: false },
+    ];
+    const { publish } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_old' })], registry], true);
+    expect((await publish()).status).toBe(200);
+  });
+
+  it.each([
+    ['another publisher', [{ keyId: 'key_old', publisher: 'Acme', revoked: false }, { keyId: 'key_new', publisher: 'Mallory', revoked: false }]],
+    ['a revoked key', [{ keyId: 'key_old', publisher: 'Acme', revoked: false }, { keyId: 'key_new', publisher: 'Acme', revoked: true }]],
+  ])('refuses a key registered under %s', async (_label, registry) => {
+    const { publish, updates } = makePublishApp([[target], [holder({ verifiedAt, publisherKeyId: 'key_old' })], registry], true);
+    expect((await publish()).status).toBe(409);
+    expect(updates).toEqual([]);
+  });
+
+  it('falls back to the submitter when the holder was never verified', async () => {
+    const other = makePublishApp([[target], [holder({ verifiedAt: null, publisherKeyId: 'key_new', submittedBy: 'user_1' })]], true);
+    expect((await other.publish()).status).toBe(409);
+    expect(other.updates).toEqual([]);
+
+    const same = makePublishApp([[target], [holder({ verifiedAt: null, publisherKeyId: null, submittedBy: 'user_2' })]], false);
+    expect((await same.publish()).status).toBe(200);
   });
 });

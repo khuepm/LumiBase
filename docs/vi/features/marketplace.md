@@ -1,11 +1,11 @@
 ---
-version: 7
-lastUpdated: 2026-12-25T06:33:27.336Z
+version: 8
+lastUpdated: 2026-12-26T16:43:40.805Z
 sourceLang: vi
-contentHash: 47f2570a5861583a
-codeVerified: 2026-12-25T06:33:27.336Z
-codeVerifiedHash: 47f2570a5861583a
-codeVerifiedClaims: 34
+contentHash: e61e431d59d176f7
+codeVerified: 2026-12-26T16:43:40.805Z
+codeVerifiedHash: e61e431d59d176f7
+codeVerifiedClaims: 36
 ---
 
 # Marketplace cho Extensions
@@ -83,7 +83,7 @@ POST   /api/v1/marketplace/extensions/:slug/vote       Upvote (cần auth; idemp
 DELETE /api/v1/marketplace/extensions/:slug/vote       Bỏ upvote (cần auth)
 POST   /api/v1/marketplace/publish                 Publish một extension đã upload (đã ký)
 POST   /api/v1/marketplace/submit                  Gửi extension từ cộng đồng để duyệt (cần auth)
-GET    /api/v1/marketplace/submissions?status=     Danh sách submission để kiểm duyệt (extensions:configure)
+GET    /api/v1/marketplace/submissions?status=&published=&page=&perPage=   Danh sách submission để kiểm duyệt (extensions:configure)
 POST   /api/v1/marketplace/submissions/:id/review  Duyệt / từ chối một submission (extensions:configure)
 ```
 
@@ -123,6 +123,17 @@ công khai cho tới khi moderator duyệt (`/submissions/:id/review`) **và** m
 đã ký được publish qua `/publish`. Các endpoint kiểm duyệt yêu cầu permission
 `extensions:configure`.
 
+Giới hạn của `/submit`: slug tối đa 100 ký tự, `bundleUrl` và `repositoryUrl` tối đa
+2048 ký tự, tối đa 50 capability, mỗi capability tối đa 100 ký tự. Một tài khoản có
+tối đa 10 submission đang chờ duyệt; submission tiếp theo trả về
+`429 SUBMISSION_LIMIT` cho tới khi moderator duyệt hoặc từ chối một submission.
+
+`GET /submissions` trả về từng trang, mới nhất trước: `status` là `pending` (mặc
+định), `approved` hoặc `rejected` (giá trị khác trả về `400`); `published=false` chỉ
+lấy dòng chưa publish, `published=true` chỉ lấy dòng đã publish; `page` bắt đầu từ 1,
+`perPage` mặc định 50, tối đa 100. Response có `meta` gồm `page`, `perPage`, `total`
+và `totalPages`.
+
 ## Verification flow
 
 Khi `POST /install`:
@@ -134,7 +145,7 @@ Khi `POST /install`:
 5. Nếu thất bại → reject install, không mount: `400 SIGNATURE_INVALID` kèm lý do, hoặc `400 BUNDLE_UNAVAILABLE` khi không tải được bundle, nên chữ ký chưa hề được kiểm tra (thử lại sau).
 6. Nếu thành công → ghi extension vào DB cho `siteId` hiện tại với `enabled: false` mặc định, admin enable thủ công.
 
-Bản được cài là phiên bản đã publish mới nhất của slug. Mỗi site chỉ có một bản của một extension: cài lần thứ hai trả về `409 ALREADY_INSTALLED`.
+Bản được cài là phiên bản đã publish mới nhất của slug. Mỗi site chỉ có một bản của một extension: cài lần thứ hai trả về `409 ALREADY_INSTALLED`. Unique index `extensions_site_marketplace_slug_uq` trên `(site_id, marketplace_slug)` (migration `0095`) bảo đảm điều này cả khi hai lần cài chạy cùng lúc.
 
 ## Publish flow
 
@@ -144,6 +155,11 @@ Bản được cài là phiên bản đã publish mới nhất của slug. Mỗi
 - SHA-256 hex chính xác.
 - Signature + `publisherKeyId`.
 - Slug duy nhất + `publisher` info.
+
+Slug thuộc về publisher đã publish nó. Khi slug đã có phiên bản được publish, `/publish` trả về `409 SLUG_TAKEN` trừ khi phiên bản mới đến từ cùng publisher:
+
+- Các phiên bản đã publish có chữ ký đã verify: chữ ký mới cũng phải verify, bằng cùng `publisherKeyId`, hoặc bằng một key chưa bị revoke được đăng ký trong `lumibase_publisher_keys` với cùng `publisher` (đổi key).
+- Các phiên bản đã publish chưa từng được verify (chỉ có khi `LUMIBASE_EXT_SIGNATURE_POLICY=warn`): dòng được publish phải có cùng `submittedBy`.
 
 Chỉ moderator có permission `extensions:configure` được phép — cùng guard với `/submissions/:id/review`, vì publish ghi vào catalog global dùng chung cho mọi tenant.
 

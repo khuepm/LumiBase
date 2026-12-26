@@ -87,7 +87,7 @@ function PublishDialog({ onClose }: { onClose: () => void }) {
   const approvedQuery = useQuery({
     queryKey: ['marketplace-submissions', 'approved'],
     queryFn: async () =>
-      (await client.rawRequest<ApprovedSubmission[]>('/api/v1/marketplace/submissions?status=approved')).data,
+      (await client.rawRequest<ApprovedSubmission[]>('/api/v1/marketplace/submissions?status=approved&published=false&perPage=100')).data,
   });
   const candidates = (approvedQuery.data ?? []).filter((ext) => !ext.publishedAt);
   const [form, setForm] = useState({

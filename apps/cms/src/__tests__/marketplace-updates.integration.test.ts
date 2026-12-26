@@ -5,6 +5,8 @@ import {
   beforeAll,
   afterAll,
   beforeEach,
+  afterEach,
+  vi,
 } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -20,6 +22,7 @@ import {
 } from '@lumibase/database';
 import { marketplaceRouter } from '../routes/marketplace';
 import type { AppEnv } from '../env';
+import { ExtensionVerifierService } from '../services/extension-verifier';
 
 const TEST_DATABASE_URL = process.env.DATABASE_URL;
 
@@ -318,5 +321,132 @@ describe('Marketplace Versioning & Updates — integration', () => {
       .where(eq(extensions.id, pendingId));
     const ok = await publishReq(pendingId);
     expect(ok.status).toBe(200);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // ── One installed copy per site (migration 0095) ───────────────────────────
+
+  it('lets one of several concurrent installs of a slug through', async () => {
+    if (!canConnect) return;
+    const { userId } = await seedAdmin('installer@example.com');
+    actingUserId = userId;
+    await seedDraft({ publishedAt: new Date() });
+    // Every request passes the early "already installed?" check before any of
+    // them inserts; only the unique index is left to refuse the extra rows.
+    vi.spyOn(ExtensionVerifierService.prototype, 'verifyByMetadata').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { ok: true, reason: 'ok', isOfficial: false };
+    });
+
+    const responses = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        app.request('/api/v1/marketplace/extensions/analytics-tool/install', { method: 'POST' }, PUBLISH_ENV),
+      ),
+    );
+    expect(responses.map((r) => r.status).sort()).toEqual([201, 409, 409, 409]);
+
+    const rows = await db
+      .select()
+      .from(extensions)
+      .where(and(eq(extensions.siteId, 'site_demo'), eq(extensions.marketplaceSlug, 'analytics-tool')));
+    expect(rows).toHaveLength(1);
+  });
+
+  // ── Submissions list is paged ──────────────────────────────────────────────
+
+  it('pages the submissions list and filters on published', async () => {
+    if (!canConnect) return;
+    const { userId } = await seedAdmin('mod@example.com');
+    actingUserId = userId;
+    await seedDraft({ marketplaceSlug: 'a', submissionStatus: 'approved', submittedBy: userId });
+    await seedDraft({ marketplaceSlug: 'b', submissionStatus: 'approved', submittedBy: userId });
+    await seedDraft({ marketplaceSlug: 'c', submissionStatus: 'approved', submittedBy: userId, publishedAt: new Date() });
+    await seedDraft({ marketplaceSlug: 'd', submissionStatus: 'pending', submittedBy: userId });
+    // An installed copy on a site is never a submission row.
+    await db.insert(extensions).values({
+      siteId: 'site_demo', name: 'X', version: '1.0.0', type: 'module', bundleUrl: 'http://cdn/x.js',
+      marketplaceSlug: 'a', submissionStatus: 'approved',
+    });
+
+    type Page = { data: Array<{ marketplaceSlug: string }>; meta: { page: number; perPage: number; total: number; totalPages: number } };
+    const get = async (query: string) => {
+      const res = await app.request(`/api/v1/marketplace/submissions?${query}`, {}, PUBLISH_ENV);
+      return { status: res.status, body: (await res.json()) as Page };
+    };
+
+    const first = await get('status=approved&published=false&perPage=1');
+    expect(first.status).toBe(200);
+    expect(first.body.data).toHaveLength(1);
+    expect(first.body.meta).toEqual({ page: 1, perPage: 1, total: 2, totalPages: 2 });
+    const second = await get('status=approved&published=false&perPage=1&page=2');
+    expect(second.body.data).toHaveLength(1);
+    expect([first.body.data[0]!.marketplaceSlug, second.body.data[0]!.marketplaceSlug].sort()).toEqual(['a', 'b']);
+
+    expect((await get('status=approved')).body.meta.total).toBe(3);
+    expect((await get('')).body.data.map((r) => r.marketplaceSlug)).toEqual(['d']);
+    // perPage is capped.
+    expect((await get('perPage=100000')).body.meta.perPage).toBe(100);
+    expect((await get('status=everything')).status).toBe(400);
+  });
+
+  it('caps pending submissions per submitter', async () => {
+    if (!canConnect) return;
+    const { userId } = await seedAdmin('author@example.com');
+    const [other] = await db.insert(users).values({ email: 'other@example.com', status: 'active' }).returning();
+    actingUserId = userId;
+    for (let i = 0; i < 10; i += 1) {
+      await seedDraft({ marketplaceSlug: `mine-${i}`, submissionStatus: 'pending', submittedBy: userId });
+    }
+    const submit = () =>
+      app.request(
+        '/api/v1/marketplace/submit',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name: 'One More', version: '1.0.0', type: 'module', marketplaceSlug: 'one-more', bundleUrl: 'https://cdn.example/one-more.js',
+          }),
+        },
+        PUBLISH_ENV,
+      );
+    expect((await submit()).status).toBe(429);
+
+    // Another account is not affected, and a reviewed submission frees a slot.
+    actingUserId = other!.id;
+    expect((await submit()).status).toBe(201);
+    actingUserId = userId;
+    await db
+      .update(extensions)
+      .set({ submissionStatus: 'rejected' })
+      .where(eq(extensions.marketplaceSlug, 'mine-0'));
+    expect((await submit()).status).toBe(201);
+  });
+
+  // ── A published slug stays with its publisher ──────────────────────────────
+
+  it('refuses to publish under a slug another submitter already published', async () => {
+    if (!canConnect) return;
+    const { userId: owner } = await seedAdmin('owner@example.com');
+    const { userId: intruder } = await seedAdmin('intruder@example.com');
+    await seedDraft({ version: '1.0.0', submissionStatus: 'approved', submittedBy: owner, publishedAt: new Date() });
+
+    // The intruder's approved submission sits under another slug; /publish
+    // takes the slug from the request body.
+    const theirs = await seedDraft({ version: '9.0.0', marketplaceSlug: 'something-else', submissionStatus: 'approved', submittedBy: intruder });
+    actingUserId = intruder;
+    const refused = await publishReq(theirs);
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('SLUG_TAKEN');
+    const [row] = await db.select().from(extensions).where(eq(extensions.id, theirs));
+    expect(row!.publishedAt).toBeNull();
+    expect(row!.marketplaceSlug).toBe('something-else');
+
+    // The owner's next version goes through.
+    const next = await seedDraft({ version: '1.1.0', marketplaceSlug: 'analytics-tool-next', submissionStatus: 'approved', submittedBy: owner });
+    actingUserId = owner;
+    expect((await publishReq(next)).status).toBe(200);
   });
 });

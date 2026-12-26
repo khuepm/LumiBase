@@ -33,7 +33,7 @@ const APPROVED = [
   { ...row, id: 'ext_2', name: 'Live Hook', publishedAt: '2026-12-01T00:00:00.000Z' },
 ];
 const respond = (path: string) =>
-  Promise.resolve({ data: path === '/api/v1/marketplace/submissions?status=approved' ? APPROVED : [] });
+  Promise.resolve({ data: path === '/api/v1/marketplace/submissions?status=approved&published=false&perPage=100' ? APPROVED : [] });
 
 function renderPage() {
   const client = new QueryClient({

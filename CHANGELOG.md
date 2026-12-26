@@ -15,6 +15,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - Marketplace: installing an extension twice through the API created two rows; the second install now answers
   `409 ALREADY_INSTALLED`. Install also picks the newest published version of a slug.
 - Marketplace: a bundle that cannot be downloaded is reported as `BUNDLE_UNAVAILABLE` instead of a bad signature.
+- Marketplace: two installs of one extension running at the same time no longer leave two rows on the site; a unique
+  index refuses the second.
+- Marketplace: `POST /marketplace/publish` answers `409 SLUG_TAKEN` for a slug that another publisher has published.
+- Marketplace: `GET /marketplace/submissions` is paged (`page`, `perPage`, at most 100 rows) and takes
+  `published=true|false`; `POST /marketplace/submit` bounds its string lengths and answers `429 SUBMISSION_LIMIT` when
+  the account already has 10 submissions waiting for review.
 - Sending domains: adding a domain or rotating its DKIM key on a deployment without `ENCRYPTION_KEY` answers
   `503 KEYS_NOT_CONFIGURED` instead of `500`.
 - **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
@@ -33,6 +39,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Upgrade
 - Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`. Re-apply
   `packages/database/migrations/rls-policies.sql` after it.
+- Migration `0095` adds a unique index on installed extensions (`site_id`, `marketplace_slug`). Where a site holds
+  several copies of one marketplace extension, it keeps one (an enabled copy first, then the oldest) and deletes the rest.
+- `GET /marketplace/submissions` returns at most 100 rows per request; read further pages with `page`.
 
 ## [2.6.1] - 2026-12-25
 

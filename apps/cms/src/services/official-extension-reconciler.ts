@@ -93,7 +93,7 @@ export async function reconcileOfficialExtensions(
         continue;
       }
 
-      await db.insert(extensions).values({
+      const inserted = await db.insert(extensions).values({
         siteId,
         key: extensionKey(source.name),
         name: source.name,
@@ -113,7 +113,15 @@ export async function reconcileOfficialExtensions(
         publisherKeyId: source.publisherKeyId,
         publisher: source.publisher,
         marketplaceSlug: source.marketplaceSlug,
-      });
+      })
+        // A concurrent reconcile or a manual install of the slug got there
+        // first (unique index `extensions_site_marketplace_slug_uq`).
+        .onConflictDoNothing()
+        .returning({ id: extensions.id });
+      if (inserted.length === 0) {
+        skipped += 1;
+        continue;
+      }
       installed += 1;
     } catch (err) {
       log.error(`${LOG_PREFIX}: ${entry.name} errored — skipped`, err);

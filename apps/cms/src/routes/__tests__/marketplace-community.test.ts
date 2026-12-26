@@ -250,6 +250,44 @@ describe('marketplace community submission', () => {
     expect(res.status).toBe(409);
   });
 
+  it('caps the submissions one user has waiting for review', async () => {
+    const waiting = Array.from({ length: 10 }, (_, i) => ({
+      id: `sub_${i}`,
+      siteId: null,
+      marketplaceSlug: `other-${i}`,
+      submissionStatus: 'pending',
+      submittedBy: 'user_1',
+      publishedAt: null,
+    }));
+    const state: State = { extensions: waiting, votes: [] };
+    const res = await buildApp(state, 'user_1').request('/api/v1/marketplace/submit', {
+      method: 'POST',
+      body: JSON.stringify(validBody),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    expect(res.status).toBe(429);
+    const body = (await res.json()) as { errors: Array<{ code: string }> };
+    expect(body.errors[0]?.code).toBe('SUBMISSION_LIMIT');
+    expect(state.extensions).toHaveLength(10);
+  });
+
+  it.each([
+    ['bundleUrl', { bundleUrl: `https://cdn.example/${'a'.repeat(2100)}.js` }],
+    ['repositoryUrl', { repositoryUrl: `https://git.example/${'a'.repeat(2100)}` }],
+    ['a capability', { capabilities: ['x'.repeat(101)] }],
+    ['the capability list', { capabilities: Array.from({ length: 51 }, (_, i) => `cap:${i}`) }],
+    ['the slug', { marketplaceSlug: 'a'.repeat(101) }],
+  ])('rejects an oversized %s', async (_label, patch) => {
+    const state: State = { extensions: [], votes: [] };
+    const res = await buildApp(state, 'user_1').request('/api/v1/marketplace/submit', {
+      method: 'POST',
+      body: JSON.stringify({ ...validBody, ...patch }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    expect(res.status).toBe(400);
+    expect(state.extensions).toEqual([]);
+  });
+
   it('validates the payload', async () => {
     const app = buildApp({ extensions: [], votes: [] }, 'user_1');
     const res = await app.request('/api/v1/marketplace/submit', {

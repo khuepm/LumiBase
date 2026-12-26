@@ -1,14 +1,14 @@
 ---
-version: 8
-lastUpdated: 2026-12-25T06:33:27.336Z
+version: 9
+lastUpdated: 2026-12-26T16:43:40.805Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 47f2570a5861583a
+sourceHash: e61e431d59d176f7
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T06:33:27.336Z
-codeVerifiedHash: 47f2570a5861583a
-codeVerifiedClaims: 34
+codeVerified: 2026-12-26T16:43:40.805Z
+codeVerifiedHash: e61e431d59d176f7
+codeVerifiedClaims: 36
 ---
 
 # Marketplace for Extensions
@@ -86,7 +86,7 @@ POST   /api/v1/marketplace/extensions/:slug/vote       Upvote (auth; idempotent)
 DELETE /api/v1/marketplace/extensions/:slug/vote       Remove upvote (auth)
 POST   /api/v1/marketplace/publish                 Publish an uploaded (signed) extension
 POST   /api/v1/marketplace/submit                  Community-submit an extension for review (auth)
-GET    /api/v1/marketplace/submissions?status=     List submissions for moderation (extensions:configure)
+GET    /api/v1/marketplace/submissions?status=&published=&page=&perPage=   List submissions for moderation (extensions:configure)
 POST   /api/v1/marketplace/submissions/:id/review  Approve / reject a submission (extensions:configure)
 ```
 
@@ -126,6 +126,17 @@ unpublished, it never appears in the public catalog until a moderator approves
 it (`/submissions/:id/review`) **and** a signed bundle is published via
 `/publish`. Moderation endpoints require the `extensions:configure` permission.
 
+Limits of `/submit`: a slug of at most 100 characters, `bundleUrl` and `repositoryUrl` of at most
+2048 characters, at most 50 capabilities of at most 100 characters each. An account has
+at most 10 submissions waiting for review; the next one answers
+`429 SUBMISSION_LIMIT` until a moderator approves or rejects one.
+
+`GET /submissions` answers a page at a time, newest first: `status` is `pending` (the
+default), `approved` or `rejected` (any other value answers `400`); `published=false` keeps
+only rows that are not published yet, `published=true` only published ones; `page` starts at 1,
+`perPage` defaults to 50 and is capped at 100. The response carries a `meta` with `page`, `perPage`, `total`
+and `totalPages`.
+
 ## Verification flow
 
 On `POST /install`:
@@ -137,7 +148,7 @@ On `POST /install`:
 5. On failure → reject the install, do not mount: `400 SIGNATURE_INVALID` with the reason, or `400 BUNDLE_UNAVAILABLE` when the bundle could not be downloaded, so the signature was never checked (try again later).
 6. On success → write the extension to the DB for the current `siteId` with `enabled: false` by default; the admin enables it manually.
 
-The version installed is the newest published one for the slug. A site holds one copy of an extension: a second install answers `409 ALREADY_INSTALLED`.
+The version installed is the newest published one for the slug. A site holds one copy of an extension: a second install answers `409 ALREADY_INSTALLED`. The unique index `extensions_site_marketplace_slug_uq` on `(site_id, marketplace_slug)` (migration `0095`) guarantees it even when two installs run at the same time.
 
 ## Publish flow
 
@@ -147,6 +158,11 @@ The version installed is the newest published one for the slug. A site holds one
 - The exact SHA-256 hex.
 - A signature + `publisherKeyId`.
 - A unique slug + `publisher` info.
+
+A slug belongs to the publisher that published it. Once a slug has a published version, `/publish` answers `409 SLUG_TAKEN` unless the new version comes from the same publisher:
+
+- Published versions with a verified signature: the new signature must verify too, with the same `publisherKeyId`, or with a non-revoked key registered in `lumibase_publisher_keys` under the same `publisher` (key rotation).
+- Published versions that were never verified (only with `LUMIBASE_EXT_SIGNATURE_POLICY=warn`): the row being published must have the same `submittedBy`.
 
 Only a moderator with the `extensions:configure` permission is allowed — the same gate as `/submissions/:id/review`, since publishing writes the shared global catalog every tenant reads.
 
