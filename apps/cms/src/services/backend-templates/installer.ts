@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, lt, notInArray } from 'drizzle-orm';
 import { batchForOpenSites, type SiteWorkGate } from '../../platform/tenant-state';
 import {
   auditLog,
@@ -19,6 +19,7 @@ import { SchemaService, SchemaServiceError, type CollectionInput, type FieldInpu
 import { AuditLogger } from '../../modules/audit/logger';
 import { invalidateDeliverTag } from '../content-invalidation';
 import { CDC_DISPATCH_QUEUE } from '../../modules/cdc/change-feed/dispatcher';
+import { schemaWriteLockSql } from '../schema-write-lock';
 import { PlanError, bindingMismatches, schemaFingerprint, type PlanRow } from './planner';
 import { siteScopeWhere, type SiteScope } from '../../platform/site-scope';
 
@@ -209,7 +210,9 @@ export class BackendTemplateInstaller {
     let staleMark: 'expired' | 'invalidated' | null = null;
     try {
       const outcome = await db.transaction(async (tx) => {
-        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`backend-template-install:${this.deps.siteId}`}))`);
+        // Exclusive: ordinary schema writes hold it shared (#1366), so none can
+        // commit between the fingerprint re-check below and this commit.
+        await tx.execute(schemaWriteLockSql(this.deps.siteId, 'exclusive'));
         await this.deps.onStep?.('locked');
 
         // A duplicate that waited for the lock finds the committed install.

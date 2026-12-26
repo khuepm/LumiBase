@@ -50,7 +50,9 @@ Test files, abbreviated below:
 `apps/cms/src/services/backend-templates/__tests__/<name>.db.integration.test.ts`
 (`isolation` = `tenant-isolation`), `mcp` =
 `apps/cms/src/routes/__tests__/backend-templates-mcp.db.integration.test.ts`,
-`studio` = `apps/studio/src/modules/data-model/templates/__tests__/templates-page.test.tsx`.
+`studio` = `apps/studio/src/modules/data-model/templates/__tests__/templates-page.test.tsx`,
+`lock` = `apps/cms/src/services/backend-templates/__tests__/install-lock.db.integration.test.ts`,
+`live` = `apps/cms/src/__tests__/backend-templates-live.e2e.test.ts`.
 
 | AC | Status | Evidence |
 |---|---|---|
@@ -70,7 +72,7 @@ Test files, abbreviated below:
 | BT09-AC04 | pass | rollback `installer` AC01; duplicate/concurrent `installer` AC03; stale/replayed approval `mcp` AC04–AC05; unsupported runtime `planner` AC06 and `installer`; namespace conflict `planner` AC03 |
 | BT09-AC05 | pass | Migration rehearsal below |
 | BT09-AC06 | pass | `docs/{en,vi}/tutorials/backend-template-blog.md` and `docs/{en,vi}/features/backend-templates.md`. Both are stamped `--verified` (code references checked). The `wordpress-alike` compatibility range is a real range (`>=2.1.0 <3.0.0`), not a placeholder |
-| BT09-AC07 | **pending sign-off** | Checklist below. Every BT01–BT08 AC has evidence, except the blocked parts of BT07-AC02/AC03 and the real-browser part of BT08 |
+| BT09-AC07 | **evidence complete, awaiting reviewer sign-off** | Checklist below. Every BT01–BT08 AC has evidence; BT07-AC02/AC03 were unblocked (B240–B242). The gaps found in the #900 audit (#1366) are closed: install → content → uninstall runs against the live CMS (`live`), and ordinary schema writes are serialised with installs (`lock`), see "Concurrency and live CMS (#1366)" below. The sign-off box stays for a human reviewer |
 | BT10 | **future** | Not implemented and not a v1 blocker. Installations record a `baseline` for a future upgrade planner |
 
 ## Migration rehearsal (BT09-AC05)
@@ -111,6 +113,8 @@ Run on 2026-11-19 against PostgreSQL 16.15:
 - [x] BT07-AC02/AC03 unblocked: B240, B241, B242 fixed in LumiBase Core (`services/item-integrity.ts`), a dependency of this epic.
 - [x] Real-browser E2E for the Studio install review (BT08), Chromium. It runs against a stateful fake of the template API, not a live CMS; the server side of the same rules is covered on PostgreSQL by the DB suites.
 - [x] Epic #900 review P1s closed (2026-11-29), see below.
+- [x] Live-CMS E2E, install → content → uninstall (#1366): `live`, CI job "E2E golden path". Local run below.
+- [x] Schema writes during an install are serialised with it (#1366): `lock`. Local run below.
 - [ ] Reviewer sign-off.
 
 ## Review P1s (2026-11-29)
@@ -123,3 +127,84 @@ The epic review raised four P1s. Each is fixed on the stacked branch after synci
 | Crash recovery (BT04): effects lost if the worker dies after commit | Success audit and CDC outbox rows in the transaction; cache invalidation and the dispatch nudge owed durably (`effects_completed_at`), paid by a retry of the same install or by `backend-template-effects-sweep` (5 min, Docker + Workers) | `installer` "crash between commit and effects", "the reconcile sweep pays owed effects", "a failed effect leaves the debt"; `cloudflare-cron-parity` |
 | Data integrity (BT07): B240 unique, B241 m2o target, B242 defaults | Core fix in `ItemService` via `services/item-integrity.ts`, all write paths | `wordpress` BT07-AC02/AC03, `item-integrity.test.ts`; two older fixtures that wrote dangling references were corrected (`dependents-service`, `editorial-ux`) |
 | Studio recovery (BT08): plan id only in React state; site-switch race; no real-browser E2E | Pending install in `sessionStorage` (Resume = same plan + key + target), preview restored from the target site, page keyed by the live active site with late results dropped; Chromium e2e | `studio` "reload recovery and site switches" (5 cases); `backend-templates.e2e.mjs` (4 cases) |
+
+## Concurrency and live CMS (#1366, 2026-12-26)
+
+Gaps from the audit of the closed epic (plan G8), each with a test.
+
+### Schema writes during an install (`lock`)
+
+**Question.** The installer re-checks the target fingerprint under
+`pg_advisory_xact_lock('backend-template-install:<site>')`. Ordinary
+`SchemaService` writes did not take that lock. Can a write made during an
+install leave an inconsistent result, despite the re-check and
+`NAME_CONFLICT`?
+
+**Answer: yes.** The re-check is only as good as the lock behind it. The test
+parks the install transaction after a step (after the re-check) and runs a
+schema write on another connection. On the code before the fix, 4 of 6 cases
+failed:
+
+| Race (write during the install) | Before the fix | After |
+|---|---|---|
+| Unrelated field on an existing collection | Committed inside the install's window. The install then committed on a schema that no longer matched its approved `targetFingerprint` | Waits for the install, then commits |
+| Unrelated new collection | Same | Same |
+| Collection with a name the install is creating | Raw `23505` unique violation (a `500` over HTTP), not `409` | `409 COLLECTION_EXISTS`. One `writers`, the template's |
+| Field on a collection the install is creating | `404 NOT_FOUND` while the install was still open | Waits, then succeeds on the committed collection |
+| Write that commits before the install | `STALE_PLAN`, nothing written (passed already) | Same |
+| Six concurrent writes and one install | Typed outcomes, no duplicate names (passed already) | Same |
+
+**Fix.** `apps/cms/src/services/schema-write-lock.ts` is the shared helper. It
+keeps the installer's original key and hash. The installer holds the lock
+**exclusive**. Every `SchemaService` write holds it **shared**, in its own
+transaction (a savepoint inside the installer's own transaction). This covers
+create, update and delete of collections, fields and relations, as well as
+form layout and schema apply. Schema writes stay concurrent with each other.
+None commits inside an install, and an install waits for writes already in
+flight. Pure validation still runs before any database access. Cache
+invalidations are replayed after the transaction, and CDC dispatch nudges
+wait for the commit. Drivers without transactions (D1, mocks) run as before.
+
+### Live CMS (`live`)
+
+The real Hono `app` with every middleware layer, a real login, PostgreSQL and
+Redis (docker runtime), over HTTP. The steps:
+
+1. Setup.
+2. Plan the official `wordpress-alike` with the `wp_` prefix.
+3. Install, then replay the same key (`200`, `replayed: true`).
+4. Create an author and a published post. The required-field and m2o rules
+   are enforced: `400` without a title and `400` for a dangling author.
+5. Uninstall: delete the template's relations, then its 8 collections,
+   through the schema API.
+
+The CMS has no destructive uninstall verb, by design (requirements: no
+destructive rollback claim). So the E2E uninstalls through the ordinary
+schema API.
+
+After the uninstall:
+
+- only the pre-existing `notes` collection and its item remain;
+- the template's items are gone from the database;
+- a new plan has the pre-install `targetFingerprint` and no conflicts;
+- the installation record stays as provenance.
+
+CI: the job "E2E golden path" (`.github/workflows/ci.yml`) has a new step,
+"Run backend templates live E2E", on Postgres 16 and Redis 7 services.
+
+### Local run (2026-12-26)
+
+Run on Node v22.24.0, pnpm 9.12.0, PostgreSQL 16.16 and Redis (local server).
+The database was `lumibase_test`, migrated to head (95 migrations).
+
+```bash
+pnpm -F @lumibase/cms exec vitest run src/services/backend-templates/__tests__/install-lock.db.integration.test.ts
+#   before the fix: 4 failed | 2 passed (6). After: 6 passed (6)
+pnpm -F @lumibase/cms exec vitest run src/services/backend-templates \
+  src/routes/__tests__/backend-templates-mcp.db.integration.test.ts   # 8 files, 63 passed, 0 skipped
+LUMIBASE_RUNTIME=docker LUMIBASE_ENV=development JWT_SECRET=… REDIS_URL=redis://localhost:6379 \
+  pnpm -F @lumibase/cms exec vitest run src/__tests__/backend-templates-live.e2e.test.ts   # 1 passed
+#   golden-path → live → golden-path in sequence on one DB: 1 passed each
+pnpm -F @lumibase/cms exec vitest run    # without DATABASE_URL: 9894 passed, 1990 skipped, 0 failed
+```
+

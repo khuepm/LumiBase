@@ -211,6 +211,13 @@ jobs:
       - name: Run golden-path E2E
         run: pnpm --filter @lumibase/cms exec vitest --run src/__tests__/golden-path.e2e.test.ts
 
+      # Epic #900 / #1366 (BT09-AC07): backend templates against the live
+      # app — plan → install (+ replay) → content → uninstall back to the
+      # pre-install fingerprint. Own step: it runs setup itself and resets
+      # the instance afterwards, like the golden path.
+      - name: Run backend templates live E2E (install → content → uninstall)
+        run: pnpm --filter @lumibase/cms exec vitest --run src/__tests__/backend-templates-live.e2e.test.ts
+
       # v1 release criteria §4: the 0.x → 1.0 upgrade path must be tested for
       # real, not verified by hand. Seeds a pre-policy (0.6.x-shape) RBAC
       # fixture and runs the actual role→policy backfill + documented
