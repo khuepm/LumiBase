@@ -1,7 +1,7 @@
 import type { TypegenCollection, TypegenManifest } from '../typegen-service';
 import type { AccessView, CollectionAccess } from './openapi-access';
 import type { OpenApiRealm } from './openapi-config';
-import { fieldSchema, type FieldSchemaContext, type JsonSchema } from './field-schema';
+import { VALUE_SCHEMAS, fieldSchema, type FieldSchemaContext, type JsonSchema, type ValueSchemaName } from './field-schema';
 
 /**
  * Live OpenAPI 3.1 document for one site, as seen by one caller (#745).
@@ -73,6 +73,12 @@ export function generateOpenApiDocument(input: GenerateOpenApiInput): OpenApiDoc
     const base = bases.get(name);
     return base ? `#/components/schemas/${base}.Projection` : null;
   };
+  // Block data (#748) follows the same rule: a template's fields are named
+  // only when the caller can read the template collection.
+  const fieldsRef = (name: string): string | null => {
+    const base = bases.get(name);
+    return base ? `#/components/schemas/${base}.Fields` : null;
+  };
 
   const schemas: Record<string, JsonSchema> = {
     ErrorObject: {
@@ -104,11 +110,14 @@ export function generateOpenApiDocument(input: GenerateOpenApiInput): OpenApiDoc
       collection,
       readDecrypted: collectionAccess.readDecrypted,
       projectionRef,
+      fieldsRef,
       primaryKeySchema,
     };
     addCollectionSchemas(schemas, collection, collectionAccess, base, ctx);
     addCollectionPaths(paths, collection, collectionAccess, base, primaryKeySchema(collection.name));
   }
+
+  addValueSchemas(schemas);
 
   paths['/deliver/page/{site_id}/{slug}'] = {
     get: {
@@ -167,6 +176,27 @@ export function generateOpenApiDocument(input: GenerateOpenApiInput): OpenApiDoc
     },
     'x-lumibase': { site: siteId, realm, schemaVersion },
   };
+}
+
+const VALUE_REF = /"#\/components\/schemas\/([A-Za-z]+)"/g;
+
+/**
+ * Add the shared value schemas (`ZonedDateTime`, `ZonedDateTimeInput`,
+ * `RichTextDocument` and its node types) that the document references,
+ * transitively, and nothing else: a site with no rich-text field gets no
+ * rich-text components.
+ */
+function addValueSchemas(schemas: Record<string, JsonSchema>): void {
+  const pending = [JSON.stringify(schemas)];
+  while (pending.length > 0) {
+    const text = pending.pop() as string;
+    for (const [, name] of text.matchAll(VALUE_REF)) {
+      if (!name || name in schemas || !Object.hasOwn(VALUE_SCHEMAS, name)) continue;
+      const schema = VALUE_SCHEMAS[name as ValueSchemaName];
+      schemas[name] = schema;
+      pending.push(JSON.stringify(schema));
+    }
+  }
 }
 
 function addCollectionSchemas(

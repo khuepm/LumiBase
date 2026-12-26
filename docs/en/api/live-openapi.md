@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-12-04T05:51:17.094Z
-contentHash: 02909e07394254b2
-codeVerified: 2026-12-04T05:51:17.094Z
-codeVerifiedHash: 02909e07394254b2
+version: 4
+lastUpdated: 2026-12-26T20:10:33.326Z
+contentHash: b249be45cda01359
+codeVerified: 2026-12-26T20:10:33.326Z
+codeVerifiedHash: b249be45cda01359
 codeVerifiedClaims: 18
 ---
 
@@ -74,6 +74,8 @@ Per readable collection `<name>`:
 | `<name>.Projection` | Flat shape returned when the request passes `fields=` (system columns in snake_case, relations and files expandable with `rel.*`) |
 | `<name>.CreateInput` / `<name>.UpdateInput` | Request bodies — only when the caller holds `create` / `update` |
 
+Value types shared by many fields are emitted once, and only when a readable field references them: `ZonedDateTime` / `ZonedDateTimeInput` for timezone-aware datetimes, and `RichTextDocument` with its node types (`RichTextBlock`, `RichTextInline`, `RichTextRef`, `RichTextTableRow`, `RichTextMark`) for rich text.
+
 Paths: `/items/<name>` (`GET` list with `fields`, `filter`, `sort`, `limit`, `offset`, `status`, `meta`; `POST` when allowed) and `/items/<name>/{id}` (`GET`; `PATCH`/`DELETE` when allowed), plus the public delivery endpoint `/deliver/page/{site_id}/{slug}` (`locale`/`lang`). Success bodies use `{ data, meta? }`; failures use `{ errors: [...] }`.
 
 Field types map exactly as `lumibase typegen` maps them (`apps/cms/src/services/openapi/field-schema.ts` mirrors `packages/sdk/src/typegen/index.ts`):
@@ -87,8 +89,13 @@ Field types map exactly as `lumibase typegen` maps them (`apps/cms/src/services/
 | `json` | any (`{}`) |
 | `uuid`, `date`, `datetime`, `time`, `timestamp` | `string` with `format` |
 | `geometry` | GeoJSON object |
+| `geopoint` | `{ lat, lng }` object (`lat` −90…90, `lng` −180…180, no other keys) |
+| `richtext` | `$ref` `RichTextDocument` (`{ type: 'doc', version: 1, content }`, recursive) |
+| `blocks` | array of `{ id, type, data }`: one `oneOf` member per `allowedBlocks` template with `type` as a `const`, and `data` a `$ref` to that template's `<template>.Fields` when the caller can read the template (an open object otherwise). `id` is optional on write |
+| `datetime` / `timestamp` with `options.timezone` | `$ref` `ZonedDateTime` (`{ instant, tz, offset }`) on reads; `ZonedDateTimeInput` (`{ instant, tz }`, `{ local, tz, disambiguation? }` or an ISO string) in request bodies |
 | choices (`validation.rules[choices]`) | `enum` |
 | `translatable-text` interface | object of locale → string |
+| translatable `richtext` | object of locale → `RichTextDocument` |
 | `file` / `files` interface | file id / array of file ids (expandable in the projection) |
 | m2o relation | target's primary key (expandable to the target projection when readable) |
 | o2m / m2m alias | array of target primary keys |
@@ -125,7 +132,7 @@ type Post = components['schemas']['posts.Fields'];
 type PostList = paths['/items/posts']['get']['responses'][200]['content']['application/json'];
 ```
 
-The CMS test suite runs exactly this (`apps/cms/src/services/openapi/__tests__/openapi-consumers.test.ts`): it generates types from a document covering every field type and type-checks a consumer against them, and asserts that every scalar field type gets the same TypeScript type from `openapi-typescript` as from `lumibase typegen`. The generated documents are validated against the official OpenAPI 3.1 schema, including property-based runs over random schemas and permission masks that check no hidden field or collection ever appears.
+The CMS test suite runs exactly this (`apps/cms/src/services/openapi/__tests__/openapi-consumers.test.ts`): it generates types from a document covering every field type and type-checks a consumer against them, and asserts that every field type — including `geopoint`, `richtext`, `blocks` and timezone-aware datetimes — gets the same TypeScript type from `openapi-typescript` as from `lumibase typegen`. `field-schema.test.ts` next to it fails when a field type has no schema and would fall back to the untyped `{}` (only `json` is untyped by design). The generated documents are validated against the official OpenAPI 3.1 schema, including property-based runs over random schemas and permission masks that check no hidden field or collection ever appears.
 
 `lumibase typegen` remains the native path (it also emits branded ids and `*Expanded` relation types); the live document is for tools that speak OpenAPI — client generators, Postman, contract tests, API gateways.
 
