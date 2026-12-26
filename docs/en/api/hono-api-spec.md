@@ -1,11 +1,11 @@
 ---
-version: 109
-lastUpdated: 2026-12-25T07:09:16.700Z
+version: 110
+lastUpdated: 2026-12-26T17:35:31.429Z
 sourceLang: en
-contentHash: 86d74cd45dd55278
-codeVerified: 2026-12-25T07:09:16.700Z
-codeVerifiedHash: 86d74cd45dd55278
-codeVerifiedClaims: 974
+contentHash: 92b36211d4d51f97
+codeVerified: 2026-12-26T17:35:31.429Z
+codeVerifiedHash: 92b36211d4d51f97
+codeVerifiedClaims: 976
 ---
 
 # Hono API Specification — LumiBase
@@ -2059,12 +2059,12 @@ Guide: [features/forms.md](../features/forms.md). `:formId` is the id or the key
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET` | `/api/v1/forms/:formId/public` | public | The form as a visitor may see it: fields, consent text and version, thank-you text, human check. No recipients, retention or spam settings. Cacheable when `?site=` names the site. `404` for a draft, `410 FORM_CLOSED` |
-| `POST` | `/api/v1/forms/:formId/submissions` | public | Send an answer: `{ data, consent?, challengeToken?, idempotencyKey?, elapsedMs?, website? }`. `201 { id }`; `422 VALIDATION` with `field` = `data.<name>`; `422 CONSENT_OUTDATED`, `CHALLENGE_FAILED`; `403 ORIGIN_NOT_ALLOWED`; `429 RATE_LIMITED` |
+| `GET` | `/api/v1/forms/:formId/public` | public | The form as a visitor may see it: fields, consent text and version, thank-you text, human check. No recipients, retention or spam settings. Cacheable when `?site=` names the site. `404` for a draft, `410 FORM_CLOSED`; `429 RATE_LIMITED` with `Retry-After` above the read limit per IP |
+| `POST` | `/api/v1/forms/:formId/submissions` | public | Send an answer: `{ data, consent?, challengeToken?, idempotencyKey?, elapsedMs?, website? }`. `201 { id }`; `422 VALIDATION` with `field` = `data.<name>`; `422 CONSENT_OUTDATED`, `CHALLENGE_FAILED`; `403 ORIGIN_NOT_ALLOWED`; `413 PAYLOAD_TOO_LARGE` above `LUMIBASE_FORMS_MAX_BODY_BYTES`; `415 UNSUPPORTED_MEDIA_TYPE` unless JSON; `429 RATE_LIMITED` with `Retry-After` at a limit per IP, form or site; `503 RATE_LIMIT_UNAVAILABLE` when the shared rate limiter cannot count (nothing is stored); `503 CHALLENGE_UNAVAILABLE` |
 | `GET` | `/api/v1/forms` | staff | Forms, with the number of answers per status in `meta.counts` |
-| `POST` | `/api/v1/forms` | staff | Create a form. `409 KEY_TAKEN`; `422 ENCRYPTION_UNAVAILABLE` when it opens with personal questions and no key is configured |
+| `POST` | `/api/v1/forms` | staff | Create a form. `409 KEY_TAKEN`; `422 NOTIFY_RECIPIENT_NOT_ALLOWED` when `settings.notifyEmails` names someone who is not an active Studio user of the site; `422 ENCRYPTION_UNAVAILABLE` when it opens with personal questions and no key is configured |
 | `GET` | `/api/v1/forms/:id` | staff | One form |
-| `PATCH` | `/api/v1/forms/:id` | staff | Change a form. A changed consent text becomes a new version |
+| `PATCH` | `/api/v1/forms/:id` | staff | Change a form. A changed consent text becomes a new version. `422 NOTIFY_RECIPIENT_NOT_ALLOWED` for a newly added recipient who is not an active Studio user of the site |
 | `DELETE` | `/api/v1/forms/:id` | staff | Delete a form and its answers (audited) |
 | `GET` | `/api/v1/forms/:id/submissions` | staff | Answers, newest first: `?status=&from=&to=&cursor=&limit=`. Personal data is `[masked]`; `?reveal=true` needs `read_decrypted` and is audited |
 | `GET` | `/api/v1/forms/:id/submissions/export` | staff | `?format=csv` or `json`, same filters and masking (audited). A large export stops early; continue with `?cursor=` from the header `X-LumiBase-Next-Cursor` |

@@ -152,11 +152,11 @@ describe.skipIf(!hasDbIntegrationUrl)('form submissions — DB integration', () 
     });
     const from = { 'cf-connecting-ip': '198.51.100.7' };
     const post = (o: Parameters<typeof publicApp>[1]) => publicApp(db, { keys: testKeys(), ...o })('POST', '/contact/submissions', { data: DATA }, from);
-    const ip = await post({ rateLimiter: limiter('rl:forms:ip:') });
+    const ip = await post({ rateLimiter: limiter(`rl:${A}:forms:ip:`) });
     expect(ip.status).toBe(429);
     expect(Number(ip.headers.get('retry-after'))).toBeGreaterThan(0);
     expect(seen).toHaveLength(1);
-    expect((await post({ rateLimiter: limiter('rl:forms:form:') })).status).toBe(429);
+    expect((await post({ rateLimiter: limiter(`rl:${A}:forms:form:`) })).status).toBe(429);
     expect(seen.at(-1)).toContain(A);
     // The limits are the control of an anonymous write: without them nothing is stored.
     const broken = { consume: async () => { throw new Error('down'); } };

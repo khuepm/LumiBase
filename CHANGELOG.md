@@ -19,6 +19,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   inbox) and the `lumibase_forms` / `lumibase_form_submissions` permission entries. SDK: `readForm`, `submitForm`,
   `mountForm`, wrappers for Vue, Svelte and Astro, and the `form_embed` block. Migration `0094_forms` (new tables only).
   See ADR-870.
+  The public write is bounded and fails closed: limits per IP, form and site (day, hour, a separate part for stored
+  spam), a 64 KiB body, `503` without a shared rate limiter (`REDIS_URL`, or the `PAGEVIEW_COUNTER` binding on
+  Workers). Notification email goes to active Studio users of the site only, at most 60 answers an hour per form and
+  500 recipients a day per site (`FORMS_NOTIFY_MAILS_PER_DAY`). Migration `0095_form_submission_routing_state` adds
+  three columns to `lumibase_form_submissions`.
+  **Upgrade note for deployments that ran the epic branch:** a recipient that is not a Studio user of the site (a shared
+  mailbox such as `sales@…`) stays on the form but no longer gets email, and behind a reverse proxy
+  `LUMIBASE_TRUSTED_PROXIES` must list it for the per-IP limits to see visitors.
 
 ## [2.6.0] - 2026-12-24
 

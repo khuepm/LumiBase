@@ -50,7 +50,7 @@
     "after": "After sending",
     "success": "Message to show",
     "redirect": "Or go to this address",
-    "notify": "Email these people about new answers (one per line; active users of this site only)",
+    "notify": "Email these people about new answers (one per line; active Studio users of this site only)",
     "notifyHint": "Only staff can change this list. Personal data is hidden in the email.",
     "protection": "Spam and privacy",
     "spamAction": "When an answer looks automated",

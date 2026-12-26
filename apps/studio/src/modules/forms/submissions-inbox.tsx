@@ -195,6 +195,7 @@ function Detail({ row, labels, rights, busy, onStatus, onDelete, t }: DetailProp
       {known ? (
         <p className={cn('text-xs text-muted-foreground', row.notify.status === 'failed' && 'text-destructive')}>{t(`inbox.notify.${row.notify.status}`, { error: row.notify.error ?? '' })}</p>
       ) : null}
+      {row.notify.status === 'sent' && row.notify.error ? <p className="text-xs text-destructive">{row.notify.error}</p> : null}
       <div className="flex flex-wrap gap-2">
         {rights.update && row.status === 'received' ? (
           <button type="button" className={button} disabled={busy} onClick={() => onStatus('processed')}>

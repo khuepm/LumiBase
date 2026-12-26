@@ -87,12 +87,18 @@ export const formSubmissions = pgTable(
     ipHash: text('ip_hash'),
     userAgentHash: text('user_agent_hash'),
     idempotencyKey: text('idempotency_key'),
-    /** When the feed event and flows were dispatched; `null` = still to do (or spam). */
+    /** When the feed event and flows were dispatched, or given up (flag `dispatch_failed`); `null` = still to do (or spam). */
     dispatchedAt: timestamp('dispatched_at', { withTimezone: true }),
     /** `none` | `pending` | `sent` | `failed` | `suppressed` (over the hourly limit; never retried). */
     notifyStatus: text('notify_status').default('none').notNull(),
     notifyAttempts: integer('notify_attempts').default(0).notNull(),
     notifyError: text('notify_error'),
+    /** Recipients the notification has reached, as SHA-256 of the address: a retry leaves them out. */
+    notifiedRecipients: text('notified_recipients').array().default(sql`'{}'::text[]`).notNull(),
+    /** Times a worker took this row to dispatch the event and the flows; counted when it is claimed. */
+    dispatchAttempts: integer('dispatch_attempts').default(0).notNull(),
+    /** When the Change Feed event was written, so a retry of the flows does not write it again. */
+    feedWrittenAt: timestamp('feed_written_at', { withTimezone: true }),
     /** Not routed before this time: a lease while a worker holds it, then the retry delay. */
     routeAfter: timestamp('route_after', { withTimezone: true }).defaultNow().notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-12-26T16:52:54.498Z
+version: 4
+lastUpdated: 2026-12-26T17:35:29.968Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 03002f9439417a7f
+sourceHash: 13e527d5d3a937fe
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T16:52:54.498Z
-codeVerifiedHash: 03002f9439417a7f
+codeVerified: 2026-12-26T17:35:29.968Z
+codeVerifiedHash: 13e527d5d3a937fe
 codeVerifiedClaims: 34
 ---
 
@@ -123,51 +123,70 @@ Mỗi câu trả lời đi qua các bước kiểm tra sau, theo thứ tự:
 4. Một ô ẩn chỉ có script mới điền, và thời gian điền biểu mẫu. Câu trả lời bị bắt vẫn nhận `201`, nên bot
    không biết gì. Nó được giữ trong mục **Spam** hoặc bỏ đi, tuỳ biểu mẫu.
 5. Với câu trả lời sắp được lưu: giới hạn theo biểu mẫu (`LUMIBASE_FORMS_FORM_RATE_LIMIT`, 300 mỗi
-   phút), rồi giới hạn theo site và theo ngày (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, 5000, trong đó một địa
-   chỉ IP dùng được một phần mười). Câu trả lời trượt một bước ở trên không lấy gì từ các giới hạn này.
+   phút), rồi các giới hạn của site (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, 5000 mỗi ngày). Câu trả lời
+   trượt một bước ở trên không lấy gì từ các giới hạn này.
 
 Client không báo thời gian điền thì không bị đánh dấu spam vì lý do đó.
 
 | Giới hạn | Mặc định | Giới hạn cái gì | Khi rate limiter không hoạt động |
 |---|---|---|---|
-| `LUMIBASE_FORMS_RATE_LIMIT` | 20 | Số lần gửi mỗi phút từ một địa chỉ IP | từ chối, `503` |
+| `LUMIBASE_FORMS_RATE_LIMIT` | 20 | Số lần gửi mỗi phút từ một địa chỉ IP tới một site | từ chối, `503` |
 | `LUMIBASE_FORMS_FORM_RATE_LIMIT` | 300 | Số câu trả lời được lưu mỗi phút cho một biểu mẫu | từ chối, `503` |
-| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | 5000 | Số câu trả lời được lưu mỗi ngày cho một site; một địa chỉ IP dùng được một phần mười | từ chối, `503` |
+| `LUMIBASE_FORMS_SITE_DAILY_LIMIT` | 5000 | Số câu trả lời được lưu mỗi ngày cho một site. Một địa chỉ IP dùng được một phần mười, một giờ dùng được một phần tư, và spam được lưu có một phần năm tính riêng | từ chối, `503` |
 | `LUMIBASE_FORMS_MAX_BODY_BYTES` | 65536 | Kích thước một câu trả lời; vượt quá thì `413` | không áp dụng |
 | `LUMIBASE_FORMS_READ_RATE_LIMIT` | 120 | Số lần đọc một biểu mẫu công khai mỗi phút từ một địa chỉ IP | cho qua |
 | `LUMIBASE_FORMS_NOTIFY_HOURLY_LIMIT` | 60 | Số email mỗi giờ cho một biểu mẫu | vẫn gửi |
 | `FORMS_NOTIFY_MAILS_PER_DAY` | 500 | Số người nhận mỗi ngày mà email của một site tới được | không gửi |
 
 - Các giới hạn của đường ghi là fail closed: khi không liên lạc được rate limiter, hoặc nó chỉ đếm trong
-  bộ nhớ của một instance, câu trả lời là `503 RATE_LIMIT_UNAVAILABLE` và không có gì được lưu.
-- Khi bản cài không xác định được địa chỉ IP của khách (proxy không nằm trong
-  `LUMIBASE_TRUSTED_PROXIES`), các giới hạn theo địa chỉ IP không áp dụng và không có bucket dùng chung
-  nào thay thế. Khi đó giới hạn theo biểu mẫu được lấy trước bước xác minh là người, nên request rác có
-  thể giữ biểu mẫu đó ở `429`. Hãy khai báo proxy của bạn để tránh điều này.
+  bộ nhớ của một instance, câu trả lời là `503 RATE_LIMIT_UNAVAILABLE` và không có gì được lưu. Limiter
+  cần Redis (`REDIS_URL`) trên Docker và binding Durable Object `PAGEVIEW_COUNTER` trên Cloudflare
+  Workers; một `wrangler.toml` thiếu binding đó sẽ trả `503` cho mọi lần gửi.
+- **Giới hạn của một site có thể bị dùng để chống lại chính nó.** Chúng giới hạn lượng dữ liệu một khách
+  ẩn danh buộc site phải lưu, và ai làm đầy chúng thì chặn khách thật: `429` cho tới khi hết giờ hoặc hết
+  ngày. Ba địa chỉ, hoặc một địa chỉ khi bản cài không phân biệt được khách, là đủ để làm đầy một giờ.
+  Phần theo giờ có nghĩa là site bị flood có chỗ trở lại sau mỗi giờ và mất ít nhất bốn giờ mới hết
+  ngày; spam được lưu không tính vào phần của câu trả lời thật và bị bỏ âm thầm khi vượt phần riêng của
+  nó. Khi một giới hạn của site bị chạm, audit log nhận `form_submission_limit_reached` một lần mỗi
+  giờ hoặc mỗi ngày. Chỉ bước xác minh là người mới chặn được kẻ gửi quyết tâm: hãy bật nó cho biểu mẫu
+  quan trọng, và tăng `LUMIBASE_FORMS_SITE_DAILY_LIMIT` cho site có lưu lượng hợp lệ lớn.
+- **Sau reverse proxy, hãy khai báo nó trong `LUMIBASE_TRUSTED_PROXIES`.** Trên Docker, địa chỉ client là
+  peer của kết nối, trừ khi peer đó là một proxy đã khai báo. Một proxy chưa khai báo có địa chỉ private
+  hoặc loopback không bị tính là khách: khi đó các giới hạn theo địa chỉ IP tắt, giới hạn theo biểu mẫu
+  được lấy trước bước xác minh là người, nên request rác có thể giữ biểu mẫu đó ở `429`, và log ghi
+  điều này một lần. Một proxy chưa khai báo có địa chỉ public thì không phân biệt được với khách: mọi
+  khách khi đó dùng chung giới hạn của nó, 20 mỗi phút và một phần mười của ngày cho mỗi site.
 - Kẻ tấn công có nhiều địa chỉ có thể dùng hết giới hạn của một biểu mẫu không có bước xác minh là người,
-  và khách thật sẽ nhận `429` cho tới khi giới hạn đặt lại. Hãy bật bước xác minh cho biểu mẫu quan trọng.
+  và khách thật sẽ nhận `429` cho tới khi giới hạn đặt lại.
 
 ## 4. Điều gì xảy ra với câu trả lời
 
 Khách truy cập nhận phản hồi trước. Sau đó, một lần cho mỗi câu trả lời không phải spam:
 
 - **Email** tới những người ghi trên biểu mẫu. Chỉ nhân viên sửa được danh sách đó, dữ liệu cá nhân bị ẩn
-  trong thư, và địa chỉ đã từ chối nhận thư được bỏ qua. Người nhận phải là người dùng đang hoạt động của
-  site: lưu một địa chỉ khác sẽ nhận `422 NOTIFY_RECIPIENT_NOT_ALLOWED`, và người đã rời site bị bỏ ra
-  khi email được gửi. Mỗi câu trả lời gửi một email cho từng người nhận. Mỗi giờ tối đa 60 câu trả lời
+  trong thư, và địa chỉ đã từ chối nhận thư được bỏ qua. Người nhận phải là nhân viên của site: người
+  dùng đang hoạt động và đăng nhập được Studio ở đó. Thành viên của website thì không. Thêm một địa chỉ khác
+  sẽ nhận `422 NOTIFY_RECIPIENT_NOT_ALLOWED`; người nhận không còn là nhân viên thì không nhận email, và
+  hộp thư cho biết bao nhiêu người bị bỏ ra. Mỗi câu trả lời gửi một email cho từng người nhận. Mỗi giờ tối đa 60 câu trả lời
   gửi email cho một biểu mẫu, và email của một site tới tối đa 500 người nhận mỗi ngày
   (`FORMS_NOTIFY_MAILS_PER_DAY`; `0` là không gửi); các câu trả lời vượt mức vẫn vào hộp thư với trạng
-  thái email `suppressed`. Khi không đếm được số người nhận thì không email nào được gửi. Email lỗi được
-  thử năm lần, chỉ cho những người nhận chưa nhận được, và hộp thư hiện lỗi.
+  thái email `suppressed`, và audit log nhận `form_notifications_suppressed` một lần cho mỗi biểu mẫu mỗi giờ hoặc
+  mỗi site mỗi ngày. Khi không đếm được số người nhận thì không email nào được gửi. Email lỗi được thử năm
+  lần, chỉ cho những người nhận chưa nhận được, và hộp thư hiện lỗi.
+
+  > **Nâng cấp biểu mẫu đã lưu trước quy tắc này.** Hộp thư dùng chung hay địa chỉ nào khác không phải
+  > người dùng Studio của site (`sales@…`) vẫn nằm trên biểu mẫu và lưu lại được, nhưng không còn nhận
+  > email. Hiện chưa có allow-list cho các địa chỉ như vậy: hãy tạo một người dùng Studio cho hộp thư đó,
+  > hoặc chuyển tiếp từ một người dùng.
 - **Flow** có trigger *Form submission* sẽ chạy. Lần chạy thấy `event.form.key` và `event.data`, với dữ
   liệu cá nhân là `[masked]`. Sau sự cố, một flow có thể chạy hai lần cho cùng một câu trả lời; dùng
   `event.submissionId` để nhận ra. Xem [Flows](./flows-automation.md).
 - **Change Feed** nhận một event `form.submission.created`. Webhook hoặc pull consumer chỉ nhận được khi
   ghi `form:<key>` trong danh sách collection của mình. Xem [Change Feed](./cdc-change-feed.md).
 
-Flow và event được thử năm lần, cách nhau năm phút. Sau đó câu trả lời được đánh dấu
-`dispatch_failed` trong hộp thư, audit log nhận `form_submission_dispatch_failed`, và email vẫn
-được gửi.
+Flow và event được thử năm lần, cách nhau năm phút; một lần thử được tính từ lúc worker
+nhận câu trả lời, kể cả khi worker đó chết. Sau đó câu trả lời được đánh dấu `dispatch_failed` trong
+hộp thư, audit log nhận `form_submission_dispatch_failed`, và email vẫn được gửi.
 
 Spam không kích hoạt gì trong số này. Chọn **Không phải spam** trong hộp thư sẽ chạy bù. Câu trả lời trong
 một [môi trường nội dung](./content-environments.md) không khởi động flow hay event nào, và chỉ gửi email

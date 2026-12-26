@@ -2,6 +2,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { userSites, users, type Database } from '@lumibase/database';
 import type { CacheProvider } from '@lumibase/runtime';
 import { readBound } from '../../services/decision-provider';
+import { PermissionService } from '../../services/permission-service';
 import { DAY_MS, takeQuotaCounters, type QuotaHold } from '../../services/quota-ledger';
 import { normalizeEmail } from '../login-guard/email-normalize';
 
@@ -9,7 +10,7 @@ import { normalizeEmail } from '../login-guard/email-normalize';
  * Who a form may write to, and how much a site may send (epic #870).
  *
  * An anonymous visitor decides when a notification goes out and staff decide
- * where it goes, so both ends are bounded here: the recipients are people of
+ * where it goes, so both ends are bounded here: the recipients are staff of
  * the site, and the site has a number of notification emails a day, counted in
  * recipients. Without a counter no email leaves.
  */
@@ -23,27 +24,33 @@ export function notifyMailsPerDay(env: Env): number {
 }
 
 /**
- * The addresses among `emails` that belong to an active, non-anonymous user of
- * the site, lower case, in the order given. Public sign-up adds a membership
- * before the address is proven, so a membership alone is not enough.
+ * The addresses among `emails` that belong to staff of the site: an active,
+ * non-anonymous user who may sign in to Studio there. Lower case, in the order
+ * given. A member of the website (front-end sign-up, which anyone can do) is
+ * not staff, so a form cannot be pointed at an address a visitor registered.
  */
-export async function siteUserRecipients(db: Database, siteId: string, emails: readonly string[]): Promise<string[]> {
+export async function siteStaffRecipients(db: Database, siteId: string, emails: readonly string[]): Promise<string[]> {
   const wanted = [...new Set(emails.map((e) => normalizeEmail(e)))].filter(Boolean);
   if (wanted.length === 0) return [];
   const address = sql<string>`lower(trim(${users.email}))`;
   const members = await db
-    .select({ address })
+    .select({ address, userId: users.id })
     .from(userSites)
     .innerJoin(users, eq(users.id, userSites.userId))
     .where(and(eq(userSites.siteId, siteId), eq(users.status, 'active'), eq(users.isAnonymous, false), inArray(address, wanted)));
-  const own = new Set(members.map((m) => m.address));
-  return wanted.filter((a) => own.has(a));
+  const staff = new Set<string>();
+  for (const { address: found, userId } of members) {
+    // The same answer Studio gives at its door (`middleware/studio-access.ts`).
+    const bundle = await new PermissionService({ db, ctx: { userId, siteId, roleId: null, ip: null, headers: {} } }).bundle();
+    if (bundle.admin || bundle.appAccess) staff.add(found);
+  }
+  return wanted.filter((a) => staff.has(a));
 }
 
 /** How many of `emails` a form of this site may not write to. */
 export async function refusedRecipientCount(db: Database, siteId: string, emails: readonly string[]): Promise<number> {
   const wanted = new Set(emails.map((e) => normalizeEmail(e)));
-  return wanted.size - (await siteUserRecipients(db, siteId, [...wanted])).length;
+  return wanted.size - (await siteStaffRecipients(db, siteId, [...wanted])).length;
 }
 
 export class NotifyBudgetError extends Error {

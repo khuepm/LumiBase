@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 108
-lastUpdated: 2026-12-25T07:09:16.700Z
+version: 109
+lastUpdated: 2026-12-26T17:35:31.429Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 86d74cd45dd55278
+sourceHash: 92b36211d4d51f97
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T07:09:16.700Z
-codeVerifiedHash: 86d74cd45dd55278
-codeVerifiedClaims: 974
+codeVerified: 2026-12-26T17:35:31.429Z
+codeVerifiedHash: 92b36211d4d51f97
+codeVerifiedClaims: 976
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -1818,12 +1818,12 @@ Hướng dẫn: [features/forms.md](../features/forms.md). `:formId` là id ho�
 
 | Method | Path | Auth | Mô tả |
 |--------|------|------|-------|
-| `GET` | `/api/v1/forms/:formId/public` | public | Biểu mẫu như khách truy cập được thấy: field, nội dung và phiên bản đồng ý, lời cảm ơn, bước xác minh. Không có người nhận, thời hạn lưu giữ hay thiết lập spam. Cache được khi `?site=` ghi tên site. `404` với bản nháp, `410 FORM_CLOSED` |
-| `POST` | `/api/v1/forms/:formId/submissions` | public | Gửi câu trả lời: `{ data, consent?, challengeToken?, idempotencyKey?, elapsedMs?, website? }`. `201 { id }`; `422 VALIDATION` với `field` = `data.<name>`; `422 CONSENT_OUTDATED`, `CHALLENGE_FAILED`; `403 ORIGIN_NOT_ALLOWED`; `429 RATE_LIMITED` |
+| `GET` | `/api/v1/forms/:formId/public` | public | Biểu mẫu như khách truy cập được thấy: field, nội dung và phiên bản đồng ý, lời cảm ơn, bước xác minh. Không có người nhận, thời hạn lưu giữ hay thiết lập spam. Cache được khi `?site=` ghi tên site. `404` với bản nháp, `410 FORM_CLOSED`; `429 RATE_LIMITED` kèm `Retry-After` khi vượt giới hạn đọc theo IP |
+| `POST` | `/api/v1/forms/:formId/submissions` | public | Gửi câu trả lời: `{ data, consent?, challengeToken?, idempotencyKey?, elapsedMs?, website? }`. `201 { id }`; `422 VALIDATION` với `field` = `data.<name>`; `422 CONSENT_OUTDATED`, `CHALLENGE_FAILED`; `403 ORIGIN_NOT_ALLOWED`; `413 PAYLOAD_TOO_LARGE` khi vượt `LUMIBASE_FORMS_MAX_BODY_BYTES`; `415 UNSUPPORTED_MEDIA_TYPE` nếu không phải JSON; `429 RATE_LIMITED` kèm `Retry-After` khi chạm giới hạn theo IP, biểu mẫu hoặc site; `503 RATE_LIMIT_UNAVAILABLE` khi rate limiter dùng chung không đếm được (không có gì được lưu); `503 CHALLENGE_UNAVAILABLE` |
 | `GET` | `/api/v1/forms` | nhân viên | Danh sách biểu mẫu, kèm số câu trả lời theo trạng thái trong `meta.counts` |
-| `POST` | `/api/v1/forms` | nhân viên | Tạo biểu mẫu. `409 KEY_TAKEN`; `422 ENCRYPTION_UNAVAILABLE` khi mở ngay với câu hỏi cá nhân mà chưa cấu hình khoá |
+| `POST` | `/api/v1/forms` | nhân viên | Tạo biểu mẫu. `409 KEY_TAKEN`; `422 NOTIFY_RECIPIENT_NOT_ALLOWED` khi `settings.notifyEmails` ghi người không phải người dùng Studio đang hoạt động của site; `422 ENCRYPTION_UNAVAILABLE` khi mở ngay với câu hỏi cá nhân mà chưa cấu hình khoá |
 | `GET` | `/api/v1/forms/:id` | nhân viên | Một biểu mẫu |
-| `PATCH` | `/api/v1/forms/:id` | nhân viên | Sửa biểu mẫu. Nội dung đồng ý đã sửa trở thành phiên bản mới |
+| `PATCH` | `/api/v1/forms/:id` | nhân viên | Sửa biểu mẫu. Nội dung đồng ý đã sửa trở thành phiên bản mới. `422 NOTIFY_RECIPIENT_NOT_ALLOWED` với người nhận mới thêm không phải người dùng Studio đang hoạt động của site |
 | `DELETE` | `/api/v1/forms/:id` | nhân viên | Xoá biểu mẫu cùng các câu trả lời (có audit) |
 | `GET` | `/api/v1/forms/:id/submissions` | nhân viên | Câu trả lời, mới nhất trước: `?status=&from=&to=&cursor=&limit=`. Dữ liệu cá nhân là `[masked]`; `?reveal=true` cần `read_decrypted` và có audit |
 | `GET` | `/api/v1/forms/:id/submissions/export` | nhân viên | `?format=csv` hoặc `json`, cùng bộ lọc và cách che (có audit). Tệp lớn dừng sớm; lấy tiếp bằng `?cursor=` với giá trị ở header `X-LumiBase-Next-Cursor` |

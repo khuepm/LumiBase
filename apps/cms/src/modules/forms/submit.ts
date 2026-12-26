@@ -50,8 +50,12 @@ export interface SubmitDeps {
   keys?: KeyProvider;
   ipHash: string | null;
   userAgentHash: string | null;
-  /** Throws when the site may not store another submission now. Called once, for a submission about to be stored. */
-  admit(): Promise<void>;
+  /**
+   * Called once, for a submission about to be stored. Throws when the site may
+   * not store another answer now. For spam it answers `false` instead: the
+   * submission is then dropped behind a normal answer.
+   */
+  admit(spam: boolean): Promise<boolean>;
 }
 
 export interface SubmitResult {
@@ -96,7 +100,7 @@ export async function acceptSubmission(deps: SubmitDeps, form: FormDefinition, i
   // A repeat of a stored submission stores nothing, so it takes nothing from the daily limits.
   const repeated = await storedAs(deps, form, input.idempotencyKey);
   if (repeated) return { id: repeated, route: false };
-  await deps.admit();
+  if (!(await deps.admit(spam))) return { id, route: false };
 
   const sealed = await sealAnswers({ db, keys: deps.keys, siteId }, { formId: form.id, submissionId: id, fields: form.fields, data: parsed.data });
   try {

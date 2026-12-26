@@ -16,7 +16,7 @@ import { OutboxWriter } from '../cdc/change-feed/outbox-writer';
 import { SuppressionService } from '../email/suppression';
 import { maskAnswers } from './crypto';
 import { HOUR_S, notifyHourlyLimit } from './limits';
-import { NotifyBudgetError, notifyMailsPerDay, siteUserRecipients, takeNotifyBudget } from './notify-policy';
+import { NotifyBudgetError, notifyMailsPerDay, siteStaffRecipients, takeNotifyBudget } from './notify-policy';
 import { FormService, type FormDefinition } from './service';
 
 /**
@@ -28,7 +28,8 @@ import { FormService, type FormDefinition } from './service';
  * lease ends. So every step runs at least once, and a consumer deduplicates on
  * the submission id. Spam is never claimed. Personal data leaves masked.
  *
- * Neither step is tried for ever. The email has `NOTIFY_MAX_ATTEMPTS`; the event
+ * Neither step is tried for ever, and what a retry must not repeat is kept on
+ * the row. The email has `NOTIFY_MAX_ATTEMPTS`; the event
  * and the flows have `DISPATCH_MAX_ATTEMPTS`, after which the submission gets
  * the flag `dispatch_failed`, an audit entry, and leaves the queue.
  */
@@ -39,17 +40,12 @@ const RETRY_MINUTES = [1, 5, 30, 120];
 /** Tries of the event and the flows of one submission, five minutes apart. */
 export const DISPATCH_MAX_ATTEMPTS = 5;
 export const DISPATCH_FAILED_FLAG = 'dispatch_failed';
-/** Longer than every retry of one submission together. */
-const MEMO_TTL_S = 86_400;
 
 export interface RoutingDeps {
   db: Database;
   emailService: EmailService | null;
   queue?: QueueProvider;
-  /**
-   * Counts the site's notification emails of the day and remembers what a
-   * retry must not repeat. Without it no email is sent.
-   */
+  /** Counts the site's notification emails of the day. Without it no email is sent. */
   cache?: CacheProvider;
   /** Holds back notification emails above `notifyHourlyLimit` per form (`limits.ts`; `0` = no limit, absent = the default). */
   rateLimiter?: RateLimiterProvider;
@@ -76,34 +72,19 @@ function dueWhere(now: Date): SQL {
 async function claim(deps: RoutingDeps, siteId: string, id: string, now: Date): Promise<Row | null> {
   const [row] = await deps.db
     .update(formSubmissions)
-    .set({ routeAfter: new Date(now.getTime() + LEASE_MS) })
+    // A try of the event and the flows is counted here, when the row is taken:
+    // a worker that hangs or dies has used one all the same.
+    .set({
+      routeAfter: new Date(now.getTime() + LEASE_MS),
+      dispatchAttempts: sql`${formSubmissions.dispatchAttempts} + case when ${formSubmissions.dispatchedAt} is null then 1 else 0 end`,
+    })
     .where(and(eq(formSubmissions.siteId, siteId), eq(formSubmissions.id, id), dueWhere(now)))
     .returning();
   return row ?? null;
 }
 
-async function save(deps: RoutingDeps, row: Row, set: Partial<typeof formSubmissions.$inferInsert>): Promise<void> {
-  await deps.db.update(formSubmissions).set(set).where(and(eq(formSubmissions.siteId, row.siteId), eq(formSubmissions.id, row.id)));
-}
-
-/**
- * What an earlier try of this submission left: a list of strings. A cache that
- * is absent or down remembers nothing, and the step runs again.
- */
-async function recall(cache: CacheProvider | undefined, key: string): Promise<string[]> {
-  if (!cache) return [];
-  try {
-    // Some adapters hand back the stored text, some the parsed value.
-    const raw = await cache.get<unknown>(key);
-    const list: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    return Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-async function remember(cache: CacheProvider | undefined, key: string, list: readonly string[]): Promise<void> {
-  await cache?.set(key, JSON.stringify(list), { ttl: MEMO_TTL_S }).catch(() => undefined);
+async function save(deps: RoutingDeps, row: Row, set: Partial<typeof formSubmissions.$inferInsert>, only?: SQL): Promise<void> {
+  await deps.db.update(formSubmissions).set(set).where(and(eq(formSubmissions.siteId, row.siteId), eq(formSubmissions.id, row.id), only));
 }
 
 async function publish(deps: RoutingDeps, form: FormDefinition, row: Row): Promise<void> {
@@ -112,8 +93,7 @@ async function publish(deps: RoutingDeps, form: FormDefinition, row: Row): Promi
   const data = maskAnswers(row);
   const submittedAt = row.createdAt.toISOString();
   // A retry after the flows failed must not write the event a second time.
-  const fedKey = `ffe:${siteId}:${row.id}`;
-  if ((await recall(cache, fedKey)).length === 0) {
+  if (!row.feedWrittenAt) {
     const written = await new OutboxWriter({ db, siteId, cache, getSensitiveFields: async () => new Set<string>() }).write(
       {
         resource: 'form',
@@ -126,7 +106,7 @@ async function publish(deps: RoutingDeps, form: FormDefinition, row: Row): Promi
       'system',
     );
     if (written.failed) throw new Error('The change feed event could not be written.');
-    await remember(cache, fedKey, ['written']);
+    await save(deps, row, { feedWrittenAt: new Date() });
     if (written.written && queue) await queue.enqueue(CDC_DISPATCH_QUEUE, 'dispatch', { siteId }).catch(() => undefined);
   }
   const event: FormSubmissionEvent = {
@@ -172,17 +152,16 @@ async function addressHash(address: string): Promise<string> {
 async function notify(deps: RoutingDeps, form: FormDefinition, row: Row, now: Date): Promise<void> {
   const chosen = form.settings.notifyEmails;
   if (chosen.length === 0) return save(deps, row, { notifyStatus: 'none' });
-  // A form writes to people of its site only; anyone else is left out, whoever saved the form.
-  const own = await siteUserRecipients(deps.db, row.siteId, chosen);
-  if (own.length === 0) return save(deps, row, { notifyStatus: 'failed', notifyError: 'No recipient is an active user of this site.' });
+  // A form writes to staff of its site only; anyone else is left out, whoever saved the form.
+  const own = await siteStaffRecipients(deps.db, row.siteId, chosen);
+  if (own.length === 0) return save(deps, row, { notifyStatus: 'failed', notifyError: 'No recipient is an active Studio user of this site.' });
   const wanted = await new SuppressionService({ db: deps.db }).filter({ siteId: row.siteId, emails: own });
   if (wanted.length === 0) return save(deps, row, { notifyStatus: 'failed', notifyError: 'Every recipient is on the suppression list.' });
   if (!deps.emailService) return save(deps, row, { notifyStatus: 'failed', notifyError: 'Email is not configured on this deployment.' });
   const skipped = new Set(chosen.map((e) => e.trim().toLowerCase())).size - own.length;
-  const note = skipped > 0 ? `${skipped} recipient(s) left out: not an active user of this site.` : null;
+  const note = skipped > 0 ? `${skipped} recipient(s) left out: not an active Studio user of this site.` : null;
 
-  const doneKey = `fnd:${row.siteId}:${row.id}`;
-  const done = new Set(await recall(deps.cache, doneKey));
+  const done = new Set(row.notifiedRecipients);
   const pending: Array<{ address: string; hash: string }> = [];
   for (const address of wanted) {
     const hash = await addressHash(address);
@@ -194,8 +173,11 @@ async function notify(deps: RoutingDeps, form: FormDefinition, row: Row, now: Da
   // get. Only a first attempt counts, so retries of one message use one unit. An
   // unavailable limiter lets the email out: the site's day below still bounds it.
   if (row.notifyAttempts === 0) {
-    const verdict = await consumeRateLimit(deps.rateLimiter, `rl:forms:notify:${row.siteId}:${form.id}`, deps.notifyHourlyLimit ?? notifyHourlyLimit(undefined), HOUR_S);
-    if (verdict.status === 'block') return save(deps, row, { notifyStatus: 'suppressed', notifyError: null });
+    const verdict = await consumeRateLimit(deps.rateLimiter, `rl:${row.siteId}:forms:notify:${form.id}`, deps.notifyHourlyLimit ?? notifyHourlyLimit(undefined), HOUR_S);
+    if (verdict.status === 'block') {
+      await limitReached(deps, row.siteId, 'form_notifications_suppressed', { limit: 'form_hour', formId: form.id }, `${form.id}:${Math.floor(now.getTime() / 3_600_000)}`);
+      return save(deps, row, { notifyStatus: 'suppressed', notifyError: null });
+    }
   }
 
   const attempts = row.notifyAttempts + 1;
@@ -210,7 +192,9 @@ async function notify(deps: RoutingDeps, form: FormDefinition, row: Row, now: Da
       try {
         const result = await deps.emailService.send({ to: [address], ...mail });
         if (result.ok) {
+          // Written at once: whatever happens next, this person is not written to again.
           done.add(hash);
+          await save(deps, row, { notifiedRecipients: [...done] });
           continue;
         }
         refused += 1;
@@ -221,11 +205,13 @@ async function notify(deps: RoutingDeps, form: FormDefinition, row: Row, now: Da
       }
     }
     if (refused > 0) await budget.refund(refused);
-    if (error !== null && done.size > 0) await remember(deps.cache, doneKey, [...done]);
   } catch (err) {
     if (!(err instanceof NotifyBudgetError)) throw err;
     // Used up: this answer stays in the inbox without an email, like one above the hourly limit.
-    if (err.reason === 'exceeded') return save(deps, row, { notifyStatus: 'suppressed', notifyError: err.message });
+    if (err.reason === 'exceeded') {
+      await limitReached(deps, row.siteId, 'form_notifications_suppressed', { limit: 'site_day', formId: form.id }, `day:${Math.floor(now.getTime() / 86_400_000)}`);
+      return save(deps, row, { notifyStatus: 'suppressed', notifyError: err.message });
+    }
     error = err.message;
   }
   if (error === null) return save(deps, row, { notifyStatus: 'sent', notifyAttempts: attempts, notifyError: note });
@@ -239,20 +225,31 @@ async function notify(deps: RoutingDeps, form: FormDefinition, row: Row, now: Da
 }
 
 /**
- * The event and the flows of a submission failed. Returns whether to give up:
- * after `DISPATCH_MAX_ATTEMPTS` counted failures. Without a counter nothing is
- * given up, and the lease still spaces the tries.
+ * Tell the site that a limit holds back its notifications: one audit entry per
+ * limit and window, not one per answer. Without a cache to remember the first
+ * one, every answer writes its own.
  */
-async function dispatchFailed(deps: RoutingDeps, row: Row, err: unknown): Promise<boolean> {
-  const failures = deps.cache ? await deps.cache.increment(`ffa:${row.siteId}:${row.id}`, 1, { ttl: MEMO_TTL_S }).catch(() => null) : null;
-  if (typeof failures !== 'number' || !Number.isFinite(failures) || failures < DISPATCH_MAX_ATTEMPTS) return false;
-  console.error('[forms] routing given up', { submissionId: row.id, attempts: failures, err: formatSafeError(err) });
+async function limitReached(deps: RoutingDeps, siteId: string, event: string, metadata: Record<string, unknown>, window: string): Promise<void> {
+  try {
+    const seen = deps.cache ? await deps.cache.increment(`fnl:${siteId}:${window}`, 1, { ttl: 2 * 86_400 }).catch(() => 1) : 1;
+    if (seen !== 1) return;
+    console.warn(`[forms] ${event}`, { siteId, ...metadata });
+    await new AuditLogger({ db: deps.db, siteId }).write({ event, requestId: null, metadata: { siteId, ...metadata } });
+  } catch (err) {
+    console.error('[forms] audit failed', { siteId, event, err: formatSafeError(err) });
+  }
+}
+
+/** The event and the flows are given up: flagged on the row, audited, out of the queue. */
+async function giveUpDispatch(deps: RoutingDeps, row: Row, now: Date, err: unknown): Promise<void> {
+  console.error('[forms] routing given up', { submissionId: row.id, attempts: row.dispatchAttempts, err: formatSafeError(err) });
+  const flags = Array.isArray(row.flags) ? (row.flags as unknown[]).filter((f) => f !== DISPATCH_FAILED_FLAG) : [];
+  await save(deps, row, { dispatchedAt: now, flags: [...flags, DISPATCH_FAILED_FLAG] });
   await new AuditLogger({ db: deps.db, siteId: row.siteId }).write({
     event: 'form_submission_dispatch_failed',
     requestId: null,
-    metadata: { siteId: row.siteId, formId: row.formId, submissionId: row.id, attempts: failures },
+    metadata: { siteId: row.siteId, formId: row.formId, submissionId: row.id, attempts: row.dispatchAttempts },
   });
-  return true;
 }
 
 /** Route one submission if it has work left and nobody else holds it. */
@@ -270,14 +267,19 @@ export async function routeSubmission(deps: RoutingDeps, siteId: string, id: str
     return true;
   }
   if (!row.dispatchedAt) {
-    try {
-      if (!environment) await publish(deps, form, row);
-      await save(deps, row, { dispatchedAt: now });
-    } catch (err) {
-      // Under the cap the lease ends and the next sweep tries again.
-      if (!(await dispatchFailed(deps, row, err))) throw err;
-      const flags = Array.isArray(row.flags) ? (row.flags as unknown[]).filter((f) => f !== DISPATCH_FAILED_FLAG) : [];
-      await save(deps, row, { dispatchedAt: now, flags: [...flags, DISPATCH_FAILED_FLAG] });
+    if (row.dispatchAttempts > DISPATCH_MAX_ATTEMPTS) {
+      // Every try was used without an answer: workers that hung or died.
+      await giveUpDispatch(deps, row, now, new Error('No try finished.'));
+    } else {
+      try {
+        if (!environment) await publish(deps, form, row);
+      } catch (err) {
+        // Under the cap the lease ends and the next sweep tries again.
+        if (row.dispatchAttempts < DISPATCH_MAX_ATTEMPTS) throw err;
+        await giveUpDispatch(deps, row, now, err);
+      }
+      // Outside the `try`: when only this write fails, nothing is given up.
+      if (!row.dispatchedAt) await save(deps, row, { dispatchedAt: now }, sql`${formSubmissions.dispatchedAt} is null`);
     }
   }
   if (row.notifyStatus === 'pending') await notify(deps, form, row, now);

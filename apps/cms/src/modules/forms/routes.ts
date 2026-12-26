@@ -82,15 +82,20 @@ export function startRouting(c: C, submissionId: string): void {
 }
 
 /**
- * A form writes to people of its site. Refused when it is saved, so staff see
- * it at once; `routing.ts` checks again for every email, since people leave.
+ * A form writes to staff of its site. A new recipient is refused when the form
+ * is saved, so staff see it at once; `routing.ts` checks every recipient again
+ * for every email, since people leave. An address already on the form is not
+ * asked about here, so a form saved before this rule can still be edited: such
+ * a recipient simply gets no email, and the inbox says so.
  */
-async function requireOwnRecipients(c: C, emails: readonly string[] | undefined): Promise<void> {
-  if (!emails || emails.length === 0) return;
-  const refused = await refusedRecipientCount(c.get('db'), c.get('siteId'), emails);
+async function requireOwnRecipients(c: C, before: readonly string[], after: readonly string[] | undefined): Promise<void> {
+  const known = new Set(before.map((e) => e.trim().toLowerCase()));
+  const added = (after ?? []).filter((e) => !known.has(e.trim().toLowerCase()));
+  if (added.length === 0) return;
+  const refused = await refusedRecipientCount(c.get('db'), c.get('siteId'), added);
   if (refused === 0) return;
-  throw new FormError('NOTIFY_RECIPIENT_NOT_ALLOWED', 422, 'Notification emails can only go to active users of this site.', [
-    { code: 'NOTIFY_RECIPIENT_NOT_ALLOWED', field: 'settings.notifyEmails', message: `${refused} of ${emails.length} recipients are not active users of this site.` },
+  throw new FormError('NOTIFY_RECIPIENT_NOT_ALLOWED', 422, 'Notification emails can only go to active Studio users of this site.', [
+    { code: 'NOTIFY_RECIPIENT_NOT_ALLOWED', field: 'settings.notifyEmails', message: `${refused} of ${added.length} new recipients are not active Studio users of this site.` },
   ]);
 }
 
@@ -117,7 +122,7 @@ formsRouter.post(
     const input = FormCreateSchema.parse(await body(c));
     if (!can({ id: '', ...input })) throw new FormError('FORBIDDEN', 403, 'You may not create this form.');
     await requireSettingsRights(c, { id: '', ...input }, null, input.settings);
-    await requireOwnRecipients(c, input.settings.notifyEmails);
+    await requireOwnRecipients(c, [], input.settings.notifyEmails);
     const form = await (await formService(c)).create(input);
     await auditForm(c, 'form_created', { formId: form.id, key: form.key });
     return c.json({ data: form }, 201);
@@ -157,7 +162,7 @@ formsRouter.patch(
     // A row rule also holds for the result: an editor cannot rename a form out of reach.
     if (!(await formRight(c, 'update'))({ ...form, ...patch, id: form.id })) throw new FormError('FORBIDDEN', 403, 'You may not make this change.');
     await requireSettingsRights(c, form, form.settings, patch.settings ?? {});
-    await requireOwnRecipients(c, patch.settings?.notifyEmails);
+    await requireOwnRecipients(c, form.settings.notifyEmails, patch.settings?.notifyEmails);
     const updated = await svc.update(form.id, patch);
     await purgeCachedForms(c.get('runtime'), c.get('siteId'));
     await auditForm(c, 'form_updated', { formId: form.id, key: updated.key, changed: Object.keys(patch) });

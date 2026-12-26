@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { auditLog, cdcChangeEvents, formSubmissions, settings, userSites, users, type Database } from '@lumibase/database';
+import { auditLog, cdcChangeEvents, formSubmissions, settings, userPolicies, userSites, users, type Database } from '@lumibase/database';
 import { CacheBackedRateLimiter, MemoryCacheProvider, MemoryRateLimiter } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/helpers/db-harness';
 import type { EmailService } from '../../../services/email/email-service';
@@ -9,7 +9,7 @@ import { bodyLimit, notifyHourlyLimit, siteDailyIpLimit, siteDailyLimit } from '
 import { notifyBudgetKey, notifyMailsPerDay } from '../notify-policy';
 import { sweepFormRetention } from '../privacy';
 import { DISPATCH_FAILED_FLAG, DISPATCH_MAX_ATTEMPTS, routeSubmission, sweepFormRouting, type RoutingDeps } from '../routing';
-import { A, B, cleanForms, CONTACT, EDITOR, OPS, publicApp, seedForms, staffApp, testKeys } from './forms-harness';
+import { A, B, cleanForms, CONTACT, EDITOR, OPS, publicApp, seedForms, staffApp, studioPolicy, testKeys } from './forms-harness';
 
 /** Limits of the anonymous write and of what it causes (epic #870). */
 
@@ -62,7 +62,7 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
   const recorder = () => {
     const inner = new MemoryRateLimiter();
     const keysSeen: string[] = [];
-    return { keysSeen, daily: () => keysSeen.filter((k) => k.includes('site-day')), consume: (key: string, max: number, window: number) => (keysSeen.push(key), inner.consume(key, max, window)) };
+    return { keysSeen, daily: () => keysSeen.filter((k) => /:forms:(day|hour)/.test(k)), consume: (key: string, max: number, window: number) => (keysSeen.push(key), inner.consume(key, max, window)) };
   };
 
   /** Send as the visitor at 198.51.100.<n>. */
@@ -96,9 +96,9 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       expect(res.status).toBe(503);
       expect(res.json.errors?.[0]?.code).toBe('RATE_LIMIT_UNAVAILABLE');
     }
-    const daily = publicApp(db, { keys, rateLimiter: lost((key) => key.includes('site-day')) });
+    const daily = publicApp(db, { keys, rateLimiter: lost((key) => key.endsWith(':forms:day')) });
     expect((await daily('POST', '/contact/submissions', { data: DATA })).status).toBe(503);
-    expect(counted.filter((key) => key.includes('site-day'))).toEqual([]);
+    expect(counted.filter((key) => key.endsWith(':forms:day'))).toEqual([]);
     expect(await stored()).toBe(0);
     // A read is still served, and still limited by the count this instance has.
     const read = publicApp(db, { keys, rateLimiter: lost(() => true), env: { LUMIBASE_FORMS_READ_RATE_LIMIT: '1' } });
@@ -110,7 +110,7 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
 
   it('🔒 fails closed at every limit of the write, not only the first', async () => {
     await make();
-    for (const prefix of ['rl:forms:ip:', 'rl:forms:form:', 'rl:forms:site-day-ip:', 'rl:forms:site-day:']) {
+    for (const prefix of [`rl:${A}:forms:ip:`, `rl:${A}:forms:form:`, `rl:${A}:forms:day-ip:`, `rl:${A}:forms:hour`, `rl:${A}:forms:day`]) {
       const rateLimiter = { consume: async (key: string, max: number) => { if (key.startsWith(prefix)) throw new Error('down'); return { allowed: true, remaining: max, resetAt: 0 }; } };
       expect((await sender({ rateLimiter })(1)).status, prefix).toBe(503);
     }
@@ -125,8 +125,11 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
     // No trusted header names the client: what a deployment behind an unlisted proxy sees.
     const anon = (siteId: string, env: Record<string, string> = {}) => publicApp(db, { keys, rateLimiter, siteId, env })('POST', '/contact/submissions', { data: DATA });
     for (let i = 0; i < 25; i += 1) expect((await anon(i % 2 ? A : B, { LUMIBASE_FORMS_RATE_LIMIT: '1' })).status, String(i)).toBe(201);
-    expect(rateLimiter.keysSeen.filter((k) => /unknown|:ip:|site-day-ip/.test(k))).toEqual([]);
-    expect(new Set(rateLimiter.keysSeen)).toEqual(new Set([`rl:forms:form:${A}:${await formId(A)}`, `rl:forms:site-day:${A}`, `rl:forms:form:${B}:${await formId(B)}`, `rl:forms:site-day:${B}`]));
+    expect(rateLimiter.keysSeen.filter((k) => /unknown|:ip:|day-ip/.test(k))).toEqual([]);
+    const own = (siteId: string, id: string) => [`rl:${siteId}:forms:form:${id}`, `rl:${siteId}:forms:hour`, `rl:${siteId}:forms:day`];
+    expect(new Set(rateLimiter.keysSeen)).toEqual(new Set([...own(A, await formId(A)), ...own(B, await formId(B))]));
+    // Every key names its site second, so each site is counted apart (one Durable Object a site on Cloudflare).
+    for (const key of rateLimiter.keysSeen) expect([A, B]).toContain(key.split(':')[1]);
     // Site A at its limits does not touch site B.
     expect((await anon(A, { LUMIBASE_FORMS_FORM_RATE_LIMIT: '2' })).status).toBe(429);
     expect((await anon(A, { LUMIBASE_FORMS_SITE_DAILY_LIMIT: '3' })).status).toBe(429);
@@ -163,23 +166,80 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
     expect(check).toHaveBeenCalledTimes(2);
   });
 
-  it('🔒 stores up to the daily limit of the site, and one address only a tenth of it', async () => {
+  it('🔒 stores up to the daily limit of the site, one address a tenth of it, and no more than a quarter in an hour', async () => {
     await make();
     await make({}, B);
-    const rateLimiter = new MemoryRateLimiter();
-    const env = { LUMIBASE_FORMS_SITE_DAILY_LIMIT: '20' };
-    const send = sender({ rateLimiter, env });
-    expect([(await send(1)).status, (await send(1)).status]).toEqual([201, 201]);
-    const third = await send(1);
-    expect(third.status).toBe(429);
-    expect(third.json.errors?.[0]?.code).toBe('RATE_LIMITED');
-    for (let n = 2; n <= 10; n += 1) for (const i of [1, 2]) expect((await send(n)).status, `${n}/${i}`).toBe(201);
-    expect(await stored()).toBe(20);
-    const over = await send(99);
-    expect(over.status).toBe(429);
-    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(3_600);
-    expect(await stored()).toBe(20);
-    expect((await sender({ rateLimiter, env, siteId: B })(99)).status).toBe(201);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const rateLimiter = new MemoryRateLimiter();
+      const env = { LUMIBASE_FORMS_SITE_DAILY_LIMIT: '20' };
+      const send = sender({ rateLimiter, env });
+      expect([(await send(1)).status, (await send(1)).status]).toEqual([201, 201]);
+      const third = await send(1);
+      expect(third.status).toBe(429);
+      expect(third.json.errors?.[0]?.code).toBe('RATE_LIMITED');
+      // The hour: five of the twenty, then the site has room again an hour later.
+      let n = 2;
+      for (let i = 0; i < 3; i += 1) expect((await send(n++)).status).toBe(201);
+      const hour = await send(n++);
+      expect(hour.status).toBe(429);
+      expect(Number(hour.headers.get('retry-after'))).toBeLessThanOrEqual(3_600);
+      for (let h = 1; h <= 3; h += 1) {
+        vi.setSystemTime(Date.now() + 3_601_000);
+        for (let i = 0; i < 5; i += 1) expect((await send(n++)).status, `hour ${h}`).toBe(201);
+      }
+      expect(await stored()).toBe(20);
+      // The day: nothing more, whoever asks, until it is over.
+      vi.setSystemTime(Date.now() + 3_601_000);
+      const over = await send(n++);
+      expect(over.status).toBe(429);
+      expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(3_600);
+      expect(await stored()).toBe(20);
+      expect((await sender({ rateLimiter, env, siteId: B })(99)).status).toBe(201);
+      // Staff are told once for each limit, however many visitors are turned away.
+      await send(n++);
+      const told = await db.select().from(auditLog).where(and(eq(auditLog.siteId, A), eq(auditLog.event, 'form_submission_limit_reached')));
+      expect(told.map((t) => (t.metadata as { limit: string }).limit).sort()).toEqual(['site_day', 'site_hour']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('🔒 keeps stored spam out of the day of real answers, and drops it unseen above its own', async () => {
+    await make();
+    const rateLimiter = recorder();
+    const send = sender({ rateLimiter, env: { LUMIBASE_FORMS_SITE_DAILY_LIMIT: '10', LUMIBASE_FORMS_RATE_LIMIT: '0' } });
+    // Ten is the day; spam may use two of its own.
+    for (let i = 0; i < 6; i += 1) {
+      const res = await send(1, { data: DATA, website: 'http://spam' });
+      expect(res.status).toBe(201);
+      expect(res.headers.get('retry-after')).toBeNull();
+    }
+    expect(await stored()).toBe(2);
+    expect(rateLimiter.daily().filter((k) => !k.endsWith(':forms:day-spam'))).toEqual([]);
+    // The day of real answers is untouched.
+    expect((await send(2)).status).toBe(201);
+    expect(await stored()).toBe(3);
+  });
+
+  it('🔒 does not count a proxy as a visitor: behind a peer that is not listed nobody shares a bucket', async () => {
+    await make();
+    await make({}, B);
+    const rateLimiter = recorder();
+    const env = { LUMIBASE_FORMS_RATE_LIMIT: '1', LUMIBASE_FORMS_SITE_DAILY_LIMIT: '20' };
+    // Node behind a reverse proxy at 172.18.0.5 that LUMIBASE_TRUSTED_PROXIES does not list.
+    const via = (siteId: string, visitor: number) => publicApp(db, { keys, rateLimiter, siteId, env, peer: '172.18.0.5' })('POST', '/contact/submissions', { data: DATA }, { 'x-forwarded-for': `203.0.113.${visitor}` });
+    for (let i = 0; i < 4; i += 1) expect((await via(i % 2 ? A : B, i)).status, String(i)).toBe(201);
+    expect(rateLimiter.keysSeen.filter((k) => /172\.18|:ip:|day-ip/.test(k))).toEqual([]);
+    // With the proxy listed, each visitor is counted, per site.
+    const listed = (visitor: number) => publicApp(db, { keys, rateLimiter, env: { ...env, LUMIBASE_TRUSTED_PROXIES: '172.18.0.0/16' }, peer: '172.18.0.5' })('POST', '/contact/submissions', { data: DATA }, { 'x-forwarded-for': `203.0.113.${visitor}` });
+    expect([(await listed(1)).status, (await listed(1)).status, (await listed(2)).status]).toEqual([201, 429, 201]);
+    expect(rateLimiter.keysSeen).toContain(`rl:${A}:forms:ip:203.0.113.1`);
+    // A peer with a public address is a visitor: its header is not believed.
+    const direct = publicApp(db, { keys, rateLimiter, env, peer: '198.51.100.9' });
+    await direct('POST', '/contact/submissions', { data: DATA }, { 'x-forwarded-for': '203.0.113.77' });
+    expect(rateLimiter.keysSeen).toContain(`rl:${A}:forms:ip:198.51.100.9`);
+    expect(rateLimiter.keysSeen.join()).not.toContain('203.0.113.77');
   });
 
   it('🔒 takes from the daily limits only for a submission that is stored', async () => {
@@ -194,14 +254,14 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
     expect((await send(1, { data: DATA }, 'missing')).status).toBe(404);
     expect(rateLimiter.daily()).toEqual([]);
     const first = await send(1, { data: DATA, idempotencyKey: 'retry-0001' });
-    expect(rateLimiter.daily()).toEqual([`rl:forms:site-day-ip:${A}:198.51.100.1`, `rl:forms:site-day:${A}`]);
+    expect(rateLimiter.daily()).toEqual([`rl:${A}:forms:day-ip:198.51.100.1`, `rl:${A}:forms:hour`, `rl:${A}:forms:day`]);
     // A retry of a stored answer gets the same id and takes nothing.
     const again = await send(1, { data: DATA, idempotencyKey: 'retry-0001' });
     expect(again.json.data).toEqual(first.json.data);
-    expect(rateLimiter.daily()).toHaveLength(2);
-    // Spam that is kept takes space, so it counts.
+    expect(rateLimiter.daily()).toHaveLength(3);
+    // Spam that is kept takes space, so it counts, against a day of its own.
     expect((await send(2, { data: DATA, website: 'http://spam' })).status).toBe(201);
-    expect(rateLimiter.daily()).toHaveLength(4);
+    expect(rateLimiter.daily().slice(3)).toEqual([`rl:${A}:forms:day-spam`]);
   });
 
   it('🔒 refuses a body one byte over 64 KiB, or over what the operator set', async () => {
@@ -299,14 +359,21 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       await make();
       const id = await formId(A);
       expect((await staff('PATCH', `/${id}`, { settings: { notifyEmails: ['victim@elsewhere.example'] } })).status).toBe(422);
-      // A user of another site only, a user who is not active, and an anonymous one.
-      await db.insert(users).values([{ id: 'usr_forms_b_only', email: 'b-only@forms.test', status: 'active' }, { id: 'usr_forms_invited', email: 'invited@forms.test', status: 'invited' }, { id: 'usr_forms_anon', email: 'anon@forms.test', status: 'active', isAnonymous: true }]);
+      // Staff of another site only, a user who is not active, an anonymous one, and a
+      // member of the website: active and of this site, but without Studio access.
+      const others = ['usr_forms_b_only', 'usr_forms_invited', 'usr_forms_anon', 'usr_forms_member'];
+      await db.insert(users).values([{ id: others[0]!, email: 'b-only@forms.test', status: 'active' }, { id: others[1]!, email: 'invited@forms.test', status: 'invited' }, { id: others[2]!, email: 'anon@forms.test', status: 'active', isAnonymous: true }, { id: others[3]!, email: 'member@forms.test', status: 'active' }]);
       try {
-        await db.insert(userSites).values([{ siteId: B, userId: 'usr_forms_b_only' }, { siteId: A, userId: 'usr_forms_invited' }, { siteId: A, userId: 'usr_forms_anon' }]);
-        for (const email of ['b-only@forms.test', 'invited@forms.test', 'anon@forms.test']) expect((await staff('PATCH', `/${id}`, { settings: { notifyEmails: [email] } })).status, email).toBe(422);
+        await db.insert(userSites).values([{ siteId: B, userId: others[0]! }, { siteId: A, userId: others[1]! }, { siteId: A, userId: others[2]! }, { siteId: A, userId: others[3]! }]);
+        await db.insert(userPolicies).values([{ siteId: B, userId: others[0]!, policyId: studioPolicy(B) }, { siteId: A, userId: others[1]!, policyId: studioPolicy(A) }, { siteId: A, userId: others[2]!, policyId: studioPolicy(A) }]);
+        for (const email of ['b-only@forms.test', 'invited@forms.test', 'anon@forms.test', 'member@forms.test']) expect((await staff('PATCH', `/${id}`, { settings: { notifyEmails: [email] } })).status, email).toBe(422);
         expect((await staff('PATCH', `/${id}`, { settings: { notifyEmails: [' OPS@example.com'] } })).status).toBe(200);
+        // A form saved before this rule keeps its list and can still be edited; only a new address is asked about.
+        await db.execute(sql`update lumibase_form_definitions set settings = jsonb_set(settings, '{notifyEmails}', '["ops@example.com","sales@elsewhere.example"]'::jsonb) where id = ${id}`);
+        expect((await staff('PATCH', `/${id}`, { name: 'Renamed', settings: { notifyEmails: ['ops@example.com', 'sales@elsewhere.example'], successMessage: 'Thanks' } })).status).toBe(200);
+        expect((await staff('PATCH', `/${id}`, { settings: { notifyEmails: ['ops@example.com', 'sales@elsewhere.example', 'member@forms.test'] } })).status).toBe(422);
       } finally {
-        await db.delete(users).where(inArray(users.id, ['usr_forms_b_only', 'usr_forms_invited', 'usr_forms_anon']));
+        await db.delete(users).where(inArray(users.id, others));
       }
     });
 
@@ -344,13 +411,16 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       const held = (await db.select().from(formSubmissions).where(eq(formSubmissions.siteId, A))).find((r) => r.notifyStatus === 'suppressed')!;
       expect(held).toMatchObject({ notifyAttempts: 0, notifyError: expect.stringContaining('daily') });
       expect(held.dispatchedAt).not.toBeNull();
+      const told = () => db.select().from(auditLog).where(and(eq(auditLog.siteId, A), eq(auditLog.event, 'form_notifications_suppressed')));
+      expect((await told()).map((t) => t.metadata)).toMatchObject([{ limit: 'site_day' }]);
       // It is not sent later either, and another site has its own day.
       await sweepFormRouting({ ...deps, now: () => new Date(Date.now() + 3_600_000) });
       expect(send).toHaveBeenCalledTimes(6);
       expect(await cache.increment(notifyBudgetKey(B, Date.now()), 0)).toBe(0);
-      // `0` sends none.
+      // `0` sends none. Staff were told once for the day, not once per answer.
       const [more] = await store(1);
-      await sweepFormRouting({ ...deps, cache: new MemoryCacheProvider(), notifyMailsPerDay: 0 });
+      await sweepFormRouting({ ...deps, notifyMailsPerDay: 0, now: () => new Date(Date.now() + 2 * 3_600_000) });
+      expect(await told()).toHaveLength(1);
       expect(send).toHaveBeenCalledTimes(6);
       expect(await statuses([more!])).toEqual(['suppressed']);
     });
@@ -398,8 +468,51 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       }
       expect(sent).toEqual(['ops@example.com', 'editor@forms.test', 'admin@forms.test']);
       expect(await statuses(ids)).toEqual(['sent']);
-      expect(await cache.increment(notifyBudgetKey(A, Date.now()), 0) + await cache.increment(notifyBudgetKey(A, clock), 0)).toBeLessThanOrEqual(6);
-      expect(await today(cache)).toBeGreaterThanOrEqual(2);
+      // Three people, three units: what the mail server refused was given back each time.
+      const days = new Set([notifyBudgetKey(A, Date.now()), notifyBudgetKey(A, clock - 3 * 3_600_000), notifyBudgetKey(A, clock)]);
+      let counted = 0;
+      for (const key of days) counted += await cache.increment(key, 0);
+      expect(counted).toBe(3);
+    });
+
+    it('🔒 writes to nobody twice when the result of a finished email could not be saved', async () => {
+      await make({ settings: { notifyEmails: TEAM } });
+      const ids = await store(1);
+      const cache = new MemoryCacheProvider();
+      const send = vi.fn(async () => ({ ok: true }));
+      // The database fails exactly when the row is to be marked as sent.
+      let fail = true;
+      const flaky = new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop !== 'update') return Reflect.get(target, prop, receiver);
+          return (table: never) => {
+            const builder = target.update(table);
+            return new Proxy(builder, {
+              get(b, p, r) {
+                if (p !== 'set') return Reflect.get(b, p, r);
+                return (values: { notifyStatus?: string }) => {
+                  if (fail && values.notifyStatus === 'sent') {
+                    fail = false;
+                    throw new Error('database down');
+                  }
+                  return (b as { set(v: unknown): unknown }).set(values);
+                };
+              },
+            });
+          };
+        },
+      }) as Database;
+      await sweepFormRouting({ db: flaky, emailService: mailer(send), cache });
+      expect(send).toHaveBeenCalledTimes(3);
+      const [held] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, ids[0]!));
+      expect(held).toMatchObject({ notifyStatus: 'pending', notifyAttempts: 0 });
+      expect(held!.notifiedRecipients).toHaveLength(3);
+      expect(held!.notifiedRecipients.join()).not.toContain('@');
+      // After the lease, with no cache at all: nobody is written to again, nothing more is counted.
+      await sweepFormRouting({ db, emailService: mailer(send), now: () => new Date(Date.now() + 6 * 60_000) });
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(await statuses(ids)).toEqual(['sent']);
+      expect(await today(cache)).toBe(3);
     });
 
     it('sends when the limiter is down', async () => {
@@ -426,16 +539,16 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       const id = await hold();
       await db.update(formSubmissions).set({ notifyStatus: 'pending' }).where(eq(formSubmissions.id, id));
       const queue = { enqueue: async (name: string) => { if (name === 'flow-events') throw new Error('queue down'); }, process: () => undefined } as never;
-      const cache = new MemoryCacheProvider();
       const send = vi.fn(async () => ({ ok: true }));
       let clock = Date.now();
-      const deps: RoutingDeps = { db, emailService: mailer(send), queue, cache, now: () => new Date(clock) };
+      // The tries are counted on the row: the worker of each try has a cache of its own.
+      const deps = (): RoutingDeps => ({ db, emailService: mailer(send), queue, cache: new MemoryCacheProvider(), now: () => new Date(clock) });
       for (let i = 1; i < DISPATCH_MAX_ATTEMPTS; i += 1, clock += 6 * 60_000) {
-        expect(await sweepFormRouting(deps), String(i)).toBe(0);
+        expect(await sweepFormRouting(deps()), String(i)).toBe(0);
         const [row] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, id));
         expect(row).toMatchObject({ dispatchedAt: null, flags: [], notifyStatus: 'pending' });
       }
-      expect(await sweepFormRouting(deps)).toBe(1);
+      expect(await sweepFormRouting(deps())).toBe(1);
       const [row] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, id));
       expect(row!.dispatchedAt).not.toBeNull();
       expect(row).toMatchObject({ status: 'received', flags: [DISPATCH_FAILED_FLAG], notifyStatus: 'sent' });
@@ -446,22 +559,30 @@ describe.skipIf(!hasDbIntegrationUrl)('form limits — DB integration', () => {
       expect(audit[0]!.metadata).toMatchObject({ submissionId: id, attempts: DISPATCH_MAX_ATTEMPTS });
       // It has left the queue for good.
       clock += 24 * 3_600_000;
-      expect(await sweepFormRouting(deps)).toBe(0);
+      expect(await sweepFormRouting(deps())).toBe(0);
       expect(await db.select().from(cdcChangeEvents).where(eq(cdcChangeEvents.siteId, A))).toHaveLength(1);
       // Staff see the flag in the inbox.
       const inbox = await staffApp(db, { keys })('GET', `/${await formId(A)}/submissions`);
       expect(inbox.json.data[0].flags).toEqual([DISPATCH_FAILED_FLAG]);
     });
 
-    it('keeps trying, a lease apart, where the tries cannot be counted', async () => {
+    it('🔒 counts a try when the row is taken, so a worker that dies has used one, with or without a cache', async () => {
       await make();
       await flow();
       const id = await hold();
-      const queue = { enqueue: async (name: string) => { if (name === 'flow-events') throw new Error('queue down'); }, process: () => undefined } as never;
+      const enqueue = vi.fn(async () => undefined);
+      const queue = { enqueue, process: () => undefined } as never;
+      // The worker takes the row and is gone before it reads the form.
+      const dying = new Proxy(db, { get: (target, prop, receiver) => (prop === 'select' ? () => { throw new Error('killed'); } : Reflect.get(target, prop, receiver)) }) as Database;
       let clock = Date.now();
-      for (let i = 0; i < DISPATCH_MAX_ATTEMPTS + 2; i += 1, clock += 6 * 60_000) await expect(routeSubmission({ db, emailService: null, queue, now: () => new Date(clock) }, A, id)).rejects.toThrow('queue down');
+      for (let i = 0; i < DISPATCH_MAX_ATTEMPTS; i += 1, clock += 6 * 60_000) await expect(routeSubmission({ db: dying, emailService: null, queue, now: () => new Date(clock) }, A, id)).rejects.toThrow('killed');
+      expect((await db.select().from(formSubmissions).where(eq(formSubmissions.id, id)))[0]).toMatchObject({ dispatchedAt: null, dispatchAttempts: DISPATCH_MAX_ATTEMPTS, flags: [] });
+      // Every try is used: the next worker gives up instead of starting the flows after all.
+      expect(await routeSubmission({ db, emailService: null, queue, now: () => new Date(clock) }, A, id)).toBe(true);
+      expect(enqueue).not.toHaveBeenCalled();
       const [row] = await db.select().from(formSubmissions).where(eq(formSubmissions.id, id));
-      expect(row).toMatchObject({ dispatchedAt: null, flags: [] });
+      expect(row!.dispatchedAt).not.toBeNull();
+      expect(row!.flags).toEqual([DISPATCH_FAILED_FLAG]);
     });
 
     it('🔒 deals a batch round robin, so the queue of one site does not keep another waiting', async () => {

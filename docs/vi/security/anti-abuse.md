@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 14
-lastUpdated: 2026-12-26T16:52:55.619Z
+version: 15
+lastUpdated: 2026-12-26T17:35:31.100Z
 sourceLang: en
 translatedFrom: en
-sourceHash: cbacc4b715771566
+sourceHash: da6c860fe5fca996
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T16:52:55.619Z
-codeVerifiedHash: cbacc4b715771566
-codeVerifiedClaims: 96
+codeVerified: 2026-12-26T17:35:31.100Z
+codeVerifiedHash: da6c860fe5fca996
+codeVerifiedClaims: 98
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -125,17 +125,22 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
 - **Biểu mẫu công khai** (#870) — `apps/cms/src/modules/forms/public-routes.ts` là
   đường ghi ẩn danh duy nhất lưu một dòng mà nhân viên sẽ đọc. Thứ tự kiểm tra:
   content type (chỉ JSON, nên trang lạ phải qua CORS preflight), giới hạn theo IP
-  (theo dải /64 với IPv6, `LUMIBASE_FORMS_RATE_LIMIT`; bỏ qua khi không biết
-  địa chỉ client, không bao giờ gộp vào một bucket chung), giới hạn body khi đọc stream
+  (theo dải /64 với IPv6, `LUMIBASE_FORMS_RATE_LIMIT`, theo từng site; bỏ qua khi không biết
+  địa chỉ client hoặc đó là một peer private, tức một proxy thiếu trong
+  `LUMIBASE_TRUSTED_PROXIES`, không bao giờ gộp vào một bucket chung), giới hạn body khi đọc stream
   (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, tối đa 256 KiB), trạng thái
   biểu mẫu, origin, bước xác minh là người tuỳ chọn
   (`apps/cms/src/modules/forms/challenge.ts`, Turnstile hoặc hCaptcha, fail
   closed), câu trả lời, rồi với câu trả lời sắp được lưu là
   giới hạn theo biểu mẫu (`LUMIBASE_FORMS_FORM_RATE_LIMIT`) và giới hạn theo site và ngày
-  (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, một IP dùng được một phần mười). Các giới hạn này
-  từ chối bằng `503` khi limiter không hoạt động hoặc chỉ đếm theo instance.
+  (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, một IP dùng được một phần mười, một giờ một
+  phần tư, spam được lưu một phần năm riêng). Các giới hạn này
+  từ chối bằng `503` khi limiter không hoạt động hoặc chỉ đếm theo instance; mọi
+  key có site id ở vị trí thứ hai, nên mỗi site có counter object riêng trên
+  Cloudflare. Một giới hạn của site bị chạm sẽ chặn khách thật cho tới khi hết
+  cửa sổ và được ghi audit là `form_submission_limit_reached`.
   Đọc biểu mẫu bị giới hạn theo IP và fail open. Email thông báo chỉ gửi
-  tới người dùng đang hoạt động của site, có trần theo biểu mẫu và giờ, và theo site và
+  tới người dùng Studio đang hoạt động của site, có trần theo biểu mẫu và giờ, và theo site và
   ngày tính bằng số người nhận (`FORMS_NOTIFY_MAILS_PER_DAY`, fail closed). Honeypot và thời gian điền tối thiểu đánh dấu
   spam trong khi bên gọi vẫn nhận `201`. Mẫu kiểm tra do nhân viên đặt có ngân
   sách chi phí (`formPatternCost`), nên một biểu thức chính quy chậm không thể

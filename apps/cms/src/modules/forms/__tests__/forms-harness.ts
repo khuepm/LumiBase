@@ -14,7 +14,7 @@ export const A = 'site_forms_a';
 export const B = 'site_forms_b';
 export const ADMIN = 'usr_forms_admin';
 export const EDITOR = 'usr_forms_editor';
-/** An active member of both sites that forms may write to. */
+/** Staff of both sites: may sign in to Studio, so forms may write to them. */
 export const OPS = 'usr_forms_ops';
 export const OPS_EMAIL = 'ops@example.com';
 
@@ -36,14 +36,21 @@ export async function seedForms(db: Database): Promise<void> {
     const [role] = await db.insert(roles).values({ siteId, name: 'Admin', adminAccess: true, appAccess: true }).returning({ id: roles.id });
     await db.insert(userSites).values({ siteId, userId: ADMIN, roleId: role!.id });
     await db.insert(userSites).values({ siteId, userId: OPS });
+    await db.insert(policies).values({ id: studioPolicy(siteId), siteId, name: 'Studio', appAccess: true });
+    await db.insert(userPolicies).values([ADMIN, OPS].map((userId) => ({ siteId, userId, policyId: studioPolicy(siteId) })));
   }
   await db.insert(userSites).values({ siteId: A, userId: EDITOR });
+  await db.insert(userPolicies).values({ siteId: A, userId: EDITOR, policyId: studioPolicy(A) });
 }
+
+/** The policy that lets a user of the site sign in to Studio, and nothing else. */
+export const studioPolicy = (siteId: string) => `pol_forms_studio_${siteId}`;
 
 /** Replace the editor's grants on site A. */
 export async function grantEditor(db: Database, grants: Array<{ collection: string; action: string; permissions?: unknown; fields?: string[] }>): Promise<void> {
   __resetPermissionProcessCacheForTests();
   await db.delete(userPolicies).where(eq(userPolicies.userId, EDITOR));
+  await db.insert(userPolicies).values({ siteId: A, userId: EDITOR, policyId: studioPolicy(A) });
   if (grants.length === 0) return;
   const policyId = nanoid();
   await db.insert(policies).values({ id: policyId, siteId: A, name: 'Editor' });
@@ -64,6 +71,8 @@ export interface AppOptions {
   edgeCache?: EdgeCacheProvider;
   /** Default: a working one, new for each app. `null` = the deployment has none. */
   rateLimiter?: unknown;
+  /** Serve as Node does: the request arrives over a socket from this address. Absent = as a Worker. */
+  peer?: string;
 }
 
 export function context(db: Database, o: AppOptions): MiddlewareHandler<AppEnv> {
@@ -84,7 +93,7 @@ function caller(app: Hono<AppEnv>, o: AppOptions) {
     const res = await app.request(
       `http://localhost/forms${path === '/' ? '' : path}`,
       { method, headers: { 'content-type': 'application/json', host: 'localhost', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
-      o.env ?? {},
+      { ...o.env, ...(o.peer ? { incoming: { socket: { remoteAddress: o.peer } } } : {}) },
     );
     const text = await res.text();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
