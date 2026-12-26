@@ -1,14 +1,14 @@
 ---
-version: 5
-lastUpdated: 2026-12-26T16:49:08.119Z
+version: 6
+lastUpdated: 2026-12-26T17:06:39.136Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2d1b22efa022ec46
+sourceHash: c0e38dc4678807a3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T16:49:08.119Z
-codeVerifiedHash: 2d1b22efa022ec46
-codeVerifiedClaims: 18
+codeVerified: 2026-12-26T17:06:39.136Z
+codeVerifiedHash: c0e38dc4678807a3
+codeVerifiedClaims: 20
 ---
 
 # Read replica
@@ -31,7 +31,7 @@ Không có gì thay đổi cho tới khi bạn cấu hình một kết nối đ�
 DATABASE_READ_URL=postgresql://lumibase:change-me@replica-host:5432/lumibase?sslmode=require
 ```
 
-Mỗi tiến trình mở thêm tối đa `DATABASE_READ_POOL_MAX` kết nối (mặc định 10), tất cả đều tới standby, và thêm một kết nối tới primary dành cho việc kiểm tra replica. Việc kiểm tra có kết nối riêng để vẫn nhận được câu trả lời khi mọi kết nối của pool phục vụ request đều đang bận. `DATABASE_READ_URL_FILE` đọc giá trị từ một file.
+Mỗi tiến trình mở thêm tối đa `DATABASE_READ_POOL_MAX` kết nối (mặc định 10), tất cả đều tới standby, và dành cho việc kiểm tra replica thêm một kết nối tới primary cùng một kết nối tới standby. Việc kiểm tra có kết nối riêng để vẫn nhận được câu trả lời khi mọi kết nối của các pool phục vụ request đều đang bận. `DATABASE_READ_URL_FILE` đọc giá trị từ một file.
 
 **Workers.** Tạo một config Hyperdrive có origin là standby, với query caching tắt, và gắn nó thành `HYPERDRIVE_READ` trong `apps/cms/wrangler.toml`:
 
@@ -75,7 +75,7 @@ Item mà replica chưa có sẽ được tra trên primary, nên bản ghi mới
 
 Sau mọi request không phải `GET`, việc đọc item của người dùng hoặc API key đó đi tới primary trong `LUMIBASE_DB_READ_YOUR_WRITES_MS` (mặc định 15 giây).
 
-- **Docker (Redis).** Lần ghi được lưu trong Redis và có hiệu lực với mọi client của người dùng hoặc key đó. Publishable key (`lbk_pub_…`) là ngoại lệ: mọi khách truy cập của site đều gửi key này, nên lần ghi được lưu theo cả key lẫn địa chỉ của client. Lần ghi của một khách không đưa các khách khác về primary.
+- **Docker (Redis).** Lần ghi được lưu trong Redis và có hiệu lực với mọi client của người dùng hoặc key đó. Publishable key (`lbk_pub_…`) là ngoại lệ: mọi khách truy cập của site đều gửi key này, nên lần ghi được lưu theo cả key lẫn địa chỉ của client. Lần ghi của một khách không đưa các khách khác về primary. Điều này cần địa chỉ thật của client: nếu đứng sau reverse proxy, hãy khai báo proxy đó trong `LUMIBASE_TRUSTED_PROXIES`. Nếu không, mọi khách đều đến với địa chỉ của proxy và dùng chung một bản ghi, và một request không phải `GET` của một khách sẽ đưa mọi khách của key đó về primary trong cửa sổ thời gian.
 - **Workers.** Workers KV quá chậm để chia sẻ thông tin này, nên client tự mang theo: LumiBase trả về header `X-LumiBase-Read-After`, và client gửi lại giá trị lớn nhất đã nhận trong mỗi request. `@lumibase/sdk` làm sẵn việc này. Khi đó cam kết áp dụng cho client đã ghi, không áp dụng cho trình duyệt thứ hai của cùng người dùng. Client đã đăng nhập mà không gửi header luôn đọc từ primary. Khách ẩn danh không cần header.
 
 Một lần ghi cũng đưa những người đọc khác về primary. Khi một item được ghi, frontend có thể được báo revalidate, hoặc một consumer của webhook hay realtime đọc lại item đó. Lượt đọc này không được tới một replica chưa replay lần ghi.
@@ -84,6 +84,8 @@ Một lần ghi cũng đưa những người đọc khác về primary. Khi mộ
 - **Workers.** Không có dấu này. Handler revalidation hoặc consumer của webhook đọc ngay sau một lần ghi phải gửi `X-LumiBase-Read-After` với một thời điểm sau hiện tại vài giây (epoch mili giây, ví dụ hiện tại cộng 15 000). Client nào cũng được gửi header này.
 
 Header chỉ được tin trong phạm vi mà server có thể đã đặt. Giá trị vượt quá cửa sổ thời gian cộng 5 phút bị bỏ qua, nên một giá trị bịa ra không giữ được người gọi ở primary. 5 phút đó dành cho đồng hồ của client chạy nhanh.
+
+Header không được ký. Người gọi gửi một thời điểm trong tương lai gần ở mọi request sẽ có mọi lượt đọc item của mình do primary phục vụ. Đó cũng là mức tải mà chính người gọi đó đặt lên primary khi không có replica, và rate limit áp dụng cho nó như với mọi request.
 
 Dấu đi theo collection trong URL của request. Lượt đọc một collection khác có mở rộng relation sang collection vừa ghi vẫn có thể đến từ replica. Một dòng bị sửa bằng SQL trực tiếp không để lại dấu.
 
@@ -103,6 +105,7 @@ Quản trị viên có thể gửi `x-lumibase-read-primary: 1` để đọc m�
 | `marker_unavailable` | Cache dùng chung không trả lời, hoặc không ghi nhận được một lần ghi vào đó |
 | `replica_unknown` | Không có kết quả kiểm tra trong 5 giây gần nhất, ví dụ ở request đầu tiên của tiến trình |
 | `replica_unhealthy` | Lần kiểm tra gần nhất từ chối replica |
+| `primary_unreachable` | Primary không trả lời kịp lần kiểm tra gần nhất, nên không biết độ trễ của replica. Lỗi không nằm ở replica |
 | `not_found` | Replica không có item; primary trả lời |
 | `fallback` | Truy vấn lỗi hoặc hết thời gian trên replica; primary trả lời |
 | `override` | Quản trị viên yêu cầu primary |
@@ -111,7 +114,7 @@ Trên Workers, mỗi isolate giữ kết quả kiểm tra riêng. Isolate nhận
 
 ### Truy vấn chậm và các chi phí đã biết
 
-- Câu lệnh chạy quá 8 giây trên replica bị huỷ tại đó, và lượt đọc chạy lại trên primary (`fallback`). Điều này không nói gì về sức khoẻ của replica: những người đọc khác vẫn dùng nó. Chỉ khi mất kết nối, hoặc một lần kiểm tra thất bại, replica mới bị ngừng dùng.
+- Câu lệnh mất quá 8 giây trên replica bị bỏ, và lượt đọc chạy lại trên primary (`fallback`). 8 giây này tính cả thời gian câu lệnh chờ một kết nối trống của pool đọc, nên một lượt đọc xếp sau các lượt chậm có thể bị bỏ trước khi kịp chạy. LumiBase yêu cầu PostgreSQL huỷ câu lệnh. Với kết nối trực tiếp (Docker) việc này đã được kiểm thử; qua Hyperdrive trên Workers thì chưa được xác minh, và ở đó câu lệnh có thể chạy tới hết trên standby. Điều này không nói gì về sức khoẻ của replica: những người đọc khác vẫn dùng nó. Chỉ khi mất kết nối, hoặc một lần kiểm tra thất bại, replica mới bị ngừng dùng.
 - Lượt đọc chạy lại trên primary không có giới hạn thời gian riêng, giống mọi lượt đọc khác trên primary.
 - Item mà replica không có tốn hai truy vấn, một trên replica và một trên primary. Với nó, primary chịu tải như khi không có replica.
 - Nếu Redis ngừng trả lời, mọi lượt đọc item đã đăng nhập chuyển sang primary cùng lúc (`marker_unavailable`), vì không ai biết được ai vừa ghi. Hãy tính dung lượng primary cho toàn bộ tải đọc; replica thêm tốc độ và dung lượng, và không thay thế được điều đó.

@@ -42,17 +42,21 @@ export const readRetryDelaySeconds = (retries: number): number => Math.min(0.05 
  * primary. A statement that runs longer than `READ_QUERY_TIMEOUT_S` is
  * canceled on the replica.
  *
- * `getProbeConnection()` is one more connection to the primary, opened with
- * the first replica health probe and used for nothing else. The probe compares
+ * `getProbeConnection()` and `getReadProbeConnection()` are one more
+ * connection to the primary and one to the replica, opened with the first
+ * replica health probe and used for nothing else. The probe compares
  * the replica with the primary; on the request pool it would wait behind
  * request statements, and a busy primary would read as a replica that cannot
- * be judged, which moves every replica read onto that same primary.
+ * be judged, which moves every replica read onto that same primary. The same
+ * goes for the replica: with every connection of the read pool held by a slow
+ * read, the probe would wait and report a healthy replica as unreachable.
  */
 export class PostgresDatabaseProvider implements DatabaseProvider {
   private sql: postgres.Sql;
   private systemSql: postgres.Sql | null = null;
   private readSql: postgres.Sql | null = null;
   private probeSql: postgres.Sql | null = null;
+  private readProbeSql: postgres.Sql | null = null;
 
   constructor(
     private readonly databaseUrl: string,
@@ -116,11 +120,26 @@ export class PostgresDatabaseProvider implements DatabaseProvider {
     return this.probeSql;
   }
 
+  getReadProbeConnection(): postgres.Sql {
+    if (!this.read.url) return this.getProbeConnection();
+    if (!this.readProbeSql) {
+      this.readProbeSql = postgres(this.read.url, {
+        max: 1,
+        idle_timeout: 20,
+        connect_timeout: READ_CONNECT_TIMEOUT_S,
+        backoff: readRetryDelaySeconds,
+        query_timeout: PROBE_QUERY_TIMEOUT_S,
+        prepare: false,
+      });
+    }
+    return this.readProbeSql;
+  }
+
   hasReadConnection(): boolean {
     return Boolean(this.read.url);
   }
 
   async close(): Promise<void> {
-    await Promise.all([this.sql.end(), this.systemSql?.end(), this.readSql?.end(), this.probeSql?.end()]);
+    await Promise.all([this.sql.end(), this.systemSql?.end(), this.readSql?.end(), this.probeSql?.end(), this.readProbeSql?.end()]);
   }
 }

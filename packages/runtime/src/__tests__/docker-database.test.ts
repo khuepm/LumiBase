@@ -72,8 +72,16 @@ describe('PostgresDatabaseProvider read replica connection (#927)', () => {
     expect(probe.url).toBe('postgresql://app@h/db');
     expect(connect).toHaveBeenLastCalledWith('postgresql://app@h/db', expect.objectContaining({ max: 1 }));
 
+    const readProbe = provider.getReadProbeConnection() as unknown as { url: string; end: () => Promise<void> };
+    expect(readProbe).toBe(provider.getReadProbeConnection());
+    expect(readProbe.url).toBe('postgresql://app@replica/db');
+    expect(connect).toHaveBeenLastCalledWith('postgresql://app@replica/db', expect.objectContaining({ max: 1 }));
+    // Asked last: this opens the read pool itself.
+    expect(readProbe).not.toBe(provider.getReadConnection());
+
     await provider.close();
     expect(probe.end).toHaveBeenCalledTimes(1);
+    expect(readProbe.end).toHaveBeenCalledTimes(1);
   });
 
   it('never hands the replica to the system path (#930)', () => {

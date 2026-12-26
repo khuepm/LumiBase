@@ -6,10 +6,18 @@ import { lastReplicaStatus, resetReadRouting } from '../../services/read-routing
 import type { ReplicaState } from '../../services/replica-probe';
 import { healthRouter } from '../health';
 
-const probe = vi.hoisted(() => ({ answers: [] as Array<{ state: string; lagMs: number | null }>, calls: 0, delayMs: 0 }));
+const probe = vi.hoisted(() => ({
+  answers: [] as Array<{ state: string; lagMs: number | null }>,
+  calls: 0,
+  delayMs: 0,
+  primary: undefined as unknown,
+  replica: undefined as unknown,
+}));
 vi.mock('../../services/replica-probe', () => ({
-  probeReplica: async () => {
+  probeReplica: async (deps: { primary: unknown; replica: unknown }) => {
     probe.calls += 1;
+    probe.primary = deps.primary;
+    probe.replica = deps.replica;
     if (probe.delayMs) await new Promise((done) => setTimeout(done, probe.delayMs));
     const answer = probe.answers.length > 1 ? probe.answers.shift() : probe.answers[0];
     return { ...answer, checkedAt: Date.now() };
@@ -22,6 +30,8 @@ const ENV = { LUMIBASE_ENV: 'production', METRICS_TOKEN: 'sekret', LUMIBASE_REGI
 function build(replica: Array<{ state: ReplicaState; lagMs: number | null }> | null) {
   probe.answers = replica ?? [];
   const sql = async () => [{ ok: 1 }];
+  const primaryProbe = async () => [{ ok: 1 }];
+  const replicaProbe = async () => [{ ok: 1 }];
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
     c.set('runtime', {
@@ -30,6 +40,8 @@ function build(replica: Array<{ state: ReplicaState; lagMs: number | null }> | n
         getSystemConnection: () => sql,
         hasReadConnection: () => replica !== null,
         getReadConnection: () => sql,
+        getProbeConnection: () => primaryProbe,
+        getReadProbeConnection: () => replicaProbe,
       },
       cache: new MemoryCacheProvider(),
       search: { getIndex: async () => ({}) },
@@ -40,6 +52,8 @@ function build(replica: Array<{ state: ReplicaState; lagMs: number | null }> | n
   });
   app.route('/health', healthRouter);
   return {
+    primaryProbe,
+    replicaProbe,
     detail: async () => (await (await app.request('/health', AUTH, ENV)).json()) as Record<string, unknown>,
     anonymous: async () => (await (await app.request('/health', {}, ENV)).json()) as Record<string, unknown>,
     ready: async () => app.request('/health/ready', AUTH, ENV),
@@ -96,6 +110,13 @@ describe('health with a read replica (#931)', () => {
     const bodies = await Promise.all(Array.from({ length: 10 }, () => t.detail()));
     expect(probe.calls).toBe(2); // one check and its repeat, not twenty
     for (const body of bodies) expect(body).toMatchObject({ status: 'degraded', readReplica: { state: 'unreachable' } });
+  });
+
+  it('measures on the connections kept for the probe, not on the request pools', async () => {
+    const t = build([{ state: 'healthy', lagMs: 0 }]);
+    await t.detail();
+    expect(probe.primary).toBe(t.primaryProbe);
+    expect(probe.replica).toBe(t.replicaProbe);
   });
 
   it('never writes the verdict the read routing uses', async () => {

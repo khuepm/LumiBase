@@ -36,9 +36,10 @@ import { REPLICA_PROBE_INTERVAL_MS, resolveReadReplicaConfig } from '../config/r
 import type { AppEnv } from '../env';
 import { runDetached } from '../lib/detached';
 import { isSiteAdmin } from '../middleware/site-admin';
-import { dbClientOf, primaryProbeSql, readReplicaSql } from '../middleware/db';
+import { dbClientOf, primaryProbeSql, readReplicaSql, replicaProbeSql } from '../middleware/db';
 import { dbReadsTotal, dbReplicaLagSeconds, dbReplicaUsable } from '../routes/metrics';
 import { isPublishablePrefix } from './api-key-publishable';
+import { clientHashSecret, hashClientIdentifier } from './client-ip-hash';
 import { collectionWriteUnrecordedUntil, recentCollectionWrite, resetCollectionWriteMarkers } from './collection-write-marker';
 import type { DbReadDecision, PrimaryReason, ReadDatabase } from './read-database';
 import { probeReplica, type ProbeSql, type ReplicaStatus } from './replica-probe';
@@ -159,9 +160,8 @@ export async function checkReadReplica(c: Ctx): Promise<ReplicaStatus | null> {
   // forbid awaiting another request's I/O), so look again until it is done.
   const waitUntil = Date.now() + 2 * HEALTH_REPLICA_TIMEOUT_MS;
   while (health.probingSince !== 0 && Date.now() - health.probingSince < PROBE_ABANDONED_MS) {
-    if (Date.now() >= waitUntil) {
-      return health.status ?? monitor.status ?? { state: 'unreachable', lagMs: null, checkedAt: health.probingSince };
-    }
+    // Two time limits passed without an answer. An older result is not reported as current.
+    if (Date.now() >= waitUntil) return { state: 'unreachable', lagMs: null, checkedAt: health.probingSince };
     await sleep(HEALTH_WAIT_STEP_MS);
     status = known();
     if (status) return status;
@@ -172,7 +172,7 @@ export async function checkReadReplica(c: Ctx): Promise<ReplicaStatus | null> {
   try {
     const sql: ProbePair = {
       primary: (primaryProbeSql(c) ?? database.getConnection()) as unknown as ProbeSql,
-      replica: replica as unknown as ProbeSql,
+      replica: (replicaProbeSql(c) ?? replica) as unknown as ProbeSql,
     };
     let measured = await probe(c, sql, HEALTH_REPLICA_TIMEOUT_MS);
     if (measured.state !== 'healthy') measured = await probe(c, sql, HEALTH_REPLICA_TIMEOUT_MS);
@@ -193,7 +193,7 @@ function startProbe(c: Ctx, now: number): void {
   const sql: ProbePair = {
     // Not the request pool where there is one: see `primaryProbeSql`.
     primary: (primaryProbeSql(c) as unknown as ProbeSql | null) ?? rawSql(c.get('db')),
-    replica: rawSql(c.get('readDb')!),
+    replica: (replicaProbeSql(c) as unknown as ProbeSql | null) ?? rawSql(c.get('readDb')!),
   };
   runDetached(c, refreshReplicaStatus(c, sql).catch(() => undefined));
 }
@@ -211,12 +211,6 @@ function currentVerdict(c: Ctx): ReplicaStatus | null {
 
 // ── Read your writes ────────────────────────────────────────────────────────
 
-/** Hex SHA-256, shortened: the cache key must not hold a client address. */
-async function shortHash(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest).slice(0, 8), (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 /**
  * Cache key of the principal's last write, or `null` for an anonymous visitor
  * (no write to protect). `undefined`: signed in, but with no stable id.
@@ -228,8 +222,14 @@ async function shortHash(value: string): Promise<string> {
  * mark is therefore kept per key and client address. With one mark per key,
  * anybody holding the key (it is public) could keep every visitor's reads on
  * the primary with one request, failing or not, per window. The writer's own
- * reads stay on the primary as before; a visitor whose address is unknown
- * shares one mark with the other such visitors of the key.
+ * reads stay on the primary as before. The address is the one the audit
+ * context resolved: visitors whose address is unknown, or who all arrive with
+ * the address of a reverse proxy that `LUMIBASE_TRUSTED_PROXIES` does not
+ * list, share one mark. Dropping the mark for them would lose the writer's own
+ * read-your-writes, so the deployment has to resolve addresses instead.
+ *
+ * The key holds a keyed hash of the address (see `client-ip-hash.ts`): an
+ * unkeyed hash of an IPv4 address is reversed by trying them all.
  */
 async function markerKey(c: Ctx): Promise<string | null | undefined> {
   const auth = c.get('auth');
@@ -237,7 +237,8 @@ async function markerKey(c: Ctx): Promise<string | null | undefined> {
   if (auth.apiKeyId) {
     const prefix = (auth.apiKey as { prefix?: unknown } | undefined)?.prefix;
     if (!isPublishablePrefix(typeof prefix === 'string' ? prefix : null)) return `db:ryw:key:${auth.apiKeyId}`;
-    return `db:ryw:key:${auth.apiKeyId}:${await shortHash(c.get('ip') || 'unknown')}`;
+    const client = await hashClientIdentifier(c.get('siteId') ?? '', c.get('ip') || 'unknown', clientHashSecret(c.env));
+    return `db:ryw:key:${auth.apiKeyId}:${client}`;
   }
   if (auth.userId) return `db:ryw:user:${auth.userId}`;
   return undefined;
@@ -333,6 +334,9 @@ async function decide(c: Ctx, collection: string | undefined): Promise<DbReadDec
   }
 
   if (!verdict) return primary('replica_unknown');
+  // The lag is measured against the primary. Without its answer the replica
+  // cannot be used, but it is not the replica that failed.
+  if (verdict.state === 'primary-unreachable') return primary('primary_unreachable');
   if (verdict.state !== 'healthy') return primary('replica_unhealthy');
   if (c.req.header(READ_PRIMARY_HEADER) === '1' && (await isSiteAdmin(c))) return primary('override');
   return { connection: 'replica', reason: 'healthy' };

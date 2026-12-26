@@ -224,6 +224,17 @@ export function primaryProbeSql(c: AppContext): AnySql | null {
   }
 }
 
+/** The replica side of {@link primaryProbeSql}: `null` to use the request's replica client. */
+export function replicaProbeSql(c: AppContext): AnySql | null {
+  if (isDevEnv(c)) return null;
+  try {
+    const db = c.get('runtime')?.database;
+    return db?.hasReadConnection?.() ? ((db.getReadProbeConnection?.() as AnySql | undefined) ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Set `c.get('readDb')` with the same site scope as the request db. */
 function setReadDb(c: AppContext, mode: DbRlsMode): void {
   const sql = readReplicaSql(c);

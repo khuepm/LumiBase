@@ -12,11 +12,13 @@ import {
   withReadYourWrites,
 } from '../read-routing';
 
-const probe = vi.hoisted(() => ({ state: 'healthy', calls: 0, maxLagMs: 0 }));
+const probe = vi.hoisted(() => ({ state: 'healthy', calls: 0, maxLagMs: 0, primary: undefined as unknown, replica: undefined as unknown }));
 vi.mock('../replica-probe', () => ({
-  probeReplica: async (deps: { maxLagMs: number }) => {
+  probeReplica: async (deps: { maxLagMs: number; primary: unknown; replica: unknown }) => {
     probe.calls += 1;
     probe.maxLagMs = deps.maxLagMs;
+    probe.primary = deps.primary;
+    probe.replica = deps.replica;
     return { state: probe.state, lagMs: 0, checkedAt: Date.now() };
   },
 }));
@@ -33,7 +35,7 @@ const user = (userId: string) => ({ userId, roles: [], raw: {} }) as unknown as 
 /** `fail(HANG)`: the replica never answers. */
 const HANG = Symbol('hang');
 
-function setup(opts: { cache?: CacheProvider; replica?: boolean } = {}) {
+function setup(opts: { cache?: CacheProvider; replica?: boolean; database?: object } = {}) {
   const cache = opts.cache ?? new MemoryCacheProvider();
   let failWith: unknown;
   const log: unknown[] = [];
@@ -41,7 +43,7 @@ function setup(opts: { cache?: CacheProvider; replica?: boolean } = {}) {
   app.use('*', async (c, next) => {
     const who = c.req.header('x-who');
     c.set('siteId', 'site-a');
-    c.set('runtime', { cache } as never);
+    c.set('runtime', { cache, ...(opts.database ? { database: opts.database } : {}) } as never);
     c.set('db', { $client: () => {} } as never);
     if (opts.replica !== false) c.set('readDb', { $client: () => {} } as never);
     const ip = c.req.header('x-ip');
@@ -157,6 +159,25 @@ describe('item read routing (#928)', () => {
     await t.ready();
     expect((await t.read('a')).served).toBe('primary');
     expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'replica_unhealthy' });
+  });
+
+  it('a primary that does not answer the probe is named as the reason, not the replica', async () => {
+    probe.state = 'primary-unreachable';
+    const t = setup();
+    await t.ready();
+    expect((await t.read('a')).served).toBe('primary');
+    expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'primary_unreachable' });
+  });
+
+  it('probes on the connections kept for it, not on the pools that serve requests', async () => {
+    const primaryProbe = () => {};
+    const replicaProbe = () => {};
+    const t = setup({
+      database: { hasReadConnection: () => true, getProbeConnection: () => primaryProbe, getReadProbeConnection: () => replicaProbe },
+    });
+    await t.ready();
+    expect(probe.primary).toBe(primaryProbe);
+    expect(probe.replica).toBe(replicaProbe);
   });
 
   it('a replica that fell behind must catch up well inside the limit before it is used again', async () => {

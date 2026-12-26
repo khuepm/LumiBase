@@ -28,5 +28,10 @@ export interface DatabaseProvider {
    * separate, and the probe uses `getConnection()`.
    */
   getProbeConnection?(): unknown;
+  /**
+   * The same for the replica side of the probe: a connection to the read
+   * replica that item reads never use. Only where `hasReadConnection()`.
+   */
+  getReadProbeConnection?(): unknown;
   close(): Promise<void>;
 }

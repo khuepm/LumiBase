@@ -31,6 +31,8 @@ export type PrimaryReason =
   | 'marker_unavailable'
   | 'replica_unknown'
   | 'replica_unhealthy'
+  /** The primary did not answer the probe, so the replica's lag is unknown. Not the replica's fault. */
+  | 'primary_unreachable'
   /** The replica answered "not found": confirmed on the primary. */
   | 'not_found'
   /** The statement failed on the replica and ran again on the primary. */
