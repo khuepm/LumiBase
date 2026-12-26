@@ -1906,6 +1906,15 @@
       }
     },
     {
+      "name": "listLanguages",
+      "description": "List the site's language registry: languages in order, the default language and the enabled codes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "listPolicies",
       "description": "List reusable access policies for the current site.",
       "inputSchema": {
@@ -2857,6 +2866,48 @@
         },
         "required": [
           "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "upsertLanguage",
+      "description": "Add a language to the site registry, or change the given keys of a registered one. Name and direction default from the catalogue.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 35,
+            "pattern": "^[a-zA-Z]{2,3}(-[a-zA-Z]{4})?(-(?:[a-zA-Z]{2}|[0-9]{3}))?(-(?:[a-zA-Z0-9]{5,8}|[0-9][a-zA-Z0-9]{3}))*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "ltr",
+              "rtl"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "fallback": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 35,
+              "pattern": "^[a-zA-Z]{2,3}(-[a-zA-Z]{4})?(-(?:[a-zA-Z]{2}|[0-9]{3}))?(-(?:[a-zA-Z0-9]{5,8}|[0-9][a-zA-Z0-9]{3}))*$"
+            }
+          }
+        },
+        "required": [
+          "code"
         ],
         "additionalProperties": false
       }

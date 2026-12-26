@@ -100,6 +100,7 @@
   "list_intent_drifts",
   "list_intents",
   "list_items",
+  "list_languages",
   "list_marketplace_extensions",
   "list_marketplace_updates",
   "list_materializations",
@@ -160,6 +161,7 @@
   "update_user",
   "update_webhook",
   "upsert_field",
+  "upsert_language",
   "upsert_setting",
   "upsert_tm"
 ]

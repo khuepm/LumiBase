@@ -1173,11 +1173,11 @@ describe('G2 repro · the two transports are separate contracts', () => {
     }
 
     // NGỮ CẢNH, không dùng để phủ domain khác: registry CÓ 7 skill update/upsert
-    // cho các domain khác (8 kể từ `updateBackendTemplate`, #906).
+    // cho các domain khác (8 kể từ `updateBackendTemplate`, #906; 9 kể từ `upsertLanguage`, #1362).
     const updateish = Object.keys(CORE_SKILLS).filter((n) => /^(update|upsert)/.test(n)).sort();
     expect(updateish).toEqual([
       'updateBackendTemplate', 'updateExtension', 'updateItem', 'updateTranslation', 'updateUser',
-      'updateVersion', 'updateWebhook', 'upsertSetting',
+      'updateVersion', 'updateWebhook', 'upsertLanguage', 'upsertSetting',
     ]);
 
     // Và sửa nốt một con số sai: trong 11 tool update-ish chưa map, **9** thuộc

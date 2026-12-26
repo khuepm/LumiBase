@@ -67,6 +67,8 @@ const CANDIDATES: unknown[] = [
     namespaceMap: {},
     targetFingerprint: 'sha256:x',
   },
+  // A BCP-47 language tag (`upsertLanguage.code`, #1362).
+  'vi',
 ];
 
 /**

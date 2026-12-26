@@ -66,6 +66,8 @@ export const READ_ONLY_RPC_TOOLS: ReadonlySet<string> = new Set([
   'org:get_organization',
   'org:list_sites',
   'org:list_org_members',
+  // `list_languages` is routed through the harness (#1362) and only reads.
+  'listLanguages',
 ]);
 
 export class ReadOnlyViolationError extends Error {

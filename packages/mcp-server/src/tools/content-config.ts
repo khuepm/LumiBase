@@ -31,6 +31,16 @@ const translationSchema = z.object({
   status: z.string().optional(),
 });
 
+/**
+ * A BCP-47 language tag, the same shape `canonicalizeLanguageCode` accepts in
+ * `@lumibase/contracts` (this package does not depend on it). Advertising a
+ * looser string would only move the refusal to the harness (#716).
+ */
+const languageCodeSchema = z
+  .string()
+  .max(35)
+  .regex(/^[a-zA-Z]{2,3}(-[a-zA-Z]{4})?(-(?:[a-zA-Z]{2}|[0-9]{3}))?(-(?:[a-zA-Z0-9]{5,8}|[0-9][a-zA-Z0-9]{3}))*$/);
+
 export function registerContentConfigTools(server: McpServer, client: LumiBaseClient) {
   // ── Presets (UI view presets per collection) ──────────────────────────────
   registerCrud(server, client, {
@@ -77,6 +87,43 @@ export function registerContentConfigTools(server: McpServer, client: LumiBaseCl
     createSchema: translationSchema.shape,
     updateSchema: translationSchema.partial().shape,
   });
+
+  // ── Language registry (#1362) ─────────────────────────────────────────────
+  // Both are governed (`GOVERNED_TOOLS`): `upsertLanguage` is a dangerous skill,
+  // so it parks for approval and needs an admin. The REST handlers below are the
+  // `auto`-mode fallback only.
+  server.registerTool(
+    'list_languages',
+    {
+      description:
+        "List the site's language registry: languages in order (code, name, direction, enabled, fallback), the default language and the enabled codes.",
+      inputSchema: {},
+    },
+    async () => run(() => client.get<unknown>('/languages')),
+  );
+
+  server.registerTool(
+    'upsert_language',
+    {
+      description:
+        'Add a language to the site registry, or change the given keys of a registered one. Name and direction default from the catalogue. Needs approval. The default language and the order stay in Settings → Languages.',
+      inputSchema: {
+        code: languageCodeSchema.describe('BCP-47 code, e.g. "vi" or "pt-BR".'),
+        name: z.string().min(1).max(80).optional(),
+        direction: z.enum(['ltr', 'rtl']).optional(),
+        enabled: z.boolean().optional().describe('A disabled language is kept but not served.'),
+        fallback: z.array(languageCodeSchema).max(8).optional().describe('Codes tried in order when this language has no value.'),
+      },
+    },
+    async ({ code, ...patch }) =>
+      run(async () => {
+        const registry = await client.get<{ languages: Array<{ code: string }> }>('/languages');
+        const known = registry.languages.find((language) => language.code.toLowerCase() === code.toLowerCase());
+        return known
+          ? client.patch<unknown>(`/languages/${encodePathSegment(known.code)}`, patch)
+          : client.post<unknown>('/languages', { code, ...patch });
+      }),
+  );
 
   // ── Settings (site-scoped KV config; POST is upsert, keyed by `key`) ───────
   server.registerTool(

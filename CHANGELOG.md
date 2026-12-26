@@ -18,6 +18,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   pausing a subscription stops its running backlog.
 - One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
 
+### Added
+- **MCP tools for the language registry** (#1362). `list_languages` reads the registry; `upsert_language` adds a
+  language or changes the given keys (`name`, `direction`, `enabled`, `fallback`) of a registered one. Both run
+  through the harness as the skills `listLanguages` / `upsertLanguage`, with the same functions and checks as
+  `/api/v1/languages`. `upsertLanguage` is dangerous: it parks for approval below autopilot and, over HTTP MCP,
+  needs an admin principal, like the admin-only REST writes. The default language, order and removal stay REST/Studio.
+
 ### Changed
 - **Studio: CDC is now Data sync, under Settings → Integrations.** The separate CDC item is gone from the main
   navigation. Setup is three steps (Data, Destination, Review), in English and Vietnamese, and the pages say

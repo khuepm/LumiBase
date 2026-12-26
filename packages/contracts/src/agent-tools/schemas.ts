@@ -3,6 +3,7 @@ import { CdcOperationSchema, CdcSubscriptionKindSchema } from '../schemas/cdc-fe
 import { DeploymentStatusSchema } from '../schemas/deployment';
 import { BackendTemplateToolSchemas } from '../backend-templates/tools';
 import { ThemeOverridesSchema } from '../schemas/site-config';
+import { MAX_LANGUAGE_FALLBACKS } from '../schemas/languages';
 
 /**
  * Nguồn schema **chuẩn duy nhất** cho agent tool (governed MCP contract, #454).
@@ -36,6 +37,16 @@ const slug = z
 
 const id = z.string().min(1);
 const record = z.record(z.string(), z.unknown());
+/**
+ * A BCP-47 tag as an agent may send it: the shape `canonicalizeLanguageCode`
+ * accepts, written as a JSON-Schema `pattern` (no `i` flag) so the advertised
+ * schema states the check. `SiteLanguageCreateSchema` canonicalises it in the
+ * handler; a transform here would advertise a bare string.
+ */
+const languageTag = z
+  .string()
+  .max(35)
+  .regex(/^[a-zA-Z]{2,3}(-[a-zA-Z]{4})?(-(?:[a-zA-Z]{2}|[0-9]{3}))?(-(?:[a-zA-Z0-9]{5,8}|[0-9][a-zA-Z0-9]{3}))*$/);
 
 /**
  * Content migration input (#728): the content model part of a
@@ -377,6 +388,20 @@ export const AgentToolSchemas = {
     })
     .strict(),
   deleteTranslation: z.object({ id }).strict(),
+  /**
+   * Language registry (#1362). `upsertLanguage` adds the language when it is not
+   * registered, else changes only the keys it is given; the default language and
+   * the order are REST-only (`PUT /languages/default`, `PUT /languages/order`).
+   */
+  upsertLanguage: z
+    .object({
+      code: languageTag,
+      name: z.string().trim().min(1).max(80).optional(),
+      direction: z.enum(['ltr', 'rtl']).optional(),
+      enabled: z.boolean().optional(),
+      fallback: z.array(languageTag).max(MAX_LANGUAGE_FALLBACKS).optional(),
+    })
+    .strict(),
   createWebhook: webhookInput.strict(),
   /**
    * `ConfigService.updateWebhook` hands the patch to `.set()` verbatim — the same
@@ -547,6 +572,7 @@ export const AgentToolSchemas = {
   listCdcSubscriptions: z.object({}).strict(),
   listDeploymentTargets: z.object({}).strict(),
   listSettings: z.object({ scope: z.string().min(1).optional() }).strict(),
+  listLanguages: z.object({}).strict(),
   listTranslations: z
     .object({ namespace: z.string().min(1).optional(), language: z.string().min(1).optional() })
     .strict(),

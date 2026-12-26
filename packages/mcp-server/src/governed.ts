@@ -90,6 +90,10 @@ export const GOVERNED_TOOLS: Readonly<Record<string, GovernedBinding>> = {
   create_translation: { skill: 'createTranslation' },
   update_translation: { skill: 'updateTranslation' },
   delete_translation: { skill: 'deleteTranslation' },
+  // Language registry (#1362). The read is routed too, so both tools are run,
+  // audited and kill-switched by the harness like the write.
+  list_languages: { skill: 'listLanguages' },
+  upsert_language: { skill: 'upsertLanguage' },
   create_webhook: { skill: 'createWebhook' },
   update_webhook: { skill: 'updateWebhook' },
   delete_webhook: { skill: 'deleteWebhook' },

@@ -1,10 +1,10 @@
 ---
-version: 16
-lastUpdated: 2026-12-20T08:38:47.562Z
+version: 17
+lastUpdated: 2026-12-26T21:32:58.456Z
 sourceLang: vi
-contentHash: c48d37c15304ac49
-codeVerified: 2026-12-20T08:38:47.562Z
-codeVerifiedHash: c48d37c15304ac49
+contentHash: 3cfeeb3c0c566d38
+codeVerified: 2026-12-26T21:32:58.456Z
+codeVerifiedHash: 3cfeeb3c0c566d38
 codeVerifiedClaims: 50
 ---
 
@@ -103,7 +103,7 @@ SDK: `client.languages.get()`, `add()`, `update()`, `reorder()`, `setDefault()`,
 
 `completeness` tính trên mọi field dịch được của mọi item chưa bị xóa: `total` là số item nhân số field dịch được, `filled` là số giá trị không rỗng ở ngôn ngữ đó.
 
-MCP: danh mục đọc và ghi được qua hai tool sẵn có `get_setting` và `upsert_setting` với khóa `locales`. `upsert_setting` đi qua harness nên tuân theo mức tự chủ và bước duyệt của site.
+MCP: tool `list_languages` đọc danh mục, tool `upsert_language` thêm một ngôn ngữ chưa có hoặc đổi các khóa được gửi của một ngôn ngữ đã có (`code`, `name`, `direction`, `enabled`, `fallback`). Hai tool chạy qua harness như skill `listLanguages` và `upsertLanguage`, với cùng hàm và cùng kiểm tra như REST. `upsertLanguage` là skill nguy hiểm: nó chờ người duyệt dưới mức autopilot, và trên MCP qua HTTP cần principal admin, như route REST cần quyền admin của site. Ngôn ngữ mặc định, thứ tự và việc xóa ngôn ngữ vẫn chỉ qua REST và Studio. Đọc và ghi khóa `locales` qua `get_setting` và `upsert_setting` vẫn dùng được.
 
 ### Đọc theo một ngôn ngữ: `locale` và `fallback`
 
@@ -237,6 +237,5 @@ Những phần sau không nằm trong epic #1164 và chưa được làm:
 - `locale` trên export. API đó vẫn trả về toàn bộ map theo ngôn ngữ. Preview có bộ chọn ngôn ngữ và biến `{locale}` trong URL template, xem [Visual editing](./visual-editing.md).
 - Import và export translation string ở định dạng XLIFF.
 - Badge hoàn thành ở list view của collection. Ma trận ở module Translations hiển thị cùng số liệu.
-- Tool MCP riêng cho danh mục ngôn ngữ. Agent quản lý danh mục qua REST `/api/v1/languages`.
 - Trạng thái bản dịch cho giá trị nằm trong blocks. Trạng thái chỉ theo dõi field `translatable` ở cấp cao nhất.
 - Các màn hình Studio còn viết chuỗi tiếng Anh ngay trong component. Xem [Studio RTL layout](./studio-rtl-layout.md) về ngôn ngữ giao diện.

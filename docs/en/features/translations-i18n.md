@@ -1,13 +1,13 @@
 ---
-version: 16
-lastUpdated: 2026-12-20T08:38:47.562Z
+version: 17
+lastUpdated: 2026-12-26T21:32:58.456Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: c48d37c15304ac49
+sourceHash: 3cfeeb3c0c566d38
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T08:38:47.562Z
-codeVerifiedHash: c48d37c15304ac49
+codeVerified: 2026-12-26T21:32:58.456Z
+codeVerifiedHash: 3cfeeb3c0c566d38
 codeVerifiedClaims: 50
 ---
 
@@ -106,7 +106,7 @@ SDK: `client.languages.get()`, `add()`, `update()`, `reorder()`, `setDefault()`,
 
 `completeness` covers every translatable field of every item that is not deleted: `total` is the number of items times the number of translatable fields, and `filled` is the number of non-empty values in that language.
 
-MCP: the registry can be read and written through the two existing tools `get_setting` and `upsert_setting` with the key `locales`. `upsert_setting` goes through the harness, so it follows the site's autonomy level and approval step.
+MCP: the `list_languages` tool reads the registry, and the `upsert_language` tool adds a language that is not registered or changes the keys it is sent of a registered one (`code`, `name`, `direction`, `enabled`, `fallback`). Both tools run through the harness as the skills `listLanguages` and `upsertLanguage`, with the same functions and the same checks as REST. `upsertLanguage` is a dangerous skill: it waits for a human below autopilot, and over HTTP MCP it needs an admin principal, as the REST route needs site admin rights. The default language, the order and removing a language stay REST and Studio only. Reading and writing the `locales` key through `get_setting` and `upsert_setting` still works.
 
 ### Reading one language: `locale` and `fallback`
 
@@ -240,6 +240,5 @@ These parts are outside epic #1164 and have not been built:
 - `locale` on export. That API still returns the whole per-language map. Preview has a language switcher and a `{locale}` variable in the URL template, see [Visual editing](./visual-editing.md).
 - Import and export of translation strings as XLIFF.
 - The completion badge in a collection's list view. The matrix in the Translations module shows the same figures.
-- Dedicated MCP tools for the language registry. Agents manage the registry through REST `/api/v1/languages`.
 - Translation status for values inside blocks. Status is tracked for top-level `translatable` fields only.
 - Studio screens whose copy is still written in English in the component. See [Studio RTL layout](./studio-rtl-layout.md) for interface languages.
