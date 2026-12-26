@@ -1,10 +1,10 @@
 ---
-version: 6
-lastUpdated: 2026-12-24T22:03:51.496Z
+version: 7
+lastUpdated: 2026-12-26T17:14:54.054Z
 sourceLang: en
-contentHash: 2d96a4c44711032e
-codeVerified: 2026-12-24T22:03:51.496Z
-codeVerifiedHash: 2d96a4c44711032e
+contentHash: 2d2c9b0abf7c5a48
+codeVerified: 2026-12-26T17:14:54.054Z
+codeVerifiedHash: 2d2c9b0abf7c5a48
 codeVerifiedClaims: 16
 ---
 
@@ -29,7 +29,7 @@ ItemService mutation ──(same request)──▶ lumibase_cdc_change_events (o
 ```
 
 - **Capture** — `OutboxWriter` runs in the post-mutation side-effect cluster of `ItemService`. It never throws: a failed insert emits a `cdc_event_write_failed` audit warning and the mutation proceeds. Sites without an active subscription (and without `cdc_feed.enabled`) skip the write entirely (a cached per-site flag).
-- **Ordering** — event ids are nanoid (no ordering meaning). The feed's total order per site is the composite keyset `(occurred_at, id)`, with `occurred_at` stamped by Postgres `now()` — one clock. Every read path applies a **2s safety lag** so a long transaction holding an earlier `now()` cannot be overtaken and skipped.
+- **Ordering** — the feed's total order per site is the composite keyset `(occurred_at, id)`. `occurred_at` is stamped by the database when the event is written (`lumibase_cdc_event_time()`, one clock, always UTC), and ids increase within a process, so events of one item keep their order even inside one transaction. Every read path applies a **2s safety lag** and also stops before the oldest event whose transaction is still open, so a long transaction (a config import) delays the feed until it commits instead of having its events skipped. The reader sees open transactions on the primary only: do not point the feed at a read replica.
 - **Runtime** — on Docker/Node the backstop sweep runs every 30s. On Cloudflare Workers it runs from the Cron Trigger every minute (every five minutes on profiles without the minute trigger), and the latency-path `cdc-dispatch` queue is not bound, so Workers delivers within about a minute instead of seconds (backlog B131). Workers delivers to **webhook** subscriptions only: an extension subscriber loads its bundle with a dynamic `import()` the Workers runtime does not allow, so extension lanes are skipped there (not failed, so they are never marked dead) and are delivered by a Docker/Node deployment.
 - **Delivery semantics** — at-least-once, never exactly-once. `event.id` is the idempotency key; consumers MUST dedupe on it. A cursor only advances past a successfully delivered batch, so events are never skipped. Long-lived: on the HTTP driver (Workers) the outbox write is post-commit best-effort — reconcile by comparing item `updatedAt` against the feed if you need a hard guarantee.
 
@@ -69,7 +69,8 @@ curl -H "Authorization: Bearer lbk_…" -H "X-Lumi-Site: s_abc" \
 # → { "data": [...], "meta": { "nextCursor": "…", "hasMore": true } }
 
 # Continue from the cursor; 410 CURSOR_EXPIRED (with earliestCursor) means you
-# fell behind retention — resync from scratch or from earliestCursor.
+# missed events that retention deleted — resync from scratch or from
+# earliestCursor. An old cursor on a quiet site stays valid.
 curl … "https://cms.example.com/api/v1/cdc/events?cursor=<nextCursor>"
 
 # Long-poll (avoid tight empty polling): the server holds an empty first read
@@ -77,7 +78,7 @@ curl … "https://cms.example.com/api/v1/cdc/events?cursor=<nextCursor>"
 curl … "https://cms.example.com/api/v1/cdc/events?cursor=<nextCursor>&wait=20"
 ```
 
-Register a `kind: 'pull'` subscription to get a durable checkpoint + lag metrics, and commit it with `POST /api/v1/cdc/subscriptions/:id/ack {"cursor": "…"}`. Acks are forward-only (409 `ACK_REGRESSION` on rewind) — rewinding is what `replay` is for.
+Register a `kind: 'pull'` subscription to get a durable checkpoint + lag metrics, and commit it with `POST /api/v1/cdc/subscriptions/:id/ack {"cursor": "…"}`. Acks are forward-only (409 `ACK_REGRESSION` on rewind) — rewinding is what `replay` is for. Only `pull` subscriptions are acked (409 `ACK_NOT_ALLOWED` otherwise).
 
 Prefer typed access from JS/TS? `@lumibase/sdk` ships command resources for the whole surface (`readCdcEvents`, `ackCdcSubscription`, `replayCdcSubscription`, …); the machine-readable contract lives in `apps/cms/openapi.yaml`:
 
@@ -186,7 +187,7 @@ function verify(secret: string, header: string, rawBody: string, toleranceSec = 
 }
 ```
 
-Failed batches retry with exponential backoff (30s·2ⁿ, 5 attempts); 10 exhausted batches in a row flip the subscription to `dead` (notification emitted). Resume only via replay.
+Failed batches retry with exponential backoff (30s·2ⁿ, 5 attempts); 10 exhausted batches in a row flip the subscription to `dead` (notification emitted). Resume only via replay. A new webhook or extension subscription starts at the head of the feed; use replay to send it the retained history. Each subscription is its own lane, so one that is down does not delay the others.
 
 ## 5. Build your first sink connector (extension subscriber)
 
@@ -231,12 +232,12 @@ Reference implementation of the pattern at module scale: `apps/cms/src/modules/l
 
 - **Studio** → Settings → Change Feed: status/lag per subscription, recent deliveries, pause/resume/replay/dispatch-now (destructive actions confirm first).
 - **Replay** (`POST /api/v1/cdc/subscriptions/:id/replay {"occurred_after": "…"}`) rewinds inside the retention window and resets `dead`/`stale` to `active` — the only path out of those states. Audited.
-- **Retention** — `cdc_feed.retentionDays` site setting (default 7, range 1–90). The sweep prunes older events/deliveries; a subscription whose checkpoint falls past the floor flips to `stale` (never silently skipped).
+- **Retention** — `cdc_feed.retentionDays` site setting (default 7, range 1–90). The sweep prunes older events/deliveries; a subscription that has not received an event the sweep is about to delete flips to `stale` (never silently skipped); one that has received everything stays active however long the site is quiet. Sites that only pull are pruned too.
 - **AI skills** — `listCdcSubscriptions`, `getCdcSubscriptionStatus`, `createCdcSubscription`, `replayCdcSubscription` (capability `cdc:manage`), and `deleteCdcSubscription` (control-plane → HITL approval below autopilot). Same surface over MCP (`cdc_*` tools) — REST passthrough, no guard bypass.
 
 ## 7. Multi-tenancy
 
-All three tables (`lumibase_cdc_change_events`, `lumibase_cdc_subscriptions`, `lumibase_cdc_deliveries`) carry `site_id`, are covered by `site_isolation` RLS policies, and every query filters by site. Cache flags and dispatch locks are tenant-prefixed (`cdc:feed:<siteId>:…`, `cdc:dispatch:<siteId>:<subId>`). Property tests pin the two-site smoke: site A's reads and deliveries never contain site B's events.
+All four tables (`lumibase_cdc_change_events`, `lumibase_cdc_subscriptions`, `lumibase_cdc_deliveries`, `lumibase_cdc_pruned`) carry `site_id`, are covered by `site_isolation` RLS policies, and every query filters by site. Cache flags and dispatch locks are tenant-prefixed (`cdc:feed:<siteId>:…`, `cdc:dispatch:<siteId>:<subId>`). Property tests pin the two-site smoke: site A's reads and deliveries never contain site B's events.
 
 ## 8. Settings & capabilities reference
 

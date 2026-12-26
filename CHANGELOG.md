@@ -37,7 +37,7 @@ _No unreleased changes yet._
   checks as the REST routes.
 
 ### Upgrade notes
-- Apply the migrations `0095`–`0099`, then re-apply `rls-policies.sql` if you use it.
+- Apply the migrations `0094`–`0099`, then re-apply `rls-policies.sql` if you use it.
 - **Support window.** Fixes, security fixes included, now ship only for the latest minor of the current major and are not
   backported. The earlier commitment to security fixes for `1.0.x` until 2027-05-10 ends with this release; upgrade to stay
   covered. See `SECURITY.md`.
@@ -86,6 +86,10 @@ _No unreleased changes yet._
     the deployments API does not.
   - *Extension tools.* A tool call approved for a job that no user or API key started runs without item access. Start
     such jobs as a user or an API key.
+- **Change Feed.** Migration `0094` locks `lumibase_cdc_change_events` while it rebuilds the indexes; retention keeps that
+  table small. A new webhook or extension subscription no longer receives the retained history by itself (use replay), and
+  acknowledging one answers `409 ACK_NOT_ALLOWED`. A long transaction that wrote an event delays the feed of every site on
+  that database until it ends. The feed must read from the primary, not from a read replica.
 - **Flows.** These change as soon as you upgrade; details and the migration steps are in
   `docs/en/features/flows-automation.md#upgrade`:
   - Stored Condition steps run exactly as before. Ones drawn with the old NO handle, where a false condition continues like
@@ -261,6 +265,12 @@ _No unreleased changes yet._
   no item access.
 
 ### Changed
+- A new webhook or extension subscription starts at the head of the feed. Use replay to send it the retained history.
+- `POST /cdc/subscriptions/:id/ack` answers 409 `ACK_NOT_ALLOWED` for webhook and extension subscriptions, and
+  `POST …/dispatch` answers `dispatched: false` when this runtime cannot deliver that kind.
+- One `PATCH /api/v1/releases/:id` adds or removes at most 200 items; build a larger release with several requests.
+- "Forgot admin path" sends at most three mails per bootstrap admin per day, whoever asks, and none while the rate limiter
+  cannot answer. A backup code keeps working. An IPv6 client is counted by its /64.
 - **Security:** the item returned by create, update, replace, bulk writes, revision revert and restore, and by the skills
   and GraphQL mutations built on them, follows the caller's `read` permission, like `GET`: masked fields are left out, and
   `data` is empty when the caller has no `read` grant or its row rule does not match the item. The same holds for the
@@ -302,6 +312,13 @@ _No unreleased changes yet._
   (epic feature-lifecycle). The refusal comes before an approval is created.
 
 ### Fixed
+- **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
+  seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
+  could arrive reversed; on a database whose time zone is not UTC events arrived hours late. A subscription that had
+  received everything turned `stale`, and a pull consumer got 410, after a quiet week.
+- A replay requested during a delivery is no longer undone, a late delivery no longer moves the checkpoint back, and
+  pausing a subscription stops its running backlog.
+- One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
 - **Security: search** returns an item only when the items API would return it to the same caller at that moment. This includes row
   rules on system columns such as `status`, and deleted items are never returned. `meta.liveChecked` reports the check, and
   `meta.failedCollections` names collections a cross-collection search could not reach. We advise upgrading; this is not
@@ -345,6 +362,8 @@ _No unreleased changes yet._
   `docs/en/architecture/decisions/adr-870-forms.md`.
 
 ### Migrations
+- `0094_cdc_feed_no_lost_events`: the time and order of Change Feed events, and the table `lumibase_cdc_pruned`. It rebuilds
+  the indexes of `lumibase_cdc_change_events`, which is locked meanwhile.
 - `0095_forms`: three new tables for forms.
 - `0096_feature_changes`: the history of feature changes.
 - `0097_agent_run_contract`: columns and indexes on `lumibase_agent_goals`, `lumibase_agent_runs` and API keys. Apply it before the new version serves

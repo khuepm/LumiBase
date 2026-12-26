@@ -44,3 +44,14 @@ Thứ tự tích hợp: E02 slice 1 (`humanOnly`) → E06 → E02 → E03 → E0
 | D19 | E02 | JWT external issuer chỉ bị từ chối khi duyệt skill human-only; duyệt deploy và GitOps không đổi. Phiên impersonation bị từ chối ở mọi nơi |
 
 **Số migration khi tích hợp:** E02 không cần migration, nên E06 chuyển từ `0098` sang `0097`. Các epic khác giữ số đã đặt chỗ (E07 `0094`, E01 `0095`, E03 `0096`).
+
+**Đánh lại số ngày 2026-12-26:** `main` nhận `0094_cdc_feed_no_lost_events` (khuepm/LumiBase#1350), nên năm migration của
+2.7.0 lùi một số. Các spec viết trước ngày này giữ số cũ, đọc theo bảng:
+
+| Trong spec | Trong mã |
+|---|---|
+| `0094_forms` | `0095_forms` |
+| `0095_feature_changes` | `0096_feature_changes` |
+| `0096_agent_run_contract` | `0097_agent_run_contract` |
+| `0097_flow_revisions_mail_sends` | `0098_flow_revisions_mail_sends` |
+| `0098_release_principals` | `0099_release_principals` |

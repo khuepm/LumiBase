@@ -65,6 +65,12 @@ export class AckRegressionError extends Error {
     this.name = 'AckRegressionError';
   }
 }
+export class AckNotAllowedError extends Error {
+  constructor(kind: string) {
+    super(`Only pull subscriptions are acknowledged; a ${kind} checkpoint follows its deliveries`);
+    this.name = 'AckNotAllowedError';
+  }
+}
 export class InvalidTransitionError extends Error {
   constructor(from: CdcSubscriptionStatus, to: CdcSubscriptionStatus) {
     super(`Invalid status transition ${from} → ${to} — dead/stale resume only via replay`);
@@ -190,6 +196,10 @@ export class SubscriptionService {
       if (!hook?.secret) throw new WebhookSecretRequiredError();
     }
 
+    // A pushed consumer starts at the head of the feed (design §3.2); replay
+    // goes back through the retained history. A pull consumer chooses where it
+    // starts, so its checkpoint stays empty until the first ack.
+    const head = input.kind === 'pull' ? null : await this.deps.eventStore.latest(this.deps.siteId);
     const [row] = await this.deps.db
       .insert(cdcSubscriptions)
       .values({
@@ -201,6 +211,7 @@ export class SubscriptionService {
         payloadMode: input.payload_mode,
         webhookId: input.webhook_id ?? null,
         extensionName: input.extension_name ?? null,
+        ...(head ? { cursorOccurredAt: head.occurredAt, cursorId: head.id } : {}),
       })
       .returning();
     await invalidateFeedFlagCache(this.deps.cache, this.deps.siteId);
@@ -286,6 +297,7 @@ export class SubscriptionService {
     const next = decodeCdcCursor(cursorToken);
     if (!next) throw new AckRegressionError(); // routes map decode failure to 400 earlier
     const row = await this.getRow(id);
+    if (row.kind !== 'pull') throw new AckNotAllowedError(row.kind);
     const current = rowCursor(row);
     if (!isAckAllowed(current, next)) throw new AckRegressionError();
     const [updated] = await this.deps.db

@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 116
-lastUpdated: 2026-12-25T08:02:08.009Z
+version: 117
+lastUpdated: 2026-12-26T17:14:59.501Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 593b60b68385e498
+sourceHash: e2bf6e2ba9e023da
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-25T08:02:08.009Z
-codeVerifiedHash: 593b60b68385e498
+codeVerified: 2026-12-26T17:14:59.501Z
+codeVerifiedHash: e2bf6e2ba9e023da
 codeVerifiedClaims: 1008
 ---
 
@@ -2388,7 +2388,7 @@ Gửi `X-Lumi-API-Version: 1` để ghim tới một phiên bản API cụ thể
 | GET | `/cdc/stream` | capability `cdc:subscribe` (admin mặc định có) | Cùng feed đó qua Server-Sent Events. Query: `cursor` (hoặc header `Last-Event-ID`), `from` (`earliest`\|`now`), `collections` (CSV), `operations` (CSV), `payload` (`snapshot`\|`reference`), `heartbeat` (giây, 5–60). Sự kiện: `change` (data = phong bì, `id` SSE = cursor của nó), `end` sau năm phút (kết nối lại), `error`. At-least-once; tiếp tục bằng id cuối. 400 cursor sai định dạng; 410 `CURSOR_EXPIRED` + `earliestCursor` trước khi stream mở. |
 | GET/POST | `/cdc/subscriptions` | site admin | Liệt kê (với độ trễ từng đăng ký) / tạo (tối đa 50 mỗi site → 403; trùng tên → 409; `kind=webhook` yêu cầu một webhook **có secret** → 400). |
 | GET/PATCH/DELETE | `/cdc/subscriptions/:id` | site admin | Chi tiết / cập nhật bộ lọc + tạm dừng/tiếp tục (chuyển trạng thái không hợp lệ → 409) / xóa (có audit). |
-| POST | `/cdc/subscriptions/:id/ack` | capability `cdc:subscribe` | Commit một checkpoint pull. Chỉ tiến lên — lùi lại → 409 `ACK_REGRESSION`. |
+| POST | `/cdc/subscriptions/:id/ack` | capability `cdc:subscribe` | Commit một checkpoint pull. Chỉ tiến lên — lùi lại → 409 `ACK_REGRESSION`. Loại khác → 409 `ACK_NOT_ALLOWED`. |
 | POST | `/cdc/subscriptions/:id/replay` | site admin | Tua lại trong phạm vi thời gian lưu trữ (`{cursor}` xor `{occurred_after}`); đặt lại chết/cũ → active. Được audit. |
 | POST | `/cdc/subscriptions/:id/dispatch` | site admin | Điều phối theo yêu cầu (dự phòng khi không có hàng đợi). 202. |
 | GET | `/cdc/subscriptions/:id/deliveries` | site admin | Lịch sử thử giao hàng, mới nhất trước (`limit`, `page`; `meta.total`). |

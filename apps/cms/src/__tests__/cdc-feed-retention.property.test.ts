@@ -7,12 +7,14 @@ import {
   type StaleSubscriptionNotice,
 } from '../modules/cdc/change-feed/retention';
 
+import { compareKeyset } from '../modules/cdc/change-feed/subscription-state';
+
 /**
  * Feature: cdc-extension-integration, Property 10: Retention & stale
  *
  * For any retention window and cursor state: prune SHALL delete exactly the
- * events older than the cutoff; a subscription whose checkpoint predates the
- * cutoff SHALL flip to `stale` (with a notification) and never be silently
+ * events older than the cutoff; a subscription that has not received one of
+ * those events SHALL flip to `stale` (with a notification) and never be silently
  * skipped; runs are idempotent (Req 6.1, 6.3, 6.4).
  */
 
@@ -78,12 +80,17 @@ describe('Feature: cdc-extension-integration, Property 10: Retention & stale', (
           expect(result.prunedEvents).toBe(events.length - expectedKept);
           expect(store.events.every((e) => e.occurredAt.getTime() >= cutoffMs)).toBe(true);
 
-          // Subs: active/paused có cursor < cutoff → stale + notice; còn lại giữ nguyên.
+          // Subs: active/paused còn event quá hạn chưa giao → stale + notice; còn lại giữ nguyên.
           const expectedStale = subs.filter(
             (s) =>
               (s.status === 'active' || s.status === 'paused') &&
               s.cursor !== null &&
-              s.cursor.occurredAtMs < cutoffMs,
+              // Còn ít nhất một event quá hạn mà sub chưa nhận.
+              events.some(
+                (e, i) =>
+                  e.occurredAt.getTime() < cutoffMs &&
+                  compareKeyset({ occurredAtMs: e.occurredAt.getTime(), eventId: `evt_${i}` }, s.cursor!) > 0,
+              ),
           );
           expect(new Set(result.staleSubscriptions)).toEqual(
             new Set(expectedStale.map((s) => s.id)),

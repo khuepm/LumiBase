@@ -56,13 +56,10 @@ function makeFakeDb(opts: {
   return {
     select: () => selectChain,
     insert: () => ({
-      values: (row: CapturedEvent) => ({
-        returning: async () => {
-          if (opts.failInsert) throw new Error('insert exploded');
-          opts.captured.push(row);
-          return [{ id: `evt_${opts.captured.length}` }];
-        },
-      }),
+      values: async (rows: CapturedEvent[]) => {
+        if (opts.failInsert) throw new Error('insert exploded');
+        opts.captured.push(...rows);
+      },
     }),
   } as unknown as Database;
 }

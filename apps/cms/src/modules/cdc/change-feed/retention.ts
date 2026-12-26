@@ -7,19 +7,23 @@
  * still awaited by an active/paused subscription is kept while inside the
  * window; once PAST the window it is pruned anyway and the lagging
  * subscription flips to `stale` (never silently skipped — Req 6.3), with a
- * notification exactly once per transition. Storage sits behind a port so
+ * notification exactly once per transition. A subscription is lagging only
+ * when an event it would receive is still undelivered; a caught-up one on a
+ * quiet site stays as it is. Storage sits behind a port so
  * P10 runs in-memory (the dispatcher convention).
  */
 
-import { and, eq, inArray, lt } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import {
   cdcChangeEvents,
   cdcDeliveries,
+  cdcPruned,
   cdcSubscriptions,
   settings,
   type Database,
 } from '@lumibase/database';
 import { CdcFeedSettingsSchema, type CdcCursor } from '@lumibase/contracts/schemas';
+import { compareKeyset } from './subscription-state';
 
 export const DEFAULT_RETENTION_DAYS = 7;
 
@@ -36,9 +40,10 @@ export interface RetentionResult {
 }
 
 export interface RetentionStore {
-  /** active/paused subscriptions whose checkpoint predates `cutoff`. */
+  /** active/paused subscriptions with an undelivered event older than `cutoff`. */
   listLagging(siteId: string, cutoff: Date): Promise<Array<{ id: string; name: string }>>;
   markStale(siteId: string, ids: string[], now: Date): Promise<void>;
+  /** Deletes the events and records the newest one deleted (`cdcPruned`). */
   pruneEvents(siteId: string, cutoff: Date): Promise<number>;
   pruneDeliveries(siteId: string, cutoff: Date): Promise<number>;
 }
@@ -116,7 +121,12 @@ export class InMemoryRetentionStore implements RetentionStore {
           s.siteId === siteId &&
           (s.status === 'active' || s.status === 'paused') &&
           s.cursor !== null &&
-          s.cursor.occurredAtMs < cutoff.getTime(),
+          this.events.some(
+            (e) =>
+              e.siteId === siteId &&
+              e.occurredAt.getTime() < cutoff.getTime() &&
+              compareKeyset({ occurredAtMs: e.occurredAt.getTime(), eventId: e.id }, s.cursor!) > 0,
+          ),
       )
       .map((s) => ({ id: s.id, name: s.name }));
   }
@@ -154,7 +164,20 @@ export class DrizzleRetentionStore implements RetentionStore {
         and(
           eq(cdcSubscriptions.siteId, siteId),
           inArray(cdcSubscriptions.status, ['active', 'paused']),
-          lt(cdcSubscriptions.cursorOccurredAt, cutoff),
+          // A pull consumer that never acknowledged keeps its own place, so its
+          // empty checkpoint says nothing. A pushed one was sent nothing yet.
+          sql`(${cdcSubscriptions.cursorOccurredAt} IS NOT NULL OR ${cdcSubscriptions.kind} <> 'pull')`,
+          // Same filters as `DrizzleCdcEventStore.listAfter`.
+          sql`EXISTS (
+            SELECT 1 FROM ${cdcChangeEvents} e
+            WHERE e.site_id = ${siteId}
+              AND e.occurred_at < ${cutoff.toISOString().slice(0, 23)}::timestamp
+              AND (${cdcSubscriptions.cursorOccurredAt} IS NULL
+                OR (e.occurred_at, e.id) > (${cdcSubscriptions.cursorOccurredAt}, coalesce(${cdcSubscriptions.cursorId}, '')))
+              AND CASE WHEN jsonb_array_length(${cdcSubscriptions.collections}) > 0
+                THEN ${cdcSubscriptions.collections} ? e.collection ELSE e.resource <> 'auth' END
+              AND (jsonb_array_length(${cdcSubscriptions.operations}) = 0 OR ${cdcSubscriptions.operations} ? e.operation)
+          )`,
         ),
       );
   }
@@ -165,6 +188,23 @@ export class DrizzleRetentionStore implements RetentionStore {
       .where(and(eq(cdcSubscriptions.siteId, siteId), inArray(cdcSubscriptions.id, ids)));
   }
   async pruneEvents(siteId: string, cutoff: Date): Promise<number> {
+    const [newest] = await this.db
+      .select({ occurredAt: cdcChangeEvents.occurredAt, eventId: cdcChangeEvents.id })
+      .from(cdcChangeEvents)
+      .where(and(eq(cdcChangeEvents.siteId, siteId), lt(cdcChangeEvents.occurredAt, cutoff)))
+      .orderBy(desc(cdcChangeEvents.occurredAt), desc(cdcChangeEvents.id))
+      .limit(1);
+    if (!newest) return 0;
+    // Recorded before the delete: if the delete then fails, a consumer is told
+    // to resync for nothing, never the opposite.
+    await this.db
+      .insert(cdcPruned)
+      .values({ siteId, ...newest })
+      .onConflictDoUpdate({
+        target: cdcPruned.siteId,
+        set: newest,
+        setWhere: sql`(${cdcPruned.occurredAt}, ${cdcPruned.eventId}) < (excluded.occurred_at, excluded.event_id)`,
+      });
     const rows = await this.db
       .delete(cdcChangeEvents)
       .where(and(eq(cdcChangeEvents.siteId, siteId), lt(cdcChangeEvents.occurredAt, cutoff)))

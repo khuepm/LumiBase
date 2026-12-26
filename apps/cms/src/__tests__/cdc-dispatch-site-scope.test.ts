@@ -31,7 +31,7 @@ function ports(label: string, calls: string[], sites: string[] = SITES): CdcSwee
           calls.push(`${label}:dispatch:${siteId}`);
         },
       }) as unknown as CdcDispatcher,
-    subscriptions: { listActiveSiteIds: async () => sites } as unknown as SubscriptionDispatchStore,
+    subscriptions: { listActiveSiteIds: async () => sites, listStoredSiteIds: async () => sites } as unknown as SubscriptionDispatchStore,
     prune: async (siteId: string) => {
       calls.push(`${label}:prune:${siteId}`);
     },
@@ -52,7 +52,31 @@ describe('runCdcDispatchSweep — scoped site list', () => {
   it('unscoped: dispatches and prunes every active site, as before', async () => {
     const calls: string[] = [];
     await runCdcDispatchSweep(ports('d', calls));
-    expect(calls).toEqual(SITES.flatMap((s) => [`d:dispatch:${s}`, `d:prune:${s}`]));
+    // Sites run side by side; each is dispatched before it is pruned.
+    for (const site of SITES) {
+      expect(calls.filter((c) => c.endsWith(site))).toEqual([`d:dispatch:${site}`, `d:prune:${site}`]);
+    }
+    expect(calls).toHaveLength(SITES.length * 2);
+  });
+
+  it('prunes a site that only has pull consumers, without dispatching it', async () => {
+    const calls: string[] = [];
+    const deps = ports('d', calls, []);
+    deps.subscriptions.listStoredSiteIds = async () => ['site-pull'];
+    await runCdcDispatchSweep(deps);
+    expect(calls).toEqual(['d:prune:site-pull']);
+  });
+
+  it('a site whose pass fails does not stop the others', async () => {
+    const calls: string[] = [];
+    const deps = ports('d', calls);
+    const prune = deps.prune!;
+    deps.prune = async (site) => {
+      if (site === 'site-a') throw new Error('down');
+      await prune(site);
+    };
+    await runCdcDispatchSweep(deps);
+    expect(calls).toEqual(expect.arrayContaining(['d:prune:site-b', 'd:prune:site-c']));
   });
 
   it('include: only the listed sites', async () => {
@@ -138,7 +162,7 @@ describe('registerCdcDispatchWorker — routing per site database', () => {
     calls.length = 0;
     await w.sweep();
     w.stop();
-    expect(calls).toEqual(SITES.flatMap((s) => [`default:dispatch:${s}`, `default:prune:${s}`]));
+    expect([...calls].sort()).toEqual(SITES.flatMap((s) => [`default:dispatch:${s}`, `default:prune:${s}`]).sort());
     expect(log).toHaveLength(0);
   });
 
@@ -151,7 +175,7 @@ describe('registerCdcDispatchWorker — routing per site database', () => {
     calls.length = 0;
     await w.sweep();
     w.stop();
-    expect(calls).toEqual(SITES.flatMap((s) => [`default:dispatch:${s}`, `default:prune:${s}`]));
+    expect([...calls].sort()).toEqual(SITES.flatMap((s) => [`default:dispatch:${s}`, `default:prune:${s}`]).sort());
     expect(log).toHaveLength(0);
   });
 
