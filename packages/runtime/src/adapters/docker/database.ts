@@ -1,5 +1,6 @@
 import postgres from 'postgres';
 import type { DatabaseProvider } from '../../interfaces';
+import { READ_QUERY_TIMEOUT_S } from '../../read-connection';
 
 export interface ReadPoolOptions {
   url?: string;
@@ -10,6 +11,8 @@ export interface ReadPoolOptions {
 const DEFAULT_READ_POOL_MAX = 10;
 const READ_CONNECT_TIMEOUT_S = 3;
 const READ_RETRY_MAX_S = 1;
+/** The probe gives up after 2 s; a statement that is still waiting then is canceled. */
+const PROBE_QUERY_TIMEOUT_S = 3;
 
 /**
  * Seconds before connection attempt `retries` to the replica. postgres.js
@@ -36,15 +39,23 @@ export const readRetryDelaySeconds = (retries: number): number => Math.min(0.05 
  * `read.url` (`DATABASE_READ_URL`) is an optional pool for a streaming replica
  * (#872). It connects with a short timeout and a short retry wait: a replica
  * that does not answer must fail fast, because the read is then repeated on the
- * primary.
+ * primary. A statement that runs longer than `READ_QUERY_TIMEOUT_S` is
+ * canceled on the replica.
+ *
+ * `getProbeConnection()` is one more connection to the primary, opened with
+ * the first replica health probe and used for nothing else. The probe compares
+ * the replica with the primary; on the request pool it would wait behind
+ * request statements, and a busy primary would read as a replica that cannot
+ * be judged, which moves every replica read onto that same primary.
  */
 export class PostgresDatabaseProvider implements DatabaseProvider {
   private sql: postgres.Sql;
   private systemSql: postgres.Sql | null = null;
   private readSql: postgres.Sql | null = null;
+  private probeSql: postgres.Sql | null = null;
 
   constructor(
-    databaseUrl: string,
+    private readonly databaseUrl: string,
     private readonly systemUrl?: string,
     private readonly read: ReadPoolOptions = {},
   ) {
@@ -85,10 +96,24 @@ export class PostgresDatabaseProvider implements DatabaseProvider {
         idle_timeout: 20,
         connect_timeout: READ_CONNECT_TIMEOUT_S,
         backoff: readRetryDelaySeconds,
+        query_timeout: READ_QUERY_TIMEOUT_S,
         prepare: false,
       });
     }
     return this.readSql;
+  }
+
+  getProbeConnection(): postgres.Sql {
+    if (!this.probeSql) {
+      this.probeSql = postgres(this.databaseUrl, {
+        max: 1,
+        idle_timeout: 20,
+        connect_timeout: READ_CONNECT_TIMEOUT_S,
+        query_timeout: PROBE_QUERY_TIMEOUT_S,
+        prepare: false,
+      });
+    }
+    return this.probeSql;
   }
 
   hasReadConnection(): boolean {
@@ -96,6 +121,6 @@ export class PostgresDatabaseProvider implements DatabaseProvider {
   }
 
   async close(): Promise<void> {
-    await Promise.all([this.sql.end(), this.systemSql?.end(), this.readSql?.end()]);
+    await Promise.all([this.sql.end(), this.systemSql?.end(), this.readSql?.end(), this.probeSql?.end()]);
   }
 }

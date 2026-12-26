@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-26T03:56:38.255Z
+version: 5
+lastUpdated: 2026-12-26T16:49:08.119Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 474af5eca61bc937
+sourceHash: 2d1b22efa022ec46
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T03:56:38.255Z
-codeVerifiedHash: 474af5eca61bc937
+codeVerified: 2026-12-26T16:49:08.119Z
+codeVerifiedHash: 2d1b22efa022ec46
 codeVerifiedClaims: 18
 ---
 
@@ -31,7 +31,7 @@ Không có gì thay đổi cho tới khi bạn cấu hình một kết nối đ�
 DATABASE_READ_URL=postgresql://lumibase:change-me@replica-host:5432/lumibase?sslmode=require
 ```
 
-Mỗi tiến trình mở thêm tối đa `DATABASE_READ_POOL_MAX` kết nối (mặc định 10), tất cả đều tới standby. `DATABASE_READ_URL_FILE` đọc giá trị từ một file.
+Mỗi tiến trình mở thêm tối đa `DATABASE_READ_POOL_MAX` kết nối (mặc định 10), tất cả đều tới standby, và thêm một kết nối tới primary dành cho việc kiểm tra replica. Việc kiểm tra có kết nối riêng để vẫn nhận được câu trả lời khi mọi kết nối của pool phục vụ request đều đang bận. `DATABASE_READ_URL_FILE` đọc giá trị từ một file.
 
 **Workers.** Tạo một config Hyperdrive có origin là standby, với query caching tắt, và gắn nó thành `HYPERDRIVE_READ` trong `apps/cms/wrangler.toml`:
 
@@ -51,7 +51,7 @@ Query caching phải tắt. Kết quả được cache còn cũ hơn độ trễ
 | `healthy` | Là standby của primary, trong mức trễ chấp nhận được |
 | `lagging` | Trễ hơn `LUMIBASE_DB_READ_MAX_LAG_MS` |
 | `unreachable` | Không kết nối được, hoặc không trả lời trong 2 giây |
-| `primary-unreachable` | Primary không trả lời, nên không đánh giá được replica |
+| `primary-unreachable` | Primary không trả lời, hoặc không trả lời trong 2 giây đó, nên không đánh giá được replica |
 | `not-standby` | Server nhận lệnh ghi: là primary, standby đã promote hoặc logical replica |
 | `wrong-database` | Là standby của cluster khác, hoặc tên database khác |
 | `role-mismatch` | Với `LUMIBASE_DB_RLS=enforce` role bỏ qua RLS, hoặc với `off` policy đã cài mà role không bỏ qua chúng |
@@ -75,13 +75,15 @@ Item mà replica chưa có sẽ được tra trên primary, nên bản ghi mới
 
 Sau mọi request không phải `GET`, việc đọc item của người dùng hoặc API key đó đi tới primary trong `LUMIBASE_DB_READ_YOUR_WRITES_MS` (mặc định 15 giây).
 
-- **Docker (Redis).** Lần ghi được lưu trong Redis và có hiệu lực với mọi client của người dùng hoặc key đó.
+- **Docker (Redis).** Lần ghi được lưu trong Redis và có hiệu lực với mọi client của người dùng hoặc key đó. Publishable key (`lbk_pub_…`) là ngoại lệ: mọi khách truy cập của site đều gửi key này, nên lần ghi được lưu theo cả key lẫn địa chỉ của client. Lần ghi của một khách không đưa các khách khác về primary.
 - **Workers.** Workers KV quá chậm để chia sẻ thông tin này, nên client tự mang theo: LumiBase trả về header `X-LumiBase-Read-After`, và client gửi lại giá trị lớn nhất đã nhận trong mỗi request. `@lumibase/sdk` làm sẵn việc này. Khi đó cam kết áp dụng cho client đã ghi, không áp dụng cho trình duyệt thứ hai của cùng người dùng. Client đã đăng nhập mà không gửi header luôn đọc từ primary. Khách ẩn danh không cần header.
 
 Một lần ghi cũng đưa những người đọc khác về primary. Khi một item được ghi, frontend có thể được báo revalidate, hoặc một consumer của webhook hay realtime đọc lại item đó. Lượt đọc này không được tới một replica chưa replay lần ghi.
 
 - **Docker (Redis).** Mỗi lần ghi item đánh dấu site và collection của nó trong Redis. Trong cùng cửa sổ thời gian, mọi lượt đọc item của collection đó trong site đó đi tới primary, với mọi người gọi, đã đăng nhập hay chưa. Điều này cũng đúng với lần ghi do worker và cron thực hiện. Nhờ vậy một trang được dựng lại ngay sau khi publish sẽ nhận nội dung mới.
 - **Workers.** Không có dấu này. Handler revalidation hoặc consumer của webhook đọc ngay sau một lần ghi phải gửi `X-LumiBase-Read-After` với một thời điểm sau hiện tại vài giây (epoch mili giây, ví dụ hiện tại cộng 15 000). Client nào cũng được gửi header này.
+
+Header chỉ được tin trong phạm vi mà server có thể đã đặt. Giá trị vượt quá cửa sổ thời gian cộng 5 phút bị bỏ qua, nên một giá trị bịa ra không giữ được người gọi ở primary. 5 phút đó dành cho đồng hồ của client chạy nhanh.
 
 Dấu đi theo collection trong URL của request. Lượt đọc một collection khác có mở rộng relation sang collection vừa ghi vẫn có thể đến từ replica. Một dòng bị sửa bằng SQL trực tiếp không để lại dấu.
 
@@ -102,14 +104,21 @@ Quản trị viên có thể gửi `x-lumibase-read-primary: 1` để đọc m�
 | `replica_unknown` | Không có kết quả kiểm tra trong 5 giây gần nhất, ví dụ ở request đầu tiên của tiến trình |
 | `replica_unhealthy` | Lần kiểm tra gần nhất từ chối replica |
 | `not_found` | Replica không có item; primary trả lời |
-| `fallback` | Truy vấn lỗi trên replica; primary trả lời |
+| `fallback` | Truy vấn lỗi hoặc hết thời gian trên replica; primary trả lời |
 | `override` | Quản trị viên yêu cầu primary |
 
 Trên Workers, mỗi isolate giữ kết quả kiểm tra riêng. Isolate nhận ít hơn một request mỗi vài giây sẽ chủ yếu trả lời từ primary.
 
+### Truy vấn chậm và các chi phí đã biết
+
+- Câu lệnh chạy quá 8 giây trên replica bị huỷ tại đó, và lượt đọc chạy lại trên primary (`fallback`). Điều này không nói gì về sức khoẻ của replica: những người đọc khác vẫn dùng nó. Chỉ khi mất kết nối, hoặc một lần kiểm tra thất bại, replica mới bị ngừng dùng.
+- Lượt đọc chạy lại trên primary không có giới hạn thời gian riêng, giống mọi lượt đọc khác trên primary.
+- Item mà replica không có tốn hai truy vấn, một trên replica và một trên primary. Với nó, primary chịu tải như khi không có replica.
+- Nếu Redis ngừng trả lời, mọi lượt đọc item đã đăng nhập chuyển sang primary cùng lúc (`marker_unavailable`), vì không ai biết được ai vừa ghi. Hãy tính dung lượng primary cho toàn bộ tải đọc; replica thêm tốc độ và dung lượng, và không thay thế được điều đó.
+
 ## Health
 
-`GET /health` kiểm tra replica và cho người gọi được xem chi tiết thấy `readReplica` (`state`, `lagMs`, `checkedAt`) cùng `region`. Một replica hỏng hai lần kiểm tra liên tiếp làm `status` thành `degraded`. `GET /health/ready` bỏ qua replica, nên orchestrator không khởi động lại hay rút instance vì nó.
+`GET /health` báo cáo về replica và cho người gọi được xem chi tiết thấy `readReplica` (`state`, `lagMs`, `checkedAt`) cùng `region`. Nó dùng kết quả mà việc định tuyến đọc đã có nếu kết quả đó không cũ quá 5 giây; nếu không, nó kiểm tra một lần và giữ kết quả riêng trong 5 giây, dù có bao nhiêu người gọi. Lần kiểm tra riêng này không bao giờ thay đổi kết nối nào phục vụ lượt đọc. Một replica hỏng hai lần kiểm tra liên tiếp làm `status` thành `degraded`. `GET /health/ready` bỏ qua replica, nên orchestrator không khởi động lại hay rút instance vì nó.
 
 Sau khi độ trễ vượt giới hạn, replica chỉ được dùng lại khi độ trễ xuống dưới một nửa giới hạn. Nhờ vậy nó không bị bật tắt liên tục.
 

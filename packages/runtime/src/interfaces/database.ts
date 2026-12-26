@@ -20,5 +20,13 @@ export interface DatabaseProvider {
   getReadConnection?(): unknown;
   /** True when a read replica connection is configured. Never opens it. */
   hasReadConnection?(): boolean;
+  /**
+   * An app-role connection to the primary that request traffic never uses
+   * (#872). The replica health probe runs on it, so a request pool with no
+   * free connection does not make the probe time out. Optional: a provider
+   * without it (one connection per request, as on Workers) has nothing to
+   * separate, and the probe uses `getConnection()`.
+   */
+  getProbeConnection?(): unknown;
   close(): Promise<void>;
 }

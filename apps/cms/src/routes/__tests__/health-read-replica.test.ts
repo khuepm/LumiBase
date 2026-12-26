@@ -2,14 +2,15 @@ import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import type { AppEnv } from '../../env';
-import { resetReadRouting } from '../../services/read-routing';
+import { lastReplicaStatus, resetReadRouting } from '../../services/read-routing';
 import type { ReplicaState } from '../../services/replica-probe';
 import { healthRouter } from '../health';
 
-const probe = vi.hoisted(() => ({ answers: [] as Array<{ state: string; lagMs: number | null }>, calls: 0 }));
+const probe = vi.hoisted(() => ({ answers: [] as Array<{ state: string; lagMs: number | null }>, calls: 0, delayMs: 0 }));
 vi.mock('../../services/replica-probe', () => ({
   probeReplica: async () => {
     probe.calls += 1;
+    if (probe.delayMs) await new Promise((done) => setTimeout(done, probe.delayMs));
     const answer = probe.answers.length > 1 ? probe.answers.shift() : probe.answers[0];
     return { ...answer, checkedAt: Date.now() };
   },
@@ -49,6 +50,7 @@ describe('health with a read replica (#931)', () => {
   beforeEach(() => {
     resetReadRouting();
     probe.calls = 0;
+    probe.delayMs = 0;
   });
 
   it('no replica: not mentioned, and the region label is shown', async () => {
@@ -80,6 +82,27 @@ describe('health with a read replica (#931)', () => {
     const t = build([{ state: 'unreachable', lagMs: null }, { state: 'healthy', lagMs: 0 }]);
     expect((await t.detail()).status).toBe('healthy');
     expect(probe.calls).toBe(2);
+  });
+
+  it('callers in a row share one measurement: the endpoint is public and not rate limited', async () => {
+    const t = build([{ state: 'healthy', lagMs: 0 }]);
+    for (let i = 0; i < 20; i += 1) await t.anonymous();
+    expect(probe.calls).toBe(1);
+  });
+
+  it('callers at the same time share one measurement, failed ones too', async () => {
+    probe.delayMs = 30;
+    const t = build([{ state: 'unreachable', lagMs: null }]);
+    const bodies = await Promise.all(Array.from({ length: 10 }, () => t.detail()));
+    expect(probe.calls).toBe(2); // one check and its repeat, not twenty
+    for (const body of bodies) expect(body).toMatchObject({ status: 'degraded', readReplica: { state: 'unreachable' } });
+  });
+
+  it('never writes the verdict the read routing uses', async () => {
+    await build([{ state: 'unreachable', lagMs: null }]).anonymous();
+    expect(lastReplicaStatus()).toBeNull();
+    await build([{ state: 'healthy', lagMs: 0 }]).anonymous();
+    expect(lastReplicaStatus()).toBeNull();
   });
 
   it('an anonymous caller learns nothing about the replica or the region', async () => {

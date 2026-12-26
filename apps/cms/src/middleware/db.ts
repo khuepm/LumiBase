@@ -1,5 +1,5 @@
 import { schema, type Database } from '@lumibase/database';
-import { createOrganizationScopedSql, scopedOrganizationIdOf, createSiteScopedSql, isSiteScopedSql, scopedSiteIdOf, unscopedSqlOf } from '@lumibase/runtime';
+import { READ_QUERY_TIMEOUT_S, createOrganizationScopedSql, scopedOrganizationIdOf, createSiteScopedSql, isSiteScopedSql, scopedSiteIdOf, unscopedSqlOf } from '@lumibase/runtime';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Context, MiddlewareHandler } from 'hono';
 import postgres from 'postgres';
@@ -190,7 +190,7 @@ export function readReplicaSql(c: AppContext): AnySql | null {
   try {
     if (isDevEnv(c)) {
       const url = c.env?.DATABASE_READ_URL || process.env.DATABASE_READ_URL;
-      return url ? postgres(url, { max: 10, idle_timeout: 0.1, connect_timeout: 3, prepare: false }) : null;
+      return url ? postgres(url, { max: 10, idle_timeout: 0.1, connect_timeout: 3, query_timeout: READ_QUERY_TIMEOUT_S, prepare: false }) : null;
     }
     const runtime = c.get('runtime');
     if (runtime) {
@@ -199,11 +199,27 @@ export function readReplicaSql(c: AppContext): AnySql | null {
       return db?.hasReadConnection?.() ? ((db.getReadConnection?.() as AnySql | undefined) ?? null) : null;
     }
     const url = c.env?.HYPERDRIVE_READ?.connectionString;
-    return url ? postgres(url, { max: 5, prepare: false }) : null;
+    return url ? postgres(url, { max: 5, query_timeout: READ_QUERY_TIMEOUT_S, prepare: false }) : null;
   } catch {
     console.error('[db] the read replica connection could not be created; reads use the primary', {
       requestId: c.get('requestId'),
     });
+    return null;
+  }
+}
+
+/**
+ * The primary connection the replica health probe should use, or `null` to use
+ * the request's own (#872). A provider with a shared request pool (Docker)
+ * offers a connection of its own, so that a pool with no free connection does
+ * not make the probe time out. In development the request opens its own
+ * client, as on Workers, and there is nothing to separate.
+ */
+export function primaryProbeSql(c: AppContext): AnySql | null {
+  if (isDevEnv(c)) return null;
+  try {
+    return (c.get('runtime')?.database?.getProbeConnection?.() as AnySql | undefined) ?? null;
+  } catch {
     return null;
   }
 }

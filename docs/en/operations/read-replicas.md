@@ -1,10 +1,10 @@
 ---
-version: 5
+version: 6
 sourceLang: en
-lastUpdated: 2026-12-26T03:56:38.255Z
-contentHash: 474af5eca61bc937
-codeVerified: 2026-12-26T03:56:38.255Z
-codeVerifiedHash: 474af5eca61bc937
+lastUpdated: 2026-12-26T16:49:08.119Z
+contentHash: 2d1b22efa022ec46
+codeVerified: 2026-12-26T16:49:08.119Z
+codeVerifiedHash: 2d1b22efa022ec46
 codeVerifiedClaims: 18
 ---
 
@@ -28,7 +28,7 @@ Nothing changes until you configure a read connection.
 DATABASE_READ_URL=postgresql://lumibase:change-me@replica-host:5432/lumibase?sslmode=require
 ```
 
-Each process opens up to `DATABASE_READ_POOL_MAX` more connections (default 10), all of them to the standby. `DATABASE_READ_URL_FILE` reads the value from a file.
+Each process opens up to `DATABASE_READ_POOL_MAX` more connections (default 10), all of them to the standby, and one more connection to the primary for the replica check. That check has its own connection so that it still gets an answer while every connection of the request pool is busy. `DATABASE_READ_URL_FILE` reads the value from a file.
 
 **Workers.** Create a Hyperdrive config whose origin is the standby, with query caching disabled, and bind it as `HYPERDRIVE_READ` in `apps/cms/wrangler.toml`:
 
@@ -48,7 +48,7 @@ Query caching must be off. A cached result is older than the replication lag, an
 | `healthy` | A standby of the primary, within the accepted lag |
 | `lagging` | Behind by more than `LUMIBASE_DB_READ_MAX_LAG_MS` |
 | `unreachable` | No connection, or no answer within 2 seconds |
-| `primary-unreachable` | The primary did not answer, so the replica cannot be judged |
+| `primary-unreachable` | The primary did not answer, or not within those 2 seconds, so the replica cannot be judged |
 | `not-standby` | The server accepts writes: a primary, a promoted standby or a logical replica |
 | `wrong-database` | A standby of another cluster, or another database name |
 | `role-mismatch` | With `LUMIBASE_DB_RLS=enforce` the role bypasses RLS, or with `off` the policies are installed and the role does not bypass them |
@@ -72,13 +72,15 @@ An item the replica does not have yet is looked up on the primary, so a new reco
 
 After any request that is not a `GET`, the item reads of that user or API key go to the primary for `LUMIBASE_DB_READ_YOUR_WRITES_MS` (15 seconds by default).
 
-- **Docker (Redis).** The write is recorded in Redis and holds for every client of that user or key.
+- **Docker (Redis).** The write is recorded in Redis and holds for every client of that user or key. A publishable key (`lbk_pub_…`) is the exception: every visitor of the site sends it, so the write is recorded for the key and the client address together. One visitor's write does not send the other visitors to the primary.
 - **Workers.** Workers KV is too slow to share this, so the client carries it: LumiBase answers with an `X-LumiBase-Read-After` header, and the client sends the largest value it has received with each request. `@lumibase/sdk` does this. The guarantee then covers the client that wrote, not a second browser of the same user. A signed-in client that does not send the header always reads from the primary. Anonymous visitors need no header.
 
 A write also sends other readers to the primary. When an item is written, a frontend may be told to revalidate, or a webhook or realtime consumer may read the item back. That read must not reach a replica that has not replayed the write.
 
 - **Docker (Redis).** Each item write marks its site and collection in Redis. For the same window, every item read of that collection in that site goes to the primary, for every caller, signed in or not. This also holds for writes made by workers and cron. A page rebuilt right after a publish therefore gets the new content.
 - **Workers.** There is no such mark. A revalidation handler or webhook consumer that reads right after a write must send `X-LumiBase-Read-After` with a time a few seconds ahead (epoch milliseconds, for example now plus 15 000). Any client may send it.
+
+The header is believed only as far as the server could have set it. A value further ahead than the window plus 5 minutes is ignored, so one made-up value does not keep a caller on the primary. The 5 minutes allow for a client clock that runs ahead.
 
 The mark follows the collection in the request URL. A read of another collection that expands a relation into the written one can still come from the replica. A row changed by direct SQL leaves no mark.
 
@@ -99,14 +101,21 @@ An administrator can send `x-lumibase-read-primary: 1` to read from the primary 
 | `replica_unknown` | No check result from the last 5 seconds, for example on the first request of a process |
 | `replica_unhealthy` | The last check refused the replica |
 | `not_found` | The replica did not have the item; the primary answered |
-| `fallback` | The query failed on the replica; the primary answered |
+| `fallback` | The query failed or ran out of time on the replica; the primary answered |
 | `override` | An administrator asked for the primary |
 
 On Workers each isolate keeps its own check result. An isolate that gets less than one request every few seconds answers mostly from the primary.
 
+### Slow queries and known costs
+
+- A statement that runs longer than 8 seconds on the replica is canceled there, and the read runs again on the primary (`fallback`). This says nothing about the replica's health: the other readers keep using it. Only a lost connection, or a failed check, takes the replica out of use.
+- The read that runs again on the primary has no time limit of its own, the same as any other read on the primary.
+- An item the replica does not have costs two queries, one on the replica and one on the primary. The primary carries the same load for it as without a replica.
+- If Redis stops answering, every signed-in item read goes to the primary at once (`marker_unavailable`), because nobody can tell who just wrote. Size the primary for the full read load; the replica adds speed and capacity, and is not a substitute for that.
+
 ## Health
 
-`GET /health` checks the replica and shows `readReplica` (`state`, `lagMs`, `checkedAt`) and `region` to a caller that may see the detail. A replica that fails two checks in a row makes `status` `degraded`. `GET /health/ready` ignores the replica, so an orchestrator does not restart or drain instances because of it.
+`GET /health` reports the replica and shows `readReplica` (`state`, `lagMs`, `checkedAt`) and `region` to a caller that may see the detail. It uses the result the read routing already has when that is at most 5 seconds old; otherwise it checks once and keeps its own result for 5 seconds, however many callers ask. Its own check never changes which connection serves reads. A replica that fails two checks in a row makes `status` `degraded`. `GET /health/ready` ignores the replica, so an orchestrator does not restart or drain instances because of it.
 
 After the lag has passed the limit, the replica is used again only when the lag is below half the limit. This stops it from switching back and forth.
 

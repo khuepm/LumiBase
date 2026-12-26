@@ -56,10 +56,24 @@ describe('PostgresDatabaseProvider read replica connection (#927)', () => {
     const read = provider.getReadConnection() as unknown as { end: () => Promise<void> };
     expect(read).toBe(provider.getReadConnection());
     expect(connect).toHaveBeenCalledTimes(2);
-    expect(connect).toHaveBeenLastCalledWith('postgresql://app@replica/db', expect.objectContaining({ max: 4, connect_timeout: 3 }));
+    expect(connect).toHaveBeenLastCalledWith('postgresql://app@replica/db', expect.objectContaining({ max: 4, connect_timeout: 3, query_timeout: 8 }));
 
     await provider.close();
     expect(read.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('the probe gets its own single connection to the primary, opened on first use and closed', async () => {
+    const provider = new PostgresDatabaseProvider('postgresql://app@h/db', undefined, { url: 'postgresql://app@replica/db' });
+    expect(connect).toHaveBeenCalledTimes(1);
+
+    const probe = provider.getProbeConnection() as unknown as { url: string; end: () => Promise<void> };
+    expect(probe).toBe(provider.getProbeConnection());
+    expect(probe).not.toBe(provider.getConnection());
+    expect(probe.url).toBe('postgresql://app@h/db');
+    expect(connect).toHaveBeenLastCalledWith('postgresql://app@h/db', expect.objectContaining({ max: 1 }));
+
+    await provider.close();
+    expect(probe.end).toHaveBeenCalledTimes(1);
   });
 
   it('never hands the replica to the system path (#930)', () => {

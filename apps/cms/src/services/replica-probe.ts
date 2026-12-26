@@ -99,6 +99,11 @@ export async function probeReplica(deps: {
   const checkedAt = Date.now();
   const status = (state: ReplicaState, lagMs: number | null = null): ReplicaStatus => ({ state, lagMs, checkedAt });
 
+  // Who had answered when the time ran out: a primary that is too busy to
+  // answer must not be reported as a replica that is down.
+  let primaryAnswered = false;
+  let replicaAnswered = false;
+
   const run = async (): Promise<ReplicaStatus> => {
     const { primary, replica } = deps;
     const primaryRow = (async () =>
@@ -122,7 +127,18 @@ export async function probeReplica(deps: {
                  EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'site_isolation_permit') AS policies
         `
       )[0] as { standby: boolean; db: string; bypasses: boolean; policies: boolean })();
-    const [p, r, primaryId, replicaId] = await Promise.all([primaryRow, roleRow, clusterId(primary), clusterId(replica)]);
+    const [p, r, primaryId, replicaId] = await Promise.all([
+      primaryRow.then((row) => {
+        primaryAnswered = true;
+        return row;
+      }),
+      roleRow.then((row) => {
+        replicaAnswered = true;
+        return row;
+      }),
+      clusterId(primary),
+      clusterId(replica),
+    ]);
     if (!p) return status('primary-unreachable');
 
     if (!r.standby) return status('not-standby');
@@ -151,6 +167,7 @@ export async function probeReplica(deps: {
   try {
     return await within(run(), deps.timeoutMs ?? PROBE_TIMEOUT_MS);
   } catch (err) {
-    return status(isUnsupported(err) ? 'unsupported' : 'unreachable');
+    if (isUnsupported(err)) return status('unsupported');
+    return status(replicaAnswered && !primaryAnswered ? 'primary-unreachable' : 'unreachable');
   }
 }

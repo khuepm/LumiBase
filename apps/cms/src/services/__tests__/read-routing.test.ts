@@ -30,6 +30,9 @@ class KvLikeCache extends MemoryCacheProvider {
 
 const user = (userId: string) => ({ userId, roles: [], raw: {} }) as unknown as AuthPrincipal;
 
+/** `fail(HANG)`: the replica never answers. */
+const HANG = Symbol('hang');
+
 function setup(opts: { cache?: CacheProvider; replica?: boolean } = {}) {
   const cache = opts.cache ?? new MemoryCacheProvider();
   let failWith: unknown;
@@ -41,7 +44,12 @@ function setup(opts: { cache?: CacheProvider; replica?: boolean } = {}) {
     c.set('runtime', { cache } as never);
     c.set('db', { $client: () => {} } as never);
     if (opts.replica !== false) c.set('readDb', { $client: () => {} } as never);
+    const ip = c.req.header('x-ip');
+    if (ip) c.set('ip', ip);
     if (who === 'external') c.set('auth', { externalId: 'x', roles: [], raw: {} } as never);
+    else if (who?.startsWith('lbk_')) {
+      c.set('auth', { type: 'api_key', apiKeyId: who, apiKey: { prefix: who }, roles: [], raw: {} } as never);
+    }
     else if (who) c.set('auth', user(who));
     await next();
     log.push(c.get('dbRead'));
@@ -51,6 +59,7 @@ function setup(opts: { cache?: CacheProvider; replica?: boolean } = {}) {
     const served = await serveItemRead(
       c,
       async (readDb) => {
+        if (readDb && failWith === HANG) return new Promise<never>(() => {});
         if (readDb && failWith) throw failWith;
         return readDb ? 'replica' : 'primary';
       },
@@ -74,7 +83,8 @@ function setup(opts: { cache?: CacheProvider; replica?: boolean } = {}) {
       expect((await read('warm-up')).served).toBe('primary');
       await vi.advanceTimersByTimeAsync(1);
     },
-    write: (who?: string, method = 'PATCH') => app.request('/write', { method, headers: who ? { 'x-who': who } : {} }),
+    write: (who?: string, method = 'PATCH', headers: Record<string, string> = {}) =>
+      app.request('/write', { method, headers: { ...(who ? { 'x-who': who } : {}), ...headers } }),
     fail(err: unknown) {
       failWith = err;
     },
@@ -175,6 +185,58 @@ describe('item read routing (#928)', () => {
     const t = setup();
     await t.ready();
     expect((await t.read('external')).served).toBe('primary');
+  });
+
+  describe('a publishable key, which every visitor of the site sends', () => {
+    const KEY = 'lbk_pub_site';
+
+    it('one visitor\'s write keeps that visitor on the primary and nobody else', async () => {
+      const t = setup();
+      await t.ready();
+      await t.write(KEY, 'POST', { 'x-ip': '203.0.113.7' });
+      expect((await t.read(KEY, { 'x-ip': '203.0.113.7' })).served).toBe('primary');
+      expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'recent_write' });
+      expect((await t.read(KEY, { 'x-ip': '198.51.100.2' })).served).toBe('replica');
+      expect((await t.read(KEY)).served).toBe('replica');
+    });
+
+    it('the mark does not hold the client address', async () => {
+      const t = setup();
+      const set = vi.spyOn(t.cache, 'set');
+      await t.write(KEY, 'POST', { 'x-ip': '203.0.113.7' });
+      expect(set).toHaveBeenCalledTimes(1);
+      expect(String(set.mock.calls[0]![0])).toMatch(/^db:ryw:key:lbk_pub_site:[0-9a-f]{16}$/);
+    });
+
+    it('a secret key is one party: its write covers its reads from any address', async () => {
+      const t = setup();
+      await t.ready();
+      await t.write('lbk_live_server', 'POST', { 'x-ip': '203.0.113.7' });
+      expect((await t.read('lbk_live_server', { 'x-ip': '198.51.100.2' })).served).toBe('primary');
+    });
+  });
+
+  describe('the X-LumiBase-Read-After request header', () => {
+    it('is believed up to the window the server could have issued, and not beyond', async () => {
+      const t = setup();
+      await t.ready();
+      const now = Date.now();
+      expect((await t.read(undefined, { [READ_AFTER_HEADER]: String(now + 15_000) })).served).toBe('primary');
+      expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'recent_write' });
+      // A client that builds the value with a clock a few minutes ahead still gets the primary.
+      expect((await t.read(undefined, { [READ_AFTER_HEADER]: String(now + 15_000 + 240_000) })).served).toBe('primary');
+      // A value no server issued does not keep the caller on the primary for ever.
+      for (const value of ['999999999999999', String(now + 86_400_000), String(now + 15_000 + 300_001)]) {
+        expect((await t.read(undefined, { [READ_AFTER_HEADER]: value })).served).toBe('replica');
+      }
+    });
+
+    it('on a cache without strong reads, a signed-in client with an impossible value reads the primary', async () => {
+      const t = setup({ cache: new KvLikeCache() });
+      await t.ready();
+      expect((await t.read('a', { [READ_AFTER_HEADER]: '999999999999999' })).served).toBe('primary');
+      expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'no_marker' });
+    });
   });
 
   it('when a write cannot be recorded, this process stops using the replica for the window', async () => {
@@ -289,6 +351,32 @@ describe('item read routing (#928)', () => {
       expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'replica_unhealthy' });
     });
 
+    it('a read that runs out of time is answered by the primary and does not take the replica from the others', async () => {
+      const t = setup();
+      await t.ready();
+      const probesBefore = probe.calls;
+      t.fail(HANG);
+      const slow = t.read('a');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await slow).served).toBe('primary');
+      expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'fallback' });
+      // A probe decides whether the replica is gone; the slow read does not.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(probe.calls).toBeGreaterThan(probesBefore);
+      t.fail(undefined);
+      expect((await t.read('b')).served).toBe('replica');
+    });
+
+    it('a statement canceled for running too long falls back once and keeps the replica', async () => {
+      const t = setup();
+      await t.ready();
+      t.fail(Object.assign(new Error('Failed query'), { cause: Object.assign(new Error('timeout'), { code: 'QUERY_TIMEOUT', cause: { code: '57014' } }) }));
+      expect((await t.read('a')).served).toBe('primary');
+      expect(t.log.at(-1)).toEqual({ connection: 'primary', reason: 'fallback' });
+      t.fail(undefined);
+      expect((await t.read('a')).served).toBe('replica');
+    });
+
     it('a recovery conflict falls back once and keeps the replica', async () => {
       const t = setup();
       await t.ready();
@@ -309,6 +397,10 @@ describe('item read routing (#928)', () => {
     it('classifies errors', () => {
       for (const code of ['CONNECT_TIMEOUT', 'ECONNRESET', '08006', '57P01']) expect(replicaFailure({ code })).toBe('connection');
       for (const code of ['40001', '42P01', '42703', '53300']) expect(replicaFailure({ cause: { code } })).toBe('statement');
+      expect(replicaFailure({ code: 'QUERY_TIMEOUT', cause: { code: '57014' } })).toBe('statement');
+      expect(replicaFailure({ code: 'QUERY_TIMEOUT' })).toBe('statement');
+      // The server did not even answer the cancel request: that is the connection.
+      expect(replicaFailure({ code: 'QUERY_TIMEOUT', cause: { code: 'CANCEL_UNANSWERED' } })).toBe('connection');
       for (const err of [{ code: '22P02' }, { code: 'FORBIDDEN' }, new Error('x'), null]) expect(replicaFailure(err)).toBeNull();
     });
   });

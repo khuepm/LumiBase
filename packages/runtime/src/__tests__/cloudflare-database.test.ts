@@ -64,7 +64,7 @@ describe('Cloudflare database initialization', () => {
     expect(provider.hasReadConnection()).toBe(true);
     const read = provider.getReadConnection();
     expect(read).toBe(provider.getReadConnection());
-    expect(connect).toHaveBeenCalledWith('postgresql://app@replica/db', { max: 5, prepare: false });
+    expect(connect).toHaveBeenCalledWith('postgresql://app@replica/db', { max: 5, query_timeout: 8, prepare: false });
     expect(provider.getSystemConnection()).toBe(provider.getConnection());
     expect(provider.getSystemConnection()).not.toBe(read);
   });

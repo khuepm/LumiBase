@@ -82,6 +82,11 @@ describe('probeReplica (#927)', () => {
     expect((await run({ fail: Object.assign(new Error('no'), { code: 'ECONNREFUSED' }) }, {})).state).toBe('primary-unreachable');
   });
 
+  it('does not blame the replica when the primary is too busy to answer in time', async () => {
+    expect((await run({ hang: true }, {})).state).toBe('primary-unreachable');
+    expect((await run({ hang: true }, { hang: true })).state).toBe('unreachable');
+  });
+
   it('a server without the WAL functions is unsupported', async () => {
     expect((await run({}, { fail: Object.assign(new Error('no'), { code: '42883' }) })).state).toBe('unsupported');
   });

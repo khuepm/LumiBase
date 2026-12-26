@@ -1,5 +1,6 @@
 import postgres from 'postgres';
 import type { DatabaseProvider } from '../../interfaces';
+import { READ_QUERY_TIMEOUT_S } from '../../read-connection';
 
 /**
  * Minimal Hyperdrive interface matching Cloudflare Workers Hyperdrive binding.
@@ -82,6 +83,8 @@ export class CloudflareDatabaseProvider implements DatabaseProvider {
     if (!this.readSql) {
       this.readSql = postgres(this.readHyperdrive!.connectionString, {
         max: 5,
+        // A statement the request gave up on is canceled on the replica.
+        query_timeout: READ_QUERY_TIMEOUT_S,
         prepare: false,
       });
     }
