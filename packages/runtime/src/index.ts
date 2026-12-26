@@ -45,6 +45,7 @@ export {
   parseSigningKey,
 } from './adapters/shared-signing-keys';
 // Worker-safe: `scoped-sql` imports `postgres` as a type only.
+export { READ_QUERY_TIMEOUT_S } from './read-connection';
 export { createSiteScopedSql, isSiteScopedSql, scopedSiteIdOf, unscopedSqlOf, SITE_SCOPED_SQL } from './scoped-sql';
 export {
   CAPTCHA_SECRET_ENV_PREFIX,

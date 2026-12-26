@@ -1,14 +1,15 @@
 ---
-version: 4
-lastUpdated: 2026-12-19T11:22:57.886Z
-sourceLang: vi
+version: 5
+lastUpdated: 2026-12-25T07:09:41.989Z
+sourceLang: en
 translatedFrom: vi
 sourceHash: f2af2d27b616c540
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T11:22:57.886Z
-codeVerifiedHash: f2af2d27b616c540
-codeVerifiedClaims: 12
+codeVerified: 2026-12-25T07:09:41.989Z
+codeVerifiedHash: de45afe85cf1f118
+codeVerifiedClaims: 16
+contentHash: de45afe85cf1f118
 ---
 
 # Observability — Metrics, Logs, Dashboards, Tracing
@@ -41,6 +42,9 @@ Implementation: `apps/cms/src/routes/metrics.ts` + the `withMetrics()` middlewar
 | `lumibase_realtime_connections_total` | counter | `site` |
 | `lumibase_webhook_dispatch_total` | counter | `target`, `status` |
 | `lumibase_db_query_duration_seconds` | histogram | `operation` |
+| `lumibase_db_reads_total` | counter | `connection`, `reason` |
+| `lumibase_db_replica_usable` | gauge | — |
+| `lumibase_db_replica_lag_seconds` | gauge | — |
 | `lumibase_http_errors_total` | counter | `method`, `path`, `code` |
 | `lumibase_active_connections` | gauge | — |
 | `lumibase_cache_hits_total` | counter | `provider` |
@@ -187,6 +191,8 @@ Config: `docker/prometheus/prometheus.yml`, `docker/grafana/provisioning/`, `doc
 `GET /health/live` returns `200` without probing any dependency, so use it for liveness (the Docker image HEALTHCHECK and the Helm chart's liveness/startup probes). `GET /health` always returns `200` but waits on the dependency probes: with the database, queue or search down it takes up to 3 s, so keep it for diagnostics. `GET /health/ready` returns `503` when any dependency probe is unhealthy, so orchestrators can use it for readiness.
 
 Probe timeout: 3000ms for the database, queue and search (services that may sit across a network hop — Meilisearch over the internet or a Cloudflare Tunnel often takes 0.5–1.7 s while healthy); 750ms for storage and cache. The probes run in parallel, so `/health/ready` waits at most about 3 s.
+
+The response also has `region` (`name` from `LUMIBASE_REGION`, `colo` on Workers) and, when a [read replica](../operations/read-replicas.md) is configured, `readReplica` with `state`, `lagMs` and `checkedAt`. A replica that cannot be used makes `/health` `degraded`. It does not change `/health/ready`, because reads fall back to the primary. With `METRICS_TOKEN` set, only callers with the token see these fields.
 
 ## Alerting
 

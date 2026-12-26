@@ -98,6 +98,14 @@ export const dbIntegrationUrl: string | undefined = resolveDbIntegrationUrl();
 export const hasDbIntegrationUrl: boolean = dbIntegrationUrl !== undefined;
 
 /**
+ * Superuser URL of a streaming standby of `DATABASE_URL`
+ * (`docker/docker-compose.replica.yml`), for the read replica suites (#872).
+ * Absent: those suites skip. Present but not a standby: they fail.
+ */
+export const replicaIntegrationUrl: string | undefined = process.env.LUMIBASE_TEST_REPLICA_URL?.trim() || undefined;
+export const hasReplicaIntegrationUrl = Boolean(replicaIntegrationUrl);
+
+/**
  * Query parameters whose value is a credential rather than a connection option.
  *
  * Shared by both redactors below: a DSN carrying `?password=…` must be masked

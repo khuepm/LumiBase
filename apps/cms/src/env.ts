@@ -33,6 +33,11 @@ export interface Bindings {
    */
   HYPERDRIVE_SYSTEM?: Hyperdrive;
   /**
+   * Optional read replica for item reads (#872, ADR-872). Create the Hyperdrive
+   * config with query caching disabled. Unset: every read uses `HYPERDRIVE`.
+   */
+  HYPERDRIVE_READ?: Hyperdrive;
+  /**
    * Request-path RLS scope (B130): `off` (default) or `enforce`. With
    * `enforce` every request statement runs in its own transaction with
    * `app.site_id` set. Any other value fails closed.
@@ -43,6 +48,14 @@ export interface Bindings {
    * when `LUMIBASE_DB_RLS=enforce`; unset means system paths use `DATABASE_URL`.
    */
   DATABASE_SYSTEM_URL?: string;
+  /** Read replica connection string in Docker mode (#872). Unset: no replica. */
+  DATABASE_READ_URL?: string;
+  /** Replica lag (ms) above which reads go to the primary. Default 5000. */
+  LUMIBASE_DB_READ_MAX_LAG_MS?: string;
+  /** How long (ms) a principal reads from the primary after its own write. Default 15000. */
+  LUMIBASE_DB_READ_YOUR_WRITES_MS?: string;
+  /** Label of the region this deployment runs in, shown in `/health` (#931). */
+  LUMIBASE_REGION?: string;
   /** @deprecated Use `c.get('runtime').cache` (CacheProvider) instead of accessing KV directly. */
   CONFIG_CACHE?: KVNamespace;
   /** @deprecated Use `c.get('runtime').storage` (StorageProvider) instead of accessing R2 directly. */
@@ -552,6 +565,15 @@ export interface Variables {
   organization?: { id: string; role: import('@lumibase/contracts').OrgRole };
   siteAdminVia?: 'role' | 'bootstrap' | 'organization' | null;
   db: Database;
+  /**
+   * Read replica db, set by `withDb()` next to `db` when a read connection is
+   * configured (#872). Select-only, and scoped to the site like `db`. Do not
+   * use it directly: the read routing decides per request whether the replica
+   * may serve it.
+   */
+  readDb?: import('./services/read-database').ReadDatabase;
+  /** Which connection served this request's item read, and why (#928). Set only with a replica configured. */
+  dbRead?: import('./services/read-database').DbReadDecision;
   /**
    * Memoised system-role db (BYPASSRLS, unscoped). Set by `withSystemDb()` /
    * `systemDbFor(c)` in `middleware/db.ts`; only for system routes and writes

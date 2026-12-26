@@ -34,6 +34,12 @@ compatibility_flags = ["nodejs_compat"]
 # binding = "HYPERDRIVE_SYSTEM"
 # id = "REPLACE_WITH_SYSTEM_HYPERDRIVE_ID"
 
+# Optional read replica for item reads (#872). Create its Hyperdrive config with
+# `--caching-disabled`: a cached result is older than the replica lag check can see.
+# [[hyperdrive]]
+# binding = "HYPERDRIVE_READ"
+# id = "REPLACE_WITH_READ_HYPERDRIVE_ID"
+
 # Cloudflare KV for caching configurations and permissions (Strict Rule #4).
 # [[kv_namespaces]]
 # binding = "CONFIG_CACHE"
@@ -306,6 +312,12 @@ new_sqlite_classes = ["MembershipFilter"]
 # binding = "HYPERDRIVE_SYSTEM"
 # id = "REPLACE_WITH_STAGING_SYSTEM_HYPERDRIVE_ID"
 
+# Optional read replica for item reads (#872). Create its Hyperdrive config with
+# `--caching-disabled`: a cached result is older than the replica lag check can see.
+# [[env.staging.hyperdrive]]
+# binding = "HYPERDRIVE_READ"
+# id = "REPLACE_WITH_READ_HYPERDRIVE_ID"
+
 # [[env.staging.kv_namespaces]]
 # binding = "CONFIG_CACHE"
 # id = "REPLACE_WITH_STAGING_KV_ID"
@@ -493,6 +505,12 @@ id = "e7fe43fa6ce84c27ab6048d3c04e1910"
 # [[env.production.hyperdrive]]
 # binding = "HYPERDRIVE_SYSTEM"
 # id = "REPLACE_WITH_PRODUCTION_SYSTEM_HYPERDRIVE_ID"
+
+# Optional read replica for item reads (#872). Create its Hyperdrive config with
+# `--caching-disabled`: a cached result is older than the replica lag check can see.
+# [[env.production.hyperdrive]]
+# binding = "HYPERDRIVE_READ"
+# id = "REPLACE_WITH_READ_HYPERDRIVE_ID"
 
 [[env.production.kv_namespaces]]
 binding = "CONFIG_CACHE"

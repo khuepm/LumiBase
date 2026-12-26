@@ -29,6 +29,7 @@ return removed`;
 const INVALIDATE_CHUNK = 500;
 
 export class RedisCacheProvider implements CacheProvider, UniqueCounterProvider, MemberSetProvider {
+  readonly strongReads = true;
   private client: Redis;
   /** The first connection while it is being opened, shared by every caller. */
   private connecting: Promise<void> | null = null;

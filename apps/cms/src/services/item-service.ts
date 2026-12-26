@@ -1,3 +1,5 @@
+import { createCollectionWriteMarker, type CollectionWriteMarker } from './collection-write-marker';
+import type { SelectDatabase } from './read-database';
 import {
   activity,
   contentIntents,
@@ -424,6 +426,13 @@ export interface ItemProvenance {
 
 export interface ItemServiceDeps {
   db: Database;
+  /**
+   * Where `list` and `detail` select item rows from, when not `db` (#928). Only
+   * {@link serveItemRead} (`read-routing.ts`) supplies it. Schema, permissions,
+   * relation metadata and audit rows always use `db`: they fill shared caches
+   * or write.
+   */
+  readDb?: SelectDatabase;
   /** Optional cache used by SchemaService for compiled manifests. */
   cache?: CacheProvider;
   /**
@@ -1020,6 +1029,8 @@ export class ItemService {
   private outboxWriter: OutboxWriter | null = null;
   private provenance: ItemProvenance;
   private writeCoalescer: WriteCoalescer | null = null;
+  /** Sends the reads that follow a write to the primary (ADR-872). */
+  private collectionWrites: CollectionWriteMarker;
   /** Memoized per-site envelope-write decision (resolved at most once). */
   private envelopeWritePromise: Promise<boolean> | null = null;
   /** Realtime permission groups per collection, memoized for this instance (#353). */
@@ -1030,6 +1041,7 @@ export class ItemService {
 
   constructor(private readonly deps: ItemServiceDeps) {
     this.provenance = deps.provenance ?? { authorType: 'human' };
+    this.collectionWrites = createCollectionWriteMarker({ cache: deps.cache, siteId: deps.siteId });
     this.schemaService = new SchemaService({
       db: deps.db,
       siteId: deps.siteId,
@@ -1406,12 +1418,12 @@ export class ItemService {
           : buildSort(params.sort, coll.fieldTypes, hops, sortJoins?.values);
     const rows = sortJoins
       ? await sortJoins
-          .join(this.deps.db.select(getTableColumns(items)).from(items).$dynamic())
+          .join(this.itemRows.select(getTableColumns(items)).from(items).$dynamic())
           .where(where)
           .orderBy(...order)
           .limit(limit)
           .offset(offset)
-      : await this.deps.db
+      : await this.itemRows
           .select()
           .from(items)
           .where(where)
@@ -1424,7 +1436,7 @@ export class ItemService {
     const withTotal = params.withTotal ?? true;
     let total: number | undefined;
     if (withTotal) {
-      const totals = await this.deps.db
+      const totals = await this.itemRows
         .select({ count: sql<number>`count(*)::int` })
         .from(items)
         .where(where);
@@ -1533,7 +1545,7 @@ export class ItemService {
     const perm = await this.perm(collectionName, 'read');
     const permClause = this.permissions?.whereFor(perm) ?? undefined;
     const coll = await this.resolveCollection(collectionName);
-    const [row] = await this.deps.db
+    const [row] = await this.itemRows
       .select()
       .from(items)
       .where(
@@ -2448,6 +2460,11 @@ export class ItemService {
     return tree;
   }
 
+  /** The database the item rows of `list` and `detail` come from. */
+  private get itemRows(): SelectDatabase {
+    return this.deps.readDb ?? this.deps.db;
+  }
+
   /**
    * Tree read scope for {@link list}. The anchor (parent / node) must be
    * readable under the caller's row rules — otherwise 404, the same answer as
@@ -2470,7 +2487,7 @@ export class ItemService {
         ? { where: isNull(items.parentId), order: siblingOrder }
         : { where: undefined, order: [asc(depthExpression()), ...siblingOrder] };
     }
-    const [anchor] = await this.deps.db
+    const [anchor] = await this.itemRows
       .select({ id: items.id, path: items.path })
       .from(items)
       .where(
@@ -3461,7 +3478,7 @@ export class ItemService {
     permissionClause?: SQL,
   ): Promise<ItemRow[]> {
     if (values.length === 0) return [];
-    return (await this.deps.db
+    return (await this.itemRows
       .select()
       .from(items)
       .where(
@@ -3484,7 +3501,7 @@ export class ItemService {
     const relatedCollection = await this.resolveCollection(collectionName);
     const relatedPerm = await this.perm(collectionName, 'read');
     const relatedPermClause = this.permissions?.whereFor(relatedPerm) ?? undefined;
-    const relatedRows = await this.deps.db
+    const relatedRows = await this.itemRows
       .select()
       .from(items)
       .where(
@@ -4132,6 +4149,8 @@ export class ItemService {
 
   /** Per-write invalidation: immediate normally, deferred while coalescing. */
   private async afterWriteInvalidation(collectionName: string): Promise<void> {
+    // First: whoever is told about this write below may read it back at once.
+    await this.collectionWrites.mark(collectionName);
     if (this.writeCoalescer) {
       this.writeCoalescer.record(collectionName);
       return;
@@ -4142,6 +4161,8 @@ export class ItemService {
 
   /** Tag purge + ISR revalidation after published content changes (Req 8). */
   private async invalidateContentCache(collectionName: string): Promise<void> {
+    // Again here: a coalesced batch reaches this long after its first write.
+    await this.collectionWrites.mark(collectionName);
     await invalidateItemsTag(
       this.deps.cache,
       this.deps.siteId,

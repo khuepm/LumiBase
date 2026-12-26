@@ -27,6 +27,7 @@ interface MemorySet {
  * negative-cache support (high-load-cache-readiness Req 7.6 / 19.4).
  */
 export class MemoryCacheProvider implements CacheProvider, MemberSetProvider {
+  readonly strongReads = true;
   private readonly store = new Map<string, MemoryEntry>();
   /** Member sets live apart from `store`, so `get`/`delete` never see them. */
   private readonly sets = new Map<string, MemorySet>();

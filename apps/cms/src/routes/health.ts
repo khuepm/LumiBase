@@ -8,6 +8,8 @@ import {
   markCacheConnectivityProbeSucceeded,
 } from '../services/cache-observability';
 import { readPullHealth, type ReleasePullHealth } from '../modules/release-flags/pull-status';
+import { checkReadReplica } from '../services/read-routing';
+import type { ReplicaState } from '../services/replica-probe';
 import { manifestUrlAllowed, releaseEnvFromRecord } from '../modules/release-flags/service';
 
 type ServiceStatus = 'healthy' | 'unhealthy';
@@ -36,6 +38,36 @@ export interface HealthResponse {
    * their events; only cross-replica delivery is down.
    */
   realtime?: RealtimeTransportStatus;
+  /**
+   * The read replica (#931), checked by `/health` only. A replica that cannot
+   * be used makes `status` degraded but never fails `/health/ready`: reads fall
+   * back to the primary. Absent when none is configured.
+   */
+  readReplica?: ReadReplicaHealth;
+  /** Where this process runs: `LUMIBASE_REGION`, and the data centre on Workers. */
+  region: { name: string | null; colo: string | null };
+}
+
+export interface ReadReplicaHealth {
+  state: ReplicaState;
+  lagMs: number | null;
+  checkedAt: string;
+}
+
+function regionOf(c: Context<AppEnv>): HealthResponse['region'] {
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+  const colo = (c.req.raw as { cf?: { colo?: unknown } }).cf?.colo;
+  return {
+    name: (c.env?.LUMIBASE_REGION ?? proc.LUMIBASE_REGION)?.trim() || null,
+    colo: typeof colo === 'string' ? colo : null,
+  };
+}
+
+async function readReplicaHealth(c: Context<AppEnv>): Promise<ReadReplicaHealth | undefined> {
+  const status = await checkReadReplica(c);
+  return status
+    ? { state: status.state, lagMs: status.lagMs, checkedAt: new Date(status.checkedAt).toISOString() }
+    : undefined;
 }
 
 export interface ReleaseManifestHealth extends ReleasePullHealth {
@@ -133,10 +165,17 @@ async function probeCache(runtime: RuntimeContext): Promise<CacheServiceStatus> 
   return 'healthy';
 }
 
-export async function collectHealth(c: Context<AppEnv>): Promise<HealthResponse> {
+/**
+ * @param opts.replica  also check the read replica. Not for readiness: a dead
+ *   replica would add its timeouts to a probe it must not influence.
+ */
+export async function collectHealth(
+  c: Context<AppEnv>,
+  opts: { replica?: boolean } = {},
+): Promise<HealthResponse> {
   const runtime = c.get('runtime');
 
-  const [database, cache, search, storage, queue] = await Promise.all([
+  const [database, cache, search, storage, queue, readReplica] = await Promise.all([
     probeService(async () => {
       // Probe the app connection (the request path) and, when a dedicated
       // one is configured, the system connection that workers and system
@@ -174,6 +213,7 @@ export async function collectHealth(c: Context<AppEnv>): Promise<HealthResponse>
       );
       return Boolean(jobId);
     }, REMOTE_PROBE_TIMEOUT_MS),
+    opts.replica ? readReplicaHealth(c) : undefined,
   ]);
 
   const results: HealthResponse['services'] = {
@@ -198,9 +238,11 @@ export async function collectHealth(c: Context<AppEnv>): Promise<HealthResponse>
   const realtimeDown = !!realtime && realtime.transport !== 'in-process' && realtime.state === 'disconnected';
 
   const response: HealthResponse = {
-    status: cacheBlocksReady || otherUnhealthy || realtimeDown ? 'degraded' : 'healthy',
+    status: cacheBlocksReady || otherUnhealthy || realtimeDown || (readReplica && readReplica.state !== 'healthy') ? 'degraded' : 'healthy',
     services: results,
     releaseManifest: await releaseManifestHealth(c, runtime),
+    ...(readReplica ? { readReplica } : {}),
+    region: regionOf(c),
   };
   if (realtime) response.realtime = realtime;
 
@@ -222,7 +264,7 @@ function isReady(response: HealthResponse): boolean {
       .every(([, status]) => status === 'healthy');
 }
 
-healthRouter.get('/', async (c) => c.json(shapeHealth(c, await collectHealth(c)), 200));
+healthRouter.get('/', async (c) => c.json(shapeHealth(c, await collectHealth(c, { replica: true })), 200));
 
 /**
  * Liveness: the process is up and answering HTTP. Probes no dependency, so it

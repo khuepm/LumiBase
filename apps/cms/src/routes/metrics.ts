@@ -87,6 +87,28 @@ export const httpRequestDuration = new Histogram({
   registers: [register],
 });
 
+/** Item reads by serving connection, counted only with a read replica configured (#928). */
+export const dbReadsTotal = new Counter({
+  name: 'lumibase_db_reads_total',
+  help: 'Item reads by the database connection that served them and the reason',
+  labelNames: ['connection', 'reason'] as const,
+  registers: [register],
+});
+
+/** 1 while the last check accepted the read replica, 0 while it refused it (#931). */
+export const dbReplicaUsable = new Gauge({
+  name: 'lumibase_db_replica_usable',
+  help: 'Whether the last check of the read replica accepted it (1) or not (0)',
+  registers: [register],
+});
+
+/** Replay lag of the read replica at the last check that could measure it (#931). */
+export const dbReplicaLagSeconds = new Gauge({
+  name: 'lumibase_db_replica_lag_seconds',
+  help: 'Replay lag of the read replica at the last check that could measure it',
+  registers: [register],
+});
+
 /** Cache operations counter (op/result/backend — Req 13). */
 export const cacheOperationsTotal = new Counter({
   name: 'lumibase_cache_operations_total',

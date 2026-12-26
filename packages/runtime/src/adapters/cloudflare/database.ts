@@ -1,5 +1,6 @@
 import postgres from 'postgres';
 import type { DatabaseProvider } from '../../interfaces';
+import { READ_QUERY_TIMEOUT_S } from '../../read-connection';
 
 /**
  * Minimal Hyperdrive interface matching Cloudflare Workers Hyperdrive binding.
@@ -20,12 +21,17 @@ export interface Hyperdrive {
  * the system role (BYPASSRLS), used when `LUMIBASE_DB_RLS=enforce` (B130).
  * Without it, `getSystemConnection()` is the main connection.
  *
+ * `readHyperdrive` (`HYPERDRIVE_READ`) is an optional third binding for a read
+ * replica (#872). Create its Hyperdrive config with query caching disabled: a
+ * cached result would add staleness that the replica lag probe cannot see.
+ *
  * The `close()` method is a no-op because Cloudflare Workers connections are
  * scoped to the request isolate lifetime and cleaned up automatically.
  */
 export class CloudflareDatabaseProvider implements DatabaseProvider {
   private sql: postgres.Sql | null = null;
   private systemSql: postgres.Sql | null = null;
+  private readSql: postgres.Sql | null = null;
 
   /**
    * The client is built on first use, not here. The runtime is constructed for
@@ -37,6 +43,7 @@ export class CloudflareDatabaseProvider implements DatabaseProvider {
   constructor(
     private readonly hyperdrive: Hyperdrive | undefined,
     private readonly systemHyperdrive?: Hyperdrive,
+    private readonly readHyperdrive?: Hyperdrive,
   ) {}
 
   getConnection(): postgres.Sql {
@@ -69,6 +76,23 @@ export class CloudflareDatabaseProvider implements DatabaseProvider {
 
   hasSystemConnection(): boolean {
     return Boolean(this.systemHyperdrive?.connectionString);
+  }
+
+  getReadConnection(): postgres.Sql {
+    if (!this.hasReadConnection()) return this.getConnection();
+    if (!this.readSql) {
+      this.readSql = postgres(this.readHyperdrive!.connectionString, {
+        max: 5,
+        // A statement the request gave up on is canceled on the replica.
+        query_timeout: READ_QUERY_TIMEOUT_S,
+        prepare: false,
+      });
+    }
+    return this.readSql;
+  }
+
+  hasReadConnection(): boolean {
+    return Boolean(this.readHyperdrive?.connectionString);
   }
 
   async close(): Promise<void> {

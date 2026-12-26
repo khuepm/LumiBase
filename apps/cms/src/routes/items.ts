@@ -13,6 +13,8 @@ import {
 import { expectedVersionsFrom, formatItemEtag, parseIfMatch } from '../services/item-etag';
 import type { TreeQuery } from '../services/tree-service';
 import { itemServiceForRequest, permissionServiceForRequest } from '../services/item-service-factory';
+import { serveItemRead } from '../services/read-routing';
+import type { ReadDatabase } from '../services/read-database';
 import { SETTABLE_TRANSLATION_STATUSES } from '@lumibase/contracts/field';
 import { ContentVersionError, ContentVersionService } from '../services/content-version-service';
 import { DependentsError, DependentsService, type ResolveAction } from '../services/dependents-service';
@@ -149,7 +151,8 @@ export function requestItemOptions(
   return out;
 }
 
-const buildService = (c: Context<AppEnv>) => itemServiceForRequest(c, requestItemOptions(c));
+const buildService = (c: Context<AppEnv>, readDb?: ReadDatabase) =>
+  itemServiceForRequest(c, { ...requestItemOptions(c), ...(readDb ? { readDb } : {}) });
 
 const toError = (err: unknown) => {
   if (err instanceof LocaleRequestError) {
@@ -193,7 +196,7 @@ itemsRouter.get('/:collection', async (c) => {
     const deep = parseDeepQueryParams(searchParams);
     const sort = parsed.data.sort ? parsed.data.sort.split(',') : undefined;
     const locale = await resolveLocaleRequest(c.get('db'), c.get('siteId'), parsed.data);
-    const result = await buildService(c).list(c.req.param('collection'), {
+    const result = await serveItemRead(c, (readDb) => buildService(c, readDb).list(c.req.param('collection'), {
       locale,
       fields,
       deep,
@@ -205,7 +208,7 @@ itemsRouter.get('/:collection', async (c) => {
       withTotal: parsed.data.meta !== 'none',
       tree,
       modifiedSincePublish: parsed.data.modifiedSincePublish === 'true',
-    });
+    }), c.req.param('collection'));
     // `meta.locale` says which language each fallen-back field came from.
     if (locale) return c.json({ ...result, meta: { ...result.meta, locale: localeMetaOf(locale) } });
     return c.json(result);
@@ -381,7 +384,11 @@ itemsRouter.get('/:collection/:id', async (c) => {
       translations: c.req.query('translations'),
     });
     const meta: ItemDetailMeta = { locale };
-    const data = await buildService(c).detail(c.req.param('collection'), c.req.param('id'), fields, deep, meta);
+    const data = await serveItemRead(
+      c,
+      (readDb) => buildService(c, readDb).detail(c.req.param('collection'), c.req.param('id'), fields, deep, meta),
+      c.req.param('collection'),
+    );
     // A flattened read is not the basis of a write, so it carries no ETag for If-Match.
     if (locale) return c.json({ data, meta: { locale: localeMetaOf(locale) } });
     setItemEtag(c, meta.version);

@@ -34,6 +34,8 @@ export const withLogger = (): MiddlewareHandler<AppEnv> => async (c, next) => {
         durMs,
         site: c.get('siteId'),
         user: c.get('auth')?.userId ?? c.get('auth')?.externalId,
+        // Only with a read replica configured: which connection served the item read (#928).
+        ...(c.get('dbRead') ? { dbRead: c.get('dbRead') } : {}),
       }),
     );
   }

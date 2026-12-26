@@ -273,6 +273,11 @@ so concurrent runners serialise and the later ones find nothing to apply.
 {{- else if .Values.database.systemUrl.value }}
 {{ include "lumibase.secretEnv" (dict "env" "DATABASE_SYSTEM_URL" "secret" $secret "key" "DATABASE_SYSTEM_URL") }}
 {{- end }}
+{{- if .Values.database.readUrl.existingSecret }}
+{{ include "lumibase.secretEnv" (dict "env" "DATABASE_READ_URL" "secret" .Values.database.readUrl.existingSecret "key" .Values.database.readUrl.existingSecretKey) }}
+{{- else if .Values.database.readUrl.value }}
+{{ include "lumibase.secretEnv" (dict "env" "DATABASE_READ_URL" "secret" $secret "key" "DATABASE_READ_URL") }}
+{{- end }}
 {{- if .Values.redis.enabled }}
 {{ include "lumibase.secretEnv" (dict "env" "LUMIBASE_HELM_REDIS_PASSWORD" "secret" (default $secret .Values.redis.auth.existingSecret) "key" (ternary .Values.redis.auth.existingSecretKey "redis-password" (not (empty .Values.redis.auth.existingSecret)))) }}
 - name: REDIS_URL

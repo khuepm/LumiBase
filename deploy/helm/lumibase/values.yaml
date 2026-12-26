@@ -320,6 +320,11 @@ database:
     value: ""
     existingSecret: ""
     existingSecretKey: DATABASE_SYSTEM_URL
+  # DATABASE_READ_URL: an optional streaming read replica for item reads.
+  readUrl:
+    value: ""
+    existingSecret: ""
+    existingSecretKey: DATABASE_READ_URL
 
 # Bundled PostgreSQL: a single-instance StatefulSet for evaluation and small
 # installs. No replication, no backups. Use a managed database in production.

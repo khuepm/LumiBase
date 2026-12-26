@@ -46,4 +46,26 @@ describe('Cloudflare database initialization', () => {
     expect(sys).not.toBe(provider.getConnection());
     expect(connect).toHaveBeenCalledWith('postgresql://sys@h/db', { max: 5, prepare: false });
   });
+
+  it('without HYPERDRIVE_READ the read connection is the main connection (#927)', () => {
+    const provider = new CloudflareDatabaseProvider({ connectionString: 'postgresql://app@h/db' });
+    expect(provider.hasReadConnection()).toBe(false);
+    expect(provider.getReadConnection()).toBe(provider.getConnection());
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('with HYPERDRIVE_READ the read connection is a lazy client the system path never gets (#927, #930)', () => {
+    const provider = new CloudflareDatabaseProvider(
+      { connectionString: 'postgresql://app@h/db' },
+      undefined,
+      { connectionString: 'postgresql://app@replica/db' },
+    );
+    expect(connect).not.toHaveBeenCalled();
+    expect(provider.hasReadConnection()).toBe(true);
+    const read = provider.getReadConnection();
+    expect(read).toBe(provider.getReadConnection());
+    expect(connect).toHaveBeenCalledWith('postgresql://app@replica/db', { max: 5, query_timeout: 8, prepare: false });
+    expect(provider.getSystemConnection()).toBe(provider.getConnection());
+    expect(provider.getSystemConnection()).not.toBe(read);
+  });
 });

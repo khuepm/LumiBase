@@ -87,7 +87,7 @@ describe('T1 — the app.site_id scope is set only where it reaches the query', 
 });
 
 type DbClass = 'request-factory' | 'system' | 'probe';
-const TOKENS = ['drizzle(', 'createDb(', 'getConnection()', 'getSystemConnection()'] as const;
+const TOKENS = ['drizzle(', 'createDb(', 'getConnection()', 'getSystemConnection()', 'getReadConnection'] as const;
 type Token = (typeof TOKENS)[number];
 
 /**
@@ -97,7 +97,7 @@ type Token = (typeof TOKENS)[number];
 const DB_CONSTRUCTION_ALLOWLIST: Record<string, { class: DbClass; tokens: Token[]; reason: string }> = {
   'apps/cms/src/middleware/db.ts': {
     class: 'request-factory',
-    tokens: ['drizzle(', 'getConnection()', 'getSystemConnection()'],
+    tokens: ['drizzle(', 'getConnection()', 'getSystemConnection()', 'getReadConnection'],
     reason: 'The one request-side factory: withDb / scopedDbFor / withSystemDb / systemDbFor.',
   },
   'apps/cms/src/serve.ts': {
@@ -126,6 +126,11 @@ const DB_CONSTRUCTION_ALLOWLIST: Record<string, { class: DbClass; tokens: Token[
     class: 'probe',
     tokens: ['getConnection()', 'getSystemConnection()'],
     reason: '`SELECT 1` connectivity probe of both connections; reads no tenant data.',
+  },
+  'apps/cms/src/services/read-routing.ts': {
+    class: 'probe',
+    tokens: ['getConnection()'],
+    reason: 'Replica check for /health and diagnostics: WAL positions and the role; reads no tenant data.',
   },
   'apps/cms/src/modules/ops/diagnostics.ts': {
     class: 'probe',

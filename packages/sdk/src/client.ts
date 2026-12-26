@@ -160,6 +160,9 @@ export interface LumiClient<TSchema extends DefaultSchema = DefaultSchema> {
   with<Extension>(plugin: (client: LumiClient<TSchema>) => Extension): this & Extension;
 }
 
+/** Sent by a server with a read replica; see `docs/en/operations/read-replicas.md`. */
+const READ_AFTER_HEADER = "x-lumibase-read-after";
+
 const REFRESH_PATH = "/api/v1/auth/refresh";
 
 /**
@@ -213,6 +216,15 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
   // after a sign-out would bring the session back, and after a sign-in as
   // someone else it would put the previous user's token on the client.
   let sessionEpoch = 0;
+  // Read-your-writes against a server with a read replica: the server says
+  // until when this client must read the primary, and the client sends it back.
+  // Unset until a server asks, so other servers never see the header.
+  let readAfter: number | null = null;
+
+  function noteReadAfter(headers: Headers | undefined): void {
+    const raw = headers?.get?.(READ_AFTER_HEADER);
+    if (raw && /^\d{1,15}$/.test(raw)) readAfter = Math.max(readAfter ?? 0, Number(raw));
+  }
 
   async function attemptRefresh(): Promise<boolean> {
     if (!currentRefreshToken) return false;
@@ -277,6 +289,7 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
     // No session yet: send no bearer at all rather than a malformed `Bearer `.
     if (currentToken) headers.set("authorization", `Bearer ${currentToken}`);
     headers.set("x-lumi-site", opts.siteId);
+    if (readAfter !== null) headers.set(READ_AFTER_HEADER, String(readAfter));
     // FormData sets its own multipart boundary; never override it.
     const isForm = typeof FormData !== "undefined" && init.body instanceof FormData;
     if (!headers.has("content-type") && init.body && !isForm) {
@@ -292,6 +305,7 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
   ): Promise<Response> {
     const epoch = sessionEpoch;
     const res = await fetcher(`${base}${path}`, { ...init, headers: buildHeaders(init) });
+    noteReadAfter(res.headers);
     if (res.ok) return res;
     if (
       res.status === 401 &&
@@ -321,6 +335,7 @@ export function createLumiClient<TSchema extends DefaultSchema = DefaultSchema>(
     const epoch = sessionEpoch;
 
     const res = await fetcher(`${base}${path}`, { ...init, headers });
+    noteReadAfter(res.headers);
     const text = await res.text();
     const body = parseResponseBody(text);
 

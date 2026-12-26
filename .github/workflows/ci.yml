@@ -351,6 +351,18 @@ jobs:
       - name: Run integration suites against Postgres
         run: pnpm --filter @lumibase/cms exec vitest --run integration
 
+      # The read replica suites (#872) need a primary with a streaming standby,
+      # which a service container cannot provide. They skip in the step above.
+      - name: Read replica suites (streaming standby)
+        env:
+          DATABASE_URL: postgresql://lumibase:lumibase@localhost:55872/lumibase
+          LUMIBASE_TEST_REPLICA_URL: postgresql://lumibase:lumibase@localhost:55873/lumibase
+          # Development mode opens a connection per request; production does not.
+          LUMIBASE_ENV: test
+        run: |
+          docker compose -f docker/docker-compose.replica.yml up -d --wait
+          pnpm --filter @lumibase/cms exec vitest --run read-replica
+
   lint-allowlist:
     name: Lint stable packages
     runs-on: ubuntu-latest

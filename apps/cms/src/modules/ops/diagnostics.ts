@@ -18,6 +18,8 @@ import { PgTable, getTableConfig } from 'drizzle-orm/pg-core';
 import type { Context } from 'hono';
 import { DbRlsConfigError, resolveDbRlsMode, type DbRlsMode } from '../../config/db-rls';
 import type { AppEnv } from '../../env';
+import { checkReadReplica } from '../../services/read-routing';
+import type { ReplicaState } from '../../services/replica-probe';
 import { collectHealth, type HealthResponse } from '../../routes/health';
 import { releaseOf } from './capture';
 import { rootSqlState, sanitizeError, type SanitizedError } from './sanitize';
@@ -63,13 +65,14 @@ async function probe<T>(fn: () => Promise<T>, timeoutMs = PROBE_TIMEOUT_MS): Pro
   }
 }
 
-function connections(c: Context<AppEnv>): { app: Sql; system: Sql; hasSystem: boolean } | null {
+function connections(c: Context<AppEnv>): { app: Sql; system: Sql; hasSystem: boolean; hasRead: boolean } | null {
   const db = c.get('runtime')?.database;
   if (!db) return null;
   return {
     app: db.getConnection() as Sql,
     system: db.getSystemConnection() as Sql,
     hasSystem: db.hasSystemConnection?.() ?? false,
+    hasRead: db.hasReadConnection?.() ?? false,
   };
 }
 
@@ -186,6 +189,8 @@ export interface Diagnostics {
     policiesInstalled: boolean | null;
     tables: Record<string, { enabled: boolean; forced: boolean }>;
   };
+  /** The read replica (#872). `state` and `lagMs` are null when none is configured. */
+  readReplica: { configured: boolean; state: ReplicaState | null; lagMs: number | null };
   migrations: MigrationState | null;
   schemaDrift: SchemaDrift | null;
   opsErrorCapture: { tableExists: boolean | null; last24h: number | null };
@@ -198,6 +203,37 @@ export interface Diagnostics {
 const MIGRATE_FIX =
   'Apply migrations against the production DATABASE_URL: `DATABASE_URL=<prod> pnpm db:migrate` ' +
   '(then re-apply `packages/database/migrations/rls-policies.sql` if the release notes say so).';
+
+const REPLICA_FINDINGS: Record<Exclude<ReplicaState, 'healthy'>, { message: string; fix: string }> = {
+  lagging: {
+    message: 'The read replica is further behind than LUMIBASE_DB_READ_MAX_LAG_MS, so item reads use the primary.',
+    fix: 'Check replay on the standby: SELECT now() - pg_last_xact_replay_timestamp(); and its CPU, disk and long queries.',
+  },
+  unreachable: {
+    message: 'The read replica does not answer, so item reads use the primary.',
+    fix: 'Check DATABASE_READ_URL / HYPERDRIVE_READ, the network path and that the standby is running.',
+  },
+  'primary-unreachable': {
+    message: 'The primary did not answer the replica check, so the replica cannot be judged and is not used.',
+    fix: 'Check DATABASE_URL / HYPERDRIVE first; see the runbook in docs/en/operations/read-replicas.md.',
+  },
+  'not-standby': {
+    message: 'The read connection is not a streaming standby (pg_is_in_recovery() is false), so it is not used.',
+    fix: 'Point DATABASE_READ_URL / HYPERDRIVE_READ at a physical streaming replica of the primary, or unset it.',
+  },
+  'wrong-database': {
+    message: 'The read connection is a standby of another cluster or another database, so it is not used.',
+    fix: 'Point DATABASE_READ_URL / HYPERDRIVE_READ at a standby of the primary, with the same database name.',
+  },
+  'role-mismatch': {
+    message: 'The role of the read connection does not fit LUMIBASE_DB_RLS, so it is not used.',
+    fix: 'Use the same role as DATABASE_URL / HYPERDRIVE for the read connection.',
+  },
+  unsupported: {
+    message: 'The replication position of the read connection cannot be read, so it is not used.',
+    fix: 'The replica must be a physical standby that allows pg_last_wal_replay_lsn(); otherwise unset the read connection.',
+  },
+};
 
 export async function collectDiagnostics(c: Context<AppEnv>): Promise<Diagnostics> {
   const findings: Finding[] = [];
@@ -232,6 +268,7 @@ export async function collectDiagnostics(c: Context<AppEnv>): Promise<Diagnostic
       policiesInstalled: null,
       tables: {},
     },
+    readReplica: { configured: conns?.hasRead ?? false, state: null, lagMs: null },
     migrations: null,
     schemaDrift: null,
     opsErrorCapture: { tableExists: null, last24h: null },
@@ -254,7 +291,7 @@ export async function collectDiagnostics(c: Context<AppEnv>): Promise<Diagnostic
     return diag;
   }
 
-  const [appRole, systemRole, rls, migrations, drift, opsTable, health] = await Promise.all([
+  const [appRole, systemRole, rls, migrations, drift, opsTable, health, replica] = await Promise.all([
     probe(() => roleOf(conns.app)),
     probe(() => roleOf(conns.system)),
     probe(() => rlsState(conns.system)),
@@ -270,6 +307,7 @@ export async function collectDiagnostics(c: Context<AppEnv>): Promise<Diagnostic
       return { exists, last24h: (n[0] as { n: number }).n };
     }),
     probe(() => collectHealth(c), 8000),
+    probe(async () => (mode ? checkReadReplica(c) : null)),
   ]);
 
   if (appRole.ok) diag.rls.appRole = appRole.value;
@@ -282,6 +320,15 @@ export async function collectDiagnostics(c: Context<AppEnv>): Promise<Diagnostic
   } else probeErrors.rls = rls.error;
   if (health.ok) diag.health = health.value;
   else probeErrors.health = health.error;
+
+  if (!replica.ok) probeErrors.readReplica = replica.error;
+  else if (replica.value) {
+    const { state, lagMs } = replica.value;
+    diag.readReplica = { configured: true, state, lagMs };
+    if (state !== 'healthy') {
+      findings.push({ code: 'READ_REPLICA_UNUSABLE', severity: 'warn', ...REPLICA_FINDINGS[state], data: { state, lagMs } });
+    }
+  }
 
   if (opsTable.ok) {
     diag.opsErrorCapture = { tableExists: opsTable.value.exists, last24h: opsTable.value.last24h };

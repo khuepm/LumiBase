@@ -1,5 +1,5 @@
 import { schema, type Database } from '@lumibase/database';
-import { createOrganizationScopedSql, scopedOrganizationIdOf, createSiteScopedSql, isSiteScopedSql, scopedSiteIdOf, unscopedSqlOf } from '@lumibase/runtime';
+import { READ_QUERY_TIMEOUT_S, createOrganizationScopedSql, scopedOrganizationIdOf, createSiteScopedSql, isSiteScopedSql, scopedSiteIdOf, unscopedSqlOf } from '@lumibase/runtime';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Context, MiddlewareHandler } from 'hono';
 import postgres from 'postgres';
@@ -14,6 +14,7 @@ import {
   resolveSiteDatabase,
   resolvedSiteDatabase,
 } from './db-routing';
+import { toReadDatabase, type ReadDatabase } from '../services/read-database';
 
 /**
  * Per-request database clients (B130, `.kiro/specs/rls-request-scope/`).
@@ -172,12 +173,77 @@ const MISSING_SYSTEM =
 const scopedCache = new WeakMap<object, Map<string, Database>>();
 
 /** The postgres.js client under a drizzle db (drizzle sets `$client`). */
-export function dbClientOf(db: Database | undefined): unknown {
+export function dbClientOf(db: object | undefined): unknown {
   return (db as { $client?: unknown } | undefined)?.$client;
 }
 
 function scoped(sql: AnySql, siteId: string): Database {
   return drizzle(createSiteScopedSql(sql, siteId), { schema }) as unknown as Database;
+}
+
+/**
+ * The replica connection of this request, or `null` (#872). A replica that
+ * cannot even be constructed (malformed URL) must not fail a request the
+ * primary can serve, so it counts as absent; `/health` reports it.
+ */
+export function readReplicaSql(c: AppContext): AnySql | null {
+  try {
+    if (isDevEnv(c)) {
+      const url = c.env?.DATABASE_READ_URL || process.env.DATABASE_READ_URL;
+      return url ? postgres(url, { max: 10, idle_timeout: 0.1, connect_timeout: 3, query_timeout: READ_QUERY_TIMEOUT_S, prepare: false }) : null;
+    }
+    const runtime = c.get('runtime');
+    if (runtime) {
+      const db = runtime.database;
+      // Optional calls: older providers and test doubles have no replica.
+      return db?.hasReadConnection?.() ? ((db.getReadConnection?.() as AnySql | undefined) ?? null) : null;
+    }
+    const url = c.env?.HYPERDRIVE_READ?.connectionString;
+    return url ? postgres(url, { max: 5, query_timeout: READ_QUERY_TIMEOUT_S, prepare: false }) : null;
+  } catch {
+    console.error('[db] the read replica connection could not be created; reads use the primary', {
+      requestId: c.get('requestId'),
+    });
+    return null;
+  }
+}
+
+/**
+ * The primary connection the replica health probe should use, or `null` to use
+ * the request's own (#872). A provider with a shared request pool (Docker)
+ * offers a connection of its own, so that a pool with no free connection does
+ * not make the probe time out. In development the request opens its own
+ * client, as on Workers, and there is nothing to separate.
+ */
+export function primaryProbeSql(c: AppContext): AnySql | null {
+  if (isDevEnv(c)) return null;
+  try {
+    return (c.get('runtime')?.database?.getProbeConnection?.() as AnySql | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The replica side of {@link primaryProbeSql}: `null` to use the request's replica client. */
+export function replicaProbeSql(c: AppContext): AnySql | null {
+  if (isDevEnv(c)) return null;
+  try {
+    const db = c.get('runtime')?.database;
+    return db?.hasReadConnection?.() ? ((db.getReadProbeConnection?.() as AnySql | undefined) ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Set `c.get('readDb')` with the same site scope as the request db. */
+function setReadDb(c: AppContext, mode: DbRlsMode): void {
+  const sql = readReplicaSql(c);
+  if (!sql) return;
+  const siteId = c.get('siteId');
+  // Under enforce an unscoped replica db would serve nobody: leave it unset.
+  if (mode === 'enforce' && !siteId) return;
+  const db = mode === 'enforce' ? scoped(sql, siteId) : (drizzle(sql, { schema }) as unknown as Database);
+  c.set('readDb', toReadDatabase(db) satisfies ReadDatabase);
 }
 
 export const withDb = (): MiddlewareHandler<AppEnv> => async (c, next) => {
@@ -214,6 +280,9 @@ export const withDb = (): MiddlewareHandler<AppEnv> => async (c, next) => {
   } else {
     c.set('db', drizzle(resolved.sql, { schema }) as unknown as Database);
   }
+  // The replica follows the default database only. A site that a resolver
+  // routes elsewhere has no replica here (#1110).
+  if (route === 'default') setReadDb(c, mode);
   await next();
 };
 

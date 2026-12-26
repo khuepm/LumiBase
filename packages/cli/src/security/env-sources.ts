@@ -180,6 +180,7 @@ function isRelevantKey(key: string): boolean {
       'NODE_ENV',
       'DATABASE_URL',
       'DATABASE_SYSTEM_URL',
+      'DATABASE_READ_URL',
       'DATABASE_SSL_MODE',
       'REDIS_URL',
       'S3_ACCESS_KEY',

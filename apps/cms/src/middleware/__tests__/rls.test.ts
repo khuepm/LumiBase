@@ -127,4 +127,27 @@ describe('withRls — assertion only (B130)', () => {
     const res = await app.request('/x', {}, { LUMIBASE_ENV: 'production', LUMIBASE_DB_RLS: 'enforce' });
     expect(res.status).toBe(200);
   });
+
+  it('enforce + a read replica db that is unscoped or scoped to another site: 503 (#929)', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const request = (readClient: unknown) => {
+      const app = new Hono<AppEnv>();
+      app.use('*', async (c, next) => {
+        c.set('siteId', 'site-a');
+        c.set('db', { $client: createSiteScopedSql(fakeSql().sql as never, 'site-a') } as never);
+        c.set('readDb', { $client: readClient } as never);
+        await next();
+      });
+      app.use('*', withRls());
+      app.all('*', (c) => c.json({ ok: true }));
+      return app.request('/x', {}, { LUMIBASE_ENV: 'production', LUMIBASE_DB_RLS: 'enforce' });
+    };
+    for (const client of [fakeSql().sql, createSiteScopedSql(fakeSql().sql as never, 'site-b')]) {
+      const res = await request(client);
+      expect(res.status).toBe(503);
+      expect(await code(res)).toBe('RLS_UNAVAILABLE');
+    }
+    expect((await request(createSiteScopedSql(fakeSql().sql as never, 'site-a'))).status).toBe(200);
+    errSpy.mockRestore();
+  });
 });

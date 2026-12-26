@@ -35,6 +35,8 @@ interface CloudflareEnv {
   HYPERDRIVE: Hyperdrive;
   /** Optional system-role (BYPASSRLS) Hyperdrive config (B130). */
   HYPERDRIVE_SYSTEM?: Hyperdrive;
+  /** Optional read replica (#872). Query caching must be disabled on its config. */
+  HYPERDRIVE_READ?: Hyperdrive;
   MEILISEARCH_HOST: string;
   MEILISEARCH_API_KEY: string;
   // Either a pre-built map (legacy) or individual Queue producer bindings
@@ -140,7 +142,7 @@ export function createCloudflareRuntime(env: Record<string, unknown>): RuntimeCo
         : undefined,
     ),
     storage: new CloudflareStorageProvider(cfEnv.MEDIA),
-    database: new CloudflareDatabaseProvider(cfEnv.HYPERDRIVE, cfEnv.HYPERDRIVE_SYSTEM),
+    database: new CloudflareDatabaseProvider(cfEnv.HYPERDRIVE, cfEnv.HYPERDRIVE_SYSTEM, cfEnv.HYPERDRIVE_READ),
     search: new CloudflareSearchProvider(
       cfEnv.MEILISEARCH_HOST,
       cfEnv.MEILISEARCH_API_KEY,

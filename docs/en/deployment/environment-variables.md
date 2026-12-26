@@ -1,11 +1,11 @@
 ---
-version: 59
-lastUpdated: 2026-12-23T18:59:40.616Z
+version: 60
+lastUpdated: 2026-12-25T07:09:39.982Z
 sourceLang: en
-contentHash: 9296241fad161b6c
-codeVerified: 2026-12-23T18:59:40.616Z
-codeVerifiedHash: 9296241fad161b6c
-codeVerifiedClaims: 180
+contentHash: b9bc4e395e5ffc40
+codeVerified: 2026-12-25T07:09:39.982Z
+codeVerifiedHash: b9bc4e395e5ffc40
+codeVerifiedClaims: 186
 ---
 
 # Environment Variables Reference
@@ -137,6 +137,11 @@ rather than a typed error.
 | `LUMIBASE_INSTANCE_TOKEN` | ✗ | Static bearer secret (≥ 32 chars) of the instance operator. Authorizes one operation: `POST /api/v1/instance/organizations` (create an organization with its first site; creation only). Unset or shorter: the instance plane answers 404 everywhere. See [ADR-013 §6](../architecture/decisions/adr-013-organization-plane.md) |
 | `LUMIBASE_INSTANCE_RATE_LIMIT` | ✗ | Requests per minute per IP on the instance plane (default: `30`). `0` or an invalid value falls back to the default; this limiter cannot be turned off, and it answers `503` when the rate limiter is unavailable. The client IP comes from `CF-Connecting-IP`. Without it (for example on Docker with no Cloudflare in front) the IP is unknown: callers holding the instance credential then share one bucket and everyone else shares another, so anonymous traffic cannot use up the operator's budget |
 | `DATABASE_SYSTEM_URL` | With `LUMIBASE_DB_RLS=enforce` (Docker) | Connection string of the system role (`BYPASSRLS`) used by workers, cron and system routes. Unset: those paths use `DATABASE_URL`. Also read from `DATABASE_SYSTEM_URL_FILE` |
+| `DATABASE_READ_URL` | ✗ | Connection string of a streaming read replica for item reads (Docker). Use the same role as `DATABASE_URL`. Unset: every read uses the primary. Also read from `DATABASE_READ_URL_FILE`. See [Read replicas](../operations/read-replicas.md) |
+| `DATABASE_READ_POOL_MAX` | ✗ | Maximum connections per process to the read replica (default: `10`) |
+| `LUMIBASE_DB_READ_MAX_LAG_MS` | ✗ | Replica lag above which item reads use the primary (default: `5000`) |
+| `LUMIBASE_DB_READ_YOUR_WRITES_MS` | ✗ | How long a user or API key reads from the primary after its own write (default: `15000`). Raised when it is shorter than the maximum lag plus 6 seconds |
+| `LUMIBASE_REGION` | ✗ | Label of the region this deployment runs in (e.g. `eu-west`), shown to operators in `/health` |
 
 For Cloudflare Workers, use the `HYPERDRIVE` binding (see [Cloudflare Bindings](#cloudflare-bindings)).
 
@@ -482,6 +487,7 @@ Configure these in `apps/cms/wrangler.toml` (not environment variables):
 |---------|------|---------|
 | `HYPERDRIVE` | Hyperdrive | Pooled PostgreSQL connections |
 | `HYPERDRIVE_SYSTEM` | Hyperdrive (optional) | System role (`BYPASSRLS`) for scheduled/queue handlers and system routes; required with `LUMIBASE_DB_RLS=enforce` |
+| `HYPERDRIVE_READ` | Hyperdrive (optional) | Streaming read replica for item reads. Create its config with query caching disabled. See [Read replicas](../operations/read-replicas.md) |
 | `CONFIG_CACHE` | KV Namespace | Schema, permission, and settings cache |
 | `MEDIA` | R2 Bucket | Media/file object storage |
 | `SITE_ROOM` | Durable Object | Per-site WebSocket coordination (realtime) |

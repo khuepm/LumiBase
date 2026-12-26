@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type { AppEnv } from './env';
 import { resolveCorsOrigin } from './config/cors';
+import { READ_AFTER_HEADER, READ_PRIMARY_HEADER, withReadYourWrites } from './services/read-routing';
 import { adminPathGuard } from './middleware/admin-path-guard';
 import { withAuditContext } from './middleware/audit-context';
 import { withForwardedClientIp } from './modules/login-guard/forwarded-ip';
@@ -196,10 +197,10 @@ const corsMiddleware = cors({
   // (content-environments Phase A). Studio and the Tauri shell are
   // cross-origin, so both must be listed or the browser hides them.
   // `Prefer`: the Copilot asks `POST /ai/chat` for `respond-async`.
-  allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', 'Prefer', 'X-Lumi-Realtime-Session', ...TUS_REQUEST_HEADERS],
+  allowHeaders: ['Authorization', 'Content-Type', 'X-Lumi-Site', 'X-Lumi-Client', 'X-Request-Id', 'X-Lumi-Share-Password', 'X-LumiBase-Refresh', 'X-Confirm-Delete', 'If-Match', 'Prefer', 'X-Lumi-Realtime-Session', READ_AFTER_HEADER, READ_PRIMARY_HEADER, ...TUS_REQUEST_HEADERS],
   // TUS (#704): resumable-upload clients read Location / Upload-Offset, and
   // Studio reads X-Lumi-File-Id from the completing PATCH.
-  exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id'],
+  exposeHeaders: ['X-Request-Id', 'Retry-After', 'ETag', ...TUS_EXPOSE_HEADERS, 'X-Lumi-File-Id', READ_AFTER_HEADER],
 });
 app.use('*', (c, next) => {
   // `cors()` answers every OPTIONS as a preflight. A TUS discovery request
@@ -362,6 +363,9 @@ const api = new Hono<AppEnv>();
 api.use('/mcp', withMcpAuthChallenge());
 api.use('/mcp/*', withMcpAuthChallenge());
 api.use('*', withTenant(), withDb(), withTenantExists(), withAiIpRateLimit(), withAuth(), withSiteMembership(), withTenantState(), withRateLimit(), requireSetupComplete(), withStudioAccess(), withControlPlaneAccessGuard(), withFileUploadPolicy(), withRls());
+// Read-your-writes for the read replica (#928): after any mutating request the
+// caller's item reads stay on the primary for a window. No replica, no effect.
+api.use('*', withReadYourWrites());
 // Platform extension point: per-request entitlement check. A pass-through
 // unless a deployment entry registered a resolver (see platform/registry.ts).
 // Its own mount, after the guard chain: the principal is known, a request the

@@ -1,0 +1,80 @@
+# PostgreSQL primary + physical streaming standby, for the read-replica tests,
+# the benchmark and the failover drill (#872). NOT a production topology:
+# passwords are fixed and WAL archiving, TLS and monitoring are left out.
+#
+#   docker compose -f docker/docker-compose.replica.yml up -d --wait
+#   docker compose -f docker/docker-compose.replica.yml down -v
+#
+# Primary  localhost:${LUMIBASE_REPLICA_PRIMARY_PORT:-55872}
+# Standby  localhost:${LUMIBASE_REPLICA_STANDBY_PORT:-55873}
+name: lb872
+
+services:
+  primary:
+    image: postgres:16-alpine
+    container_name: lb872-primary
+    environment:
+      POSTGRES_USER: lumibase
+      POSTGRES_PASSWORD: lumibase
+      POSTGRES_DB: lumibase
+    command:
+      - postgres
+      - -cwal_level=replica
+      - -cmax_wal_senders=5
+      - -cmax_wal_size=256MB
+      - -cwal_keep_size=128MB
+      # A standby already allows reads; the same image is promoted in the drill.
+      - -chot_standby=on
+    configs:
+      - source: primary-init
+        target: /docker-entrypoint-initdb.d/10-replication.sh
+        mode: 0755
+    ports:
+      - '${LUMIBASE_REPLICA_PRIMARY_PORT:-55872}:5432'
+    volumes:
+      - primary-data:/var/lib/postgresql/data
+    healthcheck:
+      # TCP, not the socket: the init phase answers on the socket only.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'lumibase', '-d', 'lumibase']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  standby:
+    image: postgres:16-alpine
+    container_name: lb872-standby
+    depends_on:
+      primary:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: replicator
+    user: postgres
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          pg_basebackup -h primary -U replicator -D "$$PGDATA" -R -X stream
+          chmod 700 "$$PGDATA"
+        fi
+        exec postgres -c hot_standby=on
+    ports:
+      - '${LUMIBASE_REPLICA_STANDBY_PORT:-55873}:5432'
+    volumes:
+      - standby-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'lumibase', '-d', 'lumibase']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+configs:
+  primary-init:
+    content: |
+      #!/bin/sh
+      set -e
+      psql -v ON_ERROR_STOP=1 -U lumibase -d lumibase -c "CREATE ROLE replicator REPLICATION LOGIN PASSWORD 'replicator'"
+      echo 'host replication replicator all scram-sha-256' >> "$$PGDATA/pg_hba.conf"
+
+volumes:
+  primary-data:
+  standby-data:

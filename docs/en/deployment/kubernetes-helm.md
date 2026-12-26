@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-11T20:00:13.876Z
-contentHash: bf7767c3c6b7fb08
-codeVerified: 2026-12-11T20:00:50.539Z
-codeVerifiedHash: bf7767c3c6b7fb08
+version: 9
+lastUpdated: 2026-12-15T20:20:02.246Z
+contentHash: e5d67f9948f92502
+codeVerified: 2026-12-15T20:20:02.246Z
+codeVerifiedHash: e5d67f9948f92502
 codeVerifiedClaims: 38
 ---
 
@@ -195,6 +195,7 @@ wins over the chart's own keys), `extraEnv` or `extraEnvFrom`.
 | `postgresql.*` / `database.external.*` | `DATABASE_URL` |
 | `database.sslMode` (`disable` with the bundled PostgreSQL) | `DATABASE_SSL_MODE` |
 | `database.rls`, `database.systemUrl.*` | `LUMIBASE_DB_RLS`, `DATABASE_SYSTEM_URL` |
+| `database.readUrl.*` | `DATABASE_READ_URL` |
 | `redis.*` | `REDIS_URL` |
 | `meilisearch.*` | `MEILISEARCH_HOST`, `MEILISEARCH_API_KEY` |
 | `s3.*` | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_FORCE_PATH_STYLE`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` |

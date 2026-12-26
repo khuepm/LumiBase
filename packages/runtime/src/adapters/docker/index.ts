@@ -58,6 +58,12 @@ export { RedisRateLimiter } from '../redis-rate-limiter';
 export { NodeClamdClient, clamdFromEnv } from './clamd';
 export { createNodePinnedTransport, pinnedFetch } from './pinned-fetch';
 
+/** A whole number of at least 1, or `undefined` (the caller's default). */
+function positiveInt(raw: unknown): number | undefined {
+  const n = typeof raw === 'string' && raw.trim() ? Number(raw) : Number.NaN;
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
+
 /**
  * Creates a RuntimeContext configured for Docker/Node.js environments.
  *
@@ -94,7 +100,10 @@ export function createDockerRuntime(env: Record<string, unknown>): RuntimeContex
     rateLimiter: new RedisRateLimiter(redis),
     edgeCache: new NoOpEdgeCacheProvider(),
     storage: new S3StorageProvider(s3Config),
-    database: new PostgresDatabaseProvider(databaseUrl, (env.DATABASE_SYSTEM_URL as string) || undefined),
+    database: new PostgresDatabaseProvider(databaseUrl, (env.DATABASE_SYSTEM_URL as string) || undefined, {
+      url: (env.DATABASE_READ_URL as string) || undefined,
+      max: positiveInt(env.DATABASE_READ_POOL_MAX),
+    }),
     search: new MeiliSearchProvider(meiliHost, meiliKey),
     queue: new BullMQProvider(redis),
     media: new ImgproxyMediaProcessor(
