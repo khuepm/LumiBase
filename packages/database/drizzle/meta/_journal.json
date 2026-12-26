@@ -666,6 +666,13 @@
       "when": 1799654400007,
       "tag": "0094_cdc_feed_no_lost_events",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1799654400008,
+      "tag": "0095_cdc_feed_per_site_watermark",
+      "breakpoints": true
     }
   ]
 }

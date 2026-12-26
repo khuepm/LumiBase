@@ -161,11 +161,14 @@ export const cdcChangeEvents = pgTable(
      * Keyset major key — DB clock, not app clock. Millisecond precision so the
      * stored value equals the cursor's `occurredAtMs` (migration 0092).
      *
-     * Leave it to the default (migration 0094): the function also takes the
-     * advisory lock that keeps the reader behind uncommitted events.
+     * Leave it out of an insert: a BEFORE INSERT trigger stamps a NULL with
+     * the DB clock and takes the per-site advisory lock that keeps the reader
+     * behind uncommitted events (migration 0095). The column has no default
+     * in the database, because a default cannot see `site_id`; NULL here only
+     * makes the column optional in an insert.
      */
     occurredAt: timestamp('occurred_at', { precision: 3 })
-      .default(sql`lumibase_cdc_event_time()`)
+      .default(sql`NULL`)
       .notNull(),
   },
   (t) => ({

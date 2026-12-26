@@ -17,6 +17,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - A replay requested during a delivery is no longer undone, a late delivery no longer moves the checkpoint back, and
   pausing a subscription stops its running backlog.
 - One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
+- **Change Feed: an open transaction of one site no longer delays the feed of every site.** The reader waits only for
+  open transactions of its own site, and for at most 60 seconds. A transaction that stays open longer loses no event:
+  its events are stamped again when it commits, so their `occurred_at` is the time of the commit.
+- Change Feed readers of one site share one open-transaction lookup per second per process, a transaction takes one
+  feed lock per site instead of one per second, and a site delivers on at most five lanes at a time.
 
 ### Changed
 - A new webhook or extension subscription starts at the head of the feed. Use replay to send it the retained history.
@@ -26,6 +31,8 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Upgrade
 - Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`. Re-apply
   `packages/database/migrations/rls-policies.sql` after it.
+- Migration `0095` moves the `occurred_at` stamp of `lumibase_cdc_change_events` from a column default to insert
+  triggers. It changes no data and no policy. Run it before or together with the new code.
 
 ## [2.6.1] - 2026-12-25
 

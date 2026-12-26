@@ -1,10 +1,10 @@
 ---
-version: 5
-lastUpdated: 2026-12-19T02:42:16.187Z
+version: 6
+lastUpdated: 2026-12-26T17:15:17.803Z
 sourceLang: en
-contentHash: 94f1ce4331ae971a
-codeVerified: 2026-12-19T02:42:16.187Z
-codeVerifiedHash: 94f1ce4331ae971a
+contentHash: 4e09697cfa7590e2
+codeVerified: 2026-12-26T17:15:17.803Z
+codeVerifiedHash: 4e09697cfa7590e2
 codeVerifiedClaims: 16
 ---
 
@@ -29,7 +29,7 @@ ItemService mutation ──(same request)──▶ lumibase_cdc_change_events (o
 ```
 
 - **Capture** — `OutboxWriter` runs in the post-mutation side-effect cluster of `ItemService`. It never throws: a failed insert emits a `cdc_event_write_failed` audit warning and the mutation proceeds. Sites without an active subscription (and without `cdc_feed.enabled`) skip the write entirely (a cached per-site flag).
-- **Ordering** — the feed's total order per site is the composite keyset `(occurred_at, id)`. `occurred_at` is stamped by the database when the event is written (`lumibase_cdc_event_time()`, one clock, always UTC), and ids increase within a process, so events of one item keep their order even inside one transaction. Every read path applies a **2s safety lag** and also stops before the oldest event whose transaction is still open, so a long transaction (a config import) delays the feed until it commits instead of having its events skipped. The reader sees open transactions on the primary only: do not point the feed at a read replica.
+- **Ordering** — the feed's total order per site is the composite keyset `(occurred_at, id)`. `occurred_at` is stamped by the database when the event is written (the insert trigger `lumibase_cdc_stamp_event`, one clock, always UTC), and ids increase within a process, so events of one item keep their order even inside one transaction. Every read path applies a **2s safety lag** and also stops before the oldest event **of the same site** whose transaction is still open, so a long transaction (a config import) delays the feed of its own site until it commits instead of having its events skipped. An open transaction of one site never delays another site. The wait is bounded: after **60 seconds** the reader stops waiting for a transaction, so a connection left idle in a transaction cannot stall a site's feed. No event is lost to that bound. A transaction whose first event is older than 30 seconds when it commits has its events stamped again at commit, in the order they were written, so they land after every cursor; their `occurred_at` is then the time of the commit, not of the write. Not covered: a commit that itself runs longer than 30 seconds. The reader sees open transactions on the primary only: do not point the feed at a read replica.
 - **Runtime** — on Docker/Node the backstop sweep runs every 30s. On Cloudflare Workers it runs from the Cron Trigger every minute (every five minutes on profiles without the minute trigger), and the latency-path `cdc-dispatch` queue is not bound, so Workers delivers within about a minute instead of seconds (backlog B131). Workers delivers to **webhook** subscriptions only: an extension subscriber loads its bundle with a dynamic `import()` the Workers runtime does not allow, so extension lanes are skipped there (not failed, so they are never marked dead) and are delivered by a Docker/Node deployment.
 - **Delivery semantics** — at-least-once, never exactly-once. `event.id` is the idempotency key; consumers MUST dedupe on it. A cursor only advances past a successfully delivered batch, so events are never skipped. Long-lived: on the HTTP driver (Workers) the outbox write is post-commit best-effort — reconcile by comparing item `updatedAt` against the feed if you need a hard guarantee.
 
@@ -128,7 +128,7 @@ data: {"reason":"max_duration","cursor":"MTc1MT…"}
 - **Semantics are unchanged**: at-least-once, in order, replayable inside retention. An event written to a connection that died can arrive again after the reconnect; dedupe on `event.id`.
 - **Lifetime**: the server ends a stream after five minutes with `event: end`; reconnect at once. A bad or expired cursor is answered before the stream opens (400, or 410 `CURSOR_EXPIRED` with `earliestCursor`); the same condition during a stream arrives as `event: error`.
 - **Auth**: the stream needs the `Authorization` header, so a browser `EventSource` cannot open it. It is a server-to-server transport, like the rest of the feed.
-- **Cost**: each open stream holds one connection and reads the outbox once a second. Use a webhook subscription when you have many consumers.
+- **Cost**: each open stream holds one connection and reads the outbox once a second. The streams, long-polls and delivery lanes of one site share one open-transaction lookup per second in each server process. Use a webhook subscription when you have many consumers.
 
 `followCdcEvents` in `@lumibase/sdk` wraps this. It streams, reconnects from the last cursor, and falls back to long-polling on its own when the stream is not available (an older server, a proxy that buffers event streams):
 
@@ -186,7 +186,7 @@ function verify(secret: string, header: string, rawBody: string, toleranceSec = 
 }
 ```
 
-Failed batches retry with exponential backoff (30s·2ⁿ, 5 attempts); 10 exhausted batches in a row flip the subscription to `dead` (notification emitted). Resume only via replay. A new webhook or extension subscription starts at the head of the feed; use replay to send it the retained history. Each subscription is its own lane, so one that is down does not delay the others.
+Failed batches retry with exponential backoff (30s·2ⁿ, 5 attempts); 10 exhausted batches in a row flip the subscription to `dead` (notification emitted). Resume only via replay. A new webhook or extension subscription starts at the head of the feed; use replay to send it the retained history. Each subscription is its own lane, so one that is down does not delay the others. A site runs at most five lanes at a time, and lanes that failed on their last run start last, so healthy consumers are served first; only when five consumers of one site are backing off at once do that site's remaining lanes wait for the next sweep.
 
 ## 5. Build your first sink connector (extension subscriber)
 
