@@ -12,7 +12,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { ArrowDown, ArrowUp, Bookmark, ChevronLeft, ChevronRight, ClipboardCheck, Code2, Download, Filter, GripVertical, ListTree, Upload, Lock, Plus, RefreshCw, Search, Table2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { FieldResource } from '@lumibase/sdk';
+import type { FieldResource, SiteLanguageResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { SortButton } from '@/components/data-table/sortable-header';
@@ -46,8 +46,12 @@ import { reorderTargetFor, type ReorderTarget } from './manual-order';
 import { readListSearch, rememberListSearch, writeListSearch } from './list-url-state';
 import { ColumnPicker, type ColumnOption } from './column-picker';
 import { useTableT } from './table-i18n';
+import { completenessTone, languageCompleteness } from './item-language';
+import { allTranslatableFields } from './translatable-fields';
+import { useSiteLanguages } from './use-site-locales';
 import {
   SYSTEM_COLUMNS,
+  TRANSLATIONS_COLUMN,
   ariaSort,
   defaultColumns,
   columnFieldName,
@@ -140,6 +144,15 @@ export function ItemsListPage() {
     [fields, perms, collection],
   );
   const fieldByName = useMemo(() => new Map(readableFields.map((f) => [f.name, f])), [readableFields]);
+  // Translation completeness column (#1362): only where there is something to
+  // compare, i.e. a readable translatable field and more than one enabled language.
+  const { languages: siteLanguages } = useSiteLanguages();
+  const translationBadges = useMemo(() => {
+    const enabled = siteLanguages.filter((language) => language.enabled);
+    return allTranslatableFields(readableFields).length > 0 && enabled.length > 1
+      ? { fields: readableFields, languages: enabled }
+      : null;
+  }, [siteLanguages, readableFields]);
 
   // Every item has a system publication status. A collection that also has its
   // own `status` field would show two columns with the same header, so the
@@ -402,6 +415,7 @@ export function ItemsListPage() {
   const columnOptions: ColumnOption[] = useMemo(
     () => [
       ...SYSTEM_COLUMNS.map((key) => ({ key, label: systemLabel(key), group: 'system' as const })),
+      ...(translationBadges ? [{ key: TRANSLATIONS_COLUMN, label: tt('columns.system.translations'), group: 'system' as const }] : []),
       ...readableFields
         .filter(isColumnField)
         .map((f) => ({ key: fieldColumnKey(f.name), label: f.label || f.name, group: 'field' as const })),
@@ -415,9 +429,12 @@ export function ItemsListPage() {
       }),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [readableFields, hasStatusField, tt, relationSourcesList, relatedFields, fieldByName],
+    [readableFields, hasStatusField, tt, relationSourcesList, relatedFields, fieldByName, translationBadges],
   );
-  const defaultCols = useMemo(() => defaultColumns(readableFields), [readableFields]);
+  const defaultCols = useMemo(
+    () => defaultColumns(readableFields, { translations: translationBadges !== null }),
+    [readableFields, translationBadges],
+  );
   const columnKeys = useMemo(() => new Set(columnOptions.map((o) => o.key)), [columnOptions]);
   const columns = useMemo(
     () => effectiveColumns(tableLayout, columnKeys, defaultCols),
@@ -1007,6 +1024,7 @@ export function ItemsListPage() {
                             relation={relationColumn(key)}
                             source={sourceByBase.get(key)}
                             collection={collection}
+                            translations={translationBadges}
                           />
                         ))}
                       </>
@@ -1206,6 +1224,7 @@ function Cell({
   relation,
   source,
   collection,
+  translations,
 }: {
   column: string;
   row: ListRow;
@@ -1215,7 +1234,10 @@ function Cell({
   /** Set when `field` is the base of a relation (its expanded item may be in the row). */
   source?: RelationSource;
   collection: string;
+  /** Fields and enabled languages for the completeness column; `null` when it is not offered. */
+  translations?: TranslationBadgeContext | null;
 }): ReactNode {
+  if (column === TRANSLATIONS_COLUMN) return <TranslationsCell row={row} collection={collection} context={translations ?? null} />;
   if (relation) return <RelationCell row={row} {...relation} />;
   switch (column) {
     case 'id':
@@ -1248,6 +1270,54 @@ function Cell({
       );
     }
   }
+}
+
+interface TranslationBadgeContext {
+  fields: FieldResource[];
+  languages: SiteLanguageResource[];
+}
+
+/** Badges shown before the rest collapse into "+N". */
+const TRANSLATION_BADGES_SHOWN = 4;
+
+/**
+ * Completeness badges (#1362): per enabled language, the share of the item's
+ * readable translatable fields that have a value, with the same figures and
+ * colours as the Translations matrix. Each opens the item on that language.
+ */
+function TranslationsCell({ row, collection, context }: { row: ListRow; collection: string; context: TranslationBadgeContext | null }) {
+  const tt = useTableT();
+  if (!context) return <td className="px-4 py-2" />;
+  const all = context.languages.map((language) => ({ language, pct: languageCompleteness(context.fields, row.data, language.code) ?? 0 }));
+  const shown = all.slice(0, TRANSLATION_BADGES_SHOWN);
+  const hidden = all.slice(TRANSLATION_BADGES_SHOWN);
+  return (
+    <td className="px-4 py-2">
+      <span className="inline-flex flex-wrap items-center gap-1">
+        {shown.map(({ language, pct }) => (
+          <Link
+            key={language.code}
+            to="/content/$collection/$id"
+            params={{ collection, id: row.id }}
+            search={{ locale: language.code }}
+            aria-label={tt('columns.translationsBadge', { language: language.name, pct })}
+            title={tt('columns.translationsBadge', { language: language.name, pct })}
+            className={cn('rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums hover:bg-muted/70', completenessTone(pct))}
+          >
+            <span className="uppercase">{language.code}</span> {pct}%
+          </Link>
+        ))}
+        {hidden.length > 0 && (
+          <span
+            className="text-[10px] text-muted-foreground"
+            title={hidden.map(({ language, pct }) => tt('columns.translationsBadge', { language: language.name, pct })).join('\n')}
+          >
+            {tt('columns.translationsMore', { count: hidden.length })}
+          </span>
+        )}
+      </span>
+    </td>
+  );
 }
 
 /** Whether a field's list cell uses the relation display (by display key or interface). */

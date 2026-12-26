@@ -90,8 +90,11 @@
         "status": "trạng thái",
         "publication": "xuất bản",
         "created_at": "tạo lúc",
-        "updated_at": "cập nhật"
+        "updated_at": "cập nhật",
+        "translations": "bản dịch"
       },
+      "translationsBadge": "{{language}}: đã điền {{pct}}% field dịch được",
+      "translationsMore": "+{{count}}",
       "groupSystem": "Hệ thống",
       "groupFields": "Trường",
       "groupRelation": "Liên kết"
