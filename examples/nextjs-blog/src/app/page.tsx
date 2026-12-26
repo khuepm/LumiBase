@@ -28,6 +28,9 @@ export default async function HomePage() {
         <p style={styles.subtitle}>
           Example app displaying posts fetched with the LumiBase SDK.
         </p>
+        <Link href="/account" style={styles.accountLink}>
+          Subscribe / your account →
+        </Link>
       </header>
 
       {errorMsg ? (
@@ -88,6 +91,14 @@ const styles = {
     fontSize: '1.1rem',
     color: '#666',
     margin: 0,
+  },
+  accountLink: {
+    display: 'inline-block',
+    marginTop: '14px',
+    fontSize: '0.95rem',
+    fontWeight: 600,
+    color: '#0070f3',
+    textDecoration: 'none',
   },
   grid: {
     display: 'flex',

@@ -46,6 +46,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LOCALES, DOCS_ROOT, REPO_ROOT } from './config.mjs';
+import { isMainModule } from './is-main.mjs';
 import { splitFrontMatter, readKey, contentHash } from './frontmatter.mjs';
 import { verifyText, fsTree, allRels } from './verify-code-refs.mjs';
 import { gitTree, historyRenames, resolveRef } from './git-tree.mjs';
@@ -388,6 +389,6 @@ function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+if (isMainModule(import.meta.url)) {
   main();
 }

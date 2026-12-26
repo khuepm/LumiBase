@@ -11,6 +11,7 @@
     "types:check": "lumibase types --check"
   },
   "dependencies": {
+    "@lumibase/portal": "^2.6.0",
     "@lumibase/visual-editing": "^2.1.0",
     "lumibase": "^1.0.0-rc.1",
     "next": "^15.5.19",

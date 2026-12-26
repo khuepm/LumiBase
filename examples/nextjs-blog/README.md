@@ -136,6 +136,37 @@ content, or trigger
 from a LumiBase webhook when an item leaves `published` — the only option here
 that reacts to the change instead of waiting for a clock.
 
+## Member Portal
+
+[`/account`](src/app/account/page.tsx) mounts the member Portal from
+[`@lumibase/portal`](../../packages/portal/README.md): a signup / sign-in form
+(magic link) for visitors and, once signed in, the member's account —
+newsletter toggles, tier switch, sign out.
+
+```tsx
+'use client';
+import { LumiPortal } from '@lumibase/portal/react';
+
+<LumiPortal url={url} siteId={siteId} redirectUri={redirectUri} collectName />;
+```
+
+To use it:
+
+1. In Studio, turn on **Portal → Enable the member Portal** and register
+   `http://localhost:3000/account` as a landing URL in the member settings (the
+   match is exact).
+2. Set `NEXT_PUBLIC_LUMIBASE_URL`, `NEXT_PUBLIC_LUMIBASE_SITE_ID` and
+   `NEXT_PUBLIC_LUMIBASE_PORTAL_REDIRECT_URI` in `.env.local`. They are public
+   on purpose: the widget calls the unauthenticated `/api/v1/portal/*`
+   endpoints from the browser and never sees `LUMIBASE_TOKEN`.
+
+The widget is a client component that mounts in an effect, so the server
+render is an empty host element. The same page is the magic-link landing URL:
+the widget reads `?lumi_member_token=…`, removes it from the address bar and
+redeems it. Without the two variables the page shows a setup hint; with a
+malformed URL or query string the widget renders nothing and does not throw.
+See [Memberships & newsletters](../../docs/en/features/memberships.md#member-portal).
+
 ## Type generation
 
 `lumibase types` generates TypeScript definitions from the live schema into
