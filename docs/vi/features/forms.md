@@ -1,13 +1,13 @@
 ---
-version: 7
-lastUpdated: 2026-12-26T18:04:13.166Z
+version: 8
+lastUpdated: 2026-12-26T18:20:14.734Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 0332ac3f9775cef2
+sourceHash: 9343cb797a40ad6c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T18:04:13.166Z
-codeVerifiedHash: 0332ac3f9775cef2
+codeVerified: 2026-12-26T18:20:14.734Z
+codeVerifiedHash: 9343cb797a40ad6c
 codeVerifiedClaims: 44
 ---
 
@@ -232,10 +232,13 @@ Những điều các giới hạn không làm được:
   hoặc kích thước nếu mức đó là quá nhiều.
 - Kẻ tấn công có nhiều địa chỉ vẫn dùng hết được giới hạn của một biểu mẫu không có bước xác minh là người, và
   khách thật khi đó nhận `429` cho tới khi giới hạn được đặt lại. Hãy bật bước xác minh cho biểu mẫu quan trọng.
-- Khi bản triển khai không xác định được địa chỉ IP của khách (proxy không nằm trong
-  `LUMIBASE_TRUSTED_PROXIES`), các giới hạn theo địa chỉ IP không áp dụng và không có bucket dùng chung
+- Các giới hạn theo địa chỉ IP cần địa chỉ của khách. Trên Docker sau một proxy không nằm trong
+  `LUMIBASE_TRUSTED_PROXIES`, mọi khách đều tới với địa chỉ của proxy, nên các giới hạn này đếm chung mọi
+  khách: 20 câu trả lời mỗi phút cho cả bản triển khai, và một phần mười của ngày của một site. Hãy khai báo
+  proxy của bạn để tránh điều này.
+- Khi hoàn toàn không biết địa chỉ nào, các giới hạn theo địa chỉ IP không áp dụng và không có bucket dùng chung
   nào thay thế. Khi đó giới hạn theo biểu mẫu được lấy trước bước xác minh là người, nên request rác có
-  thể giữ biểu mẫu đó ở `429`. Hãy khai báo proxy của bạn để tránh điều này.
+  thể giữ biểu mẫu đó ở `429`.
 - Người gửi nhiều câu trả lời có thể dùng hết số email của ngày, và nhân viên khi đó không nhận email cho các
   câu trả lời sau cho tới ngày hôm sau. Các câu trả lời vẫn nằm trong hộp thư.
 

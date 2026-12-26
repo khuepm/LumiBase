@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-12-26T18:04:13.166Z
+version: 8
+lastUpdated: 2026-12-26T18:20:14.734Z
 sourceLang: en
-contentHash: 0332ac3f9775cef2
-codeVerified: 2026-12-26T18:04:13.166Z
-codeVerifiedHash: 0332ac3f9775cef2
+contentHash: 9343cb797a40ad6c
+codeVerified: 2026-12-26T18:20:14.734Z
+codeVerifiedHash: 9343cb797a40ad6c
 codeVerifiedClaims: 44
 ---
 
@@ -229,10 +229,13 @@ What the limits do not do:
   size when that is too much.
 - An attacker with many addresses can use up the limit of a form without a human check, and real visitors
   then get `429` until it resets. Turn on the human check for a form that matters.
-- When the deployment cannot tell the visitor's IP address (a proxy that is not in
-  `LUMIBASE_TRUSTED_PROXIES`), the limits per IP address do not apply and no shared bucket takes their
+- The limits per IP address need the visitor's address. On Docker behind a proxy that is not in
+  `LUMIBASE_TRUSTED_PROXIES`, every visitor arrives with the proxy's address, so these limits count all
+  visitors together: 20 answers a minute for the whole deployment, and a tenth of a site's day. List your
+  proxy to avoid that.
+- Where no address is known at all, the limits per IP address do not apply and no shared bucket takes their
   place. The limit per form is then taken before the human check, so that form can be held at `429` by
-  junk requests. List your proxy to avoid that.
+  junk requests.
 - Someone who sends many answers can use up the emails of the day, and staff then get no email for later
   answers until the next day. The answers are still in the inbox.
 
