@@ -88,6 +88,38 @@ describe.skipIf(!hasDbIntegrationUrl)('push for organization administrators unde
     expect(endpoints).toHaveLength(PUSH_SUBSCRIPTIONS_PER_SITE);
   });
 
+  it('a full site answers requests sent together, however few connections there are', async () => {
+    const full = () => Array.from({ length: PUSH_SUBSCRIPTIONS_PER_SITE }, (_, i) => row(`full${i}`, ORG_ADMIN));
+    await owner.insert(pushSubscriptions).values(full());
+    // Without RLS enforcement the system connection is the request's own pool.
+    const pool = postgres(fx.sysUrl, { max: 2, prepare: false, onnotice: () => {} });
+    const one = new Hono<AppEnv>();
+    one.use('*', async (c, next) => {
+      const db = drizzle(pool, { schema }) as unknown as Database;
+      c.set('siteId', SITE);
+      c.set('auth', { userId: MEMBER } as never);
+      c.set('db', db);
+      c.set('systemDb', db);
+      await next();
+    });
+    one.route('/push', pushRouter);
+    const subscribe = (n: number) => one.request('/push/subscriptions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ endpoint: `https://push.example/together${n}`, keys: { p256dh: 'p', auth: 'a' } }),
+    }, {});
+    try {
+      const all = Promise.all(Array.from({ length: 6 }, (_, n) => subscribe(n)));
+      const statuses = await Promise.race([
+        all.then((replies) => replies.map((r) => r.status)),
+        new Promise<string>((resolve) => setTimeout(() => resolve('still waiting'), 10_000)),
+      ]);
+      expect(statuses).toEqual(Array(6).fill(409));
+    } finally {
+      await pool.end({ timeout: 1 });
+    }
+  }, 30_000);
+
   it('a notification raised by a request reaches them, and still no outsider', async () => {
     await owner.insert(pushSubscriptions).values([row('member', MEMBER), row('org-admin', ORG_ADMIN), row('outsider', OUTSIDER)]);
     const vapid = { VAPID_PUBLIC_KEY: 'x', VAPID_PRIVATE_KEY: 'y', VAPID_SUBJECT: 'mailto:ops@example.com' };

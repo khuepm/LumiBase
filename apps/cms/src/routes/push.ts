@@ -195,8 +195,15 @@ pushRouter.post('/subscriptions', async (c) => {
   // A new row. This person's oldest ones make room first; then the site's limit
   // decides. One subscribe at a time per site: without the lock, requests sent
   // together would all read the same count and pass both limits.
+  //
+  // A full site is tidied before the lock, not under it: that looks people up on
+  // the system connection, which may be this same pool. Requests waiting for the
+  // lock hold the pool's connections, so whoever has the lock must not need
+  // another one.
+  if ((await siteSubscriptionCount(db, siteId)) >= PUSH_SUBSCRIPTIONS_PER_SITE) {
+    await removeUnusedSubscriptions(db, systemDbFor(c), siteId);
+  }
   const id = await db.transaction(async (tx) => {
-    const scoped = tx as unknown as Database;
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`push-subscriptions:${siteId}`}, 0))`);
     // The same browser may have subscribed while this request waited.
     const [raced] = await tx
@@ -215,12 +222,7 @@ pushRouter.post('/subscriptions', async (c) => {
     if (replaced.length > 0) {
       await tx.delete(pushSubscriptions).where(and(eq(pushSubscriptions.siteId, siteId), inArray(pushSubscriptions.id, replaced)));
     }
-    let stored = await siteSubscriptionCount(scoped, siteId);
-    if (stored >= PUSH_SUBSCRIPTIONS_PER_SITE) {
-      await removeUnusedSubscriptions(scoped, systemDbFor(c), siteId);
-      stored = await siteSubscriptionCount(scoped, siteId);
-    }
-    if (stored >= PUSH_SUBSCRIPTIONS_PER_SITE) return null;
+    if ((await siteSubscriptionCount(tx as unknown as Database, siteId)) >= PUSH_SUBSCRIPTIONS_PER_SITE) return null;
     const [row] = await tx
       .insert(pushSubscriptions)
       .values({ siteId, userId, endpoint, p256dh: keys.p256dh, auth: keys.auth, userAgent })
