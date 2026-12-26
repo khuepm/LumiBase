@@ -133,6 +133,14 @@ describe('checkRecoveryRateLimit — clients with no resolvable address', () => 
     expect((await checkRecoveryRateLimit(limiter, 'unknown')).allowed).toBe(true);
   });
 
+  it('requests to the step that needs no secret take nothing from the steps that do', async () => {
+    for (let i = 0; i < 5; i += 1) await checkRecoveryRateLimit(limiter, 'unknown', 'forgot-path');
+    expect((await checkRecoveryRateLimit(limiter, 'unknown', 'recover')).allowed).toBe(true);
+    expect((await checkRecoveryRateLimit(limiter, 'unknown', 'reset-password')).allowed).toBe(true);
+    // Each step is still one bucket for everyone without an address.
+    expect((await checkRecoveryRateLimit(limiter, 'unknown', 'recover')).allowed).toBe(false);
+  });
+
   it('is still bounded over an hour', async () => {
     let allowed = 0;
     // Ten requests every second for an hour.
@@ -163,6 +171,9 @@ describe('takeRecoveryMail — bound on the mail, not on the caller', () => {
   it('refuses when the limiter cannot answer', async () => {
     const down = { consume: async () => Promise.reject(new Error('redis is down')) };
     expect(await takeRecoveryMail(down, 'usr_boot')).toBe(false);
+    // A count kept by one instance bounds nothing where there are many.
+    const local = { consume: async () => ({ allowed: true, remaining: 2, resetAt: 0, perInstance: true as const }) };
+    expect(await takeRecoveryMail(local, 'usr_boot')).toBe(false);
   });
 });
 

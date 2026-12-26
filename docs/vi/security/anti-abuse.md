@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 15
-lastUpdated: 2026-12-26T18:04:15.155Z
+version: 16
+lastUpdated: 2026-12-26T18:35:21.191Z
 sourceLang: en
 translatedFrom: en
-sourceHash: f1e3e9e73092df66
+sourceHash: 3fbb68d2807809e0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T18:04:15.155Z
-codeVerifiedHash: f1e3e9e73092df66
+codeVerified: 2026-12-26T18:35:21.191Z
+codeVerifiedHash: 3fbb68d2807809e0
 codeVerifiedClaims: 96
 ---
 
@@ -96,12 +96,13 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   chia đều qua hai path). Cửa sổ cố định; `Retry-After` giảm đơn điệu. Limiter này
   **in-memory theo từng process** (xem phần
   [Khoảng trống](#khoảng-trống--khuyến-nghị)). Client IPv6 được đếm theo /64 của
-  nó. Các client không xác định được địa chỉ dùng chung 1 request / 60 giây thay
-  cho một bucket theo giờ, nên một đợt request của bất kỳ ai chỉ chặn admin thật
-  tối đa một phút. Mail mà `/forgot-path` gửi có giới hạn riêng, không phụ thuộc
+  nó. Các client không xác định được địa chỉ dùng chung 1 request / 60 giây cho mỗi
+  endpoint thay cho một bucket theo giờ, nên một đợt request chỉ chặn admin thật
+  một phút. Ai cứ gửi đều một request mỗi phút tới cùng endpoint thì giữ admin đó
+  ở ngoài chừng nào họ còn gửi: không có gì phân biệt các client như vậy. Mail mà `/forgot-path` gửi có giới hạn riêng, không phụ thuộc
   vào người gọi: `takeRecoveryMail` cho phép 3 mail cho mỗi bootstrap admin mỗi
   ngày, chạy trước dòng audit và trước khi gửi, và không gửi gì khi limiter không
-  trả lời được. Mail chứa admin path và không chứa token.
+  trả lời được hoặc chỉ đếm trong bộ nhớ của một instance. Mail chứa admin path và không chứa token.
 - **Brake cho setup** — bề mặt setup công khai (mount *trước* auth, chỉ truy cập
   được khi chưa khởi tạo) bị throttle theo IP trong
   `apps/cms/src/modules/setup/routes.ts`: `GET /setup/state` ở 60 req / 60 s, và

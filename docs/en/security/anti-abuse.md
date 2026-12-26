@@ -1,10 +1,10 @@
 ---
-version: 15
-lastUpdated: 2026-12-26T18:04:15.155Z
+version: 16
+lastUpdated: 2026-12-26T18:35:21.191Z
 sourceLang: en
-contentHash: f1e3e9e73092df66
-codeVerified: 2026-12-26T18:04:15.155Z
-codeVerifiedHash: f1e3e9e73092df66
+contentHash: 3fbb68d2807809e0
+codeVerified: 2026-12-26T18:35:21.191Z
+codeVerifiedHash: 3fbb68d2807809e0
 codeVerifiedClaims: 96
 ---
 
@@ -90,12 +90,14 @@ with `Retry-After`, and never let a denied request extend the window.
   splitting across the two paths). Fixed window; `Retry-After` shrinks
   monotonically. This limiter is **in-memory per process** (see
   [Gaps](#gaps--recommendations)). An IPv6 client is counted by its /64. Clients
-  whose address cannot be resolved share 1 request / 60 s instead of one hourly
-  bucket, so a burst from anyone holds the real admin back for a minute at most.
+  whose address cannot be resolved share 1 request / 60 s per endpoint instead
+  of one hourly bucket, so a burst holds the real admin back for a minute.
+  Someone who keeps sending one request a minute to the same endpoint keeps
+  that admin out for as long as they do: nothing tells such clients apart.
   The mail `/forgot-path` sends has its own bound that does not look at the
   caller: `takeRecoveryMail` allows 3 mails per bootstrap admin per day, runs
   before the audit row and the send, and sends nothing when the limiter cannot
-  answer. The mail carries the admin path and no token.
+  answer or counts only in the memory of one instance. The mail carries the admin path and no token.
 - **Setup brakes** — the public setup surface (mounted *before* auth, reachable
   only while uninitialized) is throttled per IP in
   `apps/cms/src/modules/setup/routes.ts`: `GET /setup/state` at 60 req / 60 s,

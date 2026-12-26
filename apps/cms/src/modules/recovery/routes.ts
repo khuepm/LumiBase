@@ -212,7 +212,7 @@ recoveryRouter.post('/recover', async (c) => {
   //    budget is SHARED with /forgot-path via the same module-level
   //    counter keyed by IP alone.
   const ip = extractClientIp(c);
-  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip);
+  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip, 'recover');
   if (!limit.allowed) {
     return c.json(
       { errors: [{ code: RECOVERY_RATE_LIMIT_CODE }] },
@@ -281,7 +281,7 @@ recoveryRouter.post('/forgot-path', async (c) => {
   // 1. Rate limit FIRST — shares the SAME 3/IP/hour budget as /recover
   //    (Req 14.8). Denied → 429 + Retry-After.
   const ip = extractClientIp(c);
-  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip);
+  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip, 'forgot-path');
   if (!limit.allowed) {
     return c.json(
       { errors: [{ code: RECOVERY_RATE_LIMIT_CODE }] },
@@ -334,7 +334,7 @@ recoveryRouter.post('/forgot-path', async (c) => {
 
 recoveryRouter.post('/reset-password', async (c) => {
   const ip = extractClientIp(c);
-  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip);
+  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip, 'reset-password');
   if (!limit.allowed) {
     return c.json(
       { errors: [{ code: RECOVERY_RATE_LIMIT_CODE }] },

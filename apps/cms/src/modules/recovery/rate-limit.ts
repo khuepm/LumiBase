@@ -13,8 +13,13 @@
  * When the address cannot be resolved every client would share one bucket, and
  * three requests from anyone would shut the real admin out for an hour. Those
  * clients share {@link RECOVERY_UNRESOLVED_LIMIT} per
- * {@link RECOVERY_UNRESOLVED_WINDOW_SECONDS} instead: the same order of bound
- * over an hour, but a burst only ever holds the next minute.
+ * {@link RECOVERY_UNRESOLVED_WINDOW_SECONDS} instead, counted per endpoint: the
+ * same order of bound over an hour, a burst only holds the next minute, and
+ * requests to `/forgot-path`, which needs no secret, take nothing from the two
+ * steps that do. It is still one bucket per endpoint: whoever sends one request
+ * a minute to the same endpoint keeps everyone else without an address out of
+ * it. Nothing tells such clients apart, so the bound and the lock-out are the
+ * same number.
  *
  * The recovery mail has a bound of its own, {@link takeRecoveryMail}, which
  * does not depend on the caller's address at all.
@@ -70,13 +75,14 @@ export interface RateLimitResult {
 export async function checkRecoveryRateLimit(
   rateLimiter: RateLimiterProvider | undefined,
   ip: string,
+  step: 'recover' | 'forgot-path' | 'reset-password' = 'recover',
 ): Promise<RateLimitResult> {
   const limiter = rateLimiter ?? fallbackLimiter;
   const unresolved = ip === UNRESOLVED_IP;
   const limit = unresolved ? RECOVERY_UNRESOLVED_LIMIT : RECOVERY_RATE_LIMIT;
   const verdict = await consumeRateLimit(
     limiter,
-    unresolved ? 'rl:recovery:unresolved' : `rl:recovery:${ipBucket(ip)}`,
+    unresolved ? `rl:recovery:unresolved:${step}` : `rl:recovery:${ipBucket(ip)}`,
     limit,
     unresolved ? RECOVERY_UNRESOLVED_WINDOW_SECONDS : RECOVERY_RATE_WINDOW_SECONDS,
   );
@@ -96,16 +102,25 @@ export async function checkRecoveryRateLimit(
 
 /**
  * Take one recovery mail from the budget of `userId`. `false` means nothing is
- * sent: the budget is used up, or the limiter could not answer. An unbounded
- * send is the worse failure here, since the caller is anonymous and the admin
- * can still recover with a backup code.
+ * sent: the budget is used up, the limiter could not answer, or it counted in
+ * the memory of one instance (`perInstance`), where every instance would hand
+ * out a budget of its own. An unbounded send is the worse failure here, since
+ * the caller is anonymous and the admin can still recover with a backup code.
  */
 export async function takeRecoveryMail(
   rateLimiter: RateLimiterProvider | undefined,
   userId: string,
 ): Promise<boolean> {
+  const limiter = rateLimiter ?? fallbackLimiter;
+  const shared: RateLimiterProvider = {
+    consume: async (key, limit, windowSeconds) => {
+      const result = await limiter.consume(key, limit, windowSeconds);
+      if (result.perInstance) throw new Error('The rate limiter counted in the memory of this instance.');
+      return result;
+    },
+  };
   const verdict = await consumeRateLimit(
-    rateLimiter ?? fallbackLimiter,
+    shared,
     `rl:recovery:mail:${userId}`,
     RECOVERY_MAIL_LIMIT,
     RECOVERY_MAIL_WINDOW_SECONDS,
