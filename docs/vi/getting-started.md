@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-04T05:51:18.747Z
+version: 12
+lastUpdated: 2026-12-26T20:03:54.018Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 14bbb0e0c1a2accf
+sourceHash: 9b4558a3fc286eef
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T05:51:18.747Z
-codeVerifiedHash: 14bbb0e0c1a2accf
+codeVerified: 2026-12-26T20:03:54.018Z
+codeVerifiedHash: 9b4558a3fc286eef
 codeVerifiedClaims: 8
 ---
 
@@ -111,7 +111,7 @@ npx create-lumibase@next my-blog
 
 | Template | Flag | Stack | Phù hợp nhất cho |
 | --- | --- | --- | --- |
-| **Next.js website + CMS** (chọn sẵn) | `--template nextjs` | Next.js 15 + React 19, client `lumibase`, và image CMS (đã kèm Studio) + PostgreSQL + Redis qua `docker-compose.yml` | Xuất bản một site thật: editor có Studio, trình duyệt chỉ có key chỉ-đọc |
+| **Next.js website + CMS** (chọn sẵn) | `--template nextjs` | Next.js 16 + React 19, client `lumibase`, và image CMS (đã kèm Studio) + PostgreSQL + Redis qua `docker-compose.yml` | Xuất bản một site thật: editor có Studio, trình duyệt chỉ có key chỉ-đọc |
 | **Astro static site** | `--template astro` | Astro 7 xuất tĩnh, nội dung đọc lúc build qua client `lumibase`, `wrangler pages deploy dist` | Một site tĩnh nhanh trên Cloudflare Pages, build lại bằng deploy hook — xem [Astro starter](./tutorials/astro-starter.md) |
 | **SvelteKit site** | `--template sveltekit` | SvelteKit 3 + `@sveltejs/adapter-cloudflare`, load phía server, draft preview bằng cookie có chữ ký | Một site trên Pages hiển thị nội dung vừa xuất bản mà không cần build lại — xem [SvelteKit starter](./tutorials/sveltekit-starter.md) |
 | **Docker starter** | `--template default` | Hono + `@hono/node-server`, Drizzle ORM, PostgreSQL, Redis, `docker-compose.yml` | Tự xây API của bạn theo quy ước LumiBase |

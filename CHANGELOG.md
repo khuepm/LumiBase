@@ -19,6 +19,10 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
 
 ### Changed
+- `create-lumibase --template nextjs` now scaffolds a Next.js 16 project (`next` `^16.5.3`, was `^15.5.4`), ahead of the
+  end of Next.js 15 security releases on 2027-01-31. The template's `tsconfig.json` ships in the shape Next.js 16 writes
+  (`"jsx": "react-jsx"`, `.next/dev/types` included), so the first `next dev` no longer rewrites it. Projects scaffolded
+  earlier are not changed. CI still builds the template on Next.js 15 and 16 (#677).
 - A new webhook or extension subscription starts at the head of the feed. Use replay to send it the retained history.
 - `POST /cdc/subscriptions/:id/ack` answers 409 `ACK_NOT_ALLOWED` for webhook and extension subscriptions, and
   `POST …/dispatch` answers `dispatched: false` when this runtime cannot deliver that kind.

@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 2
-lastUpdated: 2026-11-19T20:14:14.711Z
+version: 3
+lastUpdated: 2026-12-26T20:03:53.894Z
 translatedFrom: en
-sourceHash: 28c5440e76258171
+sourceHash: 2b21192edcc6732d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-19T20:14:14.711Z
-codeVerifiedHash: 28c5440e76258171
+codeVerified: 2026-12-26T20:03:53.894Z
+codeVerifiedHash: 2b21192edcc6732d
 codeVerifiedClaims: 10
 ---
 
@@ -136,7 +136,7 @@ LumiBase đi theo khung đó: **current và current−1** được hỗ trợ.
 
 | Bề mặt | Khai báo | LumiBase |
 |--------|----------|----------|
-| `create-lumibase --template nextjs` | `next` `^15.5.4`, `react`/`react-dom` `^19.2.0` | **Được hỗ trợ** trên Next.js 15 và Next.js 16. CI scaffold nó, cài `next@^15` và `next@^16`, rồi typecheck và chạy `next build` |
+| `create-lumibase --template nextjs` | `next` `^16.5.3`, `react`/`react-dom` `^19.2.0` | **Được hỗ trợ** trên Next.js 16 (mặc định) và Next.js 15. CI scaffold nó, cài `next@^15` và `next@^16`, rồi typecheck và chạy `next build` |
 | `apps/consumer`, `apps/landing` | `next` `16.4.6` / `^16.4.6`, `react` `19.3.1` / `^19.3.1` | App nội bộ, được `pnpm build` build trong CI — chỉ current |
 | `examples/nextjs-blog`, `examples/nextjs-sensitive-content` | `next` `^15.5.19`, `react` `^18.3.0` | **Best effort** — nằm ngoài workspace, không chạy trong CI |
 | Studio (`apps/studio`) | `react` `^19.3.1` | Chỉ React 19 |
@@ -150,8 +150,11 @@ Khi upstream phát hành một major Next.js mới, ma trận dịch lên một 
 thành "current", current cũ thành "current−1", và major cũ nhất rời ma trận. Bản
 ghim `next` của template luôn phải là một trong hai major được test
 (`pnpm check:all` cưỡng chế điều này). Các bản vá bảo mật của Next.js 15 kết thúc
-ngày 2027-01-31, nên mặc định của template phải chuyển sang Next.js 16 trước
-ngày đó.
+ngày 2027-01-31, nên mặc định của template đã chuyển sang Next.js 16 trước
+ngày đó. `tsconfig.json` của template được ship đúng dạng mà Next.js 16 ghi ra
+(`"jsx": "react-jsx"`, có include `.next/dev/types`), nên lần `next dev` hay
+`next build` đầu tiên không viết lại nó. Trên Next.js 15, `next build` đặt `jsx`
+về lại `preserve`; build vẫn pass.
 
 ## Trình duyệt (Studio)
 
