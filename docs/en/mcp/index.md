@@ -1,11 +1,11 @@
 ---
-version: 34
-lastUpdated: 2026-12-26T20:46:48.995Z
+version: 35
+lastUpdated: 2026-12-26T21:47:45.910Z
 sourceLang: en
-codeVerified: 2026-12-26T20:46:48.995Z
-codeVerifiedHash: d433211a22107568
-codeVerifiedClaims: 58
-contentHash: d433211a22107568
+codeVerified: 2026-12-26T21:47:45.910Z
+codeVerifiedHash: 4fe105f4ba8d8a10
+codeVerifiedClaims: 60
+contentHash: 4fe105f4ba8d8a10
 ---
 
 # Model Context Protocol (MCP) — LumiBase
@@ -46,8 +46,8 @@ Source: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/m
 - **Feature gate:** the per-site `contentOs.mcp` flag (default **off**). Off → `404 MCP_DISABLED`. (`feature-flags.ts`).
 - **Methods (JSON-RPC):**
   - `initialize` — negotiates the protocol version, returns `capabilities: { tools: { listChanged: true }, prompts: { listChanged: true }, resources: { listChanged: true } }` (the organization plane has neither `prompts` nor `resources`, and its `tools.listChanged` stays `false`).
-  - `server/discover` (modern only) — `supportedVersions: ["2026-07-28"]` and the same `capabilities` object as `initialize`.
-  - `subscriptions/listen` (modern only, #347) — the 2026-07-28 replacement for the `GET` stream. The response to this POST is an SSE stream (`text/event-stream`, `X-Accel-Buffering: no`): first `notifications/subscriptions/acknowledged` with the agreed subset of `params.notifications`, then `notifications/tools/list_changed`, `notifications/prompts/list_changed` and `notifications/resources/list_changed` — only the types the client asked for — each with `_meta["io.modelcontextprotocol/subscriptionId"]` equal to the request id. `toolsListChanged`, `promptsListChanged` and `resourcesListChanged` (#1363) are honoured; `resourceSubscriptions` is left out of the acknowledgement. The changes are detected exactly as on the legacy stream (same fingerprints, `createMcpListenStream` in `apps/cms/src/services/mcp-stream.ts`); a quiet period sends `:` comments; after 5 minutes the server ends the subscription with the request's result `{ resultType: "complete", _meta: { subscriptionId } }` and the client opens a new one. There are no event ids and no `Last-Event-ID`, as the revision requires, and run progress is not sent on it (the revision delivers progress only on the stream of the request it belongs to, and a parked run outlives its `tools/call`). Same auth chain, `contentOs.mcp` gate and principal check as the `GET` stream; the organization plane answers `404` / `-32601`.
+  - `server/discover` (modern only) — `supportedVersions: ["2026-07-28"]` and the same `capabilities` object as `initialize`, plus `resources.subscribe: true` on the site plane (resource subscriptions are a `subscriptions/listen` filter, #1363).
+  - `subscriptions/listen` (modern only, #347) — the 2026-07-28 replacement for the `GET` stream. The response to this POST is an SSE stream (`text/event-stream`, `X-Accel-Buffering: no`): first `notifications/subscriptions/acknowledged` with the agreed subset of `params.notifications`, then `notifications/tools/list_changed`, `notifications/prompts/list_changed` and `notifications/resources/list_changed` — only the types the client asked for — each with `_meta["io.modelcontextprotocol/subscriptionId"]` equal to the request id. `toolsListChanged`, `promptsListChanged` and `resourcesListChanged` (#1363) are honoured, and so is `resourceSubscriptions` (#1363, `apps/cms/src/services/mcp-resource-watch.ts`): the acknowledgement lists the requested `lumibase://` URIs the caller may read when the subscription opens (at most 25; a URI of another site, one the caller lacks the read skill's capability for, one whose read tool is switched off for the site, or a row its permissions refuse is left out), and `notifications/resources/updated` with `params.uri` follows when what the caller reads at that URI changes. Each poll reads every watched URI with the caller's grant, as `resources/read` does (capability, the site's tool switch, then `ItemService.detail` with the row rule and field mask, or the schema or constitution read), but not through the harness, so it writes no agent run; the fingerprint is over what that read returned, so a change to a field masked for the caller, or to a row it cannot read, is never reported. A resource that stops being readable (deleted, access revoked, tool switched off) goes silent. The legacy `resources/subscribe` / `resources/unsubscribe` are not served (`-32601`) and `initialize` does not report `resources.subscribe`: the 2026-07-28 revision replaced them with this filter, and they need a session that this stateless endpoint does not keep. The changes are detected exactly as on the legacy stream (same fingerprints, `createMcpListenStream` in `apps/cms/src/services/mcp-stream.ts`); a quiet period sends `:` comments; after 5 minutes the server ends the subscription with the request's result `{ resultType: "complete", _meta: { subscriptionId } }` and the client opens a new one. There are no event ids and no `Last-Event-ID`, as the revision requires, and run progress is not sent on it (the revision delivers progress only on the stream of the request it belongs to, and a parked run outlives its `tools/call`). Same auth chain, `contentOs.mcp` gate and principal check as the `GET` stream; the organization plane answers `404` / `-32601`.
   - `ping` (legacy only).
   - `tools/list` — lists the **currently enabled** tools from `ToolRegistryService`; the inputSchema is derived from the canonical schemas in `@lumibase/contracts` (only a skill with no schema still falls back to `{ type: 'object' }`). Each tool also carries a `title` (human-readable name) and `annotations` (`readOnlyHint`, `destructiveHint`) derived from the registry (`toolAnnotations` in `apps/cms/src/services/mcp-service.ts`): read-only only when the tool is `safe` and every capability is `:read`; destructive when its `riskPolicy` is `dangerous`. These are client hints (#346), never an authorization input.
   - `tools/call` — runs through `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. The result is wrapped as `{ content, structuredContent, isError }`.
@@ -195,6 +195,7 @@ Versioning is **not** in the stdio server. It is exposed as **governed skills** 
 | JSON-RPC adapter + protocol versions | `apps/cms/src/services/mcp-service.ts` |
 | Protocol eras, header validation, HTTP status | `apps/cms/src/services/mcp-protocol.ts` |
 | `lumibase://` resource URIs → read skills | `apps/cms/src/services/mcp-resources.ts` |
+| Resource subscriptions: who is told what | `apps/cms/src/services/mcp-resource-watch.ts` |
 | Event stream: cursor, fingerprint, run progress | `apps/cms/src/services/mcp-stream.ts` |
 | Tool registry + risk/rate policy | `apps/cms/src/services/tool-registry-service.ts` |
 | Agent tables (tools/calls/approvals) | `packages/database/src/schema/ai.ts` |

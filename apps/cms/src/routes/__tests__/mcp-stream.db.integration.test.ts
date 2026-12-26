@@ -217,7 +217,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
     const discovered = (await discover.json()) as any;
     expect(discovered.result.capabilities.tools).toEqual({ listChanged: true });
     expect(discovered.result.capabilities.prompts).toEqual({ listChanged: true });
-    expect(discovered.result.capabilities.resources).toEqual({ listChanged: true });
+    expect(discovered.result.capabilities.resources).toEqual({ listChanged: true, subscribe: true });
 
     // The client ends this subscription (the server-side close at its lifetime
     // is covered in mcp-stream.test.ts).

@@ -479,9 +479,10 @@ export function createMcpEventStream(options: McpStreamOptions): ReadableStream<
 
 /**
  * The notification types a client may opt in to (`SubscriptionFilter`). The
- * list-changed types are honoured (`resourcesListChanged` since #1363);
- * `resourceSubscriptions` is left out of the acknowledgement, as the revision
- * prescribes for a type the server does not support.
+ * list-changed types are honoured (`resourcesListChanged` since #1363).
+ * `resourceSubscriptions` is honoured for the URIs the caller may read
+ * (`services/mcp-resource-watch.ts`, #1363); the route works that subset out,
+ * since it needs the caller's grant.
  */
 export interface McpSubscriptionFilter {
   toolsListChanged?: boolean;
@@ -495,6 +496,8 @@ export interface McpAgreedSubscriptions {
   toolsListChanged?: true;
   promptsListChanged?: true;
   resourcesListChanged?: true;
+  /** The watched URIs the caller may read, in the order requested. */
+  resourceSubscriptions?: string[];
 }
 
 /** The subset of `requested` this server agrees to honour. */
@@ -517,12 +520,19 @@ export interface McpListenSource {
   promptsFingerprint(): Promise<string>;
   /** Needed only when `resourcesListChanged` was agreed. */
   resourcesFingerprint?(): Promise<string>;
+  /**
+   * Fingerprint of one watched resource as the caller sees it, `null` when it
+   * may not read it now. Needed only when `resourceSubscriptions` was agreed.
+   */
+  resourceVersion?(uri: string): Promise<string | null>;
 }
 
 export interface McpListenOptions {
   /** JSON-RPC id of the `subscriptions/listen` request: the subscription id. */
   id: string | number;
   agreed: McpAgreedSubscriptions;
+  /** Version of each agreed URI when it was agreed: the baseline of the first poll. */
+  resourceBaseline?: ReadonlyMap<string, string>;
   source: McpListenSource;
   /** `_meta` keys added to the closing result (`serverInfo`). */
   resultMeta?: Record<string, unknown>;
@@ -548,7 +558,8 @@ function sseData(message: unknown): Uint8Array {
  *   1. `notifications/subscriptions/acknowledged` first, with the agreed subset;
  *   2. `notifications/tools/list_changed` / `notifications/prompts/list_changed`
  *      / `notifications/resources/list_changed` only for the types agreed to,
- *      each carrying
+ *      and `notifications/resources/updated` (`params.uri`) for an agreed URI
+ *      whose content, as the caller reads it, changed — each carrying
  *      `_meta["io.modelcontextprotocol/subscriptionId"]`;
  *   3. at its lifetime, the listen request's result —
  *      `{ resultType: "complete", _meta: { subscriptionId } }` — then close.
@@ -581,6 +592,8 @@ export function createMcpListenStream(options: McpListenOptions): ReadableStream
       let prompts: string | null = null;
       let resources: string | null = null;
       const readResources = options.agreed.resourcesListChanged ? options.source.resourcesFingerprint : undefined;
+      const watched = options.source.resourceVersion ? options.agreed.resourceSubscriptions ?? [] : [];
+      const versions = new Map<string, string | null>(watched.map((uri) => [uri, options.resourceBaseline?.get(uri) ?? null]));
       let ended = true;
       try {
         while (!stop.signal.aborted) {
@@ -606,6 +619,19 @@ export function createMcpListenStream(options: McpListenOptions): ReadableStream
           tools = nextTools;
           prompts = nextPrompts;
           resources = nextResources;
+          for (const uri of watched) {
+            const next = await options.source.resourceVersion!(uri);
+            if (stop.signal.aborted) break;
+            const previous = versions.get(uri) ?? null;
+            // Only a change between two readable states is reported: a resource
+            // the caller cannot read (now or before) says nothing.
+            if (previous !== null && next !== null && next !== previous) {
+              controller.enqueue(sseData({ jsonrpc: '2.0', method: 'notifications/resources/updated', params: { uri, _meta: meta } }));
+              sent = true;
+            }
+            versions.set(uri, next);
+          }
+          if (stop.signal.aborted) break;
           if (!sent) controller.enqueue(encoder.encode(':\n\n'));
           if (now() - startedAt >= maxMs) break;
           await sleep(pollMs, stop.signal);

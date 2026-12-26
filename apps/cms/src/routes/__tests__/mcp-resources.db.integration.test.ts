@@ -30,6 +30,7 @@ import { ConstitutionService } from '../../services/constitution-service';
 import { CONTENT_OS_SETTINGS_KEY } from '../../services/feature-flags';
 import { provisionSite } from '../../services/site-provisioning';
 import { mcpRouter } from '../mcp';
+import { __setMcpStreamTimingForTests } from '../../services/mcp-stream';
 
 /**
  * #344 — `lumibase://` MCP resources through the REAL middleware chain, the
@@ -234,6 +235,93 @@ describe.skipIf(!hasDbIntegrationUrl)('#344 MCP resources — real chain, DB int
     const tools = (await rpc(ADMIN, 'tools/list')).result.tools.map((t: { name: string }) => t.name);
     expect(tools).not.toContain('getItem');
     expect(tools).toContain('getCollection');
+  });
+
+  describe('resource subscriptions on subscriptions/listen (2026-07-28, #1363)', () => {
+    const META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const SUB = 'io.modelcontextprotocol/subscriptionId';
+
+    /** Opens a listen stream for `user`, runs `during`, closes it, returns its messages. */
+    async function listen(user: string, id: string, uris: string[], during: () => Promise<void> = async () => {}) {
+      __setMcpStreamTimingForTests({ pollMs: 40, maxMs: 60_000 });
+      const done = new AbortController();
+      try {
+        const res = await app.request('/api/v1/mcp', {
+          method: 'POST',
+          signal: done.signal,
+          headers: {
+            authorization: `Bearer ${tokens[user]}`, 'content-type': 'application/json', 'X-Lumi-Site': SITE,
+            'mcp-protocol-version': '2026-07-28', 'mcp-method': 'subscriptions/listen', accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id, method: 'subscriptions/listen', params: { _meta: META, notifications: { resourceSubscriptions: uris } } }),
+        }, ENV);
+        expect(res.status).toBe(200);
+        const drained = res.text();
+        await pause(300);
+        await during();
+        await pause(600);
+        done.abort();
+        return (await drained).split('\n\n').filter((b) => b.startsWith('event: message')).map((b) => JSON.parse(b.slice(b.indexOf('data: ') + 6)));
+      } finally {
+        __setMcpStreamTimingForTests();
+      }
+    }
+    const setPost = (data: Record<string, unknown>) =>
+      db.update(items).set({ data, updatedAt: new Date() }).where(and(eq(items.siteId, SITE), eq(items.id, postId)));
+
+    it('legacy initialize does not advertise resources.subscribe, and resources/subscribe is not served', async () => {
+      const legacy = await rpc(ADMIN, 'initialize', { protocolVersion: '2025-06-18' });
+      expect(legacy.result.capabilities.resources).toEqual({ listChanged: true });
+      expect((await rpc(ADMIN, 'resources/subscribe', { uri: `lumibase://${SITE}/items/posts/${postId}` })).error?.code).toBe(-32601);
+    });
+
+    it('agrees only to URIs the caller may read, and reports a visible change with the exact shape', async () => {
+      const uri = `lumibase://${SITE}/items/posts/${postId}`;
+      const foreign = `lumibase://${OTHER}/items/posts/${otherPostId}`;
+      const schema = `lumibase://${SITE}/collections/posts/schema`;
+      const messages = await listen(READER, 'sub-r', [uri, foreign, schema, 'https://example.com/x'], async () => {
+        await setPost({ title: 'Changed', body: 'World', internalNote: CANARY });
+      });
+      expect(messages).toEqual([
+        // READER has no schema:read, and the other site's URI is not a resource here.
+        { jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: { resourceSubscriptions: [uri] }, _meta: { [SUB]: 'sub-r' } } },
+        { jsonrpc: '2.0', method: 'notifications/resources/updated', params: { uri, _meta: { [SUB]: 'sub-r' } } },
+      ]);
+    });
+
+    it('a change to a field masked for the caller is not reported to it', async () => {
+      const uri = `lumibase://${SITE}/items/posts/${postId}`;
+      const reader = await listen(READER, 'sub-m', [uri], async () => {
+        await setPost({ title: 'Hello', body: 'World', internalNote: 'CANARY-CHANGED' });
+      });
+      expect(reader.map((m) => m.method)).toEqual(['notifications/subscriptions/acknowledged']);
+      // The admin sees the field, so the same change is reported to it.
+      const admin = await listen(ADMIN, 'sub-a', [uri], async () => {
+        await setPost({ title: 'Hello', body: 'World', internalNote: 'CANARY-AGAIN' });
+      });
+      expect(admin.map((m) => m.method)).toEqual(['notifications/subscriptions/acknowledged', 'notifications/resources/updated']);
+    });
+
+    it('a caller with no read permission gets an empty acknowledgement and no updates', async () => {
+      const uri = `lumibase://${SITE}/items/posts/${postId}`;
+      const messages = await listen(NOBODY, 'sub-n', [uri], async () => {
+        await setPost({ title: 'Changed again', body: 'World', internalNote: CANARY });
+      });
+      expect(messages).toEqual([
+        { jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: {}, _meta: { [SUB]: 'sub-n' } } },
+      ]);
+    });
+
+    it('switching the read tool off for the site silences the subscription', async () => {
+      const uri = `lumibase://${SITE}/items/posts/${postId}`;
+      const messages = await listen(ADMIN, 'sub-off', [uri], async () => {
+        await db.insert(agentTools).values({ siteId: SITE, name: 'getItem', description: 'Get item', enabled: false, owner: 'db' });
+        await pause(200);
+        await setPost({ title: 'After switch-off', body: 'World', internalNote: CANARY });
+      });
+      expect(messages.map((m) => m.method)).toEqual(['notifications/subscriptions/acknowledged']);
+    });
   });
 
   it('active constitution resource carries version and hash, never the evaluators', async () => {

@@ -36,6 +36,8 @@ import { backendTemplateToolsFor } from './backend-templates';
 import { BACKEND_TEMPLATE_TOOL_NAMES } from '@lumibase/contracts/backend-templates';
 import { DECISION_CAPABILITY, principalRefFromAuth, satisfiesCapability } from '../services/effective-capability-service';
 import { governedResources, isLumibaseResourceUri, lumibaseResourceList, resolveResourceRead } from '../services/mcp-resources';
+import { requestedResourceUris, resourceWatcher } from '../services/mcp-resource-watch';
+import { ConstitutionService } from '../services/constitution-service';
 import {
   agreedSubscriptions, createMcpEventStream, createMcpListenStream, mcpPrincipalKey, parseProgressToken, promptListFingerprint, resourceListFingerprint, toolRegistryFingerprint, runChangesSince,
 } from '../services/mcp-stream';
@@ -426,7 +428,8 @@ function listFingerprintSources(
 ) {
   const db = c.get('db');
   const auth = c.get('auth');
-  const dataAccess = itemServiceForRequest(c).extensionDataAccess();
+  const requestItems = itemServiceForRequest(c);
+  const dataAccess = requestItems.extensionDataAccess();
   const capabilities = auth?.oauth
     ? narrowCapabilitiesByScopes(grant.capabilities, auth.oauth.scopes, CORE_CAPABILITY_UNIVERSE)
     : grant.capabilities;
@@ -449,6 +452,25 @@ function listFingerprintSources(
       const externalTools = await siteExternalToolRegistry({ db, siteId, env: c.env, dataAccess, ...(preloaded ? { preloaded } : {}) });
       return toolRegistryFingerprint(await new ToolRegistryService(db, siteId, skillCatalog(externalTools)).listTools());
     },
+    // Resource subscriptions (#1363): each read with the caller's grant, as
+    // `resources/read` would make it (see `services/mcp-resource-watch.ts`).
+    resourceVersion: resourceWatcher(siteId, grant.allowed ? capabilities : [], {
+      // Read fresh on every check, as the harness does before a read: a tool
+      // switched off silences its resources from the next poll on.
+      skillEnabled: async (skill) => {
+        const tool = await new ToolRegistryService(db, siteId, CORE_SKILLS).getTool(skill);
+        return tool !== undefined && tool.enabled !== false;
+      },
+      item: (collection, id) => requestItems.detail(collection, id),
+      collection: async (name) => {
+        const collection = await schema.getCollection(name);
+        return collection ? { collection, fields: await schema.listFields(name) } : null;
+      },
+      constitution: async () => {
+        const row = await new ConstitutionService({ db, siteId }).getActive();
+        return row ? { id: row.id, version: row.version, hash: row.hash, activatedAt: row.activatedAt ?? null } : null;
+      },
+    }),
     promptsFingerprint: async () => {
       const catalog = mcpPromptCatalog({
         siteSkills,
@@ -507,10 +529,26 @@ async function handleMcpListen(c: Context<AppEnv>, body: { id?: unknown; params?
   if (!grant.allowed || !mcpPrincipalKey(principalRefFromAuth(auth, siteId))) {
     return c.json({ errors: [{ code: 'FORBIDDEN', message: 'This principal cannot open an MCP subscription.' }] }, 403);
   }
+  const source = listFingerprintSources(c, siteId, grant);
+  // `resourceSubscriptions` (#1363): agreed for the URIs the caller may read
+  // now; the version read here is the first poll's baseline.
+  const filter = body.params?.notifications;
+  const requested = requestedResourceUris(
+    filter !== null && typeof filter === 'object' ? (filter as { resourceSubscriptions?: unknown }).resourceSubscriptions : undefined,
+  );
+  const baseline = new Map<string, string>();
+  for (const uri of requested) {
+    const version = await source.resourceVersion(uri);
+    if (version !== null) baseline.set(uri, version);
+  }
   const stream = createMcpListenStream({
     id,
-    agreed: agreedSubscriptions(body.params?.notifications, { tools: true, prompts: true, resources: true }),
-    source: listFingerprintSources(c, siteId, grant),
+    agreed: {
+      ...agreedSubscriptions(filter, { tools: true, prompts: true, resources: true }),
+      ...(baseline.size > 0 ? { resourceSubscriptions: [...baseline.keys()] } : {}),
+    },
+    resourceBaseline: baseline,
+    source,
     resultMeta: { [META_SERVER_INFO]: MCP_SERVER_INFO },
     signal: c.req.raw.signal,
   });

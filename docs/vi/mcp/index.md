@@ -1,12 +1,12 @@
 ---
-version: 34
-lastUpdated: 2026-12-26T20:46:48.995Z
+version: 35
+lastUpdated: 2026-12-26T21:47:45.910Z
 sourceLang: en
-codeVerified: 2026-12-26T20:46:48.995Z
-codeVerifiedHash: d433211a22107568
-codeVerifiedClaims: 58
+codeVerified: 2026-12-26T21:47:45.910Z
+codeVerifiedHash: 4fe105f4ba8d8a10
+codeVerifiedClaims: 60
 translatedFrom: en
-sourceHash: d433211a22107568
+sourceHash: 4fe105f4ba8d8a10
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -49,8 +49,8 @@ Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/
 - **Feature gate:** cờ per-site `contentOs.mcp` (mặc định **off**). Tắt → `404 MCP_DISABLED`. (`feature-flags.ts`).
 - **Methods (JSON-RPC):**
   - `initialize` — thương lượng protocol version, trả `capabilities: { tools: { listChanged: true }, prompts: { listChanged: true }, resources: { listChanged: true } }` (plane organization không có `prompts` lẫn `resources`, và `tools.listChanged` của nó vẫn là `false`).
-  - `server/discover` (chỉ modern) — `supportedVersions: ["2026-07-28"]` và cùng object `capabilities` như `initialize`.
-  - `subscriptions/listen` (chỉ modern, #347) — thứ thay cho luồng `GET` trong revision 2026-07-28. Phản hồi của POST này là một luồng SSE (`text/event-stream`, `X-Accel-Buffering: no`): đầu tiên là `notifications/subscriptions/acknowledged` với tập con đã đồng ý của `params.notifications`, sau đó là `notifications/tools/list_changed`, `notifications/prompts/list_changed` và `notifications/resources/list_changed` — chỉ những loại client đã xin — mỗi notification mang `_meta["io.modelcontextprotocol/subscriptionId"]` bằng id của request. `toolsListChanged`, `promptsListChanged` và `resourcesListChanged` (#1363) được đáp ứng; `resourceSubscriptions` bị bỏ khỏi acknowledgement. Thay đổi được phát hiện y như trên luồng legacy (cùng fingerprint, `createMcpListenStream` trong `apps/cms/src/services/mcp-stream.ts`); lúc yên lặng luồng gửi comment `:`; sau 5 phút server kết thúc subscription bằng result của request `{ resultType: "complete", _meta: { subscriptionId } }` và client mở subscription mới. Không có event id và không có `Last-Event-ID`, đúng như revision yêu cầu, và tiến độ run không được gửi trên luồng này (revision chỉ gửi progress trên luồng của chính request đó, mà run bị treo chờ duyệt sống lâu hơn `tools/call` của nó). Cùng chuỗi auth, cờ `contentOs.mcp` và kiểm tra principal như luồng `GET`; plane organization trả `404` / `-32601`.
+  - `server/discover` (chỉ modern) — `supportedVersions: ["2026-07-28"]` và cùng object `capabilities` như `initialize`, cộng thêm `resources.subscribe: true` trên plane site (đăng ký resource là một bộ lọc của `subscriptions/listen`, #1363).
+  - `subscriptions/listen` (chỉ modern, #347) — thứ thay cho luồng `GET` trong revision 2026-07-28. Phản hồi của POST này là một luồng SSE (`text/event-stream`, `X-Accel-Buffering: no`): đầu tiên là `notifications/subscriptions/acknowledged` với tập con đã đồng ý của `params.notifications`, sau đó là `notifications/tools/list_changed`, `notifications/prompts/list_changed` và `notifications/resources/list_changed` — chỉ những loại client đã xin — mỗi notification mang `_meta["io.modelcontextprotocol/subscriptionId"]` bằng id của request. `toolsListChanged`, `promptsListChanged` và `resourcesListChanged` (#1363) được đáp ứng, `resourceSubscriptions` cũng vậy (#1363, `apps/cms/src/services/mcp-resource-watch.ts`): acknowledgement liệt kê các URI `lumibase://` được yêu cầu mà người gọi đọc được lúc subscription mở (tối đa 25; URI của site khác, URI mà người gọi thiếu capability của skill đọc, URI có tool đọc bị tắt cho site, hoặc dòng mà quyền của người gọi từ chối đều bị bỏ ra), và `notifications/resources/updated` với `params.uri` được gửi khi nội dung người gọi đọc được tại URI đó thay đổi. Mỗi lần poll đọc từng URI đang theo dõi bằng grant của người gọi, như `resources/read` (capability, công tắc tool của site, rồi `ItemService.detail` với row rule và field mask, hoặc lượt đọc schema hay constitution), nhưng không qua harness nên không ghi agent run nào; fingerprint lấy trên kết quả của lượt đọc đó, nên thay đổi ở một field bị mask với người gọi, hoặc ở một dòng họ không đọc được, không bao giờ được báo. Resource không còn đọc được (bị xoá, bị thu hồi quyền, tool bị tắt) sẽ im lặng. `resources/subscribe` / `resources/unsubscribe` kiểu legacy không được phục vụ (`-32601`) và `initialize` không báo `resources.subscribe`: revision 2026-07-28 đã thay chúng bằng bộ lọc này, và chúng cần một session mà endpoint stateless này không giữ. Thay đổi được phát hiện y như trên luồng legacy (cùng fingerprint, `createMcpListenStream` trong `apps/cms/src/services/mcp-stream.ts`); lúc yên lặng luồng gửi comment `:`; sau 5 phút server kết thúc subscription bằng result của request `{ resultType: "complete", _meta: { subscriptionId } }` và client mở subscription mới. Không có event id và không có `Last-Event-ID`, đúng như revision yêu cầu, và tiến độ run không được gửi trên luồng này (revision chỉ gửi progress trên luồng của chính request đó, mà run bị treo chờ duyệt sống lâu hơn `tools/call` của nó). Cùng chuỗi auth, cờ `contentOs.mcp` và kiểm tra principal như luồng `GET`; plane organization trả `404` / `-32601`.
   - `ping` (chỉ legacy).
   - `tools/list` — liệt kê tool **đang enabled** từ `ToolRegistryService`; inputSchema suy ra từ schema canonical trong `@lumibase/contracts` (chỉ skill chưa có schema mới rơi về `{ type: 'object' }`). Mỗi tool còn có `title` (tên dễ đọc) và `annotations` (`readOnlyHint`, `destructiveHint`) suy từ registry (`toolAnnotations` trong `apps/cms/src/services/mcp-service.ts`): read-only chỉ khi tool `safe` và mọi capability đều là `:read`; destructive khi `riskPolicy` là `dangerous`. Đây chỉ là gợi ý cho client (#346), không phải đầu vào phân quyền.
   - `tools/call` — chạy qua `AISecureHarness.execute(skillName, args, capabilities, contextMessage)`. Kết quả bọc `{ content, structuredContent, isError }`.
@@ -198,6 +198,7 @@ Versioning **không** nằm ở stdio server. Nó được phơi bày dưới d�
 | JSON-RPC adapter + protocol versions | `apps/cms/src/services/mcp-service.ts` |
 | Protocol eras, header validation, HTTP status | `apps/cms/src/services/mcp-protocol.ts` |
 | URI resource `lumibase://` → skill đọc | `apps/cms/src/services/mcp-resources.ts` |
+| Đăng ký resource: ai được báo gì | `apps/cms/src/services/mcp-resource-watch.ts` |
 | Luồng sự kiện: con trỏ, fingerprint, tiến độ run | `apps/cms/src/services/mcp-stream.ts` |
 | Tool registry + risk/rate policy | `apps/cms/src/services/tool-registry-service.ts` |
 | Bảng agent (tools/calls/approvals) | `packages/database/src/schema/ai.ts` |

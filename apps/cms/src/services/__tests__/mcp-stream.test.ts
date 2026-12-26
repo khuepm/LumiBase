@@ -464,6 +464,33 @@ describe('subscriptions/listen stream (MCP 2026-07-28)', () => {
     ]);
   });
 
+  it('sends notifications/resources/updated for an agreed URI whose readable content changed (#1363)', async () => {
+    const URI = 'lumibase://s/items/posts/p1';
+    const OTHER = 'lumibase://s/items/posts/p2';
+    // p1: changes once. p2: becomes unreadable (null), then readable again with new content — never reported.
+    const versions: Record<string, Array<string | null>> = { [URI]: ['v2', 'v2'], [OTHER]: [null, 'w2'] };
+    let clock = T0;
+    const messages = await read(createMcpListenStream({
+      id: 7,
+      agreed: { resourceSubscriptions: [URI, OTHER] },
+      resourceBaseline: new Map([[URI, 'v1'], [OTHER, 'w1']]),
+      source: {
+        toolsFingerprint: async () => FP_A,
+        promptsFingerprint: async () => FP_P,
+        resourceVersion: async (uri) => versions[uri]!.shift() ?? null,
+      },
+      now: () => clock,
+      pollMs: 5_000,
+      maxMs: 5_000,
+      sleep: async (ms) => { clock += ms; },
+    }));
+    expect(messages).toEqual([
+      { jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: { resourceSubscriptions: [URI, OTHER] }, _meta: { [SUB]: 7 } } },
+      { jsonrpc: '2.0', method: 'notifications/resources/updated', params: { uri: URI, _meta: { [SUB]: 7 } } },
+      { jsonrpc: '2.0', id: 7, result: { resultType: 'complete', _meta: { [SUB]: 7 } } },
+    ]);
+  });
+
   it('carries no event ids (the revision has no Last-Event-ID) and heartbeats with a comment', async () => {
     const text = await drain(createMcpListenStream({
       id: 'a', agreed: { promptsListChanged: true },

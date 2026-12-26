@@ -158,7 +158,8 @@ describe('MCP resources on the 2026-07-28 revision', () => {
     expect(status).toBe(200);
     const result = body.result as Record<string, unknown>;
     expect(result.supportedVersions).toEqual(['2026-07-28']);
-    expect((result.capabilities as Record<string, unknown>).resources).toEqual({ listChanged: true });
+    // `subscribe` is modern only: resource subscriptions are a subscriptions/listen filter (#1363).
+    expect((result.capabilities as Record<string, unknown>).resources).toEqual({ listChanged: true, subscribe: true });
     expect(result).toMatchObject({ resultType: 'complete', cacheScope: 'private', ttlMs: expect.any(Number) });
     expect((result._meta as Record<string, unknown>)['io.modelcontextprotocol/serverInfo']).toMatchObject({ name: 'lumibase-mcp' });
   });
