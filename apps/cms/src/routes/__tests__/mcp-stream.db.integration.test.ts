@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { SignJWT } from 'jose';
 import { and, eq, inArray } from 'drizzle-orm';
-import { agentRuns, agentTools, organizations, settings, sites, userSites, users, type Database } from '@lumibase/database';
+import { agentRuns, agentTools, collections, organizations, settings, sites, userSites, users, type Database } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import type { AppEnv } from '../../env';
@@ -156,7 +156,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
     const quiet = await collect(ADMIN);
     expect(quiet.events).toEqual([]);
     expect(quiet.text.startsWith('retry: 40\n\n')).toBe(true);
-    expect(quiet.text).toContain('event: cursor\nid: 2-');
+    expect(quiet.text).toContain('event: cursor\nid: 3-');
     expect(decodeCursor(quiet.lastId)).not.toBeNull();
   });
 
@@ -217,6 +217,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
     const discovered = (await discover.json()) as any;
     expect(discovered.result.capabilities.tools).toEqual({ listChanged: true });
     expect(discovered.result.capabilities.prompts).toEqual({ listChanged: true });
+    expect(discovered.result.capabilities.resources).toEqual({ listChanged: true, subscribe: true });
 
     // The client ends this subscription (the server-side close at its lifetime
     // is covered in mcp-stream.test.ts).
@@ -241,8 +242,58 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
     done.abort();
     const messages = (await drained).split('\n\n').filter((b) => b.startsWith('event: message')).map((b) => JSON.parse(b.slice(b.indexOf('data: ') + 6)));
     const sub = { 'io.modelcontextprotocol/subscriptionId': 'sub-1' };
-    expect(messages[0]).toEqual({ jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: { toolsListChanged: true }, _meta: sub } });
+    expect(messages[0]).toEqual({ jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: { toolsListChanged: true, resourcesListChanged: true }, _meta: sub } });
     expect(messages.slice(1)).toEqual([{ jsonrpc: '2.0', method: 'notifications/tools/list_changed', params: { _meta: sub } }]);
+  });
+
+  it('a collection added to the site is announced as resources/list_changed (#1363); another site\'s is not', async () => {
+    const init = await rpc(ADMIN, 'initialize', { protocolVersion: '2025-06-18' });
+    expect(init.json.result.capabilities.resources).toEqual({ listChanged: true });
+    const live = await collect(ADMIN, {
+      during: async () => {
+        await pause(150);
+        await db.insert(collections).values({ siteId: SITE, name: 'stream_resources' });
+      },
+    });
+    expect(live.events.map((e) => e.message)).toEqual([{ jsonrpc: '2.0', method: 'notifications/resources/list_changed' }]);
+    // The announcement is true: resources/list now offers the collection's schema.
+    const uris = (await rpc(ADMIN, 'resources/list')).json.result.resources.map((r: { uri: string }) => r.uri);
+    expect(uris).toContain(`lumibase://${SITE}/collections/stream_resources/schema`);
+
+    const unrelated = await collect(ADMIN, {
+      during: async () => {
+        await pause(150);
+        await db.insert(collections).values({ siteId: OTHER, name: 'stream_resources' });
+      },
+    });
+    expect(unrelated.events).toEqual([]);
+  });
+
+  it('2026-07-28 subscriptions/listen announces a resource list change when resourcesListChanged is agreed (#1363)', async () => {
+    const META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+    __setMcpStreamTimingForTests({ pollMs: 40, maxMs: 60_000 });
+    const done = new AbortController();
+    const res = await app.request('/api/v1/mcp', {
+      method: 'POST', signal: done.signal,
+      headers: headers(ADMIN, {
+        'content-type': 'application/json', 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'subscriptions/listen', accept: 'application/json, text/event-stream',
+      }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'res-1', method: 'subscriptions/listen', params: { _meta: META, notifications: { resourcesListChanged: true } } }),
+    }, ENV);
+    expect(res.status).toBe(200);
+    const drained = res.text();
+    await pause(300);
+    // A tool registry change is not agreed to on this subscription.
+    await db.insert(agentTools).values({ siteId: SITE, name: 'listItems', description: 'List items', enabled: false, owner: 'db' });
+    await db.insert(collections).values({ siteId: SITE, name: 'listen_resources' });
+    await pause(800);
+    done.abort();
+    const messages = (await drained).split('\n\n').filter((b) => b.startsWith('event: message')).map((b) => JSON.parse(b.slice(b.indexOf('data: ') + 6)));
+    const sub = { 'io.modelcontextprotocol/subscriptionId': 'res-1' };
+    expect(messages).toEqual([
+      { jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: { resourcesListChanged: true }, _meta: sub } },
+      { jsonrpc: '2.0', method: 'notifications/resources/list_changed', params: { _meta: sub } },
+    ]);
   });
 
   it('subscriptions/listen keeps the gates: legacy requests and the flag', async () => {
@@ -336,7 +387,9 @@ describe.skipIf(!hasDbIntegrationUrl)('#347 MCP event stream — real chain, DB 
     // Resuming from the first progress event replays the rest of that run.
     const first = mine.events.find((e) => e.message.method === 'notifications/progress')!;
     const replay = await collect(ADMIN, { lastEventId: first.id });
-    expect(replay.events.map((e) => e.message.params!['message'])).toContain('succeeded');
+    expect(replay.events.filter((e) => e.message.method === 'notifications/progress').map((e) => e.message.params!['message'])).toContain('succeeded');
+    // The run created a collection, so the caller's resource list moved too (#1363).
+    expect(mine.events.map((e) => e.message.method)).toContain('notifications/resources/list_changed');
   });
 
   it('a call without a progress token leaves no watch and reports nothing', async () => {

@@ -13,6 +13,7 @@ import { canonicalize } from './constitution-service';
  *
  *   • the site's tool registry fingerprint → `notifications/tools/list_changed`
  *   • the caller's prompt list fingerprint → `notifications/prompts/list_changed`
+ *   • the caller's resource list fingerprint → `notifications/resources/list_changed`
  *   • `agent_runs` of this caller that changed  → `notifications/progress`
  *
  * Why not the hub: a push from the hub needs (a) a second SSE implementation
@@ -65,31 +66,43 @@ export interface McpStreamCursor {
    * watched), which therefore takes the current list as its baseline.
    */
   prompts: string | null;
+  /**
+   * Resource-list fingerprint last reported (#1363); `null` before the first
+   * read, and after resuming from a cursor issued before resources were
+   * watched (version 1 or 2), which takes the current list as its baseline.
+   */
+  resources: string | null;
   /** High-water mark (epoch ms) of reported run changes. */
   runs: number;
 }
 
-export type ReportedCursor = McpStreamCursor & { tools: string; prompts: string };
+export type ReportedCursor = McpStreamCursor & { tools: string; prompts: string; resources: string };
 
 const CURSOR_V1 = /^1-([0-9a-f]{16})-(\d{1,15})$/;
 const CURSOR_V2 = /^2-([0-9a-f]{16})-([0-9a-f]{16})-(\d{1,15})$/;
+const CURSOR_V3 = /^3-([0-9a-f]{16})-([0-9a-f]{16})-([0-9a-f]{16})-(\d{1,15})$/;
 
 export function encodeCursor(cursor: ReportedCursor): string {
-  return `2-${cursor.tools}-${cursor.prompts}-${cursor.runs}`;
+  return `3-${cursor.tools}-${cursor.prompts}-${cursor.resources}-${cursor.runs}`;
 }
 
 /** `null` for anything that is not a cursor this server issued the shape of. */
 export function decodeCursor(raw: string | null | undefined): (McpStreamCursor & { tools: string }) | null {
   const value = typeof raw === 'string' ? raw.trim() : '';
+  const v3 = CURSOR_V3.exec(value);
+  if (v3) {
+    const runs = Number(v3[4]);
+    return Number.isSafeInteger(runs) ? { tools: v3[1]!, prompts: v3[2]!, resources: v3[3]!, runs } : null;
+  }
   const v2 = CURSOR_V2.exec(value);
   if (v2) {
     const runs = Number(v2[3]);
-    return Number.isSafeInteger(runs) ? { tools: v2[1]!, prompts: v2[2]!, runs } : null;
+    return Number.isSafeInteger(runs) ? { tools: v2[1]!, prompts: v2[2]!, resources: null, runs } : null;
   }
   const v1 = CURSOR_V1.exec(value);
   if (!v1) return null;
   const runs = Number(v1[2]);
-  return Number.isSafeInteger(runs) ? { tools: v1[1]!, prompts: null, runs } : null;
+  return Number.isSafeInteger(runs) ? { tools: v1[1]!, prompts: null, resources: null, runs } : null;
 }
 
 // ── Registry fingerprint ─────────────────────────────────────────────────────
@@ -146,6 +159,36 @@ export async function promptListFingerprint(prompts: readonly FingerprintedPromp
       description: prompt.description ?? null,
       arguments: (prompt.arguments ?? []).map((a) => ({ name: a.name, description: a.description ?? null, required: a.required ?? false })),
     })),
+  );
+}
+
+/** The fields of a listed resource whose change a client should re-list for. */
+export interface FingerprintedResource {
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/**
+ * Order-independent 64-bit fingerprint of the resource list one caller is
+ * offered — what `resources/list` returns to it (#1363). A collection added,
+ * removed or renamed, an extension resource appearing or disappearing, or the
+ * caller gaining or losing the capability a resource needs moves it. A change
+ * to a resource's body does not: that is `notifications/resources/updated`.
+ */
+export async function resourceListFingerprint(resources: readonly FingerprintedResource[]): Promise<string> {
+  return fingerprint(
+    [...resources]
+      .sort((a, b) => (a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0))
+      .map((resource) => ({
+        uri: resource.uri,
+        name: resource.name,
+        title: resource.title ?? null,
+        description: resource.description ?? null,
+        mimeType: resource.mimeType ?? null,
+      })),
   );
 }
 
@@ -241,6 +284,8 @@ export interface McpStreamSource {
   toolsFingerprint(): Promise<string>;
   /** The caller's prompt-list fingerprint (see {@link promptListFingerprint}). */
   promptsFingerprint(): Promise<string>;
+  /** The caller's resource-list fingerprint (see {@link resourceListFingerprint}). */
+  resourcesFingerprint(): Promise<string>;
   runChanges(sinceMs: number): Promise<RunChange[]>;
 }
 
@@ -291,8 +336,15 @@ export async function pollMcpStream(
   cursor: McpStreamCursor,
 ): Promise<{ events: McpStreamEvent[]; cursor: ReportedCursor }> {
   const events: McpStreamEvent[] = [];
-  const [tools, prompts] = await Promise.all([source.toolsFingerprint(), source.promptsFingerprint()]);
-  const next: ReportedCursor = { tools: cursor.tools ?? tools, prompts: cursor.prompts ?? prompts, runs: cursor.runs };
+  const [tools, prompts, resources] = await Promise.all([
+    source.toolsFingerprint(), source.promptsFingerprint(), source.resourcesFingerprint(),
+  ]);
+  const next: ReportedCursor = {
+    tools: cursor.tools ?? tools,
+    prompts: cursor.prompts ?? prompts,
+    resources: cursor.resources ?? resources,
+    runs: cursor.runs,
+  };
   if (next.tools !== tools) {
     next.tools = tools;
     events.push({ id: encodeCursor(next), message: { jsonrpc: '2.0', method: 'notifications/tools/list_changed' } });
@@ -300,6 +352,10 @@ export async function pollMcpStream(
   if (next.prompts !== prompts) {
     next.prompts = prompts;
     events.push({ id: encodeCursor(next), message: { jsonrpc: '2.0', method: 'notifications/prompts/list_changed' } });
+  }
+  if (next.resources !== resources) {
+    next.resources = resources;
+    events.push({ id: encodeCursor(next), message: { jsonrpc: '2.0', method: 'notifications/resources/list_changed' } });
   }
   for (const change of await source.runChanges(cursor.runs)) {
     next.runs = Math.max(next.runs, change.updatedAt.getTime());
@@ -360,7 +416,7 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
 export function initialCursor(lastEventId: string | null | undefined, now: number): McpStreamCursor {
   const resumed = decodeCursor(lastEventId);
   if (!resumed || resumed.runs > now || now - resumed.runs > MCP_STREAM_MAX_LOOKBACK_MS) {
-    return { tools: null, prompts: null, runs: now };
+    return { tools: null, prompts: null, resources: null, runs: now };
   }
   return resumed;
 }
@@ -422,10 +478,11 @@ export function createMcpEventStream(options: McpStreamOptions): ReadableStream<
 // ── 2026-07-28: `subscriptions/listen` ───────────────────────────────────────
 
 /**
- * The notification types a client may opt in to (`SubscriptionFilter`). Only
- * the list-changed types are honoured; `resourcesListChanged` and
- * `resourceSubscriptions` are left out of the acknowledgement, as the
- * revision prescribes for a type the server does not support.
+ * The notification types a client may opt in to (`SubscriptionFilter`). The
+ * list-changed types are honoured (`resourcesListChanged` since #1363).
+ * `resourceSubscriptions` is honoured for the URIs the caller may read
+ * (`services/mcp-resource-watch.ts`, #1363); the route works that subset out,
+ * since it needs the caller's grant.
  */
 export interface McpSubscriptionFilter {
   toolsListChanged?: boolean;
@@ -434,29 +491,48 @@ export interface McpSubscriptionFilter {
   resourceSubscriptions?: string[];
 }
 
+/** What a listen stream agreed to send. */
+export interface McpAgreedSubscriptions {
+  toolsListChanged?: true;
+  promptsListChanged?: true;
+  resourcesListChanged?: true;
+  /** The watched URIs the caller may read, in the order requested. */
+  resourceSubscriptions?: string[];
+}
+
 /** The subset of `requested` this server agrees to honour. */
 export function agreedSubscriptions(
   requested: unknown,
-  supported: { tools: boolean; prompts: boolean },
-): { toolsListChanged?: true; promptsListChanged?: true } {
+  supported: { tools: boolean; prompts: boolean; resources?: boolean },
+): McpAgreedSubscriptions {
   const filter = requested !== null && typeof requested === 'object' && !Array.isArray(requested)
     ? (requested as McpSubscriptionFilter)
     : {};
   return {
     ...(filter.toolsListChanged === true && supported.tools ? { toolsListChanged: true as const } : {}),
     ...(filter.promptsListChanged === true && supported.prompts ? { promptsListChanged: true as const } : {}),
+    ...(filter.resourcesListChanged === true && supported.resources === true ? { resourcesListChanged: true as const } : {}),
   };
 }
 
 export interface McpListenSource {
   toolsFingerprint(): Promise<string>;
   promptsFingerprint(): Promise<string>;
+  /** Needed only when `resourcesListChanged` was agreed. */
+  resourcesFingerprint?(): Promise<string>;
+  /**
+   * Fingerprint of one watched resource as the caller sees it, `null` when it
+   * may not read it now. Needed only when `resourceSubscriptions` was agreed.
+   */
+  resourceVersion?(uri: string): Promise<string | null>;
 }
 
 export interface McpListenOptions {
   /** JSON-RPC id of the `subscriptions/listen` request: the subscription id. */
   id: string | number;
-  agreed: { toolsListChanged?: true; promptsListChanged?: true };
+  agreed: McpAgreedSubscriptions;
+  /** Version of each agreed URI when it was agreed: the baseline of the first poll. */
+  resourceBaseline?: ReadonlyMap<string, string>;
   source: McpListenSource;
   /** `_meta` keys added to the closing result (`serverInfo`). */
   resultMeta?: Record<string, unknown>;
@@ -481,7 +557,9 @@ function sseData(message: unknown): Uint8Array {
  *
  *   1. `notifications/subscriptions/acknowledged` first, with the agreed subset;
  *   2. `notifications/tools/list_changed` / `notifications/prompts/list_changed`
- *      only for the types agreed to, each carrying
+ *      / `notifications/resources/list_changed` only for the types agreed to,
+ *      and `notifications/resources/updated` (`params.uri`) for an agreed URI
+ *      whose content, as the caller reads it, changed — each carrying
  *      `_meta["io.modelcontextprotocol/subscriptionId"]`;
  *   3. at its lifetime, the listen request's result —
  *      `{ resultType: "complete", _meta: { subscriptionId } }` — then close.
@@ -512,12 +590,17 @@ export function createMcpListenStream(options: McpListenOptions): ReadableStream
       }));
       let tools: string | null = null;
       let prompts: string | null = null;
+      let resources: string | null = null;
+      const readResources = options.agreed.resourcesListChanged ? options.source.resourcesFingerprint : undefined;
+      const watched = options.source.resourceVersion ? options.agreed.resourceSubscriptions ?? [] : [];
+      const versions = new Map<string, string | null>(watched.map((uri) => [uri, options.resourceBaseline?.get(uri) ?? null]));
       let ended = true;
       try {
         while (!stop.signal.aborted) {
-          const [nextTools, nextPrompts] = await Promise.all([
+          const [nextTools, nextPrompts, nextResources] = await Promise.all([
             options.agreed.toolsListChanged ? options.source.toolsFingerprint() : Promise.resolve(null),
             options.agreed.promptsListChanged ? options.source.promptsFingerprint() : Promise.resolve(null),
+            readResources ? readResources.call(options.source) : Promise.resolve(null),
           ]);
           if (stop.signal.aborted) break;
           let sent = false;
@@ -529,8 +612,26 @@ export function createMcpListenStream(options: McpListenOptions): ReadableStream
             controller.enqueue(notify('notifications/prompts/list_changed'));
             sent = true;
           }
+          if (resources !== null && nextResources !== resources) {
+            controller.enqueue(notify('notifications/resources/list_changed'));
+            sent = true;
+          }
           tools = nextTools;
           prompts = nextPrompts;
+          resources = nextResources;
+          for (const uri of watched) {
+            const next = await options.source.resourceVersion!(uri);
+            if (stop.signal.aborted) break;
+            const previous = versions.get(uri) ?? null;
+            // Only a change between two readable states is reported: a resource
+            // the caller cannot read (now or before) says nothing.
+            if (previous !== null && next !== null && next !== previous) {
+              controller.enqueue(sseData({ jsonrpc: '2.0', method: 'notifications/resources/updated', params: { uri, _meta: meta } }));
+              sent = true;
+            }
+            versions.set(uri, next);
+          }
+          if (stop.signal.aborted) break;
           if (!sent) controller.enqueue(encoder.encode(':\n\n'));
           if (now() - startedAt >= maxMs) break;
           await sleep(pollMs, stop.signal);
