@@ -150,7 +150,7 @@ describe.skipIf(!hasDbIntegrationUrl)('#344 MCP resources — real chain, DB int
 
   it('initialize advertises resources; list and templates follow the caller capabilities', async () => {
     const init = await rpc(ADMIN, 'initialize', { protocolVersion: '2025-06-18' });
-    expect(init.result.capabilities.resources).toEqual({ listChanged: false });
+    expect(init.result.capabilities.resources).toEqual({ listChanged: true });
 
     const adminList = (await rpc(ADMIN, 'resources/list')).result.resources.map((r: { uri: string }) => r.uri);
     expect(adminList).toContain(`lumibase://${SITE}/collections/posts/schema`);

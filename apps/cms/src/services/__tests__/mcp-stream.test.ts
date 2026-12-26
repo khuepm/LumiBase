@@ -12,6 +12,7 @@ import {
   parseProgressToken,
   pollMcpStream,
   promptListFingerprint,
+  resourceListFingerprint,
   toolRegistryFingerprint,
   type FingerprintedPrompt,
   type FingerprintedTool,
@@ -40,12 +41,13 @@ function run(overrides: Partial<RunChange> = {}): RunChange {
   };
 }
 
-function source(state: { fingerprint: string; prompts?: string; runs: RunChange[] }): McpStreamSource & { sinceSeen: number[] } {
+function source(state: { fingerprint: string; prompts?: string; resources?: string; runs: RunChange[] }): McpStreamSource & { sinceSeen: number[] } {
   const sinceSeen: number[] = [];
   return {
     sinceSeen,
     toolsFingerprint: async () => state.fingerprint,
     promptsFingerprint: async () => state.prompts ?? FP_P,
+    resourcesFingerprint: async () => state.resources ?? FP_R,
     runChanges: async (sinceMs) => {
       sinceSeen.push(sinceMs);
       return state.runs.filter((r) => r.updatedAt.getTime() > sinceMs).sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime());
@@ -57,18 +59,25 @@ const FP_A = 'aaaaaaaaaaaaaaaa';
 const FP_B = 'bbbbbbbbbbbbbbbb';
 const FP_P = 'cccccccccccccccc';
 const FP_Q = 'dddddddddddddddd';
+const FP_R = 'eeeeeeeeeeeeeeee';
+const FP_S = 'ffffffffffffffff';
 
 describe('cursor (the SSE event id)', () => {
   it('round-trips', () => {
     fc.assert(
-      fc.property(fc.stringMatching(/^[0-9a-f]{16}$/), fc.stringMatching(/^[0-9a-f]{16}$/), fc.integer({ min: 0, max: 4_102_444_800_000 }), (tools, prompts, runs) => {
-        expect(decodeCursor(encodeCursor({ tools, prompts, runs }))).toEqual({ tools, prompts, runs });
+      fc.property(fc.stringMatching(/^[0-9a-f]{16}$/), fc.stringMatching(/^[0-9a-f]{16}$/), fc.stringMatching(/^[0-9a-f]{16}$/), fc.integer({ min: 0, max: 4_102_444_800_000 }), (tools, prompts, resources, runs) => {
+        expect(decodeCursor(encodeCursor({ tools, prompts, resources, runs }))).toEqual({ tools, prompts, resources, runs });
       }),
     );
   });
 
   it('still reads a version-1 cursor, with the prompt list as a fresh baseline', () => {
-    expect(decodeCursor(`1-${FP_A}-${T0}`)).toEqual({ tools: FP_A, prompts: null, runs: T0 });
+    expect(decodeCursor(`1-${FP_A}-${T0}`)).toEqual({ tools: FP_A, prompts: null, resources: null, runs: T0 });
+  });
+
+  it('still reads a version-2 cursor, with the resource list as a fresh baseline (#1363)', () => {
+    expect(decodeCursor(`2-${FP_A}-${FP_P}-${T0}`)).toEqual({ tools: FP_A, prompts: FP_P, resources: null, runs: T0 });
+    expect(encodeCursor({ tools: FP_A, prompts: FP_P, resources: FP_R, runs: T0 })).toBe(`3-${FP_A}-${FP_P}-${FP_R}-${T0}`);
   });
 
   it('rejects anything that is not a cursor, without throwing', () => {
@@ -78,17 +87,18 @@ describe('cursor (the SSE event id)', () => {
     }
     fc.assert(fc.property(fc.string(), (raw) => {
       const decoded = decodeCursor(raw);
-      expect(decoded === null || decoded.prompts === null || encodeCursor({ ...decoded, prompts: decoded.prompts }) === raw.trim()).toBe(true);
+      expect(decoded === null || decoded.prompts === null || decoded.resources === null
+        || encodeCursor({ ...decoded, prompts: decoded.prompts, resources: decoded.resources }) === raw.trim()).toBe(true);
     }));
   });
 
   it('a missing, future or ancient cursor starts fresh instead of replaying', () => {
-    const fresh = { tools: null, prompts: null, runs: T0 };
+    const fresh = { tools: null, prompts: null, resources: null, runs: T0 };
     expect(initialCursor(null, T0)).toEqual(fresh);
     expect(initialCursor('garbage', T0)).toEqual(fresh);
-    expect(initialCursor(encodeCursor({ tools: FP_A, prompts: FP_P, runs: T0 + 1 }), T0)).toEqual(fresh);
-    expect(initialCursor(encodeCursor({ tools: FP_A, prompts: FP_P, runs: T0 - MCP_STREAM_MAX_LOOKBACK_MS - 1 }), T0)).toEqual(fresh);
-    expect(initialCursor(encodeCursor({ tools: FP_A, prompts: FP_P, runs: T0 - 60_000 }), T0)).toEqual({ tools: FP_A, prompts: FP_P, runs: T0 - 60_000 });
+    expect(initialCursor(encodeCursor({ tools: FP_A, prompts: FP_P, resources: FP_R, runs: T0 + 1 }), T0)).toEqual(fresh);
+    expect(initialCursor(encodeCursor({ tools: FP_A, prompts: FP_P, resources: FP_R, runs: T0 - MCP_STREAM_MAX_LOOKBACK_MS - 1 }), T0)).toEqual(fresh);
+    expect(initialCursor(encodeCursor({ tools: FP_A, prompts: FP_P, resources: FP_R, runs: T0 - 60_000 }), T0)).toEqual({ tools: FP_A, prompts: FP_P, resources: FP_R, runs: T0 - 60_000 });
   });
 });
 
@@ -140,19 +150,19 @@ describe('prompt list fingerprint (#345)', () => {
 
 describe('pollMcpStream', () => {
   it('a fresh stream takes the current registry as its baseline and reports nothing', async () => {
-    const polled = await pollMcpStream(source({ fingerprint: FP_A, runs: [] }), { tools: null, prompts: null, runs: T0 });
+    const polled = await pollMcpStream(source({ fingerprint: FP_A, runs: [] }), { tools: null, prompts: null, resources: null, runs: T0 });
     expect(polled.events).toEqual([]);
-    expect(polled.cursor).toEqual({ tools: FP_A, prompts: FP_P, runs: T0 });
+    expect(polled.cursor).toEqual({ tools: FP_A, prompts: FP_P, resources: FP_R, runs: T0 });
   });
 
   it('reports a registry change once, then stays quiet', async () => {
     const state = { fingerprint: FP_A, runs: [] as RunChange[] };
     const src = source(state);
-    let { cursor } = await pollMcpStream(src, { tools: null, prompts: null, runs: T0 });
+    let { cursor } = await pollMcpStream(src, { tools: null, prompts: null, resources: null, runs: T0 });
     state.fingerprint = FP_B;
     const changed = await pollMcpStream(src, cursor);
     expect(changed.events).toEqual([
-      { id: `2-${FP_B}-${FP_P}-${T0}`, message: { jsonrpc: '2.0', method: 'notifications/tools/list_changed' } },
+      { id: `3-${FP_B}-${FP_P}-${FP_R}-${T0}`, message: { jsonrpc: '2.0', method: 'notifications/tools/list_changed' } },
     ]);
     cursor = changed.cursor;
     expect((await pollMcpStream(src, cursor)).events).toEqual([]);
@@ -161,15 +171,32 @@ describe('pollMcpStream', () => {
   it('reports a change of the caller\'s prompt list as prompts/list_changed (#345)', async () => {
     const state = { fingerprint: FP_A, prompts: FP_P, runs: [] as RunChange[] };
     const src = source(state);
-    const { cursor } = await pollMcpStream(src, { tools: null, prompts: null, runs: T0 });
+    const { cursor } = await pollMcpStream(src, { tools: null, prompts: null, resources: null, runs: T0 });
     state.prompts = FP_Q;
     const changed = await pollMcpStream(src, cursor);
     expect(changed.events).toEqual([
-      { id: `2-${FP_A}-${FP_Q}-${T0}`, message: { jsonrpc: '2.0', method: 'notifications/prompts/list_changed' } },
+      { id: `3-${FP_A}-${FP_Q}-${FP_R}-${T0}`, message: { jsonrpc: '2.0', method: 'notifications/prompts/list_changed' } },
     ]);
     expect((await pollMcpStream(src, changed.cursor)).events).toEqual([]);
     // A version-1 cursor has no prompt baseline: resuming from one reports nothing for prompts.
     expect((await pollMcpStream(src, decodeCursor(`1-${FP_A}-${T0}`)!)).events).toEqual([]);
+  });
+
+  it('reports a change of the caller\'s resource list as resources/list_changed (#1363)', async () => {
+    const state = { fingerprint: FP_A, prompts: FP_P, resources: FP_R, runs: [] as RunChange[] };
+    const src = source(state);
+    const { cursor } = await pollMcpStream(src, { tools: null, prompts: null, resources: null, runs: T0 });
+    state.resources = FP_S;
+    const changed = await pollMcpStream(src, cursor);
+    expect(changed.events).toEqual([
+      { id: `3-${FP_A}-${FP_P}-${FP_S}-${T0}`, message: { jsonrpc: '2.0', method: 'notifications/resources/list_changed' } },
+    ]);
+    expect((await pollMcpStream(src, changed.cursor)).events).toEqual([]);
+    // A version-2 cursor has no resource baseline: resuming from one reports nothing for resources.
+    expect((await pollMcpStream(src, decodeCursor(`2-${FP_A}-${FP_P}-${T0}`)!)).events).toEqual([]);
+    // A version-3 cursor does: the change made while away is reported on reconnect.
+    const resumed = await pollMcpStream(src, decodeCursor(`3-${FP_A}-${FP_P}-${FP_R}-${T0}`)!);
+    expect(resumed.events.map((e) => e.message)).toEqual([{ jsonrpc: '2.0', method: 'notifications/resources/list_changed' }]);
   });
 
   it('resuming from an old cursor reports the change that happened in between', async () => {
@@ -189,11 +216,11 @@ describe('pollMcpStream', () => {
       ],
     };
     const src = source(state);
-    const polled = await pollMcpStream(src, { tools: FP_A, prompts: FP_P, runs: T0 });
+    const polled = await pollMcpStream(src, { tools: FP_A, prompts: FP_P, resources: FP_R, runs: T0 });
     expect(src.sinceSeen).toEqual([T0]);
     expect(polled.events).toEqual([
       {
-        id: `2-${FP_A}-${FP_P}-${T0 + 2_000}`,
+        id: `3-${FP_A}-${FP_P}-${FP_R}-${T0 + 2_000}`,
         message: {
           jsonrpc: '2.0',
           method: 'notifications/progress',
@@ -206,7 +233,7 @@ describe('pollMcpStream', () => {
         },
       },
       {
-        id: `2-${FP_A}-${FP_P}-${T0 + 9_000}`,
+        id: `3-${FP_A}-${FP_P}-${FP_R}-${T0 + 9_000}`,
         message: {
           jsonrpc: '2.0',
           method: 'notifications/progress',
@@ -233,7 +260,7 @@ describe('pollMcpStream', () => {
       run({ status: 'running', updatedAt: new Date(T0 + 5_000) }),
       run({ status: 'failed', updatedAt: new Date(T0 + 5_400), finishedAt: new Date(T0 + 5_400) }),
     ];
-    let cursor: McpStreamCursor = { tools: FP_A, prompts: FP_P, runs: T0 };
+    let cursor: McpStreamCursor = { tools: FP_A, prompts: FP_P, resources: FP_R, runs: T0 };
     const seen: Array<{ progress: number; total?: number; message: string }> = [];
     for (const step of steps) {
       const polled = await pollMcpStream(source({ fingerprint: FP_A, runs: [step] }), cursor);
@@ -265,6 +292,17 @@ describe('progress token and principal key', () => {
     expect(mcpPrincipalKey({ type: 'api_key', apiKeyId: 'u1' })).toBe('api_key:u1');
     expect(mcpPrincipalKey({ type: 'dev' })).toBeNull();
     expect(mcpPrincipalKey(null)).toBeNull();
+  });
+});
+
+describe('resource list fingerprint (#1363)', () => {
+  const r = (uri: string, extra: Record<string, string> = {}) => ({ uri, name: uri.split('/').at(-2) ?? uri, ...extra });
+  it('ignores order and moves when an entry is added, removed or relabelled', async () => {
+    const base = await resourceListFingerprint([r('lumibase://s/collections/a/schema'), r('lumibase://s/collections/b/schema')]);
+    expect(base).toMatch(/^[0-9a-f]{16}$/);
+    expect(await resourceListFingerprint([r('lumibase://s/collections/b/schema'), r('lumibase://s/collections/a/schema')])).toBe(base);
+    expect(await resourceListFingerprint([r('lumibase://s/collections/a/schema')])).not.toBe(base);
+    expect(await resourceListFingerprint([r('lumibase://s/collections/a/schema'), r('lumibase://s/collections/b/schema', { title: 'B' })])).not.toBe(base);
   });
 });
 
@@ -300,9 +338,9 @@ describe('createMcpEventStream', () => {
       [
         'retry: 5000\n\n',
         // Poll 1 — baseline, nothing to report: an event with empty data carries the cursor.
-        `event: cursor\nid: 2-${FP_A}-${FP_P}-${T0}\ndata:\n\n`,
+        `event: cursor\nid: 3-${FP_A}-${FP_P}-${FP_R}-${T0}\ndata:\n\n`,
         // Poll 2 — the registry changed.
-        `event: message\nid: 2-${FP_B}-${FP_P}-${T0}\ndata: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n`,
+        `event: message\nid: 3-${FP_B}-${FP_P}-${FP_R}-${T0}\ndata: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n`,
         // Poll 3 — quiet again; 10 s have passed, so the stream closes after it.
         ': keep-alive\n\n',
       ].join(''),
@@ -340,7 +378,7 @@ describe('createMcpEventStream', () => {
 
   it('a failing read ends the stream instead of hanging it', async () => {
     const stream = createMcpEventStream({
-      source: { toolsFingerprint: async () => { throw new Error('db down'); }, promptsFingerprint: async () => FP_P, runChanges: async () => [] },
+      source: { toolsFingerprint: async () => { throw new Error('db down'); }, promptsFingerprint: async () => FP_P, resourcesFingerprint: async () => FP_R, runChanges: async () => [] },
       now: () => T0,
     });
     expect(await drain(stream)).toBe('retry: 5000\n\n');
@@ -365,6 +403,10 @@ describe('subscriptions/listen stream (MCP 2026-07-28)', () => {
   it('agrees only to supported, requested list-changed types', () => {
     expect(agreedSubscriptions({ toolsListChanged: true, promptsListChanged: true, resourcesListChanged: true, resourceSubscriptions: ['x'] }, { tools: true, prompts: true }))
       .toEqual({ toolsListChanged: true, promptsListChanged: true });
+    // #1363: resourcesListChanged is agreed where resources are watched; resourceSubscriptions is not (yet).
+    expect(agreedSubscriptions({ resourcesListChanged: true, resourceSubscriptions: ['x'] }, { tools: true, prompts: true, resources: true }))
+      .toEqual({ resourcesListChanged: true });
+    expect(agreedSubscriptions({ resourcesListChanged: 'yes' }, { tools: true, prompts: true, resources: true })).toEqual({});
     expect(agreedSubscriptions({ toolsListChanged: true, promptsListChanged: false }, { tools: true, prompts: true })).toEqual({ toolsListChanged: true });
     expect(agreedSubscriptions({ promptsListChanged: true }, { tools: true, prompts: false })).toEqual({});
     expect(agreedSubscriptions('nonsense', { tools: true, prompts: true })).toEqual({});
@@ -395,6 +437,30 @@ describe('subscriptions/listen stream (MCP 2026-07-28)', () => {
       { jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: { toolsListChanged: true }, _meta: { [SUB]: 9 } } },
       { jsonrpc: '2.0', method: 'notifications/tools/list_changed', params: { _meta: { [SUB]: 9 } } },
       { jsonrpc: '2.0', id: 9, result: { resultType: 'complete', _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'lumibase-mcp', version: 'x' }, [SUB]: 9 } } },
+    ]);
+  });
+
+  it('sends notifications/resources/list_changed when agreed (#1363), with the subscription id', async () => {
+    const state = { resources: FP_R };
+    let polls = 0;
+    let clock = T0;
+    const messages = await read(createMcpListenStream({
+      id: 'r1',
+      agreed: { resourcesListChanged: true },
+      source: { toolsFingerprint: async () => FP_A, promptsFingerprint: async () => FP_P, resourcesFingerprint: async () => state.resources },
+      now: () => clock,
+      pollMs: 5_000,
+      maxMs: 10_000,
+      sleep: async (ms) => {
+        clock += ms;
+        polls += 1;
+        if (polls === 1) state.resources = FP_S;
+      },
+    }));
+    expect(messages).toEqual([
+      { jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: { resourcesListChanged: true }, _meta: { [SUB]: 'r1' } } },
+      { jsonrpc: '2.0', method: 'notifications/resources/list_changed', params: { _meta: { [SUB]: 'r1' } } },
+      { jsonrpc: '2.0', id: 'r1', result: { resultType: 'complete', _meta: { [SUB]: 'r1' } } },
     ]);
   });
 
