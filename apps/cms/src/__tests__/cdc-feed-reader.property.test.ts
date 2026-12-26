@@ -8,7 +8,7 @@ import {
   type StoredChangeEvent,
 } from '../modules/cdc/change-feed/feed-reader';
 import { compareKeyset } from '../modules/cdc/change-feed/subscription-state';
-import { decodeCdcCursor, type CdcOperation } from '@lumibase/contracts';
+import { decodeCdcCursor, type CdcCursor, type CdcOperation } from '@lumibase/contracts';
 
 /**
  * Feature: cdc-extension-integration, Property 2: Cursor pagination gap-free
@@ -61,8 +61,8 @@ const eventArb = fc
     makeEvent({ collection, operation, occurredAt: new Date(NOW_MS - ageMs) }),
   );
 
-function makeReader(events: StoredChangeEvent[]) {
-  const store = new InMemoryCdcEventStore([...events]);
+function makeReader(events: StoredChangeEvent[], pruned: CdcCursor | null = null) {
+  const store = new InMemoryCdcEventStore([...events], pruned ? { site_A: pruned } : {});
   return new FeedReader({
     store,
     siteId: 'site_A',
@@ -129,7 +129,8 @@ describe('Feature: cdc-extension-integration, Property 2: Cursor pagination gap-
 
   it('cursor older than the retention floor throws CursorExpiredError with earliestCursor (Req 2.5)', async () => {
     const event = makeEvent({ occurredAt: new Date(NOW_MS - 60_000) });
-    const reader = makeReader([event]);
+    const pruned = { occurredAtMs: NOW_MS - (RETENTION_DAYS + 0.5) * 86_400_000, eventId: 'pruned' };
+    const reader = makeReader([event], pruned);
     const expired = {
       occurredAtMs: NOW_MS - (RETENTION_DAYS + 1) * 86_400_000,
       eventId: 'gone',
@@ -140,6 +141,8 @@ describe('Feature: cdc-extension-integration, Property 2: Cursor pagination gap-
     } catch (err) {
       expect((err as CursorExpiredError).earliestCursor).not.toBeNull();
     }
+    // The consumer that read up to the last pruned event has missed nothing.
+    await expect(reader.read(pruned, {}, 10)).resolves.toMatchObject({ events: [{ id: event.id }] });
   });
 });
 

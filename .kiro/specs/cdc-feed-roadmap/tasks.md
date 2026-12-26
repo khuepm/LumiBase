@@ -1,19 +1,23 @@
 # Change Feed Roadmap — Tasks
 
-> Trạng thái: **chưa khởi động** (backlog). Mỗi nhóm là một PR/spec con độc lập;
+> Trạng thái (rà 2026-12-25): nhóm A ship một phần (#355, #1290, #1317); nhóm B được thay bằng SSE; C, D, E chưa khởi động. Mỗi nhóm là một PR/spec con độc lập;
 > thứ tự đề xuất theo giá trị/độ rủi ro. Tick khi bắt tay từng nhóm.
 
 ## Nhóm A — Settings capture (D2) · nhỏ, giá trị cao, ít rủi ro nhất
 
-- [ ] A1. Audit mọi call site ghi `settings` (`insert(settings)`/`update(settings)`/
+- [ ] A1. **Còn hở:** config import, đăng ký ngôn ngữ, release flags và agent receipts vẫn ghi thẳng, không có event (R2.2 · TC25). Audit mọi call site ghi `settings` (`insert(settings)`/`update(settings)`/
   `delete(settings)`); xác nhận (hoặc refactor) tất cả đi qua `ConfigService`.
-- [ ] A2. Danh mục key nhạy cảm (regex) → helper mask giá trị settings.
-- [ ] A3. Hook `resource: 'setting'` trong ConfigService (best-effort, never-throw,
+- [x] A2. (`settings-events.ts`, #1290) Danh mục key nhạy cảm (regex) → helper mask giá trị settings.
+- [x] A3. (#1290) Hook `resource: 'setting'` trong ConfigService (best-effort, never-throw,
   enqueue dispatch) — tái dụng `OutboxWriter`.
-- [ ] A4. Test: capture đủ mọi đường ghi; mask key nhạy cảm; envelope `settings.*`.
-- [ ] A5. Docs: mở phần `settings.*` trong `cdc-change-feed.md` §2.
+- [ ] A4. **Còn hở:** thứ tự ở endpoint chuyên biệt qua `emitSettingSaved` (#1317 · TC26). Test: capture đủ mọi đường ghi; mask key nhạy cảm; envelope `settings.*`.
+- [x] A5. (#1290) Docs: mở phần `settings.*` trong `cdc-change-feed.md` §2.
 
 ## Nhóm B — Realtime fan-out (D1) · trung bình
+
+> **Quyết định đã có trong #355:** push transport là SSE `GET /cdc/stream` (#1290), không qua
+> `RealtimeProvider`. B1–B5 chỉ mở lại nếu cần độ trễ dưới 1 giây. Phần còn nợ của SSE: load test (B6), giới hạn
+> số stream mỗi principal (B7).
 
 - [ ] B1. Publish envelope reference lên `RealtimeProvider` sau outbox insert
   (best-effort, backpressure-safe).
@@ -22,6 +26,8 @@
 - [ ] B4. Test dual-runtime (fake RealtimeProvider) + property: mất realtime không
   mất delivery (cursor vẫn gap-free).
 - [ ] B5. Docs + Studio: badge "realtime" trên subscription pull.
+- [ ] B6. Load test `/cdc/stream` bằng k6 (nợ từ #355).
+- [ ] B7. Giới hạn số stream đang mở mỗi site hoặc principal; mỗi stream đọc outbox mỗi giây.
 
 ## Nhóm C — Consumer-group / parallel delivery (D3) · trung bình
 
@@ -46,6 +52,17 @@
 - [ ] E2. Migration `PARTITION BY RANGE (occurred_at)` + job tạo partition tháng.
 - [ ] E3. Đổi prune sang `DROP PARTITION`; xác nhận keyset pruning.
 - [ ] E4. Test migration swap an toàn + reader không đổi hành vi.
+
+## Nhóm F — Merge các epic chạm Change Feed
+
+- [ ] F1. `epic/870-forms` (#922): đổi số migration `0085_forms` sang số kế tiếp trên `main`; giải 23 file xung đột.
+- [ ] F2. #922: retry routing không ghi thêm event cho cùng submission (TC32); consumer không nêu tên form không nhận gì (TC33).
+- [ ] F3. #922: ghi trong docs nâng cấp là phải cập nhật mọi node trước khi tạo form, vì node cũ chỉ loại `auth`.
+- [ ] F4. `epic/872-multi-region` (#930): giải 12 file xung đột; chuyển truy vấn sort theo quan hệ mới của `main` sang đường đọc replica.
+- [ ] F5. #930: feed đọc từ primary khi replica trễ (TC34).
+- [ ] F6. #928/#930: consumer `reference` lấy item theo event không nhận bản cũ hơn event (TC35). Lag chấp nhận của replica là 5s, safety lag của feed là 2s.
+- [ ] F7. `epic/data-sync-ux` (#1254): đổi B260–B263 và row 438 sang số còn trống; stamp lại docs EN/VI; đo lại bundle budget.
+- [ ] F8. B215: chốt extension subscriber là Docker-only trong bản này, hoặc tách ticket riêng.
 
 ## Đã ship (thuộc spec gốc `cdc-extension-integration`)
 

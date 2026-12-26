@@ -6,7 +6,7 @@ import type { Database } from '@lumibase/database';
 import { ConfigService } from '../config-service';
 import {
   satisfiesCapability,
-  UNLIMITED_CAPABILITY_TOKENS,
+  isAdminMarker,
 } from '../effective-capability-service';
 import { DeploymentError } from './deployment-service';
 
@@ -48,7 +48,7 @@ export const DEPLOY_APPROVE_WILDCARD = `${DEPLOY_APPROVE_PREFIX}*`;
 /** Whether a capability is one this feature reads (or an unlimited marker). */
 export function isDeployCapability(capability: string): boolean {
   return (
-    UNLIMITED_CAPABILITY_TOKENS.includes(capability) ||
+    isAdminMarker(capability) ||
     capability.startsWith(DEPLOY_TRIGGER_PREFIX) ||
     capability.startsWith(DEPLOY_APPROVE_PREFIX)
   );

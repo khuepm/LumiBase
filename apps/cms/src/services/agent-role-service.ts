@@ -1,6 +1,7 @@
 import { agentRoles } from '@lumibase/database';
 import type { Database } from '@lumibase/database';
 import { and, asc, eq } from 'drizzle-orm';
+import { DATA_PLANE_ADMIN_CAPABILITY, isAdminMarker, satisfiesCapability } from './effective-capability-service';
 
 /**
  * Multi-agent role library (content-os task 10; Req 10.2-10.4).
@@ -96,7 +97,10 @@ export function intersectCapabilities(
   // the intersection is for. Narrowing still happens: the result is the role's
   // own capabilities, not `admin`.
   if (grant.includes('*') || grant.includes('admin')) {
-    return [...new Set(roleCapabilities.filter((c) => c !== '*' && c !== 'admin'))];
+    return [...new Set(roleCapabilities.filter((c) => !isAdminMarker(c)))];
+  }
+  if (grant.includes(DATA_PLANE_ADMIN_CAPABILITY)) {
+    return [...new Set(roleCapabilities.filter((c) => !isAdminMarker(c) && satisfiesCapability(grant, c)))];
   }
   if (roleCapabilities.includes('*')) return [...new Set(grant)];
   const granted = new Set(grant);
