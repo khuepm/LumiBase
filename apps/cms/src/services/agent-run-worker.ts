@@ -422,7 +422,7 @@ async function executeAgentRunJob(
     // remains the fallback. Best effort: a failed send never fails the run.
     notify: (input) => {
       if (!WORKER_NOTIFICATION_KINDS.has(input.kind)) return;
-      const sent = emitAgentNotification({ db: deps.db, siteId: payload.siteId, env: deps.env }, input)
+      const sent = emitAgentNotification({ db: deps.db, authorizationDb: deps.systemDb, siteId: payload.siteId, env: deps.env }, input)
         .catch((err: unknown) => {
           console.error('[agent-run-worker] notification failed', {
             siteId: payload.siteId,

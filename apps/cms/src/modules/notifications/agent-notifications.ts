@@ -57,6 +57,13 @@ export type AgentNotificationInput = Omit<AgentNotification, 'id' | 'ts'>;
 
 export interface EmitNotificationDeps {
   db: Database;
+  /**
+   * The system connection, for who may use Studio. Under RLS enforcement a
+   * site-scoped `db` does not see organization memberships, so an administrator
+   * who has the site through the organization would look like an outsider.
+   * Leave out when `db` is the system connection itself.
+   */
+  authorizationDb?: Database;
   siteId: string;
   /** SiteRoom DO namespace (Cloudflare only). Omit to skip in-app delivery. */
   doNamespace?: DurableObjectNamespace;
@@ -125,11 +132,11 @@ async function publishInApp(deps: EmitNotificationDeps, notification: AgentNotif
  * end after a browser subscribed, so it is asked at every send.
  */
 export async function staffSubscriptions<T extends { userId: string | null }>(
-  deps: Pick<EmitNotificationDeps, 'db' | 'siteId'>,
+  deps: Pick<EmitNotificationDeps, 'db' | 'authorizationDb' | 'siteId'>,
   subs: T[],
 ): Promise<T[]> {
   const people = [...new Set(subs.flatMap(({ userId }) => (userId ? [userId] : [])))];
-  const capabilities = new EffectiveCapabilityService({ db: deps.db, siteId: deps.siteId });
+  const capabilities = new EffectiveCapabilityService({ db: deps.db, authorizationDb: deps.authorizationDb, siteId: deps.siteId });
   const staff = new Set<string>();
   for (const userId of people) {
     const grant = await capabilities.resolve({ type: 'user', userId, siteId: deps.siteId });
