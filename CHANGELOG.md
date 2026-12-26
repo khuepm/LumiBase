@@ -17,6 +17,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - A replay requested during a delivery is no longer undone, a late delivery no longer moves the checkpoint back, and
   pausing a subscription stops its running backlog.
 - One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
+- **Change Feed: an open transaction of one site no longer delays the feed of every site.** The reader waits only for
+  open transactions of its own site, and for at most 60 seconds before they commit. A transaction that stays open
+  longer loses no event: its events are stamped again when it commits, so their `occurred_at` is the time of the
+  commit. A commit the database cannot finish (a synchronous standby that does not answer) holds the feed of that one
+  site until it does. A transaction that writes events for several sites holds each of them.
+- Change Feed readers of one site share one open-transaction lookup per second per process, a transaction takes its
+  feed locks once instead of once per second, and a process delivers on at most five lanes of one site at a time.
 
 ### Changed
 - A new webhook or extension subscription starts at the head of the feed. Use replay to send it the retained history.
@@ -26,6 +33,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Upgrade
 - Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`. Re-apply
   `packages/database/migrations/rls-policies.sql` after it.
+- Migration `0095` moves the `occurred_at` stamp of `lumibase_cdc_change_events` from a column default to triggers. It
+  changes no data and no policy. It can run before or after the new code is deployed: instances of the previous
+  release keep waiting for open transactions, of every site as before, until they are replaced. The migration needs
+  the table for a moment; if a transaction that wrote events is open it gives up after 10 seconds without changing
+  anything. Run it again then.
 
 ## [2.6.1] - 2026-12-25
 

@@ -1,10 +1,10 @@
 ---
-version: 5
-lastUpdated: 2026-12-19T02:42:16.187Z
+version: 9
+lastUpdated: 2026-12-26T18:24:37.342Z
 sourceLang: en
-contentHash: 94f1ce4331ae971a
-codeVerified: 2026-12-19T02:42:16.187Z
-codeVerifiedHash: 94f1ce4331ae971a
+contentHash: 77bd6105ff9ef945
+codeVerified: 2026-12-26T18:24:37.342Z
+codeVerifiedHash: 77bd6105ff9ef945
 codeVerifiedClaims: 16
 ---
 
@@ -29,7 +29,21 @@ ItemService mutation ──(same request)──▶ lumibase_cdc_change_events (o
 ```
 
 - **Capture** — `OutboxWriter` runs in the post-mutation side-effect cluster of `ItemService`. It never throws: a failed insert emits a `cdc_event_write_failed` audit warning and the mutation proceeds. Sites without an active subscription (and without `cdc_feed.enabled`) skip the write entirely (a cached per-site flag).
-- **Ordering** — the feed's total order per site is the composite keyset `(occurred_at, id)`. `occurred_at` is stamped by the database when the event is written (`lumibase_cdc_event_time()`, one clock, always UTC), and ids increase within a process, so events of one item keep their order even inside one transaction. Every read path applies a **2s safety lag** and also stops before the oldest event whose transaction is still open, so a long transaction (a config import) delays the feed until it commits instead of having its events skipped. The reader sees open transactions on the primary only: do not point the feed at a read replica.
+- **Ordering** — the feed's total order per site is the composite keyset `(occurred_at, id)`. `occurred_at` is stamped by the database when the event is written (the insert trigger `lumibase_cdc_stamp_event`, one clock, always UTC), and ids increase within a process, so events of one item keep their order even inside one transaction. Every read path applies a **2s safety lag** and also stops before the oldest event **of the same site** whose transaction is still open, so a long transaction (a config import) delays the feed of its own site until it commits instead of having its events skipped. A transaction holds back only the sites it wrote events for: a request's transaction, which writes for one site, does not delay any other site. A transaction that writes events for several sites holds each of them.An open transaction of one site never delays another site. The reader sees open transactions on the primary only: do not point the feed at a read replica.
+- **How long an open transaction can hold its site back** — at most **60 seconds** before it commits; then the reader stops waiting for it, so a connection left idle in a transaction cannot stall a site's feed. No event is lost to that limit:
+  - A transaction that is still open after 30 seconds has its events **stamped again when it commits**, in the order they were written, so they land after every cursor. Their `occurred_at` is then the time of the commit, not of the write.
+  - From the moment a transaction starts to commit, the reader waits for it **with no time limit**. A commit that the database cannot finish holds the feed of that one site until it does. The usual cause is a synchronous standby that does not answer (`synchronous_commit` with `synchronous_standby_names`): the session shows `wait_event = 'SyncRep'` in `pg_stat_activity`. Bring the standby back or cancel that session; nothing is lost either way. Set `idle_in_transaction_session_timeout` so that forgotten transactions are ended by the database.
+  - What the guarantee rests on:
+    - the triggers of `lumibase_cdc_change_events` are enabled. A session that runs with `session_replication_role = replica`, or a restore that disables triggers, writes events the reader does not wait for;
+    - `lumibase_cdc_change_events` stays in the schema it was migrated in. After moving it or renaming that schema, apply migration `0095` again; until then every commit that wrote an event fails;
+    - the database clock does not step backwards;
+    - readers run on the primary, in the default `READ COMMITTED` isolation;
+    - writers leave `occurred_at` to the database. An insert that supplies its own value is stored as given and is not waited for;
+    - a writer does not tamper with its own transaction's `lumibase.cdc_feed_*` settings. Changing them can only make that transaction's own events late or missed, never another site's.
+  - What it does not promise:
+    - the lock is named after a 32-bit hash of the site id, so two sites can share a name; they then wait for each other's open transactions, within the same limits;
+    - any database role that can connect can take a site's advisory lock by hand, the never-ignored commit lock included, and hold that site's feed for as long as it likes. Database roles are trusted for availability;
+    - a transaction holds two locks per site it writes to. One that writes events for thousands of sites can exhaust the shared lock table and then fails at commit; bulk jobs across sites should commit per site.
 - **Runtime** — on Docker/Node the backstop sweep runs every 30s. On Cloudflare Workers it runs from the Cron Trigger every minute (every five minutes on profiles without the minute trigger), and the latency-path `cdc-dispatch` queue is not bound, so Workers delivers within about a minute instead of seconds (backlog B131). Workers delivers to **webhook** subscriptions only: an extension subscriber loads its bundle with a dynamic `import()` the Workers runtime does not allow, so extension lanes are skipped there (not failed, so they are never marked dead) and are delivered by a Docker/Node deployment.
 - **Delivery semantics** — at-least-once, never exactly-once. `event.id` is the idempotency key; consumers MUST dedupe on it. A cursor only advances past a successfully delivered batch, so events are never skipped. Long-lived: on the HTTP driver (Workers) the outbox write is post-commit best-effort — reconcile by comparing item `updatedAt` against the feed if you need a hard guarantee.
 
@@ -128,7 +142,7 @@ data: {"reason":"max_duration","cursor":"MTc1MT…"}
 - **Semantics are unchanged**: at-least-once, in order, replayable inside retention. An event written to a connection that died can arrive again after the reconnect; dedupe on `event.id`.
 - **Lifetime**: the server ends a stream after five minutes with `event: end`; reconnect at once. A bad or expired cursor is answered before the stream opens (400, or 410 `CURSOR_EXPIRED` with `earliestCursor`); the same condition during a stream arrives as `event: error`.
 - **Auth**: the stream needs the `Authorization` header, so a browser `EventSource` cannot open it. It is a server-to-server transport, like the rest of the feed.
-- **Cost**: each open stream holds one connection and reads the outbox once a second. Use a webhook subscription when you have many consumers.
+- **Cost**: each open stream holds one connection and reads the outbox once a second. The streams, long-polls and delivery lanes of one site share one open-transaction lookup per second in each server process. Use a webhook subscription when you have many consumers.
 
 `followCdcEvents` in `@lumibase/sdk` wraps this. It streams, reconnects from the last cursor, and falls back to long-polling on its own when the stream is not available (an older server, a proxy that buffers event streams):
 
@@ -186,7 +200,7 @@ function verify(secret: string, header: string, rawBody: string, toleranceSec = 
 }
 ```
 
-Failed batches retry with exponential backoff (30s·2ⁿ, 5 attempts); 10 exhausted batches in a row flip the subscription to `dead` (notification emitted). Resume only via replay. A new webhook or extension subscription starts at the head of the feed; use replay to send it the retained history. Each subscription is its own lane, so one that is down does not delay the others.
+Failed batches retry with exponential backoff (30s·2ⁿ, 5 attempts); 10 exhausted batches in a row flip the subscription to `dead` (notification emitted). Resume only via replay. A new webhook or extension subscription starts at the head of the feed; use replay to send it the retained history. Each subscription is its own lane, so one that is down does not delay the others. A server process runs at most five lanes of one site at a time, counted across overlapping sweeps and queue jobs, and at most two of those for subscriptions that are failing, so consumers that are down cannot take every slot. A consumer that starts failing when both of those are taken gives its slot up and is retried by a later sweep. A lane that finds no free slot is picked up by a later sweep.
 
 ## 5. Build your first sink connector (extension subscriber)
 
