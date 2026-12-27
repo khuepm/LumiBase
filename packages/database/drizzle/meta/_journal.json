@@ -673,6 +673,13 @@
       "when": 1799654400008,
       "tag": "0095_cdc_feed_per_site_watermark",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1799654400009,
+      "tag": "0096_extensions_site_slug_unique",
+      "breakpoints": true
     }
   ]
 }

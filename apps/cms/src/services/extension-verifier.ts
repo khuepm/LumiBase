@@ -112,18 +112,19 @@ export class ExtensionVerifierService {
     // its hostname resolves to, and connects to the checked address on Node
     // (DNS rebinding). No redirects (a public URL that redirects inward must
     // not be fetched), a deadline, and a size cap read while streaming so a
-    // huge or endless body is never buffered.
+    // huge or endless body is never buffered. A failed download is reported as
+    // `bundle-unavailable`, not as a bad signature: nothing was checked yet.
     let bundleBytes: Uint8Array;
     try {
       const res = await guardedFetch(meta.bundleUrl, { redirect: 'error', signal: AbortSignal.timeout(BUNDLE_FETCH_TIMEOUT_MS) });
       if (!res.ok) {
-        return { ok: false, reason: 'bad-signature', isOfficial: false };
+        return { ok: false, reason: 'bundle-unavailable', isOfficial: false };
       }
       const bytes = await readCappedBytes(res.body, MAX_VERIFIED_BUNDLE_BYTES);
-      if (!bytes) return { ok: false, reason: 'bad-signature', isOfficial: false };
+      if (!bytes) return { ok: false, reason: 'bundle-unavailable', isOfficial: false };
       bundleBytes = bytes;
     } catch {
-      return { ok: false, reason: 'bad-signature', isOfficial: false };
+      return { ok: false, reason: 'bundle-unavailable', isOfficial: false };
     }
 
     return this.verifyBytes(name, meta, bundleBytes);
