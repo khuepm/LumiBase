@@ -1,10 +1,10 @@
 ---
-version: 55
-lastUpdated: 2026-12-20T06:22:36.786Z
+version: 56
+lastUpdated: 2026-12-27T17:33:46.301Z
 sourceLang: en
-contentHash: fed7dc3c145a4ce2
-codeVerified: 2026-12-20T06:22:36.786Z
-codeVerifiedHash: fed7dc3c145a4ce2
+contentHash: a87f8c6d12c19466
+codeVerified: 2026-12-27T17:33:46.301Z
+codeVerifiedHash: a87f8c6d12c19466
 codeVerifiedClaims: 22
 ---
 
@@ -77,7 +77,7 @@ Migrations live in `packages/database/migrations/` and `packages/database/drizzl
 |---|---|---|
 | `id` | text PK | nanoid |
 | `poolId` | text NOT NULL | FK `identity_pools`, default `'__default__'` (migration `0080`). Immutable (trigger `users_pool_immutable_trg`). |
-| `logtoId` | text unique | OIDC subject |
+| `externalId` | text, unique per pool | Subject from an external OIDC issuer or SCIM client; a `shadow_…` placeholder for an invited account; null for an account that only signs in with LumiBase |
 | `email`, `firstName`, `lastName`, `avatar` | text |
 | `status` | text | `active`/`invited`/`suspended` |
 | `language`, `theme`, `tfa` | jsonb | preferences |

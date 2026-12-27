@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-07-28T00:03:40.920Z
+version: 2
+lastUpdated: 2026-12-27T17:33:49.470Z
 sourceLang: vi
-contentHash: b23fd7e3785f142b
-codeVerified: 2026-07-28T00:03:40.920Z
-codeVerifiedHash: b23fd7e3785f142b
+contentHash: f03666566de5e6f7
+codeVerified: 2026-12-27T17:33:49.470Z
+codeVerifiedHash: f03666566de5e6f7
 codeVerifiedClaims: 68
 ---
 
@@ -197,7 +197,7 @@ Nâng cấp bảo mật SCIM xác thực qua database hashed tokens, hỗ trợ 
 
 ### Files tạo mới
 
-- `apps/cms/src/routes/scim-admin.ts` — Cổng quản trị tokens (yêu cầu Logto JWT):
+- `apps/cms/src/routes/scim-admin.ts` — Cổng quản trị tokens (yêu cầu admin của site đã đăng nhập):
   - `POST /` — Sinh token mới (trả plaintext một lần duy nhất).
   - `GET /` — Liệt kê metadata các token hiện có.
   - `DELETE /:id` — Thu hồi (revoke) token.

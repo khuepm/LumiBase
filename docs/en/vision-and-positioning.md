@@ -1,11 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-06-23T13:05:48.000Z
+version: 2
+lastUpdated: 2026-12-27T17:33:50.467Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: bd0ba5b5bf9cfe5f
-mtEngine: claude
-syncStatus: machine-translated
+sourceHash: 272c7b6b37f02099
+mtEngine: manual
+syncStatus: human-translated
 ---
 
 # LumiBase Vision & Positioning vs Directus
@@ -77,7 +77,8 @@ See the detailed blueprint at [Agent Harness Layer](./features/agent-harness-lay
 - **Directus**: Basic + Roles
 - **LumiBase**: + Team/Group, Impersonate, Session manager,
   device list, per-user Audit
-- **Difference**: Logto OIDC integration, SCIM-ready
+- **Difference**: Built-in sign-in (password, passkey, magic link, social,
+  TOTP), external OIDC issuers per site, SCIM-ready
 
 ### Extensions
 
@@ -136,7 +137,7 @@ See the detailed blueprint at [Agent Harness Layer](./features/agent-harness-lay
 
 ## 3. What we will NOT do (Non-goals)
 
-- We do not build our own IdP — we use **Logto** (OIDC).
+- The core CMS is not an OIDC provider for other apps. It signs its own users in, and a site can trust an external issuer.
 - We do not build a GUI workflow engine in v1 — that's Phase 2 (Operations/Flows).
 - We do not support MySQL/SQLite at MVP — only Postgres (Hyperdrive).
 

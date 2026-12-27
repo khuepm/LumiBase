@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 59
-lastUpdated: 2026-12-23T18:59:40.616Z
+version: 60
+lastUpdated: 2026-12-27T17:33:46.898Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 9296241fad161b6c
+sourceHash: 9b5d35ee689eedc9
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T18:59:40.616Z
-codeVerifiedHash: 9296241fad161b6c
-codeVerifiedClaims: 180
+codeVerified: 2026-12-27T17:33:46.898Z
+codeVerifiedHash: 9b5d35ee689eedc9
+codeVerifiedClaims: 194
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -38,7 +38,7 @@ Trang này liệt kê mọi biến môi trường và binding Cloudflare mà Lum
 | `TOKEN_SIGNING_KEY_<id>` | ✗ | — | Khoá EC P-256 dạng chuỗi JSON JWK; `<id>` là `kid` của nó. Được công bố (chỉ phần công khai) tại `/.well-known/jwks.json`. **Đặt như một secret.** Trên Docker còn đọc từ `TOKEN_SIGNING_KEY_<id>_FILE`. Xem [Khoá ký token](../operations/token-signing-keys.md) |
 | `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | `TOKEN_SIGNING_KEY_<id>` nào ký token phiên (ES256). Không đặt: token được ký bằng HS256 với `JWT_SECRET` |
 | `SESSION_TOKEN_HS256` | ✗ | `accept` | `reject` khiến token phiên HS256 không còn được kiểm, đóng giai đoạn chuyển sang ES256. Cần `TOKEN_SIGNING_ACTIVE_KEY_ID` |
-| `LUMIBASE_DEV_AUTH` | Chỉ local dev | `false` | Đặt `true` để bỏ qua auth Logto trong local dev. **Không bao giờ bật ở production; `pnpm release:check` sẽ fail nếu production resolve thành `true`.** |
+| `LUMIBASE_DEV_AUTH` | Chỉ local dev | `false` | Đặt `true` để chấp nhận token không ký `Bearer dev:<email>:<role>` trong local dev, bỏ qua bước đăng nhập. **Không bao giờ bật ở production; `pnpm release:check` sẽ fail nếu production resolve thành `true`.** |
 | `LUMIBASE_ALLOW_ORG_SIGNUP` | Tuỳ chọn | không đặt | Đặt `true` để người dùng Studio đã xác thực được tạo organization. Bootstrap instance operator có thể tạo organization mà không cần cờ này. Tạo/xoá site dùng organization API; các route quản lý site admin cũ và cờ riêng cho test đã bị gỡ. |
 | `LUMIBASE_MCP_ORG_TOOLS` | Optional | `on` | Đặt `off` để tắt MCP organization toàn cục, bất kể `contentOs.mcp.allowOrganizationTools`. Giá trị khác giữ quyền quyết định ở setting từng organization; setting này mặc định `false`. Không tắt MCP site. |
 | `LUMIBASE_REALTIME_ENABLED` | ✗ | — | **Chưa implement.** Hiện không code nào đọc biến này; đặt nó không có tác dụng gì. Đang được theo dõi như mục tiêu "explicit enablement" trong [realtime implementation](../architecture/realtime-websocket-implementation.md). |
@@ -115,14 +115,16 @@ closed với `500` chứ không phải một lỗi có mã.
 ---
 <!-- check-parity: allow inline-code -->
 
-## Xác thực (Logto)
+## Xác thực (Cloudflare Access)
+
+CMS tự đăng nhập người dùng (mật khẩu, passkey, magic link, social login, TOTP), nên việc đăng nhập
+chỉ cần `JWT_SECRET` ở mục [Runtime lõi](#runtime-lõi). Issuer OIDC bên ngoài mà bạn tin cậy được
+cấu hình theo từng site qua `/api/v1/admin/auth/issuers`, không phải ở đây: xem
+[Xác thực JWT bên ngoài](../security/external-jwt-auth.md). Các biến dưới đây chỉ cần khi Studio
+nằm sau Cloudflare Access.
 
 | Biến | Bắt buộc | Mô tả |
 |------|----------|-------|
-| `LOGTO_ENDPOINT` | ✓ | URL instance Logto (vd `https://your-tenant.logto.app`) |
-| `LOGTO_APP_ID` | ✓ | ID ứng dụng Logto |
-| `LOGTO_APP_SECRET` | ✓ | Secret ứng dụng Logto |
-| `LOGTO_JWKS_URI` | ✗ | Override URL JWKS (tự suy từ `LOGTO_ENDPOINT` nếu không đặt) |
 | `CF_ACCESS_CERTS_URL` | Chỉ CF Access | URL JWKS Cloudflare Access cho auth admin tunnel |
 | `CF_ACCESS_AUDIENCE` | Chỉ CF Access | Audience tag của ứng dụng Cloudflare Access |
 

@@ -1,8 +1,11 @@
 ---
-version: 1
-lastUpdated: 2026-07-08T20:22:25.910Z
+version: 2
+lastUpdated: 2026-12-27T17:33:38.274Z
 sourceLang: en
-contentHash: ce887b90495381f9
+contentHash: 600c87bedd52b8eb
+codeVerified: 2026-12-27T17:33:38.274Z
+codeVerifiedHash: 600c87bedd52b8eb
+codeVerifiedClaims: 6
 ---
 
 # GitHub Copilot — LumiBase Agent Setup
@@ -47,7 +50,7 @@ You are working on LumiBase, an Edge-native Headless CMS.
 - **DB**: PostgreSQL + Drizzle ORM (packages/database), JSONB hybrid schema
 - **Studio**: React + Vite + TanStack Router (apps/studio)
 - **Runtime abstraction**: @lumibase/runtime — use this, never call CF APIs directly
-- **Auth**: Logto OIDC, multi-tenant (every request carries siteId)
+- **Auth**: built into apps/cms — session JWT signed with JWT_SECRET, API keys, optional external OIDC issuers per site (every request carries siteId)
 - **AI**: OpenAI / Anthropic / CF Workers AI — via packages/ai-skills
 
 ## Mandatory rules

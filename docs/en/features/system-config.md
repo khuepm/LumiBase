@@ -1,11 +1,14 @@
 ---
-version: 2
-lastUpdated: 2026-12-19T08:03:35.009Z
+version: 3
+lastUpdated: 2026-12-27T17:33:48.638Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 2f8310121c0953ce
+sourceHash: 34c04d805e7aeb23
 mtEngine: manual
 syncStatus: human-translated
+codeVerified: 2026-12-27T17:33:48.638Z
+codeVerifiedHash: 34c04d805e7aeb23
+codeVerifiedClaims: 2
 ---
 
 # System Configuration
@@ -14,7 +17,7 @@ syncStatus: human-translated
 
 ## 1. Scopes & precedence
 
-1. **System (env)** — secret, not editable via the UI (DB URL, Logto secret, R2 keys).
+1. **System (env)** — secret, not editable via the UI (DB URL, `JWT_SECRET`, R2 keys).
 2. **Site (settings table)** — admin-editable in Studio: branding, locales, modules enabled, default role, security policies.
 3. **User (users.preferences)** — theme, language, default presets.
 

@@ -1,8 +1,8 @@
 ---
-version: 1
-lastUpdated: 2026-06-23T13:05:48.000Z
+version: 2
+lastUpdated: 2026-12-27T17:33:50.467Z
 sourceLang: vi
-contentHash: bd0ba5b5bf9cfe5f
+contentHash: 272c7b6b37f02099
 ---
 
 # Tầm nhìn & Định vị LumiBase so với Directus
@@ -74,7 +74,8 @@ Xem blueprint chi tiết ở [Agent Harness Layer](./features/agent-harness-laye
 - **Directus**: Cơ bản + Roles
 - **LumiBase**: + Team/Group, Impersonate, Session manager,
   Danh sách thiết bị, Audit per user
-- **Khác biệt**: Tích hợp Logto OIDC, SCIM-ready
+- **Khác biệt**: Đăng nhập có sẵn (mật khẩu, passkey, magic link, mạng xã hội,
+  TOTP), issuer OIDC bên ngoài theo từng site, SCIM-ready
 
 ### Extension
 
@@ -133,7 +134,7 @@ Xem blueprint chi tiết ở [Agent Harness Layer](./features/agent-harness-laye
 
 ## 3. Những gì KHÔNG làm (Non-goals)
 
-- Không tự xây IdP — dùng **Logto** (OIDC).
+- CMS lõi không làm OIDC provider cho ứng dụng khác. CMS tự đăng nhập người dùng của mình, và mỗi site có thể tin cậy một issuer bên ngoài.
 - Không làm GUI workflow engine ở v1 — để Phase 2 (Operations/Flows).
 - Không hỗ trợ MySQL/SQLite ở MVP — chỉ Postgres (Hyperdrive).
 

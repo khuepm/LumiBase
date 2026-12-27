@@ -1,14 +1,14 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 107
-lastUpdated: 2026-12-23T18:59:38.115Z
+version: 108
+lastUpdated: 2026-12-27T17:33:39.126Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 1647a7663169eac0
+sourceHash: 2ac2fb325f8c8491
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T18:59:38.115Z
-codeVerifiedHash: 1647a7663169eac0
+codeVerified: 2026-12-27T17:33:39.126Z
+codeVerifiedHash: 2ac2fb325f8c8491
 codeVerifiedClaims: 958
 ---
 
@@ -192,7 +192,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 
 | Phương thức | Đường dẫn | Auth | Mô tả |
 |--------|------|------|-------------|
-| `POST` | `/api/v1/auth/login` | public | Đổi mã Logto auth code hoặc username/password lấy access JWT + rotating refresh token |
+| `POST` | `/api/v1/auth/login` | public | Đổi email + mật khẩu lấy access JWT + rotating refresh token (hoặc một MFA challenge khi cần yếu tố thứ hai) |
 | `POST` | `/api/v1/auth/register` | public | Đăng ký subscriber tự phục vụ (generic 202, chống liệt kê tài khoản, giới hạn tốc độ) |
 | `POST` | `/api/v1/auth/verify-email` | public | Kích hoạt tài khoản tự phục vụ từ token gửi qua email |
 | `POST` | `/api/v1/auth/resend-verification` | public | Gửi lại email kích hoạt (generic 202, giới hạn tốc độ) |

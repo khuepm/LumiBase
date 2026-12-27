@@ -1,14 +1,37 @@
 ---
-version: 1
-lastUpdated: 2026-07-05T10:56:37.201Z
+version: 2
+lastUpdated: 2026-12-27T17:33:44.699Z
 sourceLang: en
-contentHash: 63a2d80683a535b3
+contentHash: 2b2f2e50a4aeaad9
+codeVerified: 2026-12-27T17:33:44.699Z
+codeVerifiedHash: 2b2f2e50a4aeaad9
+codeVerifiedClaims: 6
 ---
 
 # ADR-007: Logto for Authentication
 
 **Date:** 2024-02-01
-**Status:** Accepted
+**Status:** Superseded by [ADR-011](./adr-011-user-management-realms.md)
+
+<!-- verify-code-refs: planned LOGTO_ENDPOINT LOGTO_APP_ID -->
+<!-- The two variables above are not planned: they belong to the original record below and nothing reads them. -->
+
+> **No longer in use.** LumiBase does not run or call Logto. Since 2026-05-22 the
+> CMS signs users in itself: the "Custom JWT" option listed below. No ADR recorded
+> that switch; ADR-011 records the realm and token model built on it.
+>
+> - **Sign-in:** password, passkey, magic link or email code, social login and TOTP, in
+>   `apps/cms/src/routes/auth.ts` and the auth modules beside it.
+> - **Tokens:** the CMS issues the session JWT, signed with `JWT_SECRET` or an ES256
+>   [token signing key](../../operations/token-signing-keys.md), and
+>   `apps/cms/src/middleware/auth.ts` verifies it.
+> - **Accounts:** `users.logto_id` became `users.external_id`, the subject of an account
+>   from an external issuer or SCIM.
+> - **External providers:** Studio can sit behind Cloudflare Access, and a site can trust
+>   an external OIDC issuer, Logto included:
+>   [External JWT authentication](../../security/external-jwt-auth.md).
+>
+> The rest of this page is the original record, unchanged.
 
 ## Context
 

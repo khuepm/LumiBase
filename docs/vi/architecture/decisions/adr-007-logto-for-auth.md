@@ -1,17 +1,40 @@
 ---
-version: 1
-lastUpdated: 2026-07-05T10:56:37.201Z
+version: 2
+lastUpdated: 2026-12-27T17:33:44.699Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 63a2d80683a535b3
-mtEngine: claude
-syncStatus: machine-translated
+sourceHash: 2b2f2e50a4aeaad9
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-27T17:33:44.699Z
+codeVerifiedHash: 2b2f2e50a4aeaad9
+codeVerifiedClaims: 6
 ---
 
 # ADR-007: Logto cho Xác thực
 
 **Date:** 2024-02-01
-**Status:** Accepted
+**Status:** Superseded by [ADR-011](./adr-011-user-management-realms.md)
+
+<!-- verify-code-refs: planned LOGTO_ENDPOINT LOGTO_APP_ID -->
+<!-- The two variables above are not planned: they belong to the original record below and nothing reads them. -->
+
+> **Không còn dùng.** LumiBase không chạy và không gọi Logto. Từ 2026-05-22, CMS tự
+> đăng nhập người dùng: chính là phương án "Custom JWT" liệt kê bên dưới. Không có ADR
+> nào ghi lại lần chuyển đó; ADR-011 ghi mô hình realm và token xây trên nền đó.
+>
+> - **Đăng nhập:** mật khẩu, passkey, magic link hoặc mã qua email, social login và TOTP,
+>   trong `apps/cms/src/routes/auth.ts` và các module auth bên cạnh.
+> - **Token:** CMS phát hành session JWT, ký bằng `JWT_SECRET` hoặc một
+>   [khoá ký token](../../operations/token-signing-keys.md) ES256, và
+>   `apps/cms/src/middleware/auth.ts` xác minh token đó.
+> - **Tài khoản:** `users.logto_id` đã đổi thành `users.external_id`, giữ subject của tài
+>   khoản đến từ issuer bên ngoài hoặc SCIM.
+> - **Nhà cung cấp bên ngoài:** Studio có thể đặt sau Cloudflare Access, và mỗi site có
+>   thể tin cậy một issuer OIDC bên ngoài, kể cả Logto:
+>   [Xác thực JWT bên ngoài](../../security/external-jwt-auth.md).
+>
+> Phần còn lại của trang này là bản ghi gốc, giữ nguyên.
 
 ## Context
 

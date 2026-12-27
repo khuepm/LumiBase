@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-12-17T11:36:25.141Z
+version: 10
+lastUpdated: 2026-12-27T17:33:38.830Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 639adcba964bbd5a
+sourceHash: 76f872e3a84d4408
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T11:36:25.141Z
-codeVerifiedHash: 639adcba964bbd5a
+codeVerified: 2026-12-27T17:33:38.830Z
+codeVerifiedHash: 76f872e3a84d4408
 codeVerifiedClaims: 10
 ---
 
@@ -35,7 +35,7 @@ Tài liệu này chứa các prompt AI và kỹ năng (skills) được cấu tr
 * **Runtime:** Node.js (Tương thích Edge, ưu tiên Hono.js hoặc ElysiaJS).
 * **Cơ sở dữ liệu:** PostgreSQL (Hybrid RDBMS + JSONB).
 * **Hạ tầng:** Cloudflare Stack (Workers, R2, Hyperdrive, KV).
-* **Xác thực:** Logto (OIDC, Multi-tenancy).
+* **Xác thực:** Có sẵn trong CMS (session JWT, API key; issuer OIDC bên ngoài là tuỳ chọn, theo từng site).
 * **Giao tiếp:** Resend (Email), Webhooks (Event-driven).
 * **Tham chiếu Frontend:** Next.js (App Router, SSR), TailwindCSS, Shadcn UI.
 

@@ -1,8 +1,8 @@
 ---
-version: 11
-lastUpdated: 2026-12-19T10:34:27.141Z
+version: 12
+lastUpdated: 2026-12-27T17:33:45.504Z
 sourceLang: en
-contentHash: 85afa9773f917ccb
+contentHash: 2c117044eef52b5e
 ---
 
 # Architecture Decision Records (ADR)
@@ -19,7 +19,7 @@ LumiBase follows the [ADR pattern](https://adr.github.io/) to document significa
 | [ADR-004](./adr-004-tag-based-cache-invalidation.md) | Tag-based Cache Invalidation | Accepted |
 | [ADR-005](./adr-005-hono-over-express.md) | Hono.js over Express/Elysia | Accepted |
 | [ADR-006](./adr-006-drizzle-over-prisma.md) | Drizzle ORM over Prisma | Accepted |
-| [ADR-007](./adr-007-logto-for-auth.md) | Logto for Authentication | Accepted |
+| [ADR-007](./adr-007-logto-for-auth.md) | Logto for Authentication | Superseded by ADR-011 (sign-in is built into the CMS) |
 | [ADR-008](./adr-008-policy-dsl-json.md) | JSON Policy DSL for Permissions | Accepted |
 | [ADR-009](./adr-009-graphql-yoga.md) | GraphQL Yoga with Dynamic Schema over ItemService | Accepted |
 | [ADR-010](./adr-010-lumibase-table-prefix.md) | `lumibase_` prefix for all system tables | Accepted |

@@ -17,7 +17,7 @@
 
 **LumiBase** is an Edge-native Headless CMS.
 
-Stack: Hono.js (Cloudflare Workers + Docker) · PostgreSQL + Drizzle · Logto OIDC · Cloudflare KV/R2 · @lumibase/runtime abstraction
+Stack: Hono.js (Cloudflare Workers + Docker) · PostgreSQL + Drizzle · built-in auth (session JWT) · Cloudflare KV/R2 · @lumibase/runtime abstraction
 
 Key rules:
 - IDs: NanoID or UUIDv7 (never auto-increment)

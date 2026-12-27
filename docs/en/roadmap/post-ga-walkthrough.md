@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-07-28T00:03:40.920Z
+version: 2
+lastUpdated: 2026-12-27T17:33:49.470Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: b23fd7e3785f142b
-mtEngine: claude
-syncStatus: machine-translated
-codeVerified: 2026-07-28T00:03:40.920Z
-codeVerifiedHash: b23fd7e3785f142b
+sourceHash: f03666566de5e6f7
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-27T17:33:49.470Z
+codeVerifiedHash: f03666566de5e6f7
 codeVerifiedClaims: 68
 ---
 
@@ -200,7 +200,7 @@ Hardened SCIM security: authentication via database-hashed tokens, with rotation
 
 ### New files
 
-- `apps/cms/src/routes/scim-admin.ts` — the token management surface (requires a Logto JWT):
+- `apps/cms/src/routes/scim-admin.ts` — the token management surface (requires a signed-in site admin):
   - `POST /` — mint a new token (returns the plaintext once only).
   - `GET /` — list the metadata of existing tokens.
   - `DELETE /:id` — revoke a token.
