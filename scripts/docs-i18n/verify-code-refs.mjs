@@ -42,8 +42,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { LOCALES, DOCS_ROOT, REPO_ROOT } from './config.mjs';
+import { isMainModule } from './is-main.mjs';
 
 /** Top-level dirs that make a path reference unambiguously about this repo. */
 const REPO_ROOTS = [
@@ -431,6 +431,6 @@ function main() {
 
 // Only run as a CLI when invoked directly, so the checks above can be imported
 // by the drift gate, the self-heal fixers and the tests without side effects.
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+if (isMainModule(import.meta.url)) {
   main();
 }

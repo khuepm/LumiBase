@@ -38,6 +38,13 @@ const seen: { headers: IncomingHttpHeaders; body: string }[] = [];
 let whoA: Server;
 let whoB: Server;
 let whoPort = 0;
+/**
+ * False where 127.0.0.2 cannot be bound. Linux routes all of 127.0.0.0/8 to
+ * loopback; macOS only has 127.0.0.1 until someone runs
+ * `sudo ifconfig lo0 alias 127.0.0.2`. Only the one test that needs a second
+ * address is skipped there — CI must have it, so there the bind error is fatal.
+ */
+let secondLoopback = true;
 
 let tls: HttpsServer;
 let tlsPort = 0;
@@ -87,7 +94,12 @@ beforeAll(async () => {
   whoA = who('A');
   whoB = who('B');
   whoPort = await listen(whoA, '127.0.0.1');
-  await listen(whoB, '127.0.0.2', whoPort);
+  try {
+    await listen(whoB, '127.0.0.2', whoPort);
+  } catch (err) {
+    if (process.env.CI || (err as NodeJS.ErrnoException).code !== 'EADDRNOTAVAIL') throw err;
+    secondLoopback = false;
+  }
 
   // A throwaway self-signed certificate for `localhost`, made for this run.
   certDir = mkdtempSync(join(tmpdir(), 'pinned-tls-'));
@@ -218,7 +230,8 @@ describe('pinnedFetch: TLS', () => {
 });
 
 describe('pinnedFetch: connections', () => {
-  it('never reuses a socket across differently vetted addresses', async () => {
+  it('never reuses a socket across differently vetted addresses', async (ctx) => {
+    if (!secondLoopback) ctx.skip('127.0.0.2 is not bindable on this host (macOS: sudo ifconfig lo0 alias 127.0.0.2)');
     const url = new URL(`http://pinned.invalid:${whoPort}/who`);
     expect(await (await pinnedFetch(url, {}, '127.0.0.1')).text()).toBe('A');
     expect(await (await pinnedFetch(url, {}, '127.0.0.2')).text()).toBe('B');

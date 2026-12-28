@@ -240,10 +240,12 @@ Một phase chỉ được mở PR khi đạt đủ exit criteria của nó, và
 
 ### Còn mở (gate chưa đạt đủ)
 
-- GB: fork 50 000 item trong ≤ 15 phút **chưa đo** (Docker và Workers). (Envelope, m2m/m2a, RLS enforce và quyền Origin đã có test từ 2026-12-08.)
-- 12.3 (shell DoD §2d): không đổi base URL/token; chưa thử trên bản desktop/mobile.
-- 12.4 (tutorial impact): chưa rà.
-- Gate GA còn mở từ Phase A (shell).
+Mọi task 1.x–12.x đã xong, kể cả 12.3 (shell DoD §2d, đối chiếu C1–C9) và 12.4 (tutorial impact: không ảnh hưởng) — xem bảng Tasks ở trên. Chỉ còn bốn mục review gate cần người chạy tay, không làm được trong container (đối chiếu lại 2026-12-25):
+
+- **Điều kiện chung — Node 24:** test đích của từng phase pass trên Postgres thật với Node 24. Mới chạy trên Node 22 (Postgres 16 thật); đây cũng là phần còn lại của 12.5.
+- **GA — shell desktop/mobile:** bản Tauri lưu item bình thường và xử lý được 412 (DoD §2d). Thay đổi CORS (`If-Match`/`ETag`) là điều kiện cần nhưng chưa thử trên bản thật.
+- **GB — thời gian fork:** fork 50 000 item trong ≤ 15 phút, đo trên cả runtime Docker và Workers. Chưa đo. (Envelope, m2m/m2a, RLS enforce và quyền Origin đã có test từ 2026-12-08.)
+- **GE — UI conflict:** dùng được bằng bàn phím, đúng ở theme sáng/tối, đã kiểm trên bản shell.
 
 Phase A — những gì đã giao:
 
