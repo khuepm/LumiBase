@@ -36,7 +36,7 @@ is interactive by default and fully scriptable via flags.
 
 Which stack you get depends on the template:
 
-- **`nextjs`** (preselected) — a Next.js 15 / React 19 site that reads content
+- **`nextjs`** (preselected) — a Next.js 16 / React 19 site that reads content
   through the `lumibase` client, plus a `docker-compose.yml` that runs the actual
   LumiBase CMS with Studio inside it. Scripts bootstrap the first admin, mint a
   publishable key, seed sample posts, and then *verify* that the browser-facing
@@ -72,7 +72,7 @@ installs dependencies, and prints the exact next steps for your chosen stack.
 
 | Template | Flag | Stack |
 | --- | --- | --- |
-| **Next.js website + CMS** (preselected) | `--template nextjs` | Next.js 15 + React 19 + the `lumibase` client, and the CMS image (Studio included) + PostgreSQL + Redis via `docker-compose.yml` |
+| **Next.js website + CMS** (preselected) | `--template nextjs` | Next.js 16 + React 19 + the `lumibase` client, and the CMS image (Studio included) + PostgreSQL + Redis via `docker-compose.yml` |
 | **Astro static site** | `--template astro` | Astro 7 static output + the `lumibase` client at build time, `wrangler pages deploy dist` |
 | **SvelteKit site** | `--template sveltekit` | SvelteKit 3 + `@sveltejs/adapter-cloudflare`, server-side loads, draft preview |
 | **Docker starter** | `--template default` | Hono + `@hono/node-server`, Drizzle ORM, PostgreSQL, Redis, `docker-compose.yml` |
