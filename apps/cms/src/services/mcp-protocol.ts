@@ -20,20 +20,29 @@
  * port, so authorization never depends on which one a client speaks.
  */
 
+import {
+  MCP_HEADER_MISMATCH, MCP_LATEST_PROTOCOL_VERSION, MCP_META_PROTOCOL_VERSION, MCP_META_SERVER_INFO,
+  MCP_META_SUBSCRIPTION_ID, MCP_MISSING_REQUIRED_CLIENT_CAPABILITY, MCP_MODERN_PROTOCOL_VERSIONS,
+  MCP_UNSUPPORTED_PROTOCOL_VERSION,
+} from '@lumibase/contracts';
 import type { JsonRpcResponse } from './mcp-service';
 
-/** Revisions served statelessly, per request (newest first). */
-export const MODERN_PROTOCOL_VERSIONS = ['2026-07-28'] as const;
-export const LATEST_PROTOCOL_VERSION = MODERN_PROTOCOL_VERSIONS[0];
+/**
+ * Revisions served statelessly, per request (newest first). The list lives in
+ * `@lumibase/contracts` so the stdio server (`@lumibase/mcp-server`) serves
+ * exactly the same ones (#1363).
+ */
+export const MODERN_PROTOCOL_VERSIONS = MCP_MODERN_PROTOCOL_VERSIONS;
+export const LATEST_PROTOCOL_VERSION = MCP_LATEST_PROTOCOL_VERSION;
 
-export const META_PROTOCOL_VERSION = 'io.modelcontextprotocol/protocolVersion';
-export const META_SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
-export const META_SUBSCRIPTION_ID = 'io.modelcontextprotocol/subscriptionId';
+export const META_PROTOCOL_VERSION = MCP_META_PROTOCOL_VERSION;
+export const META_SERVER_INFO = MCP_META_SERVER_INFO;
+export const META_SUBSCRIPTION_ID = MCP_META_SUBSCRIPTION_ID;
 
 // Error codes the 2026-07-28 revision allocates.
-export const HEADER_MISMATCH = -32020;
-export const MISSING_REQUIRED_CLIENT_CAPABILITY = -32021;
-export const UNSUPPORTED_PROTOCOL_VERSION = -32022;
+export const HEADER_MISMATCH = MCP_HEADER_MISMATCH;
+export const MISSING_REQUIRED_CLIENT_CAPABILITY = MCP_MISSING_REQUIRED_CLIENT_CAPABILITY;
+export const UNSUPPORTED_PROTOCOL_VERSION = MCP_UNSUPPORTED_PROTOCOL_VERSION;
 
 /**
  * Cache hints on modern list results (`CacheableResult`). Everything this

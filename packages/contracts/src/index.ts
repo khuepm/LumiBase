@@ -17,3 +17,4 @@ export * from './form-layout/index';
 export * from './security-history';
 export * from './agent-receipts';
 export * from './backend-templates/index';
+export * from './mcp-protocol';

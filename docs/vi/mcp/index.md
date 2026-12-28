@@ -1,12 +1,12 @@
 ---
-version: 33
-lastUpdated: 2026-12-24T01:28:20.126Z
+version: 34
+lastUpdated: 2026-12-26T20:26:55.721Z
 sourceLang: en
-codeVerified: 2026-12-24T01:28:20.126Z
-codeVerifiedHash: 827f135b07ff77be
-codeVerifiedClaims: 58
+codeVerified: 2026-12-26T20:26:55.721Z
+codeVerifiedHash: 84d872920b1519f5
+codeVerifiedClaims: 62
 translatedFrom: en
-sourceHash: 827f135b07ff77be
+sourceHash: 84d872920b1519f5
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -39,7 +39,7 @@ Nguồn: [`apps/cms/src/routes/mcp.ts`](https://github.com/khuepm/lumibase/blob/
   **Nối lại.** Mọi sự kiện có `id`, và luồng chưa có gì để báo sẽ mở đầu bằng một sự kiện `cursor` có `id` và `data` rỗng (client mất kết nối trước notification đầu tiên vẫn nối lại được); lúc yên lặng sau đó chỉ gửi comment giữ kết nối. Id chính là con trỏ mà luồng đã tới (fingerprint của registry + fingerprint của danh sách prompt + mốc cao nhất của run; id được cấp trước khi danh sách prompt được theo dõi vẫn nối lại được, và lấy danh sách prompt hiện tại làm mốc). Kết nối lại với `Last-Event-ID` sẽ tiếp tục từ đó: thay đổi registry hay lần đổi trạng thái run xảy ra lúc mất kết nối được báo khi nối lại. Các trạng thái trung gian không được phát lại — hai lần đổi registry báo một lần, một run báo trạng thái hiện tại — và không mất gì, vì cả hai notification đều có nghĩa "hãy đọc lại". Id bị thiếu, sai định dạng, ở tương lai hoặc cũ hơn 24 giờ sẽ bắt đầu một luồng mới. Id là đầu vào không tin cậy: nó chỉ chọn notification nào của chính người gọi được gửi lại.
 
   **Giới hạn.** Độ trễ là chu kỳ poll 5 giây. Luồng tự đóng sau 5 phút và client nối lại bằng `Last-Event-ID` (`retry:` cho biết khi nào); đó cũng là thời gian dài nhất một luồng còn sống sau khi token bị thu hồi. Mỗi luồng đang mở tốn ba lượt đọc nhỏ mỗi chu kỳ. Mỗi lần poll gửi tối đa 100 lần đổi trạng thái run. Thay đổi nội dung không được đẩy (dùng `cdc_events_read`), resources không thông báo thay đổi, và không request nào được gửi tới client. Thiếu `Accept: text/event-stream` thì trả `406 NOT_ACCEPTABLE`; organization key nhận `405 METHOD_NOT_ALLOWED` (plane organization không có luồng và giữ `listChanged: false`). Server stdio không dùng luồng này.
-- **Protocol versions — dual-era:** endpoint nói revision hiện hành **`2026-07-28`** và các revision legacy `2025-06-18` (mặc định của `initialize`) và `2025-03-26`, trên cùng một URL (`apps/cms/src/services/mcp-protocol.ts`).
+- **Protocol versions — dual-era:** endpoint nói revision hiện hành **`2026-07-28`** và các revision legacy `2025-06-18` (mặc định của `initialize`) và `2025-03-26`, trên cùng một URL (`apps/cms/src/services/mcp-protocol.ts`). Danh sách modern là `MCP_MODERN_PROTOCOL_VERSIONS` trong `packages/contracts/src/mcp-protocol.ts`, stdio server cũng phục vụ đúng danh sách này (#1363), nên hai transport thương lượng cùng một revision modern.
   - **Modern (`2026-07-28`):** không có `initialize`, không có session. Mỗi request mang `_meta["io.modelcontextprotocol/protocolVersion"]` và các header `MCP-Protocol-Version`, `Mcp-Method` và, với `tools/call`, `resources/read` và `prompts/get`, `Mcp-Name` (tên tool hoặc prompt, hoặc URI của resource; chấp nhận `=?base64?…?=`). Header thiếu hoặc không bằng body là `400` với JSON-RPC `-32020` (`HeaderMismatch`), được kiểm trước khi bất cứ thứ gì đọc request; header `MCP-Protocol-Version: 2026-07-28` trên body không có `_meta` đó cũng là mismatch. Phiên bản `_meta` không biết là `400` với `-32022` và `data: { supported: ["2026-07-28"], requested }`; method không biết là `404` với `-32601`. Mọi result mang `resultType: "complete"` và `_meta["io.modelcontextprotocol/serverInfo"]`; `server/discover`, `tools/list`, `prompts/list`, `resources/list` và `resources/templates/list` thêm `ttlMs: 30000` (`60000` cho discover) và `cacheScope: "private"` — mọi danh sách phụ thuộc grant của người gọi — còn `resources/read` thêm `ttlMs: 0`. Revision này không phục vụ `ping`.
   - **Legacy:** request không có `_meta` đó được phục vụ y như trước, kể cả lỗi JSON-RPC trên HTTP `200`. `initialize` luôn chọn legacy.
   - Phân quyền giống nhau ở cả hai era: cùng port, harness, tập capability và backstop. `serverInfo = { name: 'lumibase-mcp', version: <release version> }` — phiên bản của package `@lumibase/cms`, được mỗi release tăng lên (`MCP_SERVER_INFO` trong `apps/cms/src/services/mcp-service.ts`). Server stdio báo phiên bản package của chính nó theo cùng cách.
@@ -89,8 +89,11 @@ Nguồn: [`apps/cms/src/services/tool-registry-service.ts`](https://github.com/k
 
 Nguồn: [`packages/mcp-server/`](https://github.com/khuepm/lumibase/tree/main/packages/mcp-server) (dựng trên `@modelcontextprotocol/sdk`; version lấy ở `package.json` của chính package — không pin lại ở đây để tránh thêm một chỗ trôi lệch).
 
-- **Transport:** Stdio (`StdioServerTransport`). Dành cho tích hợp editor cục bộ.
-- **Entry:** `packages/mcp-server/src/index.ts` — `new McpServer({ name: 'lumibase', ... })`, đăng ký collection/field/item tools, `connect(StdioServerTransport)`.
+- **Transport:** Stdio (`StdioServerTransport`), bọc trong `DualEraTransport` (`packages/mcp-server/src/dual-era.ts`). Dành cho tích hợp editor cục bộ.
+- **Protocol versions — dual-era (#1363):** cùng revision modern với HTTP endpoint, **`2026-07-28`** (`MCP_MODERN_PROTOCOL_VERSIONS` từ `@lumibase/contracts`), song song với các revision dựa trên `initialize` của SDK.
+  - **Modern:** request có `_meta["io.modelcontextprotocol/protocolVersion"]` là `2026-07-28` được phục vụ stateless, không cần `initialize`: handler của chính SDK trả lời và result được thêm `resultType: "complete"` cùng `_meta["io.modelcontextprotocol/serverInfo"]`; `server/discover`, `tools/list`, `prompts/list`, `resources/list` và `resources/templates/list` thêm `ttlMs` (`60000` cho discover, `30000` cho list) và `cacheScope: "private"`, `resources/read` thêm `ttlMs: 0`. `server/discover` trả `supportedVersions: ["2026-07-28"]` và capabilities SDK báo, với mọi `listChanged` đặt `false` và không có `logging`, nên probe của client dual-era thành công. Version `_meta` khác nhận `-32022` với `data: { supported: ["2026-07-28"], requested }`. `ping`, `logging/setLevel` và `subscriptions/listen` trả `-32601` (hai cái đầu bị revision bỏ; stdio không có subscription). Cho đến khi client mở một legacy session, server không gửi notification list-changed nào và không gửi request server-to-client; `notifications/progress` và `notifications/message` của một request modern đang chạy vẫn đi qua.
+  - **Legacy:** `initialize` được SDK trả lời đúng như trước (thương lượng `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` hoặc `2024-10-07`, mặc định `2025-11-25`), và từ đó process cũng gửi notification list-changed kiểu legacy.
+- **Entry:** `packages/mcp-server/src/index.ts` — `new McpServer({ name: 'lumibase', ... })`, đăng ký collection/field/item tools, `connect(new DualEraTransport(new StdioServerTransport(), …))`.
 - **Client:** `LumiBaseClient` — HTTP tới `/api/v1` với Bearer token + site header.
 - **Config:** [`docs/en/agent-setup/mcp-config.json`](https://docs.lumibase.dev/en/agent-setup/mcp-config.json) — env `LUMIBASE_URL`, `LUMIBASE_SITE_ID`, `LUMIBASE_TOKEN`.
 - **Thông tin xác thực nào dùng được tool nào:** API key (`lbk_`) tới được nội dung, tệp, tìm kiếm và các route phân phối khác mà policy của nó cho phép, nhưng không tới được các route quản trị của Studio (`STUDIO_ACCESS_PATH_PREFIXES` trong `apps/cms/src/middleware/studio-access.ts`). Các tool dựa trên những route đó (collection và field, relation, role và policy, setting, preset, webhook, extension) trả `403 APP_ACCESS_DENIED` cho key của site, bất kể role. Với các tool này, đặt `LUMIBASE_TOKEN` là token phiên của một người dùng có role được vào Studio, hoặc dùng endpoint HTTP ở mục 1, nơi các tool schema có quản trị (`listCollections`, `getCollection`, `listRelations`, …) chấp nhận key của site. Đọc dữ liệu quản trị (thành viên, role và policy, API key, setting, webhook, bản dịch, extension, flow, team, CDC) thì trên endpoint đó cũng cần phiên của một site admin hoặc organization key.
@@ -196,6 +199,8 @@ Versioning **không** nằm ở stdio server. Nó được phơi bày dưới d�
 | HTTP endpoint + gating | `apps/cms/src/routes/mcp.ts` |
 | JSON-RPC adapter + protocol versions | `apps/cms/src/services/mcp-service.ts` |
 | Protocol eras, header validation, HTTP status | `apps/cms/src/services/mcp-protocol.ts` |
+| Version protocol modern dùng chung cho hai transport | `packages/contracts/src/mcp-protocol.ts` |
+| Transport dual-era của stdio | `packages/mcp-server/src/dual-era.ts` |
 | URI resource `lumibase://` → skill đọc | `apps/cms/src/services/mcp-resources.ts` |
 | Luồng sự kiện: con trỏ, fingerprint, tiến độ run | `apps/cms/src/services/mcp-stream.ts` |
 | Tool registry + risk/rate policy | `apps/cms/src/services/tool-registry-service.ts` |

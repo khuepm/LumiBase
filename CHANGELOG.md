@@ -9,6 +9,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+### Added
+- **The stdio MCP server speaks the 2026-07-28 revision, like the HTTP endpoint.** `@lumibase/mcp-server` is now
+  dual-era: a request that carries `_meta["io.modelcontextprotocol/protocolVersion"]: "2026-07-28"` is served
+  statelessly, with no `initialize` (results carry `resultType`, `serverInfo` and the `ttlMs` / `cacheScope` hints),
+  and `server/discover` answers the stdio backward-compatibility probe. Another `_meta` version gets `-32022` with the
+  supported list. Clients that open with `initialize` are served exactly as before. Both transports read the modern
+  version list from `@lumibase/contracts` (`MCP_MODERN_PROTOCOL_VERSIONS`), so they cannot drift apart again (#1363).
+
 ### Fixed
 - **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
   seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
