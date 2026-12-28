@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-26T20:16:17.906Z",
+  "generatedAt": "2026-12-28T01:22:58.327Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,8 +8,8 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 237,
-    "planned": 4
+    "upToDate": 239,
+    "planned": 2
   },
   "actions": [
     {
@@ -194,13 +194,13 @@
     },
     {
       "rel": "api/hono-api-spec.md",
-      "type": "translate",
-      "reason": "source changed since last sync",
+      "type": "up-to-date",
+      "reason": "in sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "en",
       "targetLocale": "vi",
-      "willTranslate": true,
+      "willTranslate": false,
       "preservedTo": null,
       "missingPlaceholders": 0
     },
@@ -962,13 +962,13 @@
     },
     {
       "rel": "data-model.md",
-      "type": "translate",
-      "reason": "source changed since last sync",
+      "type": "up-to-date",
+      "reason": "in sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "en",
       "targetLocale": "vi",
-      "willTranslate": true,
+      "willTranslate": false,
       "preservedTo": null,
       "missingPlaceholders": 0
     },

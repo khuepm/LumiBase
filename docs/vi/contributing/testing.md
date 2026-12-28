@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 4
-lastUpdated: 2026-09-08T21:00:34.356Z
+version: 5
+lastUpdated: 2026-12-27T17:33:46.024Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 4575c3d9c04845cc
+sourceHash: 71aa14aebdef8cb0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-09-10T19:51:39.334Z
-codeVerifiedHash: 4575c3d9c04845cc
+codeVerified: 2026-12-27T17:33:46.024Z
+codeVerifiedHash: 71aa14aebdef8cb0
 codeVerifiedClaims: 10
 ---
 
@@ -216,7 +216,7 @@ DATABASE_URL="postgres://lumibase:lumibase_dev@localhost:5433/lumibase" \
 ### KHÔNG test cái gì
 
 - Bản thân Drizzle ORM (tin tưởng thư viện)
-- Logto JWT validation (tin tưởng thư viện)
+- Việc kiểm chữ ký JWT bên trong `jose` (tin tưởng thư viện)
 - CSS styles (visual regression test nằm ngoài phạm vi)
 
 ### Mocking patterns

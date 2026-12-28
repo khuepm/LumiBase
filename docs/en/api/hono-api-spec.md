@@ -1,10 +1,10 @@
 ---
-version: 108
-lastUpdated: 2026-12-23T18:59:38.115Z
+version: 109
+lastUpdated: 2026-12-27T17:33:39.126Z
 sourceLang: en
-contentHash: 1647a7663169eac0
-codeVerified: 2026-12-23T18:59:38.115Z
-codeVerifiedHash: 1647a7663169eac0
+contentHash: 2ac2fb325f8c8491
+codeVerified: 2026-12-27T17:33:39.126Z
+codeVerifiedHash: 2ac2fb325f8c8491
 codeVerifiedClaims: 958
 ---
 
@@ -226,7 +226,7 @@ GET /api/v1/items/articles?filter={"status":{"_eq":"published"}}
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `POST` | `/api/v1/auth/login` | public | Exchange Logto auth code or username/password for an access JWT + rotating refresh token |
+| `POST` | `/api/v1/auth/login` | public | Exchange email + password for an access JWT + rotating refresh token (or an MFA challenge when a second factor is required) |
 | `POST` | `/api/v1/auth/register` | public | Self-service subscriber sign-up (generic 202, anti-enumeration, rate-limited) |
 | `POST` | `/api/v1/auth/verify-email` | public | Activate a self-service account from the emailed token |
 | `POST` | `/api/v1/auth/resend-verification` | public | Re-send the activation email (generic 202, rate-limited) |

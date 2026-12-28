@@ -1,13 +1,13 @@
 ---
-version: 57
-lastUpdated: 2026-12-26T17:50:34.726Z
+version: 58
+lastUpdated: 2026-12-28T01:26:14.537Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2ed7bc5bc7ec7122
+sourceHash: d736bf7abdcaa77e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-26T17:50:34.726Z
-codeVerifiedHash: 2ed7bc5bc7ec7122
+codeVerified: 2026-12-28T01:26:14.537Z
+codeVerifiedHash: d736bf7abdcaa77e
 codeVerifiedClaims: 22
 ---
 
@@ -81,7 +81,7 @@ Migration nằm ở `packages/database/migrations/` và `packages/database/drizz
 |---|---|---|
 | `id` | text PK | nanoid |
 | `poolId` | text NOT NULL | FK `identity_pools`, mặc định `'__default__'` (migration `0080`). Không thể thay đổi (trigger `users_pool_immutable_trg`). |
-| `logtoId` | text unique | OIDC subject |
+| `externalId` | text, duy nhất theo pool | Subject từ issuer OIDC bên ngoài hoặc SCIM client; giá trị tạm `shadow_…` cho tài khoản được mời; null với tài khoản chỉ đăng nhập bằng LumiBase |
 | `email`, `firstName`, `lastName`, `avatar` | text |
 | `status` | text | `active`/`invited`/`suspended` |
 | `language`, `theme`, `tfa` | jsonb | preferences |

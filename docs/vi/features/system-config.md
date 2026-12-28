@@ -1,8 +1,11 @@
 ---
-version: 2
-lastUpdated: 2026-12-19T08:03:35.009Z
+version: 3
+lastUpdated: 2026-12-27T17:33:48.638Z
 sourceLang: vi
-contentHash: 2f8310121c0953ce
+contentHash: 34c04d805e7aeb23
+codeVerified: 2026-12-27T17:33:48.638Z
+codeVerifiedHash: 34c04d805e7aeb23
+codeVerifiedClaims: 2
 ---
 
 # System Configuration
@@ -11,7 +14,7 @@ contentHash: 2f8310121c0953ce
 
 ## 1. Scopes & precedence
 
-1. **System (env)** — bí mật, không edit qua UI (DB URL, Logto secret, R2 keys).
+1. **System (env)** — bí mật, không edit qua UI (DB URL, `JWT_SECRET`, R2 keys).
 2. **Site (settings table)** — admin edit qua Studio: branding, locales, modules enabled, default role, security policies.
 3. **User (users.preferences)** — theme, language, default presets.
 

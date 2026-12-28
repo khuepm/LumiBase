@@ -1,14 +1,14 @@
 ---
 title: Next.js Quickstart — Hiển thị nội dung LumiBase
-version: 7
-lastUpdated: 2026-09-22T06:53:17.699Z
+version: 8
+lastUpdated: 2026-12-27T17:33:50.070Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e3c2d3b0631fe9b9
+sourceHash: b821ddfd365d5c03
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-09-22T06:53:17.699Z
-codeVerifiedHash: e3c2d3b0631fe9b9
+codeVerified: 2026-12-27T17:33:50.070Z
+codeVerifiedHash: b821ddfd365d5c03
 codeVerifiedClaims: 26
 ---
 
@@ -105,7 +105,7 @@ cd lumibase
 
 pnpm install
 
-# Backing services: PostgreSQL, Redis, MeiliSearch, Logto
+# Backing services: PostgreSQL, Redis, MeiliSearch, RustFS
 docker compose -f docker/docker-compose.yml up -d
 
 # Database migrations

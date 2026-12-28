@@ -47,7 +47,7 @@ LumiBase is an edge-native headless CMS currently tightly coupled to Cloudflare 
 1. THE Production_Image SHALL use a multi-stage build with a build stage (Node.js 20+, pnpm) and a runtime stage (Node.js 20 slim).
 2. THE Production_Image SHALL include only production dependencies and compiled output in the final stage.
 3. THE Production_Image SHALL expose port 3000 for the CMS_API HTTP server.
-4. THE Production_Image SHALL accept configuration via environment variables: `DATABASE_URL`, `REDIS_URL`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `LOGTO_ISSUER`, `LOGTO_AUDIENCE`, `ENCRYPTION_KEY`.
+4. THE Production_Image SHALL accept configuration via environment variables: `DATABASE_URL`, `REDIS_URL`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `JWT_SECRET`, `ENCRYPTION_KEY`.
 5. THE Production_Image SHALL run the CMS_API process as a non-root user.
 6. WHEN the container starts, THE Production_Image SHALL run database migrations automatically before starting the HTTP server.
 7. THE Production_Image SHALL include a `/health` endpoint that returns HTTP 200 when the service is ready.

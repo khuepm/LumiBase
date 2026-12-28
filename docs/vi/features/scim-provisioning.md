@@ -1,10 +1,10 @@
 ---
-version: 1
-lastUpdated: 2026-07-25T08:19:21.531Z
+version: 2
+lastUpdated: 2026-12-27T17:33:48.368Z
 sourceLang: vi
-contentHash: 5bfafd0745c87140
-codeVerified: 2026-07-25T08:19:21.531Z
-codeVerifiedHash: 5bfafd0745c87140
+contentHash: 5b68269bebd8c5f7
+codeVerified: 2026-12-27T17:33:48.368Z
+codeVerifiedHash: 5b68269bebd8c5f7
 codeVerifiedClaims: 8
 ---
 
@@ -34,12 +34,12 @@ Implementation: `apps/cms/src/routes/scim.ts`.
 
 ## Auth & Security (Token Rotation)
 
-SCIM **không dùng** Logto JWT pipeline để xác thực trực tiếp của người dùng. Thay vào đó, nó sử dụng Bearer tokens riêng:
+SCIM **không dùng** session JWT của người dùng để xác thực. Thay vào đó, nó sử dụng Bearer tokens riêng:
 - **Lưu trữ bảo mật**: Token thực tế được băm bằng thuật toán **SHA-256** trước khi lưu vào bảng `scim_tokens`. Plaintext token chỉ hiển thị duy nhất **một lần** khi tạo mới.
 - **Rotation (Xoay vòng Token)**: Hỗ trợ tạo mới token và thu hồi (revoke) token cũ. Khi rotate, token cũ sẽ có một khoảng thời gian chờ (grace period) là **24 giờ** trước khi hết hạn hoàn toàn, đảm bảo dịch vụ không bị gián đoạn.
 - **Audit Logging**: Tất cả mọi hoạt động thay đổi cấu hình SCIM (tạo user, sửa group, xóa...) đều được tự động ghi nhận vào bảng nhật ký `activity` kèm nhãn (label) của token thực hiện.
 
-### Các API quản lý SCIM Token (yêu cầu Logto JWT):
+### Các API quản lý SCIM Token (yêu cầu admin của site đã đăng nhập):
 - `POST /api/v1/scim-tokens`: Sinh token mới (trả về plaintext một lần duy nhất).
 - `GET /api/v1/scim-tokens`: Danh sách token đã phát hành (mã hóa một phần, chỉ trả metadata).
 - `DELETE /api/v1/scim-tokens/:id`: Thu hồi token ngay lập tức.

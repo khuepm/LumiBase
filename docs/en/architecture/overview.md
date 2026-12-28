@@ -1,14 +1,14 @@
 ---
-version: 3
-lastUpdated: 2026-10-17T16:36:17.354Z
+version: 4
+lastUpdated: 2026-12-27T17:33:45.570Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 0d8d73675bbebcf8
+sourceHash: 1a16a8a667e42216
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-17T16:36:17.354Z
-codeVerifiedHash: 0d8d73675bbebcf8
-codeVerifiedClaims: 2
+codeVerified: 2026-12-27T17:33:45.570Z
+codeVerifiedHash: 1a16a8a667e42216
+codeVerifiedClaims: 4
 ---
 
 # Architecture Overview
@@ -32,7 +32,7 @@ codeVerifiedClaims: 2
 │     • src/serve.ts  → Node.js / Docker (@hono/node-server)       │
 │                                                                  │
 │ Routers:                                                         │
-│   /auth            (Logto OIDC)                                  │
+│   /auth            (built-in sign-in, session JWT)               │
 │   /collections /fields /relations  (schema admin)                │
 │   /items/:collection                (CRUD content)               │
 │   /typegen                          (TS types from schema)       │
@@ -190,11 +190,11 @@ See [features/runtime-abstraction.md](../features/runtime-abstraction.md) for de
 
 ## 7. Security
 
-- Logto JWT validated at the edge (JWKS cached via `CacheProvider`).
+- The CMS signs users in itself and issues the session JWT (HS256 over `JWT_SECRET`, or ES256 with a token signing key); `withAuth()` verifies it on every request. Cloudflare Access assertions, API keys and JWTs from an external issuer the site trusts (verified against its JWKS) are accepted too.
 - CSRF for Studio (same-origin + token).
 - Per-field encryption (AES-GCM, key in a Workers Secret or env var) for fields flagged `sensitive: true`.
 - Extensions run in an **isolated module** (dynamic import from R2/S3), constrained by the capability manifest. Marketplace bundles must have a valid ed25519/RSA-PSS signature.
-- A separate SCIM token (`SCIM_TOKEN` env), not using the Logto JWT pipeline.
+- A separate SCIM bearer token (stored as a hash in `scim_tokens`), never a user session JWT.
 - AI HITL: dangerous skills (capability `schema:write` or a name starting with `delete`) must go through `ai_approvals`; the Agent Harness extends this same principle to plan/tool/artifact approval.
 
 ## 8. Observability

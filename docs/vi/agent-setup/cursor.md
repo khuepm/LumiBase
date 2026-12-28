@@ -1,13 +1,13 @@
 ---
-version: 5
-lastUpdated: 2026-10-10T04:59:29.301Z
+version: 6
+lastUpdated: 2026-12-27T17:33:38.008Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 243e88fc3a70efd2
+sourceHash: f751c7c0bda0b69d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-10-13T19:22:00.797Z
-codeVerifiedHash: 243e88fc3a70efd2
+codeVerified: 2026-12-27T17:33:38.008Z
+codeVerifiedHash: f751c7c0bda0b69d
 codeVerifiedClaims: 4
 ---
 
@@ -49,7 +49,7 @@ You are working on LumiBase, an Edge-native Headless CMS built on Hono.js + Post
 - Frontend: React + Vite + TanStack Router (apps/studio)
 - Database: PostgreSQL with Drizzle ORM (packages/database)
 - Runtime abstraction: @lumibase/runtime (CacheProvider, StorageProvider, etc.)
-- Auth: Logto (OIDC, multi-tenant)
+- Auth: built into apps/cms (password, passkey, magic link, social login, TOTP; session JWT signed with JWT_SECRET)
 
 ## Strict rules
 - IDs: Use NanoID or UUIDv7. Never auto-increment.
