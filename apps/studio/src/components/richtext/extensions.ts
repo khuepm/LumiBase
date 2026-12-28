@@ -1,5 +1,6 @@
 import { Mark, Node, mergeAttributes } from '@tiptap/core';
 import { Table } from '@tiptap/extension-table';
+import { createEmbedNodeView } from './embed-preview';
 
 /**
  * Editor nodes for the parts of the portable model StarterKit does not cover
@@ -58,6 +59,10 @@ export const LbEmbed = Node.create({
       refLabel({ ...node.attrs, ...HTMLAttributes }),
     ];
   },
+  // Editor-only preview card (#1367); `renderHTML` above stays the copy/paste form.
+  addNodeView() {
+    return ({ editor, node }) => createEmbedNodeView(editor, node, false);
+  },
 });
 
 /** Inline embed (`{ type: 'embed' }` inside a paragraph). */
@@ -78,6 +83,9 @@ export const LbInlineEmbed = Node.create({
   },
   renderHTML({ node }) {
     return ['span', mergeAttributes(refHtmlAttrs(node.attrs), { class: 'lb-rt-inline-embed' }), refLabel(node.attrs)];
+  },
+  addNodeView() {
+    return ({ editor, node }) => createEmbedNodeView(editor, node, true);
   },
 });
 

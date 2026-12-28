@@ -9,6 +9,14 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+### Added
+- **Studio: rich-text embeds show a preview.** Embedded files and items in the rich-text editor now appear as cards
+  with a thumbnail, title and status (collection and status for items, MIME type for files) instead of a text label.
+  Previews load through the Studio API client and are cached per editor. A target the reader may not open shows "You
+  do not have access to this content.", a deleted target shows "Not found — it may have been deleted."; neither shows
+  anything beyond the stored reference. The stored document, copy/paste HTML and delivery are unchanged, and the card
+  is still selected, deleted and undone as one unit, with an accessible name (#1367).
+
 ### Fixed
 - **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
   seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
