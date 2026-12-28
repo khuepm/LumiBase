@@ -10,6 +10,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ## [Unreleased]
 
 ### Fixed
+- **Schema writes no longer slip into a backend template install.** A collection, field or relation written while a
+  template was being installed could commit between the install's schema re-check and its commit. The install then
+  landed on a schema it was not approved for. A clashing collection name failed with a raw `500` instead of `409`, and
+  a field write on a collection the template was creating got `404`. Schema writes now wait for the install to commit
+  and run against its result. They still run alongside each other (#1366).
 - **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
   seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
   could arrive reversed; on a database whose time zone is not UTC events arrived hours late. A subscription that had

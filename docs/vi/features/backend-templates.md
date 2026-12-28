@@ -1,13 +1,13 @@
 ---
-version: 11
-lastUpdated: 2026-12-17T04:39:18.562Z
+version: 12
+lastUpdated: 2026-12-26T20:32:18.556Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ca1e0ad9c7d3fdd0
+sourceHash: 6da3cd4a680f9eeb
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T04:39:18.562Z
-codeVerifiedHash: ca1e0ad9c7d3fdd0
+codeVerified: 2026-12-26T20:32:18.556Z
+codeVerifiedHash: 6da3cd4a680f9eeb
 codeVerifiedClaims: 30
 ---
 
@@ -275,8 +275,11 @@ address của revision nguồn; bản chụp được lưu có `snapshotDigest` 
   một transaction cơ sở dữ liệu, hoặc không cái nào được commit. Runtime không
   có transaction bị từ chối (`422 INCOMPATIBLE_RUNTIME`); không có đường lui
   ghi dở dang.
-- **Kiểm tra lại dưới khoá.** Một khoá theo site xếp tuần tự các lần cài. Dưới
-  khoá đó, plan phải còn mở và chưa hết hạn, schema đích phải khớp fingerprint
+- **Kiểm tra lại dưới khoá.** Một khoá theo site xếp tuần tự các lần cài. Các
+  lần ghi schema thông thường (collection, field, relation, form layout, schema
+  apply) giữ cùng khoá đó ở chế độ dùng chung, nên vẫn chạy song song với nhau
+  nhưng không bao giờ commit giữa lúc đang cài: một lần ghi gửi tới trong lúc đó
+  chờ đến khi bản cài commit hoặc rollback, rồi chạy trên kết quả. Dưới khoá đó, plan phải còn mở và chưa hết hạn, schema đích phải khớp fingerprint
   của plan, bản chụp được lưu phải vẫn khớp `snapshotDigest`, và người gọi phải
   vẫn là site admin. Template lấy từ catalog riêng của site khác còn cần người
   gọi vẫn là admin của site nguồn đó (nếu không là `403 FORBIDDEN`, và plan bị

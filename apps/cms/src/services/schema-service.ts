@@ -30,6 +30,7 @@ import { invalidateDeliverTag } from './content-invalidation';
 import { blocksFieldConfigProblems } from './blocks';
 import { isProtectedField, purgeCoEditDocumentsOfField } from './coedit-purge';
 import { bumpSchemaVersion } from './schema-version';
+import { DeferredSchemaEffects, canTakeSchemaWriteLock, schemaWriteLockSql } from './schema-write-lock';
 import { AuditLogger } from '../modules/audit/logger';
 import { OutboxWriter, type OutboxActor } from '../modules/cdc/change-feed';
 import { CDC_DISPATCH_QUEUE } from '../modules/cdc/change-feed/dispatcher';
@@ -410,8 +411,51 @@ export interface SchemaServiceDeps {
   negativeCacheTtl?: number;
 }
 
+/** Services bound to a transaction that already holds the schema write lock (#1366). */
+const SCHEMA_LOCK_HELD = new WeakSet<SchemaService>();
+
 export class SchemaService {
   constructor(private readonly deps: SchemaServiceDeps) {}
+
+  /**
+   * #1366: whether a write may run as is — this service is already bound to a
+   * transaction holding the schema write lock, or the driver cannot take it
+   * (D1/mock adapters without transactions).
+   */
+  private holdsSchemaLock(): boolean {
+    return SCHEMA_LOCK_HELD.has(this) || !canTakeSchemaWriteLock(this.deps.db);
+  }
+
+  /** Run a schema write as is when the lock is held (or cannot be taken), else under it. */
+  private schemaWrite<T>(op: (locked: SchemaService) => Promise<T>): Promise<T> {
+    return this.holdsSchemaLock() ? op(this) : this.underSchemaLock(op);
+  }
+
+  /**
+   * Run a schema write in a transaction holding the per-site schema write lock
+   * SHARED (`schema-write-lock.ts`): writes stay concurrent with each other but
+   * never commit inside a template install, which holds it exclusively. Inside
+   * an outer transaction (the installer's) drizzle nests a savepoint and the
+   * lock is re-entrant. Cache invalidations are replayed once the transaction
+   * ends and queue nudges wait for its commit.
+   */
+  private async underSchemaLock<T>(op: (locked: SchemaService) => Promise<T>): Promise<T> {
+    const effects = new DeferredSchemaEffects(this.deps.cache, this.deps.queue);
+    const db = this.deps.db as Database & { transaction: <R>(callback: (tx: Database) => Promise<R>) => Promise<R> };
+    let committed = false;
+    try {
+      const result = await db.transaction(async (tx) => {
+        await tx.execute(schemaWriteLockSql(this.deps.siteId, 'shared'));
+        const locked = new SchemaService({ ...this.deps, db: tx, cache: effects.cache, queue: effects.queue });
+        SCHEMA_LOCK_HELD.add(locked);
+        return op(locked);
+      });
+      committed = true;
+      return result;
+    } finally {
+      await effects.settle(committed);
+    }
+  }
 
   private outboxWriter: OutboxWriter | null = null;
   private schemaSwr: SwrCache<CompiledCollection | null> | null = null;
@@ -509,6 +553,10 @@ export class SchemaService {
     );
     // A brand-new collection has no fields yet, so only an empty layout fits.
     assertMetaFormLayout(input.meta, []);
+    return this.schemaWrite((locked) => locked.createCollectionLocked(input));
+  }
+
+  private async createCollectionLocked(input: CollectionInput) {
     const existing = await this.getCollection(input.name);
     if (existing) {
       throw new SchemaServiceError(
@@ -542,6 +590,10 @@ export class SchemaService {
     if (patch.name !== undefined && patch.name !== name) {
       ensureName(patch.name, 'collection');
     }
+    return this.schemaWrite((locked) => locked.updateCollectionLocked(name, patch));
+  }
+
+  private async updateCollectionLocked(name: string, patch: Partial<CollectionInput>) {
     const current = await this.getCollection(name);
     if (!current) {
       throw new SchemaServiceError('NOT_FOUND', `Collection "${name}" not found.`, 404);
@@ -572,6 +624,10 @@ export class SchemaService {
   }
 
   async deleteCollection(name: string) {
+    return this.schemaWrite((locked) => locked.deleteCollectionLocked(name));
+  }
+
+  private async deleteCollectionLocked(name: string) {
     const current = await this.getCollection(name);
     if (!current) {
       throw new SchemaServiceError('NOT_FOUND', `Collection "${name}" not found.`, 404);
@@ -623,6 +679,10 @@ export class SchemaService {
    * with every other meta key preserved.
    */
   async setFormLayout(collectionName: string, layout: unknown): Promise<FormLayout | null> {
+    return this.schemaWrite((locked) => locked.setFormLayoutLocked(collectionName, layout));
+  }
+
+  private async setFormLayoutLocked(collectionName: string, layout: unknown): Promise<FormLayout | null> {
     const collection = await this.getCollection(collectionName);
     if (!collection) {
       throw new SchemaServiceError('NOT_FOUND', `Collection "${collectionName}" not found.`, 404);
@@ -701,6 +761,10 @@ export class SchemaService {
     });
     assertZonedDateTimeOptions(input.type, input.options);
     assertBlocksFieldConfig(input);
+    return this.schemaWrite((locked) => locked.createFieldLocked(collectionName, input));
+  }
+
+  private async createFieldLocked(collectionName: string, input: FieldInput) {
     const collection = await this.getCollection(collectionName);
     if (!collection) {
       throw new SchemaServiceError('NOT_FOUND', `Collection "${collectionName}" not found.`, 404);
@@ -726,6 +790,10 @@ export class SchemaService {
   }
 
   async updateField(collectionName: string, fieldName: string, input: Partial<FieldInput> & { name?: string }) {
+    return this.schemaWrite((locked) => locked.updateFieldLocked(collectionName, fieldName, input));
+  }
+
+  private async updateFieldLocked(collectionName: string, fieldName: string, input: Partial<FieldInput> & { name?: string }) {
     const collection = await this.getCollection(collectionName);
     if (!collection) {
       throw new SchemaServiceError('NOT_FOUND', `Collection "${collectionName}" not found.`, 404);
@@ -853,6 +921,10 @@ export class SchemaService {
   async renameField(collectionName: string, fieldName: string, input: FieldInput) {
     ensureName(fieldName, 'field');
     ensureName(input.name, 'field');
+    return this.schemaWrite((locked) => locked.renameFieldLocked(collectionName, fieldName, input));
+  }
+
+  private async renameFieldLocked(collectionName: string, fieldName: string, input: FieldInput) {
     const collection = await this.getCollection(collectionName);
     if (!collection) {
       throw new SchemaServiceError('NOT_FOUND', `Collection "${collectionName}" not found.`, 404);
@@ -924,6 +996,10 @@ export class SchemaService {
   }
 
   async deleteField(collectionName: string, fieldName: string, options: FieldDeleteOptions = {}) {
+    return this.schemaWrite((locked) => locked.deleteFieldLocked(collectionName, fieldName, options));
+  }
+
+  private async deleteFieldLocked(collectionName: string, fieldName: string, options: FieldDeleteOptions) {
     const collection = await this.getCollection(collectionName);
     if (!collection) {
       throw new SchemaServiceError('NOT_FOUND', `Collection "${collectionName}" not found.`, 404);
@@ -1140,6 +1216,10 @@ export class SchemaService {
   }
 
   async createRelation(input: RelationInput) {
+    return this.schemaWrite((locked) => locked.createRelationLocked(input));
+  }
+
+  private async createRelationLocked(input: RelationInput) {
     const { db, siteId } = this.deps;
     const normalized = normalizeRelationInput(input);
     await this.validateRelationInput(normalized);
@@ -1155,6 +1235,10 @@ export class SchemaService {
   }
 
   async deleteRelation(id: string) {
+    return this.schemaWrite((locked) => locked.deleteRelationLocked(id));
+  }
+
+  private async deleteRelationLocked(id: string) {
     const { db, siteId } = this.deps;
     const [existing] = await db
       .select()
@@ -1259,9 +1343,12 @@ export class SchemaService {
       transaction?: <T>(callback: (tx: Database) => Promise<T>) => Promise<T>;
     };
     const run = async (db: Database) => {
+      // #1366: serialise with template installs like every other schema write.
+      if (db !== this.deps.db) await db.execute(schemaWriteLockSql(this.deps.siteId, 'shared'));
       const service = db === this.deps.db
         ? this
         : new SchemaService({ ...this.deps, db, cache: undefined, events: undefined });
+      if (service !== this) SCHEMA_LOCK_HELD.add(service);
       return service.applySchemaUpdate(name, input);
     };
 
