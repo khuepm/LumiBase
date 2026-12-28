@@ -359,16 +359,25 @@ export class McpService {
     }
   }
 
-  /** `ServerCapabilities`, the same for `initialize` and `server/discover`. */
-  private serverCapabilities(): Record<string, unknown> {
+  /**
+   * `ServerCapabilities` of `initialize` (legacy) and `server/discover`
+   * (modern). They differ in one flag: `resources.subscribe` is modern only,
+   * because resource subscriptions are a `subscriptions/listen` filter
+   * (#1363); the legacy `resources/subscribe` needs a session this stateless
+   * endpoint does not have, so it is not served.
+   */
+  private serverCapabilities(era: 'legacy' | 'modern' = 'legacy'): Record<string, unknown> {
     // Legacy announces list changes on the GET stream, modern on a
     // `subscriptions/listen` stream (#347); both exist on the site plane only.
     const listChanged = this.context.stream === true;
     return {
       tools: { listChanged },
-      // The stream also watches the caller's prompt list (#345).
+      // The stream also watches the caller's prompt list (#345) and resource
+      // list (#1363).
       ...(this.port.listPrompts ? { prompts: { listChanged } } : {}),
-      ...(this.port.listResources ? { resources: { listChanged: false } } : {}),
+      ...(this.port.listResources
+        ? { resources: { listChanged, ...(era === 'modern' && listChanged ? { subscribe: true } : {}) } }
+        : {}),
     };
   }
 
@@ -383,7 +392,7 @@ export class McpService {
         if (era !== 'modern') throw new McpProtocolError(METHOD_NOT_FOUND, `Method not supported: ${request.method}`);
         return {
           supportedVersions: [...MODERN_PROTOCOL_VERSIONS],
-          capabilities: this.serverCapabilities(),
+          capabilities: this.serverCapabilities('modern'),
         };
       }
       case 'initialize': {

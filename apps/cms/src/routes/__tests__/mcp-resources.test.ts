@@ -75,10 +75,10 @@ describe('MCP lumibase:// resources', () => {
     harnessExecute.mockResolvedValue({ status: 'executed', data: { item: { id: 'i1', data: { title: 'Hello' } } } });
   });
 
-  it('initialize advertises the resources capability', async () => {
+  it('initialize advertises the resources capability, with list changes on the site plane (#1363)', async () => {
     const { body } = await call('initialize');
     const result = body.result as { capabilities: Record<string, unknown> };
-    expect(result.capabilities.resources).toEqual({ listChanged: false });
+    expect(result.capabilities.resources).toEqual({ listChanged: true });
   });
 
   it('resources/read on an item URI runs getItem through the harness with the token capabilities', async () => {
@@ -158,7 +158,8 @@ describe('MCP resources on the 2026-07-28 revision', () => {
     expect(status).toBe(200);
     const result = body.result as Record<string, unknown>;
     expect(result.supportedVersions).toEqual(['2026-07-28']);
-    expect((result.capabilities as Record<string, unknown>).resources).toEqual({ listChanged: false });
+    // `subscribe` is modern only: resource subscriptions are a subscriptions/listen filter (#1363).
+    expect((result.capabilities as Record<string, unknown>).resources).toEqual({ listChanged: true, subscribe: true });
     expect(result).toMatchObject({ resultType: 'complete', cacheScope: 'private', ttlMs: expect.any(Number) });
     expect((result._meta as Record<string, unknown>)['io.modelcontextprotocol/serverInfo']).toMatchObject({ name: 'lumibase-mcp' });
   });

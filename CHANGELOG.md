@@ -9,6 +9,21 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+### Added
+- **MCP clients can subscribe to resources (2026-07-28).** `subscriptions/listen` honours `resourceSubscriptions`: the
+  acknowledgement lists the requested `lumibase://` URIs the caller may read (at most 25), and
+  `notifications/resources/updated` follows when what the caller reads there changes. Every poll reads each URI with the
+  caller's own grant (capability, the site's tool switch, row rule and field mask), so a change to a field masked for
+  the caller, a row it cannot read or another site's resource is never reported. `server/discover` reports
+  `resources.subscribe: true`. The legacy `resources/subscribe` is not served: the revision replaced it, and it needs a
+  session this endpoint does not keep (#1363).
+- **MCP clients hear when the resource list changes.** `POST /api/v1/mcp` now advertises `resources: { listChanged: true }`
+  on the site plane and sends `notifications/resources/list_changed` when the resources a caller is offered change —
+  a collection added, removed or renamed, an extension resource added or removed, or the caller gaining or losing the
+  capability a resource needs. Legacy clients get it on the `GET` event stream, 2026-07-28 clients by asking for
+  `resourcesListChanged` in `subscriptions/listen`. The stream's `Last-Event-ID` cursor moves to version 3; ids issued
+  before still resume (#1363).
+
 ### Fixed
 - **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
   seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
