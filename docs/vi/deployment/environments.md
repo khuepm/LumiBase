@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-12T11:11:26.478Z
+version: 2
+lastUpdated: 2026-12-27T17:33:48.079Z
 translatedFrom: en
-sourceHash: 1f03884272273f95
+sourceHash: 317e79694620b13e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-12T11:11:26.478Z
-codeVerifiedHash: 1f03884272273f95
+codeVerified: 2026-12-27T17:33:48.079Z
+codeVerifiedHash: 317e79694620b13e
 codeVerifiedClaims: 28
 ---
 
@@ -53,8 +53,8 @@ pnpm dev
 CMS lắng nghe ở `http://localhost:1989` và Studio ở
 `http://localhost:2026`. Xem [Local development](./local-development.md).
 
-- `LUMIBASE_DEV_AUTH=true` bỏ qua identity provider bên ngoài. Biến này chỉ
-  dành cho môi trường này.
+- `LUMIBASE_DEV_AUTH=true` bỏ qua bước đăng nhập: CMS chấp nhận token `dev:`
+  không ký. Biến này chỉ dành cho môi trường này.
 - Dữ liệu bỏ được. Cứ reset mỗi khi migration bạn đang viết chạy sai.
 
 ## Development

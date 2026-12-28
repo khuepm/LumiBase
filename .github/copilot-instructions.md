@@ -8,7 +8,7 @@
 LumiBase is a **Content Operating System (Content OS)** — an Edge-native, AI-native, Directus-inspired multi-tenant content platform where governed agents operate content against declarative SLOs (intents) with earned autonomy and full provenance. Built on:
 - **Backend:** Hono.js on Cloudflare Workers (dual: also runs on Node.js/Docker via runtime abstraction)
 - **Database:** PostgreSQL + Drizzle ORM (connection via Cloudflare Hyperdrive or direct pg pool)
-- **Auth:** Logto (OIDC/OAuth2, multi-tenant)
+- **Auth:** Built into the CMS (password, passkey, magic link / email code, social login, TOTP; session JWT signed with `JWT_SECRET`); optional Cloudflare Access for Studio and external OIDC issuers per site
 - **Storage:** Cloudflare R2 (or S3/MinIO in Docker mode)
 - **Cache:** Tag-based invalidation via `CacheProvider` (KV on CF Workers, Redis on Docker)
 

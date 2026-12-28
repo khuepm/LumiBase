@@ -1,11 +1,11 @@
 ---
-version: 4
-lastUpdated: 2026-11-28T18:20:52.382Z
+version: 5
+lastUpdated: 2026-12-27T17:33:38.537Z
 sourceLang: en
-contentHash: 2ef44d65108f727d
-codeVerified: 2026-11-28T18:20:52.382Z
-codeVerifiedHash: 2ef44d65108f727d
-codeVerifiedClaims: 38
+contentHash: 6b745609105f62e6
+codeVerified: 2026-12-27T17:33:38.537Z
+codeVerifiedHash: 6b745609105f62e6
+codeVerifiedClaims: 40
 ---
 
 These are official instructions from LumiBase to configure an AI coding agent to work effectively with the LumiBase headless CMS codebase.
@@ -20,7 +20,7 @@ LumiBase is an Edge-native Headless CMS (inspired by Directus) built on:
 
 - **Runtime**: Hono.js (Cloudflare Workers + Node.js Docker, via `@lumibase/runtime` abstraction)
 - **Database**: PostgreSQL with Drizzle ORM + JSONB hybrid schema
-- **Auth**: Logto (OIDC, multi-tenant)
+- **Auth**: Built into the CMS — password, passkey, magic link / email code, social login, TOTP; session JWT signed with `JWT_SECRET`. No external identity provider is required
 - **Storage**: Cloudflare R2 (or local Docker volume)
 - **Cache**: Cloudflare KV / Redis (tag-based invalidation)
 - **Frontend**: React + Vite (Studio), Next.js (Landing + Consumer demo)

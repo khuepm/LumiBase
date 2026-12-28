@@ -1,10 +1,10 @@
 ---
-version: 2
-lastUpdated: 2026-12-17T05:21:24.764Z
+version: 3
+lastUpdated: 2026-12-27T17:33:48.919Z
 sourceLang: vi
-contentHash: ed0539469aa41173
-codeVerified: 2026-12-17T05:21:24.764Z
-codeVerifiedHash: ed0539469aa41173
+contentHash: 6605246548bd6f24
+codeVerified: 2026-12-27T17:33:48.919Z
+codeVerifiedHash: 6605246548bd6f24
 codeVerifiedClaims: 12
 ---
 
@@ -12,20 +12,20 @@ codeVerifiedClaims: 12
 
 ## 1. Mô hình
 
-- IdP: **Logto** (OIDC). Mỗi `users.logtoId` map 1-1.
+- Danh tính: bảng `users` của chính LumiBase; không cần IdP bên ngoài. `users.externalId` giữ subject khi tài khoản đến từ issuer OIDC bên ngoài hoặc SCIM.
 - Membership: `user_sites` (role per site) + `user_policies` (override).
 - Team/Group: `teams` + `team_members` để dễ gán policy theo nhóm (policy có thể `appliesToTeams: [...]`).
 
 ## 2. Tính năng
 
 - **Invite user** qua email (Resend), token 1 lần, chọn role mặc định + policy.
-- **SSO**: redirect Logto, on first login → auto-create `users` row, gán role default site.
+- **SSO**: Cloudflare Access cho Studio, hoặc issuer OIDC bên ngoài mà site tin cậy ([Xác thực JWT bên ngoài](../security/external-jwt-auth.md)); khi bật JIT provisioning, token hợp lệ đầu tiên tạo `users` row và membership với role đã map.
 - **Bulk import**: CSV / SCIM (Phase 2).
 - **Impersonate**: core không có. Host tự phát hành token mang claim `act` (RFC 8693); token đó bị từ chối các thao tác tự phục vụ chỉ dành cho chủ tài khoản (`403 IMPERSONATION_FORBIDDEN`, #1250).
-- **Session manager**: list session active (Logto session API + local cache), revoke từng cái.
+- **Session manager**: list session active (session refresh token của chính CMS), revoke từng cái.
 - **Device list**: theo `userAgent` + IP + lastSeen.
-- **TFA**: hỗ trợ qua Logto (TOTP, WebAuthn).
-- **Password reset**: delegate Logto.
+- **TFA**: có sẵn (TOTP kèm recovery code, passkey/WebAuthn).
+- **Password reset**: có sẵn, qua link dùng một lần gửi email.
 - **Suspend / reactivate**: set `users.status`.
 
 ## 3. Profile

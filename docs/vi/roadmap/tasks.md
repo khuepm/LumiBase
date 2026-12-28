@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-17T05:21:25.228Z
+version: 4
+lastUpdated: 2026-12-27T17:33:49.760Z
 sourceLang: vi
-contentHash: ae4147998ab9b3b7
-codeVerified: 2026-12-17T05:21:25.228Z
-codeVerifiedHash: ae4147998ab9b3b7
+contentHash: 4f74e75734961e26
+codeVerified: 2026-12-27T17:33:49.760Z
+codeVerifiedHash: 4f74e75734961e26
 codeVerifiedClaims: 46
 ---
 
@@ -51,6 +51,8 @@ Nguồn: `apps/docs/content/deployment/docker.md`, `apps/docs/content/guides/bac
 ## Phase 0 — Foundation (DONE)
 
 Mục tiêu: bộ khung monorepo chạy được, schema lõi, auth Logto, CI.
+
+> Logto là nhà cung cấp đăng nhập đầu tiên và nay không còn dùng. CMS tự đăng nhập người dùng: xem [ADR-007](../architecture/decisions/adr-007-logto-for-auth.md).
 
 - [x] `[OPS]` Tạo `apps/cms` (Hono + Cloudflare Workers template + wrangler config).
 - [x] `[OPS]` Tạo `apps/studio` (Vite + React + TS + Tailwind + shadcn init).
@@ -227,7 +229,7 @@ Mục tiêu: tạo/quản lý collection & field qua API + UI.
 ## Phase POST-GA4 — SCIM 2.0 provisioning (DONE)
 
 - [x] `[BE]` `/scim/v2/Users` + `/Groups` + ServiceProviderConfig + Schemas + ResourceTypes (RFC 7644 subset).
-- [x] `[BE]` Bearer token auth riêng (`SCIM_TOKEN`), không dùng Logto JWT.
+- [x] `[BE]` Bearer token auth riêng, không dùng session JWT của người dùng.
 - [x] `[BE]` Mapping: SCIM Group → LumiBase Team.
 - [x] `[DOC]` `features/scim-provisioning.md`.
 

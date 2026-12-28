@@ -51,7 +51,7 @@ export function usePresence(options: UsePresenceOptions = {}): UsePresenceResult
   const userId = (() => {
     try {
       const token = getActiveToken();
-      // dev token format: "dev:<logtoId>"
+      // dev token format: "dev:<email>:<role>"
       return token.startsWith('dev:') ? token.slice(4) : 'anon';
     } catch {
       return 'anon';

@@ -149,8 +149,7 @@ docker run -d \
   -e IMGPROXY_URL="http://imgproxy-host:8080" \
   -e IMGPROXY_KEY="your-hex-key" \
   -e IMGPROXY_SALT="your-hex-salt" \
-  -e LOGTO_ISSUER="https://your-logto.logto.app/oidc" \
-  -e LOGTO_AUDIENCE="https://api.yourdomain.com" \
+  -e JWT_SECRET="your-secret-of-at-least-32-characters" \
   lumibase-cms:latest
 ```
 

@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 4
-lastUpdated: 2026-11-28T18:20:52.382Z
+version: 5
+lastUpdated: 2026-12-27T17:33:38.537Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2ef44d65108f727d
+sourceHash: 6b745609105f62e6
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-28T18:20:52.382Z
-codeVerifiedHash: 2ef44d65108f727d
-codeVerifiedClaims: 38
+codeVerified: 2026-12-27T17:33:38.537Z
+codeVerifiedHash: 6b745609105f62e6
+codeVerifiedClaims: 40
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -27,7 +27,7 @@ LumiBase là một Headless CMS Edge-native (lấy cảm hứng từ Directus) �
 
 - **Runtime**: Hono.js (Cloudflare Workers + Node.js Docker, qua abstraction `@lumibase/runtime`)
 - **Database**: PostgreSQL với Drizzle ORM + schema hybrid JSONB
-- **Auth**: Logto (OIDC, multi-tenant)
+- **Auth**: Có sẵn trong CMS — mật khẩu, passkey, magic link / mã qua email, social login, TOTP; session JWT ký bằng `JWT_SECRET`. Không cần identity provider bên ngoài
 - **Storage**: Cloudflare R2 (hoặc local Docker volume)
 - **Cache**: Cloudflare KV / Redis (invalidation dựa trên tag)
 - **Frontend**: React + Vite (Studio), Next.js (Landing + Consumer demo)

@@ -1,9 +1,9 @@
 ---
-version: 5
-lastUpdated: 2026-11-15T17:03:01.851Z
+version: 6
+lastUpdated: 2026-12-27T17:33:45.953Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 19a64dc7db3b899b
+sourceHash: 31c28198c14e5246
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -54,15 +54,14 @@ cp .env.example .env
 Tối thiểu cần có cho dev cục bộ:
 ```env
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/lumibase
-LOGTO_ENDPOINT=http://localhost:3001
-LOGTO_APP_ID=your-local-logto-app-id
+JWT_SECRET=replace-me-with-at-least-32-characters-long
 LUMIBASE_RUNTIME=docker
 ```
 
 ### Khởi động hạ tầng
 
 ```bash
-# Khởi động PostgreSQL + Redis + MeiliSearch + Logto
+# Khởi động PostgreSQL + Redis + MeiliSearch + RustFS + imgproxy
 docker compose -f docker/docker-compose.yml up -d
 ```
 

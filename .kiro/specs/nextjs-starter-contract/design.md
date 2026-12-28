@@ -329,8 +329,9 @@ practice, not merely by construction. See §9.5.
 
 ## 6. Where SDK/API support is needed
 
-`LumiClientOptions.token` is **required**, typed `string`, and documented as a
-"Logto access token" (`packages/sdk/src/client.ts:12`); the client always sets
+`LumiClientOptions.token` is **required**, typed `string`, and was documented as a
+"Logto access token" when this was written (`packages/sdk/src/client.ts` now says:
+a session JWT, an API key, or `dev:<email>:<role>`); the client always sets
 `authorization: Bearer ${currentToken}` (`packages/sdk/src/client.ts:182`). There
 is no anonymous/publishable mode.
 

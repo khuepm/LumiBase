@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-09-08T21:00:34.356Z
+version: 5
+lastUpdated: 2026-12-27T17:33:46.024Z
 sourceLang: en
-contentHash: 4575c3d9c04845cc
-codeVerified: 2026-09-10T19:51:39.334Z
-codeVerifiedHash: 4575c3d9c04845cc
+contentHash: 71aa14aebdef8cb0
+codeVerified: 2026-12-27T17:33:46.024Z
+codeVerifiedHash: 71aa14aebdef8cb0
 codeVerifiedClaims: 10
 ---
 
@@ -210,7 +210,7 @@ DATABASE_URL="postgres://lumibase:lumibase_dev@localhost:5433/lumibase" \
 ### What NOT to test
 
 - Drizzle ORM itself (trust the library)
-- Logto JWT validation (trust the library)
+- JWT signature checks inside `jose` (trust the library)
 - CSS styles (visual regression tests are out of scope)
 
 ### Mocking patterns
