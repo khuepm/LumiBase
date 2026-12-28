@@ -1,5 +1,7 @@
 # Kế hoạch 20 sprint — 2026-11-19 → 2027-02-25
 
+> **Đã thay bằng `sprint-plan-2026-12.md` (2026-12-26).** File này giữ lại để đối chiếu.
+
 > Lập ngày 2026-11-19, ngay sau khi gộp hàng đợi v2.2.0 (PR #944).
 > **Cập nhật 2026-12-03** sau khi bốn epic của v2.4.0 lên `main` (#1089, #1112).
 > Mỗi sprint dài 3–7 ngày lịch và có ít nhất một epic. Ngày tháng là mục tiêu
