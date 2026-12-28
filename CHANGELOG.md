@@ -9,6 +9,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+### Added
+- **The live OpenAPI document types `geopoint`, `richtext`, `blocks` and timezone-aware datetime fields.** They were
+  emitted as the untyped schema `{}`. They now match `lumibase typegen`: `{ lat, lng }`, a recursive `RichTextDocument`,
+  `{ id, type, data }` blocks narrowed per allowed template, and `ZonedDateTime` on reads (`ZonedDateTimeInput` on
+  writes). A test fails when a field type has no schema.
+
 ### Fixed
 - **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
   seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction

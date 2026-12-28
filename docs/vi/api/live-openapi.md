@@ -3,11 +3,11 @@ sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-version: 3
-lastUpdated: 2026-12-04T05:51:17.094Z
-sourceHash: 02909e07394254b2
-codeVerified: 2026-12-04T05:51:17.094Z
-codeVerifiedHash: 02909e07394254b2
+version: 4
+lastUpdated: 2026-12-26T20:10:33.326Z
+sourceHash: b249be45cda01359
+codeVerified: 2026-12-26T20:10:33.326Z
+codeVerifiedHash: b249be45cda01359
 codeVerifiedClaims: 18
 ---
 
@@ -77,6 +77,8 @@ Với mỗi collection đọc được `<name>`:
 | `<name>.Projection` | Hình dạng phẳng trả về khi request truyền `fields=` (cột hệ thống dạng snake_case, relation và file mở rộng được bằng `rel.*`) |
 | `<name>.CreateInput` / `<name>.UpdateInput` | Body của request — chỉ khi người gọi có `create` / `update` |
 
+Các kiểu giá trị dùng chung cho nhiều field được sinh một lần, và chỉ khi có field đọc được tham chiếu tới: `ZonedDateTime` / `ZonedDateTimeInput` cho datetime có múi giờ, và `RichTextDocument` cùng các kiểu node của nó (`RichTextBlock`, `RichTextInline`, `RichTextRef`, `RichTextTableRow`, `RichTextMark`) cho rich text.
+
 Paths: `/items/<name>` (`GET` danh sách với `fields`, `filter`, `sort`, `limit`, `offset`, `status`, `meta`; `POST` khi được phép) và `/items/<name>/{id}` (`GET`; `PATCH`/`DELETE` khi được phép), cộng endpoint delivery công khai `/deliver/page/{site_id}/{slug}` (`locale`/`lang`). Body thành công dùng `{ data, meta? }`; lỗi dùng `{ errors: [...] }`.
 
 Các kiểu field được ánh xạ đúng như `lumibase typegen` ánh xạ (`apps/cms/src/services/openapi/field-schema.ts` phản chiếu `packages/sdk/src/typegen/index.ts`):
@@ -90,8 +92,13 @@ Các kiểu field được ánh xạ đúng như `lumibase typegen` ánh xạ (`
 | `json` | bất kỳ (`{}`) |
 | `uuid`, `date`, `datetime`, `time`, `timestamp` | `string` kèm `format` |
 | `geometry` | object GeoJSON |
+| `geopoint` | object `{ lat, lng }` (`lat` −90…90, `lng` −180…180, không có key nào khác) |
+| `richtext` | `$ref` `RichTextDocument` (`{ type: 'doc', version: 1, content }`, đệ quy) |
+| `blocks` | mảng `{ id, type, data }`: mỗi template trong `allowedBlocks` là một thành viên `oneOf` với `type` là `const`, và `data` là `$ref` tới `<template>.Fields` của template đó khi người gọi đọc được template (ngược lại là một object mở). `id` không bắt buộc khi ghi |
+| `datetime` / `timestamp` có `options.timezone` | `$ref` `ZonedDateTime` (`{ instant, tz, offset }`) khi đọc; `ZonedDateTimeInput` (`{ instant, tz }`, `{ local, tz, disambiguation? }` hoặc một chuỗi ISO) trong body của request |
 | lựa chọn (`validation.rules[choices]`) | `enum` |
 | interface `translatable-text` | object locale → string |
+| `richtext` đa ngôn ngữ | object locale → `RichTextDocument` |
 | interface `file` / `files` | id file / mảng id file (mở rộng được trong projection) |
 | relation m2o | khoá chính của collection đích (mở rộng thành projection của đích khi đọc được) |
 | alias o2m / m2m | mảng khoá chính của collection đích |
@@ -128,7 +135,7 @@ type Post = components['schemas']['posts.Fields'];
 type PostList = paths['/items/posts']['get']['responses'][200]['content']['application/json'];
 ```
 
-Bộ test của CMS chạy đúng việc này (`apps/cms/src/services/openapi/__tests__/openapi-consumers.test.ts`): nó sinh type từ một tài liệu phủ mọi kiểu field rồi type-check một đoạn code dùng chúng, và khẳng định mọi kiểu field vô hướng nhận cùng một kiểu TypeScript từ `openapi-typescript` như từ `lumibase typegen`. Các tài liệu sinh ra được kiểm tra với schema OpenAPI 3.1 chính thức, gồm cả các lượt property-based trên schema và permission mask ngẫu nhiên để chắc chắn không field hay collection ẩn nào xuất hiện.
+Bộ test của CMS chạy đúng việc này (`apps/cms/src/services/openapi/__tests__/openapi-consumers.test.ts`): nó sinh type từ một tài liệu phủ mọi kiểu field rồi type-check một đoạn code dùng chúng, và khẳng định mọi kiểu field — kể cả `geopoint`, `richtext`, `blocks` và datetime có múi giờ — nhận cùng một kiểu TypeScript từ `openapi-typescript` như từ `lumibase typegen`. `field-schema.test.ts` ngay cạnh đó sẽ fail khi một kiểu field không có schema và rơi về `{}` không kiểu (chỉ `json` cố ý không kiểu). Các tài liệu sinh ra được kiểm tra với schema OpenAPI 3.1 chính thức, gồm cả các lượt property-based trên schema và permission mask ngẫu nhiên để chắc chắn không field hay collection ẩn nào xuất hiện.
 
 `lumibase typegen` vẫn là đường chính (nó còn sinh id có brand và kiểu relation `*Expanded`); tài liệu trực tiếp dành cho các công cụ nói OpenAPI — bộ sinh client, Postman, contract test, API gateway.
 
