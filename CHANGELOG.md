@@ -30,6 +30,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - A new webhook or extension subscription starts at the head of the feed. Use replay to send it the retained history.
 - `POST /cdc/subscriptions/:id/ack` answers 409 `ACK_NOT_ALLOWED` for webhook and extension subscriptions, and
   `POST …/dispatch` answers `dispatched: false` when this runtime cannot deliver that kind.
+- **Docs: sign-in is described as built into the CMS, not as Logto.** LumiBase has signed users in itself since before
+  1.0, but the docs, agent instructions and config samples still named Logto as the auth provider and listed `LOGTO_*`
+  variables that nothing reads. They are gone, and ADR-007 is marked superseded by ADR-011. Nothing changes at runtime:
+  sign-in needs only `JWT_SECRET`, and a site can still trust Logto or another OIDC provider as an external issuer.
+  `logtoId` in `GET /api/v1/auth/me` is still sent and is now marked deprecated in the OpenAPI file; use `userId`, or
+  `externalId` for an external identity (#1380).
 
 ### Upgrade
 - Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`. Re-apply
