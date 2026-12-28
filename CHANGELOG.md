@@ -18,6 +18,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   pausing a subscription stops its running backlog.
 - One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
 
+### Added
+- **XLIFF 1.2 and 2.0 for translation strings** (#1362). `GET /api/v1/translations/export?format=xliff12|xliff20&language=vi`
+  writes one target language against the site's default language (or `?source=`), one `<file>` per namespace.
+  `POST /api/v1/translations/import` takes `format: "xliff"` (either version), `"xliff12"` or `"xliff20"`, with the
+  same `dryRun` and per-row errors as JSON and CSV; only `<target>` strings are written, and the status round-trips.
+  Studio's Translations module has XLIFF export buttons and imports `.xlf` / `.xliff` files.
+
 ### Changed
 - **Studio: CDC is now Data sync, under Settings → Integrations.** The separate CDC item is gone from the main
   navigation. Setup is three steps (Data, Destination, Review), in English and Vietnamese, and the pages say

@@ -1296,7 +1296,10 @@ export interface TranslationBulkResult {
   total: number;
 }
 
-export type TranslationFileFormat = "json" | "csv";
+/** `xliff12` / `xliff20` are bilingual: export needs a target `language` (#1362). */
+export type TranslationFileFormat = "json" | "csv" | "xliff12" | "xliff20";
+/** Import also takes `xliff`, which reads XLIFF 1.2 or 2.0. */
+export type TranslationImportFormat = TranslationFileFormat | "xliff";
 
 export interface TranslationExportResource {
   format: TranslationFileFormat;
