@@ -119,6 +119,23 @@ export function activeConstitutionResource(siteId: string): McpResourceSummary {
 }
 
 /**
+ * The `lumibase://` entries of `resources/list` for a caller, from the
+ * collection names its `listCollections` read returned. One builder for the
+ * list and for the change fingerprint of the event streams (#1363), so a
+ * `notifications/resources/list_changed` moves exactly when this list does.
+ */
+export function lumibaseResourceList(
+  siteId: string,
+  capabilities: readonly string[],
+  collectionNames: readonly string[],
+): McpResourceSummary[] {
+  return [
+    ...collectionNames.map((name) => collectionSchemaResource(siteId, name)),
+    ...(satisfiesCapability([...capabilities], 'items:read') ? [activeConstitutionResource(siteId)] : []),
+  ];
+}
+
+/**
  * The `lumibase://` half of an MCP port, over one function: the harness's
  * `execute`. Kept free of route state so the parity property test drives the
  * exact code the endpoint runs.
@@ -136,12 +153,11 @@ export function governedResources(siteId: string, execute: McpHarnessPort['execu
     async list(capabilities: string[]): Promise<McpResourceSummary[]> {
       const listed = (await run('listCollections', {}, capabilities)) as { collections?: unknown } | null;
       const collections = Array.isArray(listed?.collections) ? (listed.collections as Array<{ name?: unknown }>) : [];
-      return [
-        ...collections
-          .filter((entry): entry is { name: string } => typeof entry?.name === 'string')
-          .map((entry) => collectionSchemaResource(siteId, entry.name)),
-        ...(satisfiesCapability(capabilities, 'items:read') ? [activeConstitutionResource(siteId)] : []),
-      ];
+      return lumibaseResourceList(
+        siteId,
+        capabilities,
+        collections.filter((entry): entry is { name: string } => typeof entry?.name === 'string').map((entry) => entry.name),
+      );
     },
     async templates(capabilities: string[]): Promise<McpResourceTemplate[]> {
       return resourceTemplates(siteId).filter(

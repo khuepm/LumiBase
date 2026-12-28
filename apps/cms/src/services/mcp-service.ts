@@ -366,9 +366,10 @@ export class McpService {
     const listChanged = this.context.stream === true;
     return {
       tools: { listChanged },
-      // The stream also watches the caller's prompt list (#345).
+      // The stream also watches the caller's prompt list (#345) and resource
+      // list (#1363).
       ...(this.port.listPrompts ? { prompts: { listChanged } } : {}),
-      ...(this.port.listResources ? { resources: { listChanged: false } } : {}),
+      ...(this.port.listResources ? { resources: { listChanged } } : {}),
     };
   }
 
