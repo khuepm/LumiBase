@@ -23,6 +23,15 @@ function setup(handler: (url: URL, init?: RequestInit) => Response) {
 }
 
 describe("items(name).export()", () => {
+  it("sends locale and fallback for a one-language export (#1362)", async () => {
+    const { client, calls } = setup(() => new Response("{}", { status: 200 }));
+    await client.items("products").export({ format: "json", locale: "vi", fallback: ["fr", "en"] });
+    await client.items("products").export({ locale: "vi", fallback: false });
+    expect(calls[0]!.url.searchParams.get("locale")).toBe("vi");
+    expect(calls[0]!.url.searchParams.get("fallback")).toBe("fr,en");
+    expect(calls[1]!.url.searchParams.get("fallback")).toBe("false");
+  });
+
   it("builds the query and returns the unread streaming Response", async () => {
     const { client, calls } = setup(
       () => new Response("id,status\r\na,draft\r\n", { status: 200, headers: { "content-type": "text/csv" } }),

@@ -62,10 +62,26 @@ export interface ExportOptions {
   fields?: string[];
   /** Locales for translatable fields. Omitted → JSON keeps every locale; CSV uses `siteLocales`. */
   locales?: string[];
+  /**
+   * One language (#1362): each translatable field is written as one value, as
+   * `?locale=` resolves it on reads (fallback chain included). The caller's
+   * `ExportSource.list` does the resolving; the plan only stops treating the
+   * fields as maps. Cannot be combined with `locales`.
+   */
+  locale?: ExportLocale;
   relations?: RelationMode;
   filter?: ItemFilter;
   sort?: string[];
   status?: string;
+}
+
+/** The resolved locale request an export was made with (`meta.locale` of a read, without per-item fallbacks). */
+export interface ExportLocale {
+  locale: string;
+  /** Languages tried after `locale`, in order. Empty when fallback is off. */
+  fallback: string[];
+  /** Only approved translations were read (`translations=approved`). */
+  approvedOnly?: boolean;
 }
 
 export interface ExportColumn {
@@ -84,8 +100,10 @@ export interface ExportPlan {
   /** Data fields in output order. */
   fields: string[];
   translatable: Set<string>;
-  /** Locales to keep for translatable fields; `null` = keep all (JSON only). */
+  /** Locales to keep for translatable fields; `null` = keep all (JSON only), or one value per field (`locale`). */
   locales: string[] | null;
+  /** Set when translatable fields are written as one resolved value (#1362). */
+  locale: ExportLocale | null;
   /** CSV data columns (after the structural ones). */
   columns: ExportColumn[];
   /** Relations to expand for `slug` / `embed`. */
@@ -140,12 +158,18 @@ export function planExport(input: {
   for (const l of options.locales ?? []) {
     if (!LOCALE_RE.test(l)) throw new ExportError('VALIDATION', `Invalid locale "${l}".`);
   }
+  const single = options.locale ?? null;
+  if (single && options.locales?.length) {
+    throw new ExportError('VALIDATION', '`locale` (one value per field) and `locales` (a map per field) cannot be combined.');
+  }
 
+  // With `locale` the rows already hold one value per translatable field, so
+  // no field is a map here: one plain column each, nothing to filter.
   const translatable = new Set(
-    fields.filter((name) => isTranslatableField(byName.get(name))),
+    single ? [] : fields.filter((name) => isTranslatableField(byName.get(name))),
   );
   const csvLocales = options.locales?.length ? options.locales : siteLocales.length ? siteLocales : ['en'];
-  const locales = options.locales?.length ? options.locales : options.format === 'csv' ? csvLocales : null;
+  const locales = single ? null : options.locales?.length ? options.locales : options.format === 'csv' ? csvLocales : null;
 
   const mode = options.relations ?? 'id';
   const expand =
@@ -178,6 +202,7 @@ export function planExport(input: {
     fields,
     translatable,
     locales,
+    locale: single,
     columns,
     expand,
     deep,
@@ -325,7 +350,8 @@ export async function* iterateExport(
 /**
  * Stream the export as UTF-8 bytes. CSV starts with a BOM so spreadsheet apps
  * read Vietnamese and other non-ASCII text correctly. JSON is a single object
- * `{ collection, format, exportedAt, fields, locales, relations, items: [...] }`.
+ * `{ collection, format, exportedAt, fields, locales, relations, items: [...] }`,
+ * plus `locale` when the export resolved one language.
  */
 export function streamExport(
   plan: ExportPlan,
@@ -358,6 +384,7 @@ export function streamExport(
               exportedAt: now().toISOString(),
               fields: plan.fields,
               locales: plan.locales,
+              ...(plan.locale ? { locale: plan.locale } : {}),
               relations: plan.relations,
             };
             controller.enqueue(encoder.encode(JSON.stringify(head).slice(0, -1) + ',"items":['));
@@ -507,6 +534,10 @@ export function parseExport(
       parsed = JSON.parse(body);
     } catch {
       throw new ExportError('VALIDATION', 'Body is not valid JSON.');
+    }
+    if (isPlainObject(parsed) && (parsed as { locale?: unknown }).locale != null) {
+      // Its translatable fields hold one language's value (maybe a fallback), not the map.
+      throw new ExportError('VALIDATION', 'This export was made with `locale` and cannot be imported. Export with `locales` instead.');
     }
     const list = Array.isArray(parsed) ? parsed : (parsed as { items?: unknown })?.items;
     if (!Array.isArray(list)) throw new ExportError('VALIDATION', 'Expected an `items` array.');

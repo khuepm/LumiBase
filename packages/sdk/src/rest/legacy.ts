@@ -449,6 +449,8 @@ export function legacyRest() {
           if (params.format) qs.set("format", params.format);
           if (params.fields?.length) qs.set("fields", params.fields.join(","));
           if (params.locales?.length) qs.set("locales", params.locales.join(","));
+          if (params.locale) qs.set("locale", params.locale);
+          if (params.fallback !== undefined) qs.set("fallback", params.fallback === false ? "false" : params.fallback.join(","));
           if (params.relations) qs.set("relations", params.relations);
           if (params.filter) qs.set("filter", JSON.stringify(params.filter));
           if (params.sort?.length) qs.set("sort", params.sort.join(","));

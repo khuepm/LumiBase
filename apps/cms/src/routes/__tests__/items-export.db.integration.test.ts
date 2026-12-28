@@ -178,6 +178,34 @@ describe.skipIf(!hasDbIntegrationUrl)('GET /items/:collection/export — DB inte
     expect(doc.items.map((i) => i.data)).toEqual([{ title: { vi: 'Cà phê' } }, { title: {} }, { title: { vi: 'Nước' } }]);
   });
 
+  it('locale writes one value per translatable field, falling back like reads (#1362)', async () => {
+    const res = await get('products/export?format=json&fields=title,note&locale=vi&sort=sort');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-disposition')).toMatch(/filename="products-vi-\d{4}-\d{2}-\d{2}\.json"/);
+    const doc = (await res.json()) as { locales: unknown; locale: unknown; items: ExportRecord[] };
+    expect(doc.locales).toBeNull();
+    expect(doc.locale).toEqual({ locale: 'vi', fallback: ['en'] });
+    // "Tea" has no Vietnamese title, so it comes from English, as `?locale=vi` on the list does.
+    expect(doc.items.map((i) => i.data.title)).toEqual(['Cà phê', 'Tea', 'Nước']);
+    expect(doc.items[0]!.data.note).toBe('Line 1\nLine 2, with "quotes"');
+
+    const strict = (await (await get('products/export?format=json&fields=title&locale=vi&fallback=false&sort=sort')).json()) as { locale: unknown; items: ExportRecord[] };
+    expect(strict.locale).toEqual({ locale: 'vi', fallback: [] });
+    expect(strict.items.map((i) => i.data.title)).toEqual(['Cà phê', null, 'Nước']);
+
+    const csv = (await (await get('products/export?format=csv&fields=title&locale=en&fallback=false&sort=sort')).text()).replace(/^\uFEFF/, '').split('\r\n');
+    expect(csv[0]).toBe('id,status,sort,created_at,updated_at,title');
+    expect(csv.slice(1, 4).map((line) => line.split(',').at(-1))).toEqual(['Coffee', 'Tea', '']);
+  });
+
+  it('locale is checked against the registry and is not combined with locales', async () => {
+    const unknown = await get('products/export?locale=fr');
+    expect(unknown.status).toBe(400);
+    expect(((await unknown.json()) as { errors: Array<{ code: string }> }).errors[0]!.code).toBe('LOCALE_NOT_SUPPORTED');
+    expect((await get('products/export?locale=vi&locales=en')).status).toBe(400);
+    expect((await get('products/export?fallback=false')).status).toBe(400);
+  });
+
   it('applies list filters', async () => {
     const doc = (await (await get(`products/export?format=json&filter=${encodeURIComponent('{"in_stock":{"_eq":"true"}}')}`)).json()) as { items: ExportRecord[] };
     expect(doc.items.map((i) => i.data.price).sort()).toEqual([-1, 10.5]);

@@ -18,6 +18,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   pausing a subscription stops its running backlog.
 - One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
 
+### Added
+- **Item export in one language** (#1362). `GET /api/v1/items/:collection/export?locale=vi` writes each translatable
+  field as one value, resolved like `?locale=` on list reads (`fallback`, `translations=approved` included); CSV gets
+  one plain column per field, JSON a `locale` key, and the file name the language. It cannot be combined with
+  `locales`, and import refuses such a JSON file because it holds no per-language map. SDK:
+  `items(name).export({ locale, fallback })`.
+
 ### Changed
 - **Studio: CDC is now Data sync, under Settings → Integrations.** The separate CDC item is gone from the main
   navigation. Setup is three steps (Data, Destination, Review), in English and Vietnamese, and the pages say

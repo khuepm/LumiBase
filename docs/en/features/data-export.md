@@ -1,11 +1,11 @@
 ---
 sourceLang: en
-version: 3
-lastUpdated: 2026-11-16T15:44:59.118Z
-contentHash: 2c7b37b7c7e92681
-codeVerified: 2026-11-16T15:44:59.118Z
-codeVerifiedHash: 2c7b37b7c7e92681
-codeVerifiedClaims: 6
+version: 4
+lastUpdated: 2026-12-26T20:37:21.538Z
+contentHash: cc4a263b1f2d6db8
+codeVerified: 2026-12-26T20:37:21.538Z
+codeVerifiedHash: cc4a263b1f2d6db8
+codeVerifiedClaims: 8
 ---
 
 # Data export
@@ -25,7 +25,10 @@ GET /api/v1/items/{collection}/export
 |-------|--------|---------|-------|
 | `format` | `csv`, `json` | `csv` | |
 | `fields` | comma-separated field names | every stored field | `id`, `status`, `sort`, `created_at`, `updated_at` are always written. An unknown field is `400 UNKNOWN_FIELD`. |
-| `locales` | comma-separated locales | CSV: the site's `locales` setting · JSON: every locale | Applies to translatable fields (`translatable-text` interface). |
+| `locales` | comma-separated locales | CSV: the site's `locales` setting · JSON: every locale | Applies to fields with the `translatable` flag. |
+| `locale` | one language of the site | none | Writes each translatable field as one value, see [One language](#one-language). Cannot be combined with `locales`. |
+| `fallback` | `true`, `false`, or comma-separated languages | `true` | With `locale` only, as on list reads. |
+| `translations` | `approved` | none | With `locale` only: only approved translations are written, others fall back. |
 | `relations` | `id`, `slug`, `embed` | `id` | See [Relations](#relations). |
 | `filter` | JSON or `filter[field][_op]=value` | none | Same syntax as the list endpoint. |
 | `sort` | comma-separated, `-` for descending | `id` | |
@@ -101,6 +104,26 @@ const doc = await res.json(); // or pipe res.body to a file
 
 `locales` is `null` when every locale was kept. JSON preserves value types exactly;
 CSV restores numbers, booleans and JSON from the collection's field types.
+
+## One language
+
+`locale=vi` writes each translatable field as one value, resolved the way
+`GET /api/v1/items/:collection?locale=vi` resolves it: the Vietnamese value, else
+the first language of the fallback chain that has one, else `null`. `fallback`
+and `translations=approved` work as on list reads. The language must be an
+enabled language of the site, otherwise the answer is `400 LOCALE_NOT_SUPPORTED`.
+
+- CSV writes one column per translatable field, named after the field
+  (`title`, not `title.vi`).
+- JSON writes `"locales": null` and adds
+  `"locale": { "locale": "vi", "fallback": ["en"] }`. It does not say which
+  values fell back; read the list endpoint with `locale` for that.
+- The file name gains the language: `products-vi-2026-12-26.csv`.
+- The audit entry records the language.
+
+Such a file cannot be imported back: a JSON export with `locale` is refused by
+import, and its CSV has no per-language columns. Export with `locales` to
+round-trip translations.
 
 ## Relations
 
