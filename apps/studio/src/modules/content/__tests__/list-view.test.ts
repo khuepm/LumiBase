@@ -168,6 +168,15 @@ describe('columns (TB04)', () => {
     expect(defaultColumns(fields)).toEqual(['id', 'status', 'a', 'b', 'c', 'd', 'e', 'updated_at']);
   });
 
+  it('adds the translations column before updated when asked (#1362)', () => {
+    expect(defaultColumns([fld('a')], { translations: true })).toEqual(['id', 'status', 'a', 'system:translations', 'updated_at']);
+    expect(defaultColumns([fld('a')], { translations: false })).toEqual(['id', 'status', 'a', 'updated_at']);
+    expect(readTableLayout({ table: { version: 1, columns: ['id', 'system:translations', 'system:other x'] } })?.columns).toEqual([
+      'id',
+      'system:translations',
+    ]);
+  });
+
   it('keys a field that shadows a system column apart from it', () => {
     expect(fieldColumnKey('status')).toBe('field:status');
     expect(fieldColumnKey('title')).toBe('title');

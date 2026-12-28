@@ -9,6 +9,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
+### Added
+- **Translation badges in the collection list.** A collection with a `translatable` field, on a site with more than
+  one enabled language, gets a "translations" column: one badge per language with the share of the item's readable
+  translatable fields that are filled. A badge opens the item in that language. (#1362)
+
 ### Fixed
 - **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
   seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction

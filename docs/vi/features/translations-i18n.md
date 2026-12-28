@@ -1,10 +1,10 @@
 ---
-version: 16
-lastUpdated: 2026-12-20T08:38:47.562Z
+version: 17
+lastUpdated: 2026-12-26T21:49:35.792Z
 sourceLang: vi
-contentHash: c48d37c15304ac49
-codeVerified: 2026-12-20T08:38:47.562Z
-codeVerifiedHash: c48d37c15304ac49
+contentHash: d316bd90e8186622
+codeVerified: 2026-12-26T21:49:35.792Z
+codeVerifiedHash: d316bd90e8186622
 codeVerifiedClaims: 50
 ---
 
@@ -224,6 +224,7 @@ Namespace là `ui`, `field` hoặc `content`. Mỗi chuỗi có `status`: `missi
 - **Ngôn ngữ của item**: phía trên form có một bộ chọn ngôn ngữ cho cả item. Chọn một ngôn ngữ ở đó, hoặc ở tab của bất kỳ field nào, sẽ đổi mọi field `translatable` sang ngôn ngữ đó. Mỗi ngôn ngữ hiển thị phần trăm field `translatable` đã có giá trị, tính trên mọi kiểu field. Vùng nhập của field dùng hướng chữ (`ltr` hoặc `rtl`) của ngôn ngữ đang chọn theo danh mục.
 - **Ngôn ngữ khi mở item**: mặc định là ngôn ngữ mặc định của site. Tùy chọn "Open items in my language" mở item bằng ngôn ngữ giao diện Studio của người dùng khi ngôn ngữ đó thuộc danh mục của site. Link có `?locale=` luôn thắng. Lựa chọn này và lựa chọn mở sẵn chế độ Translation cho từng collection được lưu trong trình duyệt, không lưu trên server.
 - Module **Translations**: danh sách translation string theo namespace và ngôn ngữ, có bộ lọc "Missing only" để chỉ xem chuỗi ngôn ngữ đang chọn còn thiếu và dịch từng chuỗi, nút export JSON và CSV, nút import một file; trang Translation memory và trang Locale generator. Tab **Content** là ma trận item × ngôn ngữ của một collection: mỗi ô là phần trăm field `translatable` của item đã có giá trị ở ngôn ngữ đó, và mở trình sửa item ở ngôn ngữ đó khi được chọn.
+- List view của collection có cột **translations** khi collection có field `translatable` mà người dùng đọc được và site bật hơn một ngôn ngữ. Cột hiện mặc định và có thể ẩn như các cột khác. Mỗi dòng có một badge cho mỗi ngôn ngữ đang bật, ghi phần trăm field `translatable` đọc được của item đã có giá trị ở ngôn ngữ đó. Badge mở trình sửa item ở ngôn ngữ đó. Từ ngôn ngữ thứ năm trở đi gộp thành "+N".
 - Trình sửa item: chế độ Translation hiển thị ngôn ngữ nguồn và ngôn ngữ đích cạnh nhau, có gợi ý từ translation memory và phần trăm hoàn thành.
 - Trình sửa item hiển thị trạng thái của ngôn ngữ đang sửa và cho người có quyền ghi chuyển nó sang `review` hoặc `approved`. Ngôn ngữ không được ghi hiển thị ở chế độ chỉ đọc. Giá trị do "Translate with AI" điền và được lưu nguyên vẹn nhận trạng thái `machine`.
 - Mọi danh sách ngôn ngữ trong Studio đọc từ danh mục của site. Studio không có danh sách ngôn ngữ dựng sẵn.
@@ -236,7 +237,6 @@ Những phần sau không nằm trong epic #1164 và chưa được làm:
 - Chế độ Translation và translation memory chỉ làm việc với field có giá trị là chuỗi. Phần trăm trong chế độ Translation cũng chỉ tính các field đó.
 - `locale` trên export. API đó vẫn trả về toàn bộ map theo ngôn ngữ. Preview có bộ chọn ngôn ngữ và biến `{locale}` trong URL template, xem [Visual editing](./visual-editing.md).
 - Import và export translation string ở định dạng XLIFF.
-- Badge hoàn thành ở list view của collection. Ma trận ở module Translations hiển thị cùng số liệu.
 - Tool MCP riêng cho danh mục ngôn ngữ. Agent quản lý danh mục qua REST `/api/v1/languages`.
 - Trạng thái bản dịch cho giá trị nằm trong blocks. Trạng thái chỉ theo dõi field `translatable` ở cấp cao nhất.
 - Các màn hình Studio còn viết chuỗi tiếng Anh ngay trong component. Xem [Studio RTL layout](./studio-rtl-layout.md) về ngôn ngữ giao diện.

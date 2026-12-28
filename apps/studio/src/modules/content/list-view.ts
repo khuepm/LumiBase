@@ -117,7 +117,7 @@ export interface TableLayoutV1 {
   columns: string[];
 }
 
-const COLUMN_KEY = /^(field:)?[A-Za-z0-9_]{1,64}(\.[A-Za-z0-9_]{1,64})?$/;
+const COLUMN_KEY = /^(?:(field:)?[A-Za-z0-9_]{1,64}(\.[A-Za-z0-9_]{1,64})?|system:translations)$/;
 const MAX_COLUMNS = 60;
 
 /** Read a table layout from stored `layoutOptions`; anything malformed → null. */
@@ -202,6 +202,14 @@ export function usableFieldCheck(readableFieldNames: Iterable<string>): (field: 
 export const SYSTEM_COLUMNS = ['id', 'status', 'created_at', 'updated_at'] as const;
 
 /**
+ * Translation completeness column (#1362): one badge per site language with the
+ * share of the item's translatable fields filled in it. Prefixed so it can never
+ * be a field name; offered only when the collection has a translatable field
+ * and the site more than one language.
+ */
+export const TRANSLATIONS_COLUMN = 'system:translations';
+
+/**
  * The row's link to its item lives in the `id` cell, so that column can be
  * moved but never hidden.
  */
@@ -243,12 +251,16 @@ export function isColumnField(field: Pick<FieldResource, 'type'>): boolean {
  * Default columns: id, status, the first five visible fields, updated —
  * the table as it looked before columns could be chosen.
  */
-export function defaultColumns(readableFields: ReadonlyArray<Pick<FieldResource, 'name' | 'type' | 'hidden'>>): string[] {
+export function defaultColumns(
+  readableFields: ReadonlyArray<Pick<FieldResource, 'name' | 'type' | 'hidden'>>,
+  options: { translations?: boolean } = {},
+): string[] {
   const shown = readableFields
     .filter((f) => !f.hidden && isColumnField(f))
     .slice(0, DEFAULT_FIELD_COLUMNS)
     .map((f) => fieldColumnKey(f.name));
-  return ['id', 'status', ...shown, 'updated_at'];
+  // The completeness badge is shown by default wherever it can be (#1362).
+  return ['id', 'status', ...shown, ...(options.translations ? [TRANSLATIONS_COLUMN] : []), 'updated_at'];
 }
 
 /**

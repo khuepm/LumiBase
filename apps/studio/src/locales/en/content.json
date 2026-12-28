@@ -90,8 +90,11 @@
         "status": "status",
         "publication": "publication",
         "created_at": "created",
-        "updated_at": "updated"
+        "updated_at": "updated",
+        "translations": "translations"
       },
+      "translationsBadge": "{{language}}: {{pct}}% of translatable fields filled",
+      "translationsMore": "+{{count}}",
       "groupSystem": "System",
       "groupFields": "Fields",
       "groupRelation": "Related"
