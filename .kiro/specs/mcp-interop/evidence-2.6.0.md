@@ -94,16 +94,23 @@ MCP mặc định tắt (404) rồi bật, tạo role, policy và API key, thu h
 `/health/ready` báo database, cache và queue `healthy`; search và storage
 `unhealthy` vì không được cài trong lần chạy này.
 
-## Lỗi tìm được, chưa sửa ở đây
+## Lỗi tìm được
 
-1. **Nối lại stream có thể bỏ lỡ một thay đổi.** Lúc yên lặng, `GET /api/v1/mcp`
+Các lần chạy ở trên dùng `43a3ce90`, trước khi 2.6.0 được gắn tag. Trạng thái dưới
+đây là của bản 2.6.0.
+
+1. **Nối lại stream có thể bỏ lỡ một thay đổi. Đã sửa trong 2.6.0** (`27bf857ce`:
+   stream mở đầu bằng một sự kiện `cursor` có `id` và `data`, nên client có
+   `Last-Event-ID` ngay từ đầu). Bảng ở mục 4 là kết quả trước bản sửa và chưa
+   chạy lại. Lỗi khi đó: lúc yên lặng, `GET /api/v1/mcp`
    gửi cursor bằng một dòng `id` không kèm `data` (`sseHeartbeat` trong
    `apps/cms/src/services/mcp-stream.ts`). SDK chỉ nhớ `id` của sự kiện có
    `data`. Vì vậy, nếu mất mạng trước thông báo đầu tiên, client nối lại không
    có `Last-Event-ID`, và thay đổi trong lúc mất mạng không được báo.
    `prompts/list` gọi sau đó vẫn trả đúng. Cách tái hiện: mở stream, chờ 12
    giây, cắt mạng, đổi trạng thái một Site Skill, nối lại.
-2. **Bản stdio bị từ chối nhiều công cụ khi dùng API key của site.** Với API key
+2. **Bản stdio bị từ chối nhiều công cụ khi dùng API key của site.** Chưa sửa,
+   CHANGELOG 2.6.0 ghi là giới hạn đã biết. Với API key
    có role administrator, 13 trong 28 công cụ đọc không cần tham số trả
    `403 APP_ACCESS_DENIED` ("Studio access requires a user principal"), gồm
    `list_collections`, `list_relations`, `list_roles` và `list_settings`.
