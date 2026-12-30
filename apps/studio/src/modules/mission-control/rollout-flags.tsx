@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { cn } from '@/lib/cn';
 import { missionControlApi, type ContentOsFlags } from './api';
+import { useMissionControlT } from './mission-control-i18n';
 
 /**
  * Content OS rollout switchboard (content-os-ui task 15; Req 15).
@@ -145,5 +146,87 @@ export function RolloutFlagsPanel() {
         </p>
       )}
     </div>
+  );
+}
+
+/** How long approvals wait on this site, and any problem with expiry. */
+export function ApprovalExpiryPanel() {
+  const t = useMissionControlT();
+  const queryClient = useQueryClient();
+  const query = useQuery({ queryKey: ['mc-approval-policy'], queryFn: missionControlApi.approvalPolicy });
+  // Null until edited, so the form follows the server until then.
+  const [draft, setDraft] = useState<{ hours: string; never: boolean } | null>(null);
+
+  const mutation = useMutation({
+    mutationFn: (ttlHours: number | null) => missionControlApi.setApprovalTtl(ttlHours),
+    onSuccess: (policy) => {
+      queryClient.setQueryData(['mc-approval-policy'], policy);
+      setDraft(null);
+    },
+  });
+
+  if (query.isLoading) return null;
+  if (query.isError || !query.data) {
+    return <p className="text-sm text-destructive">{t('approvals.ttl.loadFailed')}</p>;
+  }
+
+  const { ttlHours, bounds, findings } = query.data;
+  const form = draft ?? { hours: String(ttlHours ?? bounds.defaultHours), never: ttlHours === null };
+
+  return (
+    <form
+      className="space-y-2 rounded-md border p-2.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        mutation.mutate(form.never ? null : Number(form.hours));
+      }}
+    >
+      <div>
+        <p className="text-sm font-medium leading-tight">{t('approvals.ttl.title')}</p>
+        <p className="text-xs text-muted-foreground">{t('approvals.ttl.description')}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <label className="inline-flex items-center gap-2">
+          {t('approvals.ttl.hours')}
+          <input
+            type="number"
+            required
+            min={bounds.minHours}
+            max={bounds.maxHours}
+            step={1}
+            value={form.hours}
+            disabled={form.never}
+            onChange={(event) => setDraft({ ...form, hours: event.target.value })}
+            className="w-24 rounded-md border bg-background px-2 py-1 disabled:opacity-50"
+          />
+        </label>
+        <label className="inline-flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={form.never}
+            onChange={(event) => setDraft({ ...form, never: event.target.checked })}
+          />
+          {t('approvals.ttl.never')}
+        </label>
+        <button
+          type="submit"
+          disabled={!draft || mutation.isPending}
+          className="rounded-md bg-primary px-2 py-1 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+        >
+          {t('approvals.ttl.save')}
+        </button>
+        {mutation.isSuccess && !draft && <span className="text-muted-foreground">{t('approvals.ttl.saved')}</span>}
+      </div>
+      {findings.map((finding) => (
+        <p key={finding.code} className="text-xs text-amber-700">
+          {finding.message}
+        </p>
+      ))}
+      {mutation.isError && (
+        <p className="text-xs text-destructive">
+          {mutation.error instanceof Error ? mutation.error.message : t('approvals.ttl.saveFailed')}
+        </p>
+      )}
+    </form>
   );
 }

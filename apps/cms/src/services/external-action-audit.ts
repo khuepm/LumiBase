@@ -38,6 +38,16 @@ export interface ApprovalDecider {
   kind: 'human' | 'api_key' | 'agent';
   /** `users.id` when `kind` is `human`. */
   userId?: string | null;
+  /** True when `kind` is `human` but the session is an external issuer's JWT. */
+  viaExternalIssuer?: boolean;
+}
+
+/**
+ * A person signed in to LumiBase itself. Human-only approvals and autonomy
+ * promotions require this; every other human gate only needs `kind: 'human'`.
+ */
+export function isLocalHumanDecider(decider: ApprovalDecider | null | undefined): boolean {
+  return decider?.kind === 'human' && decider.viaExternalIssuer !== true;
 }
 
 export interface ExternalActionAuditEntry {

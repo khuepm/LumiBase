@@ -373,6 +373,7 @@ When seeding local/staging/prod, seed system collection permissions explicitly. 
 
 ### `settings` (key/value per site)
 - `id`, `siteId`, `key`, `value jsonb`, `scope` (`site`/`module`), `updatedAt`.
+- Key `agentApprovals`: `{ ttlHours }`, how long a parked approval waits (1–2160 hours, `null` for no deadline; unset means 168). Validated on every write path. See [Approvals: human-only and expiry](./features/agent-harness-layer.md#approvals-human-only-and-expiry).
 
 ### `webhooks`
 - `id`, `siteId`, `name`, `url`, `actions text[]`, `collections text[]`, `headers jsonb`, `status`, `secret`, `createdAt`.

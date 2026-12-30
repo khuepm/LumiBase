@@ -1,4 +1,5 @@
 import { systemDbFor } from '../middleware/db';
+import { isImpersonated } from '../middleware/impersonation-guard';
 import type { Context } from 'hono';
 import type { AppEnv } from '../env';
 import type { MagicContext } from './permission-dsl';
@@ -248,7 +249,11 @@ export function approvalRequesterFromAuth(
  * API key is `api_key` whoever holds it; an OAuth access token issued to a
  * connector, a frontend end-user session and an anonymous principal are not
  * human deciders either, because each of them is something an agent can hold
- * or drive. Anything unrecognised resolves to `api_key`, the kind that cannot
+ * or drive. Nor is a session another system asserted for the user
+ * (`delegatedBy`) or one acting as somebody else (`act`): the person behind it
+ * is not the one it names. A session from a trusted external issuer's JWT is
+ * human but marked `viaExternalIssuer`, which `isLocalHumanDecider` refuses.
+ * Anything unrecognised resolves to `api_key`, the kind that cannot
  * decide a human-only approval, so the default is refusal.
  */
 export function approvalDeciderFromAuth(
@@ -261,6 +266,29 @@ export function approvalDeciderFromAuth(
     !auth?.apiKeyId &&
     !auth?.apiKey &&
     !auth?.oauth &&
+    !auth?.delegatedBy &&
+    !isImpersonated(auth) &&
     callerClassFromAuth(auth) === 'standard';
-  return human ? { kind: 'human', userId: auth!.userId! } : { kind: 'api_key' };
+  if (!human) return { kind: 'api_key' };
+  return {
+    kind: 'human',
+    userId: auth!.userId!,
+    ...(auth!.externalIssuer ? { viaExternalIssuer: true } : {}),
+  };
+}
+
+/**
+ * A decision names the person who made it (`decided_by` references `users`), so
+ * a credential that is nobody, an API key above all, decides nothing.
+ */
+export function deciderNotAUser(c: Context<AppEnv>): Response {
+  return c.json(
+    {
+      errors: [{
+        code: 'HUMAN_APPROVAL_REQUIRED',
+        message: 'An approval is decided by a signed-in user. An API key cannot approve or reject one.',
+      }],
+    },
+    403,
+  );
 }

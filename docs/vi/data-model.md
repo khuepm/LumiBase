@@ -377,6 +377,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 
 ### `settings` (key/value theo site)
 - `id`, `siteId`, `key`, `value jsonb`, `scope` (`site`/`module`), `updatedAt`.
+- Key `agentApprovals`: `{ ttlHours }`, thời gian chờ của một approval bị giữ lại (1–2160 giờ, `null` là không hạn; không đặt là 168). Được kiểm ở mọi đường ghi. Xem [Approval: chỉ người duyệt và hết hạn](./features/agent-harness-layer.md#55-approval-chỉ-người-duyệt-và-hết-hạn).
 
 ### `webhooks`
 - `id`, `siteId`, `name`, `url`, `actions text[]`, `collections text[]`, `headers jsonb`, `status`, `secret`, `createdAt`.

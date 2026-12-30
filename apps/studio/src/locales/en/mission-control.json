@@ -13,5 +13,20 @@
       "reason": "An intent needs a collection, and this site has none yet. Create one to continue.",
       "close": "Close create collection"
     }
+  },
+  "approvals": {
+    "humanOnly": "Human approval only",
+    "deadline": "Expires",
+    "expired": "expired",
+    "ttl": {
+      "title": "Approval expiry",
+      "description": "How long a new approval waits for a decision. Approvals already pending keep their deadline.",
+      "hours": "Hours",
+      "never": "No expiry",
+      "save": "Save",
+      "saved": "Saved.",
+      "loadFailed": "Failed to load the approval expiry.",
+      "saveFailed": "Saving failed."
+    }
   }
 }

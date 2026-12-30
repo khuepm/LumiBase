@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { isControlPlanePath } from '../middleware/control-plane-access-guard';
+import { isControlPlanePath, isRequesterQuestionRoute } from '../middleware/control-plane-access-guard';
 import { isStudioAccessPath } from '../middleware/studio-access';
 
 /**
@@ -195,6 +195,26 @@ describe('security guard wiring — control-plane path coverage', () => {
   ])('classifies %s as control-plane', (path) => {
     expect(isControlPlanePath(path)).toBe(true);
     expect(isControlPlanePath(`${path}/anything`)).toBe(true);
+  });
+
+  // B207: the requester of a question reads and answers it. The matcher names
+  // exactly those two routes; behaviour is in agent-question-requester.db.integration.
+  it('opens only the two requester question routes under /api/v1/agent', () => {
+    const base = '/api/v1/agent/questions';
+    expect(isRequesterQuestionRoute('GET', `${base}/q1`)).toBe(true);
+    expect(isRequesterQuestionRoute('POST', `${base}/q1/answer`)).toBe(true);
+    for (const [method, path] of [
+      ['GET', base],
+      ['GET', `${base}/`],
+      ['POST', `${base}/q1`],
+      ['GET', `${base}/q1/answer`],
+      ['POST', `${base}/q1/answer/x`],
+      ['POST', `${base}//answer`],
+      ['GET', '/api/v1/agent/approvals/q1'],
+      ['POST', '/api/v1/agent/approvals/q1/answer'],
+    ] as const) {
+      expect(isRequesterQuestionRoute(method, path), `${method} ${path}`).toBe(false);
+    }
   });
 
   it('does not classify the content surface as control-plane', () => {

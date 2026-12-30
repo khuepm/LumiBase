@@ -39,6 +39,7 @@ import {
   ExternalActionToolError,
   ExternalActionToolRegistry,
   externalActionTools,
+  itemAccessOfCall,
   type ExternalActionToolDefinition,
 } from '../services/external-action-tools';
 import { ExtensionSandbox, type ExtensionActorDataAccess, type ExtensionModule } from './sandbox';
@@ -81,8 +82,11 @@ export interface SiteExtensionMcp {
   skipped: Array<{ extension: string; reason: string }>;
 }
 
-/** Loads a row's module. Injected in tests; production uses the sandbox. */
-export type ExtensionModuleLoader = (row: ExtensionRow) => Promise<ExtensionModule | null>;
+/**
+ * Loads a row's module with the item access of the call it will serve.
+ * Injected in tests; production uses the sandbox.
+ */
+export type ExtensionModuleLoader = (row: ExtensionRow, itemAccess?: ExtensionActorDataAccess) => Promise<ExtensionModule | null>;
 
 export interface SiteExtensionMcpDeps {
   db: Database;
@@ -186,7 +190,7 @@ function toolDefinition(
     // passed the kill switch, input validation, capability and autonomy, and
     // any approval it needed was decided by a human.
     handler: async (args, context) => {
-      const mod = await loadModule(row);
+      const mod = await loadModule(row, itemAccessOfCall(context));
       const impl = mod?.mcp?.tools?.find((tool) => tool.name === declaration.name);
       if (!impl || typeof impl.handler !== 'function') {
         throw new Error(
