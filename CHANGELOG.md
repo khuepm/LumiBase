@@ -9,14 +9,223 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-### Fixed
-- **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
-  seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
-  could arrive reversed; on a database whose time zone is not UTC events arrived hours late. A subscription that had
-  received everything turned `stale`, and a pull consumer got 410, after a quiet week.
-- A replay requested during a delivery is no longer undone, a late delivery no longer moves the checkpoint back, and
-  pausing a subscription stops its running backlog.
-- One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
+### Highlights
+- **Feature catalog** (epic feature-lifecycle): every switchable feature in one place, with a check before a change, a
+  verification after it, a history and an undo. In Studio, over REST and as agent tools; an agent can propose a change and
+  a signed-in site admin approves it.
+- **Approvals people can rely on** (epic approval-integrity): approvals expire, and only a signed-in person can approve
+  what cannot be undone or what extends the system's own privileges.
+- **Agent run contract** (#1116): an outside orchestrator submits goals idempotently, follows runs and reads versioned
+  results, optionally with a key bound to one agent.
+- **Flows send real mail** (epic flows-reliability), keep earlier versions, run a redelivered job once and take the NO
+  branch of a Condition.
+- Flow mail, agent-scoped keys and agent-proposed feature changes ship switched off.
+- **Search follows the items API:** every hit is checked against the current item, erased or shredded items leave the
+  search engine, and encrypted fields are not part of the search document. Reindex after upgrading.
+- **Security:** item writes and content versions answer with what the caller may read, and agent skills follow the same
+  checks as the REST routes.
+
+### Upgrade notes
+- Apply the migrations `0094`–`0099`, then re-apply `rls-policies.sql` if you use it.
+- Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`. Re-apply
+  `packages/database/migrations/rls-policies.sql` after it. A long transaction that wrote an event delays the feed of every site
+  on that database until it ends. The feed must read from the primary, not from a read replica.
+- **Support window.** Fixes, security fixes included, now ship only for the latest minor of the current major and are not
+  backported. The earlier commitment to security fixes for `1.0.x` until 2027-05-10 ends with this release; upgrade to stay
+  covered. See `SECURITY.md`.
+- **Going back to 2.7 or 2.6 after this upgrade.** Keep the database as it is and start the version you came from with its
+  migration step off, because its runner refuses migrations it does not know and its error message tells you to drop the database. Do not drop it.
+  - Docker and Compose: set `SKIP_MIGRATIONS=true` in the environment of the CMS container (in Compose under `environment:`;
+    `.env` alone does not reach it).
+  - Helm: not `helm rollback`, but `helm upgrade … --version <earlier version> -f my-values.yaml --set migrations.mode=none`.
+  - Cloudflare Workers: roll back the Worker only.
+
+  Remove the setting when you upgrade again. For the same reason, an older pod that restarts during the rollout to 2.8.0 stays
+  in `Init` until the rollout replaces it. Going back to 2.8.0 from a later version needs none of this (see Fixed). See
+  `docs/en/operations/upgrades.md#rollback-app`.
+- Item writes answer with only the fields the caller may read (see Changed). A client that writes with a restricted role and
+  relied on other fields in the response must be granted `read` on them. What is stored does not change.
+- **Editorial review, releases and publish times follow item permissions** (see Security). Check these before you upgrade:
+  - *Who loses access.* Members whose policies lack `update` on an item, or `update` on its `status` field, can no longer
+    submit, decide, bundle, schedule or publish it. Users without Studio access, end-user sessions and publishable
+    API keys can no longer use `/api/v1/editorial` and `/api/v1/releases`; API keys without a policy get nothing there.
+    Only site admins read pageview statistics. Grant `update` including `status` on the collections a role publishes, and `read` to publish
+    a release.
+  - *Reviews.* An API key may submit an item for review but not approve or reject it. With `requireSeparateReviewer`, a
+    review submitted by a key can only be rejected; a person then submits the item again.
+  - *Scheduled releases must be scheduled again.* Who scheduled them was not recorded, so when they are due they become
+    `failed` with `SCHEDULER_UNKNOWN` instead of being published. List them before upgrading:
+    `SELECT site_id, id, name, publish_at FROM lumibase_releases WHERE status = 'scheduled' ORDER BY publish_at;`
+    After the upgrade set a new `publishAt` on each. The server logs a warning with the number it did not publish.
+  - *Publish times on items.* In a collection with an editorial workflow, a due item now waits for an approval. List the
+    items with a pending publish time:
+    `SELECT site_id, collection_id, id, publish_at, editorial_state FROM lumibase_items WHERE publish_at IS NOT NULL AND status <> 'published' AND deleted_at IS NULL ORDER BY publish_at;`
+  - *Rolling upgrade.* A server on the older version keeps the older behaviour. Finish the rollout everywhere, workers
+    included, before you rely on these rules.
+- **Other routes that now ask for more** (see Security):
+  - *Translation strings.* Creating, changing, importing and deleting them needs `lumibase_translation_memory` for that
+    action in a policy. Migration `0093` gave it to the policies that could update content then (`delete` to those that
+    could delete content). Grant it to other roles that maintain interface strings. The permission covers both translation
+    memory and interface strings, and Studio labels it so: a role that has it for one can write the other.
+  - *Push notifications.* `/api/v1/push` needs Studio access, and `POST /api/v1/push/test` a site admin. A subscription
+    of someone without Studio access gets nothing until access is given back, and is removed if a full site needs the room.
+    A push endpoint must be a public https address (`PUSH_ENDPOINT_NOT_ALLOWED`); a stored one that is not is removed. One
+    person keeps 10 subscriptions per site and a site 500 (`PUSH_SUBSCRIPTION_LIMIT`).
+  - *Utilities.* `POST /api/v1/utils/render-template` needs a signed-in user or an API key, and
+    `POST /api/v1/utils/revalidate` a site admin: a build hook that calls it needs a key with admin rights.
+  - *Revoked API keys stay revoked.* Rotating one answers `409 API_KEY_REVOKED`. Create a new key instead. If you revoked
+    a key in the past and rotated it since, check on the API Keys page that it should be active.
+  - *Agents.* `deleteFlow`, `deleteWebhook` and `triggerDeployment` wait for a signed-in person at every autonomy level. An
+    agent that deployed by itself with an L3 or L4 grant now needs an approval per deploy; a flow with `deploy:trigger` or
+    the deployments API does not.
+  - *Extension tools.* A tool call approved for a job that no user or API key started runs without item access. Start
+    such jobs as a user or an API key.
+- **Flows.** These change as soon as you upgrade; details and the migration steps are in
+  `docs/en/features/flows-automation.md#upgrade`:
+  - Stored Condition steps run exactly as before. Ones drawn with the old NO handle, where a false condition continues like
+    a true one, now show a warning; a person or an approved agent chooses what each should do.
+  - The Send Mail step still sends nothing until `flows.mail` is on. Its output changes from `{ queued: true, to, subject }`
+    to `{ sent: false, queued: false, skipped: true, code }`, so check graphs that read `steps.<mail>.queued`, `.to` or
+    `.subject`. To find the flows with such a step:
+    `SELECT id, site_id, name FROM lumibase_flows WHERE jsonb_path_exists(graph, '$.nodes[*] ? (@.key == "mail")');`
+  - A flow mail has limits: 10,000 characters per variable, 1,000 placeholders, and 512 KiB for the finished mail. Over a
+    limit the step fails with `FLOW_MAIL_VARIABLE_TOO_LONG`, `FLOW_MAIL_TOO_MANY_PLACEHOLDERS` or `FLOW_MAIL_TOO_LARGE`.
+  - A redelivered job no longer runs its flow again. A run whose process stopped part-way is not retried.
+  - Runs stuck in `running` for more than about 3.5 hours become `error` with `FLOW_RUN_INTERRUPTED`.
+  - `PATCH /api/v1/flows/:id` also returns `meta.warnings`, keeps the earlier version and stores node positions.
+  - Before you turn `flows.mail` on, call `GET /api/v1/flows/doctor`: steps without content start to fail with
+    `FLOW_MAIL_BODY_REQUIRED`, and steps created through the API that already have a body or a template start sending.
+  - The agent skills `listFlows`, `createFlow`, `deleteFlow` and `runFlow` need a site admin, like `/api/v1/flows`. A queued agent job that was enqueued without
+    a user or an API key can no longer run `deleteFlow` or `runFlow` by itself, whatever its autonomy level (`FORBIDDEN`).
+    `runFlow` now follows the synchronous time limit of a manual run (`LUMIBASE_FLOW_SYNC_TIMEOUT`).
+  - Flow skills return a webhook token as `***`.
+  - Rolling back to 2.7 or 2.6: converted Conditions keep working, the two new tables are ignored, and the Send Mail step reports
+    `queued: true` again although it sends nothing.
+- Approvals parked after the upgrade expire after 168 hours, and their run fails with `approval_expired`. Set another
+  value, or `null` for no deadline, in Mission Control or with `PUT /api/v1/agent/approvals/policy`. Approvals that were
+  already pending never expire; `pendingWithoutExpiry` counts them.
+- One agent may have 500 approvals with a deadline waiting on a site. At the limit its next run is deferred with
+  `APPROVAL_BACKLOG_FULL` until some are decided or expire, so split a job that asks for more. A site has 5,000 over all
+  its agents. Approvals from before the upgrade do not count. `assigneeAgent` of a goal is 1 to
+  100 characters: an empty one is now a `400`, so leave it out for the default agent.
+- Cancelling a run now closes the approvals it was waiting on as `cancelled`.
+- If `LLM_PROVIDER` names an unknown provider or one without its credentials, the Copilot now answers
+  `503 LLM_NOT_CONFIGURED` instead of the keyword stub. Fix the variable, or set `LLM_PROVIDER=echo` to keep the stub.
+- With an active constitution that has an `llm_judge` evaluator, publishing an artifact now calls the site's model and is
+  charged to its generation quota. Content over 48,000 characters is refused, not judged in part.
+- The skills listed under Changed below, and external-action tools, can be approved only by a signed-in user. An
+  automation that approves them with an API key, an OAuth token or the generic chat webhook gets
+  `403 HUMAN_APPROVAL_REQUIRED`; have a person approve them in Mission Control, or with the Slack button. This also
+  applies to approvals that were already pending when you upgrade.
+- People who reach LumiBase only through a trusted external issuer's JWT must sign in to LumiBase itself to approve those
+  skills or to decide an autonomy promotion (`403 HUMAN_APPROVAL_REQUIRED` otherwise). Everything else they could decide,
+  including deployments, GitOps, ordinary external-action tools and tool secrets, is unchanged.
+- An agent with an L4 grant could run `createIntent` and `createCdcSubscription` by itself. Both now wait for a person.
+- With `contentOs.agentReview` on, the agent reviewer no longer decides those approvals (`403 HUMAN_ONLY`). They wait in
+  the inbox like any other approval.
+- **Email templates.** A value inserted into a template is sent as it is; placeholders inside a value are no longer
+  replaced. Templates render the same as before unless a variable's value itself contains `{{ name }}` or `{{{ name }}}` and
+  relied on that: put the placeholder in the template or the layout instead.
+- Apply migration `0097_agent_run_contract` before deploying the new version, whose queries name its columns. It builds an
+  index over the whole of `lumibase_agent_runs`, and API key requests and agent runs wait until it commits: with millions of
+  runs, use a maintenance window. Do not drop the columns when rolling back.
+- `GET /api/v1/agent/runs` now answers `400` for an invalid query parameter and returns pages (`meta.nextCursor`).
+- Agents can no longer change `contentOs`, `aiDecisions` or `release.flags` through the `upsertSetting` and
+  `deleteSetting` skills, even with an approval (`SETTING_MANAGED`).
+- An API key, an OAuth connector token or a Cloudflare Access session without a LumiBase user can no longer switch on
+  `content-os.agent-review` or `content-os.veto-window`, through `PUT /api/v1/release-flags/site` or through
+  `POST /api/v1/settings` (`403 HUMAN_REQUIRED`). A signed-in admin can, and anyone who could before can still switch
+  them off.
+- Migration `0098` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
+- **Search: reindex after upgrading.** Run `lumibase reindex`, or `POST /api/v1/search/reindex` until `nextCursor` is
+  `null`, for every collection that has encrypted fields or from which items were erased, shredded or removed by a
+  retention policy. Until then the engine keeps the documents the earlier version wrote. These changes are not
+  backported. Details in `docs/en/features/search.md#upgrade`.
+  - Encrypted fields can no longer be searched, filtered or sorted on (`403 FIELD_FORBIDDEN`), and are not in the hits.
+  - A page can be shorter than `limit`; keep paging by `limit`.
+  - An erasure request ends as `failed` when the search engine did not confirm the removal, although the items are erased.
+    Execute it again to retry only that part.
+  - `POST /api/v1/search/reindex` takes more calls than before: after the items it checks the index for documents without
+    a live item. Clients that follow `nextCursor` need no change.
+  - `GET /api/v1/search` across collections answers `503` when none of them could be searched, and a reindex page of which
+    no item was accepted answers `503`: call again with the same cursor.
+
+### Added
+- **Flows send real mail (`flows.mail`, off by default).** The Send Mail step takes a template or its own subject and text,
+  writes only to active users of the site and to `flowsMail.allowedRecipients`, stays within a budget per flow and per site,
+  and sends at most once per run. New optional environment variables `FLOW_MAIL_SITE_RECIPIENTS_PER_DAY` and
+  `FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR`. Migration `0096` adds `lumibase_flow_revisions` and `lumibase_flow_mail_sends`.
+- **Earlier versions of a flow.** Each edit keeps the state before it; `GET /api/v1/flows/:id/revisions` lists them and
+  `POST …/revisions/:revisionId/revert` goes back. `baseUpdatedAt` on a write answers `409 FLOW_VERSION_CONFLICT` instead of
+  overwriting someone else's edit. Studio uses both.
+- **`GET /api/v1/flows/doctor`** checks mail configuration, old Conditions and stuck runs;
+  `POST /api/v1/flows/:id/upgrade` applies the choices for old Conditions.
+- Agent skills `checkFlows`, `listFlowRevisions`, and the human-only `updateFlow` and `revertFlow`.
+- **Approvals expire.** Every approval the harness parks has a deadline: 168 hours, or the site's own value (1 to 2160
+  hours, or `null`). A decision after it is refused with `EXPIRED`, a sweep on Docker and Cloudflare settles the approval
+  and its run, and the site is notified once before that. Read and change it with `GET`/`PUT
+  /api/v1/agent/approvals/policy`, in Mission Control, or through the skills `getApprovalPolicy` and `setApprovalTtl`
+  (human-only). The inbox shows the time left.
+- The person whose agent run asked a question with `askUser` can read and answer it through the API without being an
+  administrator (`GET /api/v1/agent/questions/:id`, `POST .../answer`). Studio has no screen for this yet.
+- **Agent run contract** (#1116): an orchestrator can submit an agent goal idempotently (`dispatchKey`), page through runs
+  (`GET /agent/runs`, `/runs/:id`), read a versioned result (`GET /agent/runs/:id/result`) with metered token usage, and ask
+  what the site supports (`GET /agent/run-contract`). Over MCP: the tools `getAgentRun` and `listAgentRuns`. See `docs/en/features/agent-run-contract.md`.
+- The skills `createApiKey`, `rotateApiKey` and `revokeApiKey` write the audit events `api_key_created`, `api_key_rotated` and
+  `api_key_revoked`, like REST, with `via: "agent"`. All of these rows now carry `agentScope`.
+- **Agent-scoped API keys** (#1116), behind the release flag `agent-runs.scoped-credentials` (dark): `POST /api/v1/api-keys`
+  and the `createApiKey` skill take `agentScope`. Such a key submits goals and reads or cancels only the runs of its own
+  agent; every other agent route stays closed to it. The SDK's API key types carry `agentScope`.
+- **Human-only skills.** A skill or external-action tool can declare `humanOnly: true`: it never runs without an
+  approval, at any autonomy level, and only a signed-in user can give that approval. `GET /api/v1/agent/tools` and the
+  SDK's `AgentToolDefinition` carry `humanOnly`.
+- **Switches only a person can loosen** (epic feature-lifecycle). A release flag can be declared `humanOnly`:
+  `content-os.agent-review`, `content-os.veto-window` and the new `feature-lifecycle.agent-writes` and
+  `agent-runs.scoped-credentials` are. An organization
+  cannot set a default for them. `GET /api/v1/release-flags` returns `humanOnly` to site admins.
+- **Feature catalog API** (epic feature-lifecycle), for site admins at `/api/v1/system/feature-catalog`: list features
+  with their state, preflight a change, make it, verify, read the history and roll back. The same reads
+  are agent tools: `listFeatures`, `getFeature`, `preflightFeature`, `verifyFeature`, `listFeatureChanges` (stdio:
+  `list_features`, `get_feature`, `preflight_feature`, `verify_feature`, `list_feature_changes`). The feature
+  `approvals` reports an expiry sweep that does not run and a stored deadline that is ignored.
+- **Studio: Settings → System → Features** (epic feature-lifecycle): every feature with its switches, a check, and the
+  history with undo. Site admins only.
+- **Agents can propose feature changes** (epic feature-lifecycle): `proposeFeatureChange` and `rollbackFeatureChange`
+  (stdio: `propose_feature_change`, `rollback_feature_change`). Each one waits for a signed-in site admin, and is refused
+  before anybody is asked when its preflight fails or it names a switch only a person may change. Off by default: the
+  deployment has to release `feature-lifecycle.agent-writes` and a site admin has to switch it on.
+- **Agents can look at upgrades** (epic feature-lifecycle): `getUpgradeStatus` and `preflightUpgrade` answer the
+  signed-in bootstrap admin what `/api/v1/system/upgrade` answers. No agent tool starts an upgrade.
+- **The live OpenAPI document types `geopoint`, `richtext`, `blocks` and timezone-aware datetime fields.** They were
+  emitted as the untyped schema `{}`. They now match `lumibase typegen`: `{ lat, lng }`, a recursive `RichTextDocument`,
+  `{ id, type, data }` blocks narrowed per allowed template, and `ZonedDateTime` on reads (`ZonedDateTimeInput` on
+  writes). A test fails when a field type has no schema.
+
+### Security
+- **This release contains security fixes that apply to every earlier version.** Earlier versions get no backport: upgrade to
+  2.8.0. The upgrade notes say who needs which permission afterwards.
+- **Editorial review, content releases and publish times require the caller's item permissions.** Submitting a review
+  needs `update` on the item; a decision needs a signed-in person, and any transition that changes `status` needs the
+  right to write it. A release needs `update` including `status` on every item in it, and lists only what the caller may
+  read. Setting, changing or clearing `publishAt` / `unpublishAt` needs the right to write `status`. Users without Studio
+  access, end-user sessions and publishable API keys are refused.
+- **Scheduled publishing checks rights and approval when it runs.** A scheduled release publishes with the current rights
+  of whoever scheduled it, and an item with a due `publishAt` in an editorial-workflow collection publishes only once
+  approved. What was not published carries its reason (`statusReason`, `publishBlockedReason`), also in Studio.
+- **Pageview statistics are for site admins**, for at most 366 days per request.
+- **Writing translation strings needs a permission** (`lumibase_translation_memory`), over REST as for the translation
+  memory.
+- **Push notifications go to staff.** The push routes need Studio access, the test notification a site admin, and every
+  notification is sent only to subscriptions whose user has Studio access at that moment.
+- **`/api/v1/utils/render-template` and `/api/v1/utils/revalidate` run behind the normal sign-in chain**; the second is
+  for site admins.
+- **A revoked API key cannot be rotated** (`409 API_KEY_REVOKED`), over REST and by the `rotateApiKey` skill.
+- **`deleteFlow`, `deleteWebhook` and `triggerDeployment` are human-only skills.** Only a user signed in to LumiBase
+  approves them.
+- **Config import and restore write the approval policy only for a person signed in to LumiBase**, like the settings
+  routes. For anybody else the site keeps its value, and the answer says so.
+- **An approved extension tool never uses the approver's item permissions.** Without a requesting user or API key it has
+  no item access.
 
 ### Changed
 - **Studio: CDC is now Data sync, under Settings → Integrations.** The separate CDC item is gone from the main
@@ -36,10 +245,108 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   sign-in needs only `JWT_SECRET`, and a site can still trust Logto or another OIDC provider as an external issuer.
   `logtoId` in `GET /api/v1/auth/me` is still sent and is now marked deprecated in the OpenAPI file; use `userId`, or
   `externalId` for an external identity (#1380).
+- One `PATCH /api/v1/releases/:id` adds or removes at most 200 items; build a larger release with several requests.
+- "Forgot admin path" sends at most three mails per bootstrap admin per day, whoever asks, and none while the rate limiter
+  cannot answer. A backup code keeps working. An IPv6 client is counted by its /64.
+- **Security:** the item returned by create, update, replace, bulk writes, revision revert and restore, and by the skills
+  and GraphQL mutations built on them, follows the caller's `read` permission, like `GET`: masked fields are left out, and
+  `data` is empty when the caller has no `read` grant or its row rule does not match the item. The same holds for the
+  `data` of an updated content version. Pins and translation status name only readable fields, and listing or releasing a
+  pin follows the row rule.
+- **Security:** the `rotateApiKey` skill keeps a publishable key publishable, like the REST route. If an agent rotated a
+  publishable key before this version, check its prefix: a key you ship to browsers must start with `lbk_pub_`.
+- In the flow editor the YES and NO handles of a Condition are the branches `true` and `false`; a separate ERROR handle is
+  the `onError` edge.
+- **Security:** the skills that cannot be undone or that extend the system's own privileges are human-only:
+  `deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `revokeApiKey`, `removeUser`,
+  `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`,
+  `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`,
+  `updateUser`, `createCdcSubscription`, `createIntent` and the new `setApprovalTtl`. API keys, OAuth tokens, the agent
+  reviewer and the generic chat webhook cannot approve them. The agent reviewer cannot reject them either.
+- An API key that decides an approval, `approved` or `rejected`, gets `403 HUMAN_APPROVAL_REQUIRED` instead of a `500`:
+  a decision is recorded under a user. An agent reviewer that calls with an API key no longer fails the same way.
+- A misconfigured `LLM_PROVIDER` is an error (`503 LLM_NOT_CONFIGURED`, naming the missing variable) instead of answers
+  from the `echo` stub. The stub still runs when `LLM_PROVIDER` is unset or `echo`.
+- New approvals have UUIDv7 ids. Existing ids are unchanged.
+- **Security:** a session acting as another user (a token with an `act` claim) no longer counts as a person where one is
+  required: human-only approvals, autonomy promotions, deployment and GitOps approvals, external-action tools and their
+  secrets.
+- **Security:** `POST /api/v1/agent/autonomy/promotions/:id/decide` requires a user signed in to LumiBase and answers
+  `403 HUMAN_APPROVAL_REQUIRED` to anyone else.
+- `POST /api/v1/agent/approvals/:id/decide` answers `403 HUMAN_APPROVAL_REQUIRED` for such a refusal instead of
+  `409 EXECUTION_FAILED`. `POST /api/v1/ai/approvals/:id/decide` still answers `403`, now with the specific code (for
+  example `HUMAN_APPROVAL_REQUIRED` or `APPROVAL_PROVENANCE_MISSING`) instead of always `FORBIDDEN`.
+- `PUT /api/v1/release-flags/site` records each change in the feature history and publishes a `settings.update` event.
+  An API key or a connector token can no longer switch on a flag that is `humanOnly` (`403 HUMAN_REQUIRED`); switching
+  one off still works.
+- `POST` and `DELETE /api/v1/settings` record what they change about a feature in the feature history, and follow the
+  same rule for `humanOnly` flags. They accept the approval deadline (`agentApprovals`) only from an admin signed in to
+  LumiBase (`403 HUMAN_REQUIRED`).
+- Config import and `POST /api/v1/admin/restore`, unless a signed-in person runs them, keep the site's value of a
+  `humanOnly` flag they would switch on and of `agentApprovals`, apply everything else and answer with the warning
+  `SETTING_HUMAN_ONLY_FIELD`. Imported release-flag choices now take effect at once.
+- The agent skills `upsertSetting` and `deleteSetting` refuse settings keys managed by the feature catalog
+  (epic feature-lifecycle). The refusal comes before an approval is created.
+- `create-lumibase --template nextjs` now scaffolds a Next.js 16 project (`next` `^16.5.3`, was `^15.5.4`), ahead of the
+  end of Next.js 15 security releases on 2027-01-31. The template's `tsconfig.json` ships in the shape Next.js 16 writes
+  (`"jsx": "react-jsx"`, `.next/dev/types` included), so the first `next dev` no longer rewrites it. Projects scaffolded
+  earlier are not changed. CI still builds the template on Next.js 15 and 16 (#677).
 
-### Upgrade
-- Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`. Re-apply
-  `packages/database/migrations/rls-policies.sql` after it.
+### Fixed
+- **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
+  seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
+  could arrive reversed; on a database whose time zone is not UTC events arrived hours late. A subscription that had
+  received everything turned `stale`, and a pull consumer got 410, after a quiet week.
+- A replay requested during a delivery is no longer undone, a late delivery no longer moves the checkpoint back, and
+  pausing a subscription stops its running backlog.
+- One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
+- **Security: search** returns an item only when the items API would return it to the same caller at that moment. This includes row
+  rules on system columns such as `status`, and deleted items are never returned. `meta.liveChecked` reports the check, and
+  `meta.failedCollections` names collections a cross-collection search could not reach. We advise upgrading; this is not
+  backported to earlier versions.
+- **Erasure, retention and crypto-shredding** remove the item from the search engine and report a removal that was not
+  confirmed, in the response of the erasure and in the audit log.
+- **Security: encrypted fields** are not part of the search document, on any write path, and search leaves them out of
+  every hit. Read them through the items API.
+- **Reindexing** a collection removes every document whose item is not live, in every collection and for an index of any
+  size, and reports `removed` and `orphanScan`. It no longer stops at an item whose key was destroyed, and `failed` counts
+  the items the engine did not accept. Search providers can implement the new optional `documentIds`.
+- "Forgot admin path" sends the bootstrap admin the sign-in address by email, when the instance has an email transport and
+  the address matches (#1346). The link uses `LUMIBASE_STUDIO_URL`, or `LUMIBASE_PUBLIC_URL`; without either the mail names
+  the path. A backup code at `/recovery/backup-code` keeps working and is the only way without email.
+- The health checks no longer add a job to the queue: `/health` and `/health/ready` ask the queue whether it answers. The
+  worker removes the leftover `_health` queue once when it starts.
+- **Security:** flow agent skills apply the same site-admin check as the REST routes, to the caller and again to the
+  requester when an approval runs, and hide webhook tokens in their results (B340, B342).
+- **Security:** the email renderer fills the layout around the finished body and reads every placeholder once.
+- The `runFlow` skill runs a flow the way a manual run does, with the same record, cache and credentials (B343).
+- The flow editor's NO edge never ran when a Condition was false (B117).
+- A redelivered flow job ran the whole flow again and overwrote the first result (B166).
+- Saving a flow dropped the positions of its nodes (B116).
+- The Send Mail step reported `queued: true` without sending anything (B243).
+- Publishing an artifact under a constitution with an `llm_judge` evaluator always failed with `LLM_NOT_CONFIGURED`. The
+  judge now runs, on the whole content instead of its first 6,000 characters.
+- **Security:** an extension tool that runs after an approval uses the item permissions of the principal that called it,
+  like the core skills.
+- Rejecting through `POST /api/v1/ai/approvals/:id/decide`, the Slack button or the chat webhook left the approval
+  pending in the Mission Control inbox.
+- The Approvals tab of the agent harness page never showed interrupted (`failed`) approvals, so their Reopen button was
+  out of reach.
+- **App rollback and rolling upgrades:** the migration runner refused a database that a newer release had already migrated,
+  and told the operator to drop it. It now reports `Database is ahead of this build`, applies nothing and exits 0, so an
+  older version from 2.8.0 on starts again after a rollback or a pod restart. A history that differs in any other way is
+  still refused.
+
+### Migrations
+- `0094_cdc_feed_no_lost_events`: the time and order of Change Feed events, and the table `lumibase_cdc_pruned`. It rebuilds
+  the indexes of `lumibase_cdc_change_events`, which is locked meanwhile.
+- `0095_agent_approvals_expiry_idx`: one partial index on `lumibase_agent_approvals` for the expiry sweep. Writes to that
+  table wait while it is built.
+- `0096_flow_revisions_mail_sends`: earlier versions of flows and the mail ledger.
+- `0097_agent_run_contract`: columns and indexes on `lumibase_agent_goals`, `lumibase_agent_runs` and API keys. Apply it before the new version serves
+  requests; see the upgrade notes for large tables.
+- `0098_feature_changes`: the history of feature changes.
+- `0099_release_principals`: two nullable columns on `lumibase_releases`, who created and who scheduled a release.
 
 ## [2.6.1] - 2026-12-25
 
