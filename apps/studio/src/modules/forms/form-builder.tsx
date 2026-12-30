@@ -228,7 +228,7 @@ export function FormBuilder({ form, canEdit, canDelete, onDeleted, t }: { form: 
           </span>
         </div>
       </fieldset>
-      <aside className="space-y-4 lg:sticky lg:top-4 lg:self-start">
+      <aside className="sticky top-4 space-y-4 self-start">
         <FormPreview draft={draft} t={t} />
         {canDelete ? (
           <button
