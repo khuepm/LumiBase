@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import type { ContentWorkflowCaller } from '../content-workflow-caller';
 import { EditorialService, EditorialError } from '../editorial-service';
+import type { ItemService } from '../item-service';
 import { collections, items, revisions, contentReviews } from '@lumibase/database';
 import type { Database } from '@lumibase/database';
 
@@ -50,7 +52,8 @@ function makeDb(rowsByTable: Map<unknown, Record<string, unknown>[]>) {
       return {
         set(set: Record<string, unknown>) {
           updates.push({ table, set });
-          return { where: () => Promise.resolve(undefined) };
+          const where = { returning: () => Promise.resolve([{ id: 'item-1' }]), then: (res: (v: unknown) => unknown) => Promise.resolve(undefined).then(res) };
+          return { where: () => where };
         },
       };
     },
@@ -58,8 +61,20 @@ function makeDb(rowsByTable: Map<unknown, Record<string, unknown>[]>) {
   return { db: db as unknown as Database, updates, inserts };
 }
 
+/** The rights are the item service's; here it grants everything. */
+const caller = (userId: string): ContentWorkflowCaller => ({
+  items: {
+    principalAccess: async () => ({ unlimited: true, appAccess: true }),
+    assertMayPatch: async () => undefined,
+  } as unknown as ItemService,
+  principal: { type: 'user', siteId: 'site1', userId },
+  isEndUser: false,
+  isPerson: true,
+  email: null,
+});
+
 const coll = { id: 'coll-1', siteId: 'site1', name: 'patients', meta: {} as Record<string, unknown> };
-const item = { id: 'item-1', siteId: 'site1', collectionId: 'coll-1', status: 'draft', editorialState: null };
+const item = { id: 'item-1', siteId: 'site1', collectionId: 'coll-1', status: 'draft', editorialState: null, version: 1 };
 
 describe('EditorialService (DB orchestration)', () => {
   it('submitReview transitions to in_review and creates a pending review', async () => {
@@ -70,7 +85,7 @@ describe('EditorialService (DB orchestration)', () => {
         [revisions, [{ id: 'rev-9' }]],
       ]),
     );
-    const svc = new EditorialService({ db, siteId: 'site1', userId: 'author-1' });
+    const svc = new EditorialService({ db, siteId: 'site1', caller: caller('author-1') });
     const result = await svc.submitReview('patients', 'item-1', { assignedTo: 'reviewer-1' });
 
     expect(result.editorialState).toBe('in_review');
@@ -97,7 +112,7 @@ describe('EditorialService (DB orchestration)', () => {
         [contentReviews, [pending]],
       ]),
     );
-    const svc = new EditorialService({ db, siteId: 'site1', userId: 'reviewer-2' });
+    const svc = new EditorialService({ db, siteId: 'site1', caller: caller('reviewer-2') });
     const result = await svc.approve('patients', 'item-1', { reason: 'lgtm' });
 
     expect(result.editorialState).toBe('approved');
@@ -116,7 +131,7 @@ describe('EditorialService (DB orchestration)', () => {
       ]),
     );
     // Same user as author tries to approve.
-    const svc = new EditorialService({ db, siteId: 'site1', userId: 'author-1' });
+    const svc = new EditorialService({ db, siteId: 'site1', caller: caller('author-1') });
     await expect(svc.approve('patients', 'item-1')).rejects.toMatchObject({
       code: 'SEPARATE_REVIEWER_REQUIRED',
       status: 409,
@@ -132,7 +147,7 @@ describe('EditorialService (DB orchestration)', () => {
         [contentReviews, []],
       ]),
     );
-    const svc = new EditorialService({ db, siteId: 'site1', userId: 'reviewer-2' });
+    const svc = new EditorialService({ db, siteId: 'site1', caller: caller('reviewer-2') });
     await expect(svc.approve('patients', 'item-1')).rejects.toBeInstanceOf(EditorialError);
   });
 });

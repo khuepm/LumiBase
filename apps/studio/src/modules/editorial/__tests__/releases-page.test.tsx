@@ -74,6 +74,22 @@ describe('ReleaseDetail validation summary (#692)', () => {
     fireEvent.click(screen.getByText('Check'));
     expect(await screen.findByText(/All 1 item\(s\) pass validation/)).toBeTruthy();
   });
+
+  it('says why a scheduled release was not published', async () => {
+    rawRequest.mockResolvedValue({
+      data: {
+        id: 'rel1',
+        name: 'R',
+        status: 'failed',
+        statusReason: 'SCHEDULER_UNKNOWN',
+        atomicityMode: 'best_effort',
+        publishAt: null,
+        items: [],
+      },
+    });
+    renderDetail();
+    expect((await screen.findByRole('alert')).textContent).toContain('SCHEDULER_UNKNOWN');
+  });
 });
 
 describe('field deep links', () => {

@@ -1,13 +1,13 @@
 ---
-version: 56
-lastUpdated: 2026-12-27T17:33:46.301Z
+version: 57
+lastUpdated: 2026-12-30T21:32:04.614Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a87f8c6d12c19466
+sourceHash: 0235f5452f436ce2
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-27T17:33:46.301Z
-codeVerifiedHash: a87f8c6d12c19466
+codeVerified: 2026-12-30T21:32:04.614Z
+codeVerifiedHash: 0235f5452f436ce2
 codeVerifiedClaims: 22
 ---
 
@@ -200,7 +200,7 @@ Compiled schema phơi ra các system field được sinh tự động, bên cạ
 | `version` | integer, default 0 | Bộ đếm optimistic concurrency: tăng sau mỗi lần ghi làm đổi nội dung item (data, status, pin, xoá mềm kể cả cascade trong cây, crypto-shred, di chuyển item trong cây, đổi tên field làm chuyển giá trị sang key mới); rebase path của con cháu, đánh số lại sort của anh em và worker xoay khoá chỉ mã hoá lại thì không tăng. Được trả làm `ETag` của item; `If-Match` so sánh với nó. |
 | `sort` | integer |
 | `userCreated`, `userUpdated` | text FK users |
-| `publishAt`, `unpublishAt` | timestamp nullable | Khung thời gian scheduling (Req 7); worker reconcile đổi status, delivery filter theo khung này. |
+| `publishAt`, `unpublishAt` | timestamp nullable | Khung thời gian scheduling (Req 7); worker reconcile đổi status, delivery filter theo khung này. Đặt chúng cần quyền ghi `status`; trong collection có editorial workflow chỉ item đã duyệt mới được xuất bản, và item đến hạn còn chờ duyệt trả `publishBlockedReason`. |
 | `editorialState` | text nullable | Trạng thái human review (Req 9): `draft`/`in_review`/`approved`/`published`/`rejected`. Khác với veto-window của AI. |
 | `firstPublishedAt` | timestamp nullable | Lần xuất bản đầu tiên (#687, migration 0037). Gán một lần, xuất bản lại không làm đổi. |
 | `publishedAt` | timestamp nullable | Lần xuất bản gần nhất (#687). Giữ nguyên khi item bị gỡ xuất bản. |
@@ -218,7 +218,7 @@ Primary key `(siteId, id)`. Index: `(siteId, collectionId, status)`, GIN trên `
 - `PATCH ?saveRevision=false` không ghi revision (#693); `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` của collection cho phép lượt quét `revision-retention` mỗi giờ xoá dòng cũ (không bao giờ xoá revision mới nhất của một item, revision đang staged, revision được release ghim hay revision của agent).
 
 ### `releases` (Content Releases)
-- Một bundle publish xuyên collection. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdAt`, `updatedAt`.
+- Một bundle publish xuyên collection. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdByPrincipal jsonb`, `scheduledByPrincipal jsonb` (migration 0099: người dùng hoặc API key đứng sau mỗi thao tác; scheduler xuất bản với quyền hiện tại của principal đó, `NULL` nghĩa là không thể), `createdAt`, `updatedAt`.
 - Index: `releases_site_status_idx (siteId, status)`, `releases_publish_due_idx (siteId, status, publishAt)` (đối xứng với `items.publishDueIdx` cho vòng quét của scheduler).
 
 ### `release_items` (Content Releases)
@@ -322,6 +322,7 @@ Khi seed local/staging/prod, phải seed permission cho system collection một 
 ### `api_keys`
 - `scope` là `site` (mặc định) hoặc `organization`. CHECK yêu cầu đúng một đích tương ứng: phạm vi site có `siteId` và không có `organizationId`; phạm vi organization có `organizationId` và không có `siteId`. Cả hai đích là khóa ngoại xóa CASCADE.
 - `prefix`, `tokenHash`, metadata tên/hết hạn/thu hồi/xoay; token rõ không được lưu trong bảng này. Site key giữ liên kết role/policy. Organization key có quyền admin cố định tại organization và kế thừa administrator trên các site của nó.
+- `agentScope` (migration `0097`, cho phép null): agent bên ngoài mà key thuộc về, `^[a-z][a-z0-9_-]{2,47}$`, chỉ đặt lúc tạo. CHECK `api_keys_agent_scope_shape` chỉ cho phép nó trên site key bí mật. Xem [hợp đồng agent run](./features/agent-run-contract.md).
 
 ## 4. Files & Assets (`platform.ts`)
 
@@ -529,7 +530,9 @@ Các cột Content OS thêm vào bảng có sẵn:
 - `revisions`: `authorType`, `createdByRunId`, `model`, `constitutionHash`, `sources`, `confidence`, `staged`, `autoCommitAt` (provenance + staging cho veto).
 - `items`: `pinnedFields` (Law Zero — các field mà một lần sửa của con người đã khoá lại, chặn agent ghi).
 - `agent_goals`: `parentGoalId` (cây goal), `origin` (`user/reconciler/planner/flow`), `intentId`, `driftFingerprint`, `agentRole`.
-- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. Dòng `question` (`askUser`, #710) dùng các cột sẵn có: `subject_id` là tool call `askUser` (`input` của nó chứa câu hỏi, options và context), `status` là `pending`/`answered`/`expired`/`cancelled`, `expires_at` là hạn chót, còn `decision_reason`/`decided_by`/`decided_at` ghi câu trả lời và người trả lời.
+- `agent_goals` (migration `0097`): `ownerAgent` (scope của key theo agent đã gửi goal; null với mọi bên khác) và `dispatchKey` (khoá chống trùng, duy nhất theo `(siteId, ownerAgent)`, các goal không có owner dùng chung một không gian tên).
+- `agent_runs` (migration `0097`): `principalAgentScope`, agent scope mà run đã thực thi dưới quyền; nó quyết định key theo agent được đọc output nào. Index `(siteId, createdAt, id)`.
+- `agent_approvals`: `kind` (`approval`/`veto`/`promotion`/`question`), `autoCommitAt`, `approverType` (`human`/`agent`), `approverRunId`. Dòng `question` (`askUser`, #710) dùng các cột sẵn có: `subject_id` là tool call `askUser` (`input` của nó chứa câu hỏi, options và context), `status` là `pending`/`answered`/`expired`/`cancelled`, `expires_at` là hạn chót, còn `decision_reason`/`decided_by`/`decided_at` ghi câu trả lời và người trả lời. Dòng `approval` nhận `expires_at` khi được giữ lại (null là không hạn, cũng là giá trị của dòng có từ trước v2.8.0) và kết thúc ở `expired` khi không ai quyết định kịp, hoặc ở `cancelled` khi run của nó bị huỷ trước (index `agent_approvals_expiry_due_idx` trên `site_id, expires_at` cho approval đang chờ, migration 0095); `approval_policy = 'human_required'` đánh dấu approval chỉ người mới duyệt được; `decided_by` tham chiếu `users` và là null khi agent reviewer không có user đã quyết định. Id approval mới là UUIDv7; id cũ giữ nguyên.
 
 ### Các bảng lấy cảm hứng từ Directus (`cms.ts`)
 

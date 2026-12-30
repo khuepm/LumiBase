@@ -1,11 +1,11 @@
 ---
-version: 10
-lastUpdated: 2026-12-27T17:33:38.830Z
+version: 11
+lastUpdated: 2026-12-30T21:31:58.222Z
 sourceLang: en
-contentHash: 76f872e3a84d4408
-codeVerified: 2026-12-27T17:33:38.830Z
-codeVerifiedHash: 76f872e3a84d4408
-codeVerifiedClaims: 10
+contentHash: 0ccc466d8b363d92
+codeVerified: 2026-12-30T21:31:58.222Z
+codeVerifiedHash: 0ccc466d8b363d92
+codeVerifiedClaims: 12
 ---
 
 # AI Skills Documentation for LumiBase Development
@@ -75,9 +75,20 @@ Copy the following sections into your AI assistant's system prompt or project RE
 
 Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the per-site `contentOs.mcp` flag) via `AISecureHarness.execute`, inheriting every guard: kill switch → capability check → autonomy L0–L4 → veto window → HITL approval → audit.
 
-**Risk classification.** A skill is dangerous (HITL/autonomy-gated) when it (a) sets the `dangerous` flag, (b) requires a mutating `schema:*` capability, or (c) is named `delete*`. Item CRUD stays non-dangerous. Irreversible skills (`deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `revokeApiKey`, `removeUser`) are hard-capped at autonomy **L2** and never run on autopilot.
+**Risk classification.** A skill is dangerous (HITL/autonomy-gated) when it (a) sets the `dangerous` flag, (b) requires a mutating `schema:*` capability, or (c) is named `delete*`. Item CRUD stays non-dangerous. Irreversible skills (`deleteCollection`, `deleteField`, `deleteRole`, `deletePolicy`, `deleteRelation`, `deleteFlow`, `deleteWebhook`, `revokeApiKey`, `removeUser`) are hard-capped at autonomy **L2** and never run on autopilot.
 
-**Never autonomous (#991).** Skills that extend the system's own privileges or code share the same L2 ceiling and are always treated as dangerous, so they park for a human at every level (or are refused at L0): `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`, `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`, `updateUser` (`NEVER_AUTONOMOUS_SKILLS` in `ai-harness.ts`). Earned autonomy covers content operations, not these.
+**Never autonomous (#991).** Skills that extend the system's own privileges or code share the same L2 ceiling and are always treated as dangerous, so they park for a human at every level (or are refused at L0): `installExtension`, `updateExtension`, `uninstallExtension`, `createApiKey`, `rotateApiKey`, `createWebhook`, `updateWebhook`, `createFlow`, `upsertSetting`, `deleteSetting`, `createRole`, `createPolicy`, `inviteUser`, `updateUser`, `triggerDeployment` (`NEVER_AUTONOMOUS_SKILLS` in `approval-human-only.ts`). Earned autonomy covers content operations, not these.
+
+**Human-only skills.** The irreversible and never-autonomous skills above, `createIntent`, `createCdcSubscription`, `updateFlow`, `revertFlow`, `setApprovalTtl`, `proposeFeatureChange` and `rollbackFeatureChange`, and any skill a module declares with `humanOnly: true` on its `SkillDefinition`, can be approved only by a user signed in to LumiBase. `isHumanOnlySkill` in `approval-human-only.ts` is the one place that decides it, and no setting, flag or site override of `agent_tools` changes the answer. A declaration can add a skill; `humanOnly: false` cannot remove one of the names above. Such a skill:
+
+- never runs without an approval, at any autonomy level (L0 refuses it, L1–L4 park it, and it never enters the veto window);
+- parks with `approvalPolicy: "human_required"`;
+- is refused with `403 HUMAN_APPROVAL_REQUIRED` when an API key, an OAuth token, the generic chat webhook, a session acting as another user or a session from a trusted external issuer's JWT tries to approve it, and with `403 HUMAN_ONLY` for the agent reviewer. The approval stays `pending`. The Slack button counts as the person who clicked it;
+- can still be rejected by any user who may decide approvals, but not by an API key or the agent reviewer.
+
+An approval that nobody decides [expires](features/agent-harness-layer.md#approvals-human-only-and-expiry), after 168 hours unless the site sets another value.
+
+`GET /api/v1/agent/tools` returns `humanOnly` for every tool, so an agent can read the list instead of copying it.
 
 **Publishing at L4 (#991).** A publication an agent makes on its own — `createItem` with `status: 'published'`, a status change, or a patch on a live item — must also pass the active tenant constitution (its blocking evaluators, run against the resulting content) and stay within the role's hourly publish budget: `budget.maxPublishesPerHour` on the intent, default 30. The budget holds under concurrency: each publish reserves its slot under a per-site, per-role database lock before it runs, so parallel runs on any number of workers cannot exceed it, and a publish that fails gives its slot back. Either failing parks the call for approval with `riskReason` `constitution_blocked` or `publish_budget_exceeded` instead of executing. Agent-authored content that the content-integrity monitor flags records a `content_integrity` incident, which demotes the role (see [Content integrity](./security/content-integrity.md)).
 
@@ -106,7 +117,7 @@ Skills run through the **governed endpoint** `POST /api/v1/mcp` (gated by the pe
 | `listTeams` / `createTeam` / `deleteTeam` / `addTeamMember` / `removeTeamMember` | `teams:read`/`write`/`delete` | safe / dangerous |
 | `listSettings`/`listTranslations`/`listWebhooks` + their create/update/delete | `config:read`/`write`/`delete` | safe / dangerous |
 | `listExtensions` / `installExtension` / `updateExtension` / `uninstallExtension` | `extensions:read`/`write`/`delete` | safe / dangerous |
-| `listDeploymentTargets` / `listDeployments` / `getDeploymentStatus` / `triggerDeployment` | `deployments:read` / `deployments:write` | safe / dangerous (`trigger` gated by HITL below autopilot) |
+| `listDeploymentTargets` / `listDeployments` / `getDeploymentStatus` / `triggerDeployment` | `deployments:read` / `deployments:write` | safe / dangerous (`trigger` is human-only) |
 | `listCdcSubscriptions` / `getCdcSubscriptionStatus` / `createCdcSubscription` / `replayCdcSubscription` / `deleteCdcSubscription` | `cdc:manage` | reads safe; `create`/`replay`/`delete` are control-plane → HITL below autopilot. `create`/`replay` carry an explicit `dangerous` flag, `delete` via the `delete` name prefix — so the agent/MCP path matches the admin-only `/api/v1/cdc` REST surface |
 | `askUser` / `getUserAnswer` | `items:read` | safe — `askUser` parks the run in `waiting_user` until a human answers in Mission Control (or it times out / is cancelled); `getUserAnswer` returns the answer to the requester only, as untrusted data. Not on the autonomy gradient: asking is allowed at every level. Not offered to the Copilot chat, which has no run to pause. See [agent harness](features/agent-harness-layer.md#asking-a-human-askuser-710) |
 | `getApprovalPolicy` / `setApprovalTtl` | `config:read` / `config:write` | safe / dangerous · human-only — reads how long approvals wait, how many are pending or expired, and which tools only a person may approve; proposes another deadline (`ttlHours` 1–2160 or `null`, with a `reason`) |

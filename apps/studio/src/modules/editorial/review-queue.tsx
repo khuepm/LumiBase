@@ -34,6 +34,11 @@ export interface ReviewQueueProps {
   collection: string;
 }
 
+function errorMessage(err: unknown): string {
+  const e = err as { body?: { errors?: Array<{ message?: string }> }; message?: string };
+  return e?.body?.errors?.[0]?.message ?? e?.message ?? 'Request failed.';
+}
+
 export function ReviewQueue({ collection }: ReviewQueueProps) {
   const client = getApiClient();
   const perms = usePermissions();
@@ -102,6 +107,7 @@ export function ReviewQueue({ collection }: ReviewQueueProps) {
           ))}
         </ul>
       )}
+      {decide.error && <p role="alert">{errorMessage(decide.error)}</p>}
       <textarea
         placeholder="Optional decision reason"
         value={reason}

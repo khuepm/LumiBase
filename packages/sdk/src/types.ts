@@ -764,6 +764,11 @@ export interface ItemRow<
   /** Content scheduling window (Publish_Window); null when not scheduled. */
   publishAt?: string | null;
   unpublishAt?: string | null;
+  /**
+   * Set on a detail read when the publish time has passed and the item is still
+   * not published: the collection needs an approval first.
+   */
+  publishBlockedReason?: 'EDITORIAL_GATE_REQUIRED';
   /** Editorial workflow state; null when the workflow is not in use. */
   editorialState?: string | null;
   /** First publish; set once, never moves (#687). */

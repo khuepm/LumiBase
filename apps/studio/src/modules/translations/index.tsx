@@ -6,9 +6,13 @@ import type { TranslationResource } from '@lumibase/sdk';
 import { getApiClient } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { initI18n } from '@/lib/i18n';
+import { usePermissions } from '@/lib/use-permissions';
 import { useSiteLanguages } from '@/modules/content/use-site-locales';
 import { useLanguagesT } from '@/modules/settings/languages-i18n';
 import { ContentMatrix } from './content-matrix';
+
+/** Writing a string needs the grant that writing translation memory needs (`routes/translations.ts`). */
+const WRITE_GRANT = 'lumibase_translation_memory';
 
 /**
  * Translations Module
@@ -23,6 +27,11 @@ export function TranslationsPage() {
   // Strings (the key/value table below) or the item × language matrix (#1164 LM8).
   const [view, setView] = useState<'strings' | 'matrix'>('strings');
   const languagesT = useLanguagesT();
+  const permissions = usePermissions();
+  const mayCreate = permissions.can(WRITE_GRANT, 'create');
+  const mayUpdate = permissions.can(WRITE_GRANT, 'update');
+  const mayDelete = permissions.can(WRITE_GRANT, 'delete');
+  const readOnly = !permissions.isLoading && !mayCreate && !mayUpdate && !mayDelete;
   const { locales: supportedLangs, defaultLanguage, isLoaded: languagesLoaded } = useSiteLanguages();
   // No language is assumed: the list opens on the site's default language once
   // the registry is read, and the editor's own pick wins after that.
@@ -91,18 +100,27 @@ export function TranslationsPage() {
             <input type="checkbox" checked={missingOnly} onChange={(e) => setMissingOnly(e.target.checked)} />
             {languagesT('strings.missingOnly')}
           </label>
-          <TranslationFileActions onImported={() => { qc.invalidateQueries({ queryKey: ['translations'] }); initI18n(); }} />
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
-          >
-            <Plus className="h-4 w-4" /> Add
-          </button>
+          <TranslationFileActions mayImport={mayCreate && mayUpdate} onImported={() => { qc.invalidateQueries({ queryKey: ['translations'] }); initI18n(); }} />
+          {mayCreate && (
+            <button
+              type="button"
+              onClick={() => setCreating(true)}
+              className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
+            >
+              <Plus className="h-4 w-4" /> Add
+            </button>
+          )}
         </div>
       </div>
 
       {view === 'matrix' && <ContentMatrix />}
+
+      {readOnly && view === 'strings' && (
+        <p role="note" className="text-sm text-muted-foreground">{languagesT('strings.readOnly')}</p>
+      )}
+      {deleteMutation.isError && (
+        <p role="alert" className="text-sm text-destructive">{errorText(deleteMutation.error, languagesT('strings.saveError'))}</p>
+      )}
 
       {/* Tabs */}
       <div className={cn('flex items-center gap-1 border-b', view === 'matrix' && 'hidden')}>
@@ -159,26 +177,33 @@ export function TranslationsPage() {
                 </td>
                 {missingOnly ? (
                 <td className="px-4 py-2 text-end">
-                  <button type="button" onClick={() => setTranslating(row.key)} className="text-xs text-primary hover:underline">
-                    {languagesT('strings.translate')}
-                  </button>
+                  {mayCreate && mayUpdate && (
+                    <button type="button" onClick={() => setTranslating(row.key)} className="text-xs text-primary hover:underline">
+                      {languagesT('strings.translate')}
+                    </button>
+                  )}
                 </td>
                 ) : (
                 <td className="px-4 py-2 text-end">
-                  <button
-                    type="button"
-                    onClick={() => setEditing(row)}
-                    className="text-primary hover:underline text-xs me-3"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteMutation.mutate(row.id)}
-                    className="text-destructive hover:opacity-80"
-                  >
-                    <Trash2 className="h-3.5 w-3.5 inline" />
-                  </button>
+                  {mayUpdate && (
+                    <button
+                      type="button"
+                      onClick={() => setEditing(row)}
+                      className="text-primary hover:underline text-xs me-3"
+                    >
+                      Edit
+                    </button>
+                  )}
+                  {mayDelete && (
+                    <button
+                      type="button"
+                      aria-label={languagesT('strings.delete', { key: row.key })}
+                      onClick={() => deleteMutation.mutate(row.id)}
+                      className="text-destructive hover:opacity-80"
+                    >
+                      <Trash2 aria-hidden className="h-3.5 w-3.5 inline" />
+                    </button>
+                  )}
                 </td>
                 )}
               </tr>
@@ -207,6 +232,8 @@ export function TranslationsPage() {
   );
 }
 
+const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
+
 function TranslationEditor({
   resource,
   initialKey,
@@ -224,6 +251,7 @@ function TranslationEditor({
   onSaved: () => void;
 }) {
   const client = getApiClient();
+  const t = useLanguagesT();
   const [key, setKey] = useState(resource?.key ?? initialKey ?? '');
   const [value, setValue] = useState(resource?.value ?? '');
 
@@ -267,6 +295,9 @@ function TranslationEditor({
               className="w-full rounded-md border bg-muted/20 px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
+          {mutation.isError && (
+            <p role="alert" className="text-xs text-destructive">{errorText(mutation.error, t('strings.saveError'))}</p>
+          )}
           <button
             type="button"
             onClick={() => mutation.mutate()}
@@ -283,7 +314,7 @@ function TranslationEditor({
 }
 
 /** Export the site's strings as JSON or CSV, and import a file of either kind (#1164 LM10). */
-function TranslationFileActions({ onImported }: { onImported: () => void }) {
+function TranslationFileActions({ mayImport, onImported }: { mayImport: boolean; onImported: () => void }) {
   const t = useLanguagesT();
   const client = getApiClient();
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -308,7 +339,7 @@ function TranslationFileActions({ onImported }: { onImported: () => void }) {
       setMessage({ kind: 'ok', text: t('strings.imported', { created: result.created, updated: result.updated }) });
       onImported();
     },
-    onError: (error) => setMessage({ kind: 'error', text: error instanceof Error && error.message ? error.message : t('strings.importError') }),
+    onError: (error) => setMessage({ kind: 'error', text: errorText(error, t('strings.importError')) }),
   });
 
   return (
@@ -319,20 +350,22 @@ function TranslationFileActions({ onImported }: { onImported: () => void }) {
       <button type="button" onClick={() => exportMutation.mutate('csv')} disabled={exportMutation.isPending} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-sm disabled:opacity-50">
         <Download aria-hidden className="h-4 w-4" /> {t('strings.exportCsv')}
       </button>
-      <label className={cn('inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1.5 text-sm', importMutation.isPending && 'opacity-50')}>
-        <Upload aria-hidden className="h-4 w-4" /> {t('strings.import')}
-        <input
-          type="file"
-          accept=".json,.csv,application/json,text/csv"
-          className="sr-only"
-          disabled={importMutation.isPending}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (file) importMutation.mutate(file);
-          }}
-        />
-      </label>
+      {mayImport && (
+        <label className={cn('inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1.5 text-sm', importMutation.isPending && 'opacity-50')}>
+          <Upload aria-hidden className="h-4 w-4" /> {t('strings.import')}
+          <input
+            type="file"
+            accept=".json,.csv,application/json,text/csv"
+            className="sr-only"
+            disabled={importMutation.isPending}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) importMutation.mutate(file);
+            }}
+          />
+        </label>
+      )}
       {message && (
         <span role={message.kind === 'error' ? 'alert' : 'status'} className={cn('max-w-xs text-xs', message.kind === 'error' ? 'text-destructive' : 'text-muted-foreground')}>
           {message.text}

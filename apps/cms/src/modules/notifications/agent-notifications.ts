@@ -21,8 +21,10 @@
  */
 
 import { pushSubscriptions, type Database } from '@lumibase/database';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { readVapidKeys, sendWebPush, type VapidKeys } from './web-push';
+import { EffectiveCapabilityService } from '../../services/effective-capability-service';
+import { itemServiceForPrincipal } from '../../services/item-service-factory';
 import { environmentNotificationsAllowed } from '../../services/environments/isolation';
 
 /** The operational event classes that produce a notification. */
@@ -55,6 +57,13 @@ export type AgentNotificationInput = Omit<AgentNotification, 'id' | 'ts'>;
 
 export interface EmitNotificationDeps {
   db: Database;
+  /**
+   * The system connection, for who may use Studio. Under RLS enforcement a
+   * site-scoped `db` does not see organization memberships, so an administrator
+   * who has the site through the organization would look like an outsider.
+   * Leave out when `db` is the system connection itself.
+   */
+  authorizationDb?: Database;
   siteId: string;
   /** SiteRoom DO namespace (Cloudflare only). Omit to skip in-app delivery. */
   doNamespace?: DurableObjectNamespace;
@@ -118,6 +127,56 @@ async function publishInApp(deps: EmitNotificationDeps, notification: AgentNotif
   }
 }
 
+/**
+ * The subscriptions of people who may use Studio on this site now. Access can
+ * end after a browser subscribed, so it is asked at every send.
+ */
+export async function staffSubscriptions<T extends { userId: string | null }>(
+  deps: Pick<EmitNotificationDeps, 'db' | 'authorizationDb' | 'siteId'>,
+  subs: T[],
+  /** Epoch ms after which nobody else is looked up. Who was not looked up gets nothing. */
+  until = Number.POSITIVE_INFINITY,
+): Promise<T[]> {
+  const people = [...new Set(subs.flatMap(({ userId }) => (userId ? [userId] : [])))];
+  const capabilities = new EffectiveCapabilityService({ db: deps.db, authorizationDb: deps.authorizationDb, siteId: deps.siteId });
+  const staff = new Set<string>();
+  for (const [index, userId] of people.entries()) {
+    if (Date.now() > until) {
+      console.warn('[agent-notifications] staff lookup stopped at its time limit', { siteId: deps.siteId, checked: index, of: people.length });
+      break;
+    }
+    const grant = await capabilities.resolve({ type: 'user', userId, siteId: deps.siteId });
+    if (!grant.allowed) continue;
+    const access = await itemServiceForPrincipal({ db: deps.db, siteId: deps.siteId, userId }, grant.permissionContext).principalAccess();
+    if (access.unlimited || access.appAccess) staff.add(userId);
+  }
+  return subs.filter(({ userId }) => userId !== null && staff.has(userId));
+}
+
+/** Most subscriptions one notification is sent to; the subscribe route holds a site to the same number. */
+export const PUSH_FANOUT_MAX = 500;
+/** Push requests in flight at once for one notification. */
+export const PUSH_SEND_CONCURRENCY = 8;
+/** Longest one notification spends on Web Push before it leaves the rest unsent. */
+const PUSH_FANOUT_BUDGET_MS = 25_000;
+
+/**
+ * Everyone's newest subscription first, then everyone's second, and so on.
+ * Endpoints that never answer cost their timeout each; in this order one
+ * person's slow endpoints cannot use the time before the others had a turn.
+ */
+export function roundRobinByUser<T extends { userId: string | null }>(newestFirst: T[]): T[] {
+  const turn = new Map<string | null, number>();
+  return newestFirst
+    .map((sub, index) => {
+      const n = turn.get(sub.userId) ?? 0;
+      turn.set(sub.userId, n + 1);
+      return { sub, n, index };
+    })
+    .sort((a, b) => a.n - b.n || a.index - b.index)
+    .map(({ sub }) => sub);
+}
+
 async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNotification): Promise<void> {
   const vapid = deps.vapid ?? readVapidKeys(deps.env ?? {});
   if (!vapid) return;
@@ -125,17 +184,24 @@ async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNot
   // its admin turns `environments.sideEffects.notifications` on.
   if (!(await environmentNotificationsAllowed(deps.db, deps.siteId))) return;
 
-  let subs: Array<{ id: string; endpoint: string; p256dh: string; auth: string }>;
+  // The clock covers the lookup of who is staff as well as the sends.
+  const started = Date.now();
+  let subs: Array<{ id: string; userId: string | null; endpoint: string; p256dh: string; auth: string }>;
   try {
     subs = await deps.db
       .select({
         id: pushSubscriptions.id,
+        userId: pushSubscriptions.userId,
         endpoint: pushSubscriptions.endpoint,
         p256dh: pushSubscriptions.p256dh,
         auth: pushSubscriptions.auth,
       })
       .from(pushSubscriptions)
-      .where(eq(pushSubscriptions.siteId, deps.siteId));
+      .where(and(eq(pushSubscriptions.siteId, deps.siteId), isNotNull(pushSubscriptions.userId)))
+      // The route stores no more than this per site; the newest win if older rows exceed it.
+      .orderBy(desc(pushSubscriptions.updatedAt))
+      .limit(PUSH_FANOUT_MAX);
+    subs = roundRobinByUser(await staffSubscriptions(deps, subs, started + PUSH_FANOUT_BUDGET_MS / 2));
   } catch (err) {
     console.error('[agent-notifications] subscription lookup failed', {
       siteId: deps.siteId,
@@ -148,21 +214,28 @@ async function publishWebPush(deps: EmitNotificationDeps, notification: AgentNot
   const payloadJson = JSON.stringify(notification);
   const expiredIds: string[] = [];
 
-  await Promise.allSettled(
-    subs.map(async (sub) => {
+  // A few at a time, and for a bounded time in all: one notification must not
+  // open a connection per subscriber at once, nor hold its caller for as long
+  // as the slowest push services take one after another.
+  let next = 0;
+  const worker = async () => {
+    while (next < subs.length && Date.now() - started < PUSH_FANOUT_BUDGET_MS) {
+      const sub = subs[next++]!;
       const result = await sendWebPush(sub, payloadJson, vapid);
       if (result.expired) expiredIds.push(sub.id);
-    }),
-  );
+    }
+  };
+  await Promise.allSettled(Array.from({ length: Math.min(PUSH_SEND_CONCURRENCY, subs.length) }, worker));
+  if (next < subs.length) {
+    console.warn('[agent-notifications] web push stopped at its time limit', { siteId: deps.siteId, sent: next, of: subs.length });
+  }
 
-  // Prune subscriptions the push service reported as gone (404/410).
+  // Prune subscriptions the push service reported as gone (404/410), and rows
+  // whose endpoint the server will not send to.
   if (expiredIds.length > 0) {
-    await Promise.allSettled(
-      expiredIds.map((subId) =>
-        deps.db
-          .delete(pushSubscriptions)
-          .where(and(eq(pushSubscriptions.siteId, deps.siteId), eq(pushSubscriptions.id, subId))),
-      ),
-    );
+    await deps.db
+      .delete(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.siteId, deps.siteId), inArray(pushSubscriptions.id, expiredIds)))
+      .catch(() => undefined);
   }
 }

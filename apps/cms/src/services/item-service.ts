@@ -1,5 +1,6 @@
 import {
   activity,
+  collections,
   contentIntents,
   extensions as extensionsTable,
   items,
@@ -16,10 +17,12 @@ import { isManualSort, manualSortOrder, nextManualSort } from './item-reorder';
 import {
   publicationStamps,
   publicationStateClause,
+  publishBlocker,
   sameItemData,
+  unpublishTarget,
   type PublicationState,
 } from './publication-state';
-import { and, asc, desc, eq, getTableColumns, gt, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { PgSelect } from 'drizzle-orm/pg-core';
 import { SchemaService } from './schema-service';
 import { validateItem, type ValidationIssue } from './validation';
@@ -267,6 +270,8 @@ export interface ItemRow {
   firstPublishedAt?: Date | null;
   publishedAt?: Date | null;
   hasUnpublishedChanges?: boolean;
+  /** Set on a detail read when the publish time has passed and something still blocks it. */
+  publishBlockedReason?: 'EDITORIAL_GATE_REQUIRED';
   userCreated: string | null;
   userUpdated: string | null;
   createdAt: Date;
@@ -1584,6 +1589,8 @@ export class ItemService {
       .limit(1);
     if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
     if (meta) meta.version = row.version;
+    const publishBlockedReason = publishBlocker(row, coll.meta);
+    if (publishBlockedReason) Object.assign(row, { publishBlockedReason });
     const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
     const masked = perm && this.permissions ? this.permissions.maskItem(perm, row as ItemRow, knownFields) : row;
     masked.data = await this.processCrypto(collectionName, masked.data as Record<string, unknown>, 'decrypt', (masked as ItemRow).id, false, false, undefined, { dekWrapped: (masked as Record<string, unknown>).dekWrapped as string | null });
@@ -1734,6 +1741,12 @@ export class ItemService {
     // before the row is flushed (Req 2.3). Matches the schema's nanoid default.
     const recordId = opts.fixedId ?? primaryKey.id ?? nanoid();
     const { publishAt, unpublishAt } = normalizePublishWindow(payload.publishAt, payload.unpublishAt);
+    this.assertMaySchedule(perm, knownFields, coll.meta, { publishAt, unpublishAt }, null, {
+      data,
+      sort,
+      userCreated: this.deps.userId ?? null,
+      userUpdated: this.deps.userId ?? null,
+    });
     const cryptoOut: CryptoRecordOpts = {};
     const encryptedData = await this.processCrypto(collectionName, data, 'encrypt', recordId, true, false, undefined, cryptoOut);
     if (primaryKey.id || opts.fixedId) {
@@ -1815,7 +1828,7 @@ export class ItemService {
     // tombstone to a credentialed request — so the read side cannot be wired as
     // design §14.5/§14.7 originally sketched. Dropping the key on every create
     // was a Redis round-trip that deleted something no code path ever wrote.
-    return row;
+    return this.readableWriteResult(collectionName, row);
   }
 
   async patch(
@@ -1957,6 +1970,17 @@ export class ItemService {
           patch.unpublishAt !== undefined ? patch.unpublishAt : rawRow.unpublishAt,
         )
       : null;
+    if (effectiveWindow) {
+      this.assertMaySchedule(perm, knownFields, coll.meta, effectiveWindow, rawRow, {
+        id: rawRow.id,
+        data: finalData,
+        sort: finalSort,
+        userCreated: rawRow.userCreated,
+        userUpdated: this.deps.userId ?? null,
+        createdAt: rawRow.createdAt,
+        updatedAt: new Date(),
+      });
+    }
     const cryptoOut: CryptoRecordOpts = {};
     const l10n = await this.languageWrite(
       collectionName,
@@ -2093,7 +2117,7 @@ export class ItemService {
     // After hook — fire-and-forget.
     hooks?.dispatch('items.update.after', { collection: collectionName, item: row.data as Record<string, unknown>, itemId: row.id, userId: this.deps.userId ?? null, siteId: this.deps.siteId }).catch(() => {});
     await this.afterWriteInvalidation(collectionName);
-    return row;
+    return this.readableWriteResult(collectionName, row);
   }
 
   /**
@@ -2226,7 +2250,13 @@ export class ItemService {
   private async translationStatusOfRow(collectionName: string, data: Record<string, unknown>, stored: unknown): Promise<ItemTranslationStatus> {
     const compiled = await this.schemaService.getCompiled(collectionName);
     const languages = await siteLanguageCodes(this.deps.db, this.deps.siteId);
-    const fields = translationStatusView(compiled?.fields ?? [], data, stored as TranslationStatusMap, languages);
+    const readable = await this.readableNames(collectionName);
+    const fields = translationStatusView(
+      (compiled?.fields ?? []).filter((field) => !readable || readable.has(field.name)),
+      data,
+      stored as TranslationStatusMap,
+      languages,
+    );
     // Without a permission service (internal callers) or with admin access there is no limit.
     const updatePerm = this.permissions ? await this.permissions.canAccess(collectionName, 'update').catch(() => null) : null;
     return {
@@ -3142,7 +3172,7 @@ export class ItemService {
     // auth and Req 19.8 forbids serving a tombstone to a credentialed request.
     // In `bulk()` the dead call was also one Redis DEL *per row*, so a 500-row
     // insert spent 500 round-trips deleting keys that never existed.
-    return rows;
+    return this.readableWriteResults(collectionName, rows);
   }
 
   /**
@@ -3316,6 +3346,138 @@ export class ItemService {
       )
       .limit(1);
     if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
+  }
+
+  /**
+   * Whether the caller's rights are unlimited: a site administrator, or a system
+   * service with no principal at all. `appAccess` is null for the latter.
+   */
+  async principalAccess(): Promise<{ unlimited: boolean; appAccess: boolean | null }> {
+    if (!this.permissions) return { unlimited: true, appAccess: null };
+    const bundle = await this.permissions.bundle();
+    return { unlimited: bundle.admin, appAccess: bundle.appAccess };
+  }
+
+  /**
+   * Refuse what {@link patch} would refuse this caller, without writing: the
+   * `update` grant, its row rule, its field list (`status` included when the
+   * patch sets it) and its validation of the resulting item. For services that
+   * change an item themselves or on somebody's behalf later (editorial
+   * transitions, content releases).
+   */
+  async assertMayPatch(
+    collectionName: string,
+    id: string,
+    patch: { data?: Record<string, unknown>; status?: string },
+    opts: { includeDeleted?: boolean } = {},
+  ): Promise<void> {
+    const perm = await this.perm(collectionName, 'update');
+    const coll = await this.resolveCollection(collectionName);
+    assertWritablePermissionFields(perm, await this.getKnownWritableFields(collectionName), patch.data ?? {}, {
+      status: patch.status,
+    });
+    const [row] = await this.deps.db
+      .select()
+      .from(items)
+      .where(
+        and(
+          scopeSite(items.siteId, this.deps.siteId),
+          eq(items.collectionId, coll.id),
+          eq(items.id, id),
+          opts.includeDeleted ? undefined : isNull(items.deletedAt),
+          this.permissions?.whereFor(perm) ?? undefined,
+        ),
+      )
+      .limit(1);
+    if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
+    if (!perm || !Object.keys(perm.validation).length) return;
+    const current = await this.processCrypto(collectionName, row.data as Record<string, unknown>, 'decrypt', id, true, false, undefined, { dekWrapped: row.dekWrapped });
+    this.assertPermissionValidation(perm, buildPermissionSnapshot({
+      id: row.id,
+      data: { ...current, ...patch.data },
+      status: patch.status ?? row.status,
+      sort: row.sort,
+      userCreated: row.userCreated,
+      userUpdated: this.deps.userId ?? null,
+      createdAt: row.createdAt,
+      updatedAt: new Date(),
+    }));
+  }
+
+  /**
+   * The rows of the `items` table the caller may read, across every collection,
+   * as a WHERE term for a query that joins `items`: each collection's `read`
+   * grant with its row rule. `undefined` = no limit.
+   */
+  async readableItemsWhere(): Promise<SQL | undefined> {
+    const permissions = this.permissions;
+    if (!permissions || (await permissions.bundle()).admin) return undefined;
+    const rows = await this.deps.db
+      .select({ id: collections.id, name: collections.name })
+      .from(collections)
+      .where(scopeSite(collections.siteId, this.deps.siteId));
+    const terms: SQL[] = [];
+    for (const { id, name } of rows) {
+      const perm = await permissions.canAccess(name, 'read');
+      if (perm) terms.push(and(eq(items.collectionId, id), permissions.whereFor(perm))!);
+    }
+    return or(...terms) ?? sql`false`;
+  }
+
+  /**
+   * What a write may answer with: the written row, holding only the values the
+   * caller could read back with {@link detail}. No `read` grant, or a row the
+   * caller's `read` rule does not match after the write, leaves `data` empty.
+   * The structural columns (id, status, version…) stay, because the caller
+   * needs them for the next conditional write.
+   *
+   * Returns copies: the after-hooks still hold the original rows.
+   */
+  private async readableWriteResults<T extends { id: string; data: unknown }>(
+    collectionName: string,
+    rows: T[],
+  ): Promise<T[]> {
+    if (!this.permissions || rows.length === 0) return rows;
+    const perm = await this.permissions.canAccess(collectionName, 'read');
+    if (!perm) return rows.map((row) => ({ ...row, data: {} }));
+    let readable: Set<string> | null = null;
+    if (perm.rule) {
+      readable = new Set();
+      const ids = rows.map((row) => row.id);
+      for (let i = 0; i < ids.length; i += BULK_INSERT_CHUNK) {
+        const found = await this.deps.db
+          .select({ id: items.id })
+          .from(items)
+          .where(
+            and(
+              scopeSite(items.siteId, this.deps.siteId),
+              inArray(items.id, ids.slice(i, i + BULK_INSERT_CHUNK)),
+              this.permissions.whereFor(perm),
+            ),
+          );
+        for (const { id } of found) readable.add(id);
+      }
+    }
+    const knownFields = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
+    return rows.map((row) => {
+      if (readable && !readable.has(row.id)) return { ...row, data: {} };
+      const copy = { ...row, data: (row.data ?? {}) as Record<string, unknown> };
+      return this.permissions!.maskItem(perm, copy, knownFields) as T;
+    });
+  }
+
+  /** Field names the caller's `read` grant covers; `null` = every field. */
+  private async readableNames(collectionName: string): Promise<Set<string> | null> {
+    if (!this.permissions) return null;
+    const perm = await this.permissions.canAccess(collectionName, 'read');
+    if (!perm) return new Set();
+    const known = (await this.schemaService.getCompiled(collectionName))?.fields.map((f) => f.name) ?? [];
+    const probe = this.permissions.maskItem(perm, { data: Object.fromEntries(known.map((name) => [name, true])) }, known);
+    return new Set(Object.keys(probe.data ?? {}));
+  }
+
+  private async readableWriteResult<T extends { id: string; data: unknown }>(collectionName: string, row: T): Promise<T> {
+    return (await this.readableWriteResults(collectionName, [row]))[0]!;
   }
 
   /** Throw FORBIDDEN when `data` names a field the caller may not update. */
@@ -3609,6 +3771,38 @@ export class ItemService {
     if (!perm || !Object.keys(perm.validation).length) return;
     if (evaluate(perm.validation as PolicyRule, snapshot, this.deps.permissionCtx ?? defaultMagicContext(this.deps.siteId))) return;
     throw new ItemServiceError('FORBIDDEN', 'Item violates permission validation rule.', 403);
+  }
+
+  /**
+   * Setting, moving or clearing the publish window decides what is public, like
+   * writing `status`, so it needs the same right: `status` among the
+   * grant's fields, and a grant validation that accepts the status the scheduler
+   * will write. An unchanged window needs nothing: clients send it back as read.
+   */
+  private assertMaySchedule(
+    perm: CompiledPermission | null,
+    knownFields: string[],
+    collectionMeta: unknown,
+    next: { publishAt: Date | null; unpublishAt: Date | null },
+    current: { publishAt: Date | null; unpublishAt: Date | null } | null,
+    snapshot: Omit<Parameters<typeof buildPermissionSnapshot>[0], 'status'>,
+  ): void {
+    const changed = (key: 'publishAt' | 'unpublishAt') =>
+      (next[key]?.getTime() ?? null) !== (current?.[key]?.getTime() ?? null);
+    const moved = (['publishAt', 'unpublishAt'] as const).filter(changed);
+    if (!perm || moved.length === 0) return;
+    if (!mayWriteStatus(perm, knownFields)) {
+      throw new ItemServiceError(
+        'FORBIDDEN',
+        `Permission does not allow writing field(s): ${moved.join(', ')} (needs "status").`,
+        403,
+      );
+    }
+    for (const key of moved) {
+      if (!next[key]) continue;
+      const status = key === 'publishAt' ? 'published' : unpublishTarget(collectionMeta);
+      this.assertPermissionValidation(perm, buildPermissionSnapshot({ ...snapshot, status }));
+    }
   }
 
   /**
@@ -4307,22 +4501,29 @@ export class ItemService {
   }
 
   async listPins(collectionName: string, id: string): Promise<{ pinnedFields: string[] }> {
+    const { pinnedFields } = await this.pinsOf(collectionName, id, 'read');
+    return { pinnedFields: await this.readablePins(collectionName, pinnedFields) };
+  }
+
+  /** All pins of an item the caller may `action`, row rule included; 404 otherwise. */
+  private async pinsOf(collectionName: string, id: string, action: 'read' | 'update') {
     const coll = await this.resolveCollection(collectionName);
-    await this.perm(collectionName, 'read');
-    const [row] = await this.deps.db
-      .select({ pinnedFields: items.pinnedFields })
-      .from(items)
-      .where(
-        and(
-          scopeSite(items.siteId, this.deps.siteId),
-          eq(items.collectionId, coll.id),
-          eq(items.id, id),
-          isNull(items.deletedAt),
-        ),
-      )
-      .limit(1);
+    const perm = await this.perm(collectionName, action);
+    const where = and(
+      scopeSite(items.siteId, this.deps.siteId),
+      eq(items.collectionId, coll.id),
+      eq(items.id, id),
+      isNull(items.deletedAt),
+      this.permissions?.whereFor(perm) ?? undefined,
+    );
+    const [row] = await this.deps.db.select({ pinnedFields: items.pinnedFields }).from(items).where(where).limit(1);
     if (!row) throw new ItemServiceError('NOT_FOUND', `Item "${id}" not found.`, 404);
-    return { pinnedFields: Array.isArray(row.pinnedFields) ? (row.pinnedFields as string[]) : [] };
+    return { coll, where, pinnedFields: Array.isArray(row.pinnedFields) ? (row.pinnedFields as string[]) : [] };
+  }
+
+  private async readablePins(collectionName: string, pinned: string[]): Promise<string[]> {
+    const readable = await this.readableNames(collectionName);
+    return readable ? pinned.filter((field) => readable.has(field)) : pinned;
   }
 
   /**
@@ -4330,9 +4531,9 @@ export class ItemService {
    * the releasing actor (Req 8.4).
    */
   async releasePin(collectionName: string, id: string, field: string): Promise<{ pinnedFields: string[] }> {
-    const coll = await this.resolveCollection(collectionName);
-    await this.perm(collectionName, 'update');
-    const { pinnedFields } = await this.listPins(collectionName, id);
+    // Both rights, on this very row: the answer lists what is still pinned.
+    await this.pinsOf(collectionName, id, 'read');
+    const { coll, where, pinnedFields } = await this.pinsOf(collectionName, id, 'update');
     if (!pinnedFields.includes(field)) {
       throw new ItemServiceError('NOT_PINNED', `Field "${field}" is not pinned.`, 404);
     }
@@ -4340,16 +4541,9 @@ export class ItemService {
     await this.deps.db
       .update(items)
       .set({ pinnedFields: next, updatedAt: new Date(), version: nextItemVersion() })
-      .where(
-        and(
-          scopeSite(items.siteId, this.deps.siteId),
-          eq(items.collectionId, coll.id),
-          eq(items.id, id),
-          isNull(items.deletedAt),
-        ),
-      );
+      .where(where);
     await this.writeActivity('pin.release', coll.name, id, { field });
-    return { pinnedFields: next };
+    return { pinnedFields: await this.readablePins(collectionName, next) };
   }
 
   /**
@@ -4452,6 +4646,12 @@ export function assertWritablePermissionFields(
       403,
     );
   }
+}
+
+/** Whether a grant lets its holder write an item's `status`. */
+function mayWriteStatus(perm: CompiledPermission, knownFields: string[]): boolean {
+  if (perm.fields.length === 1 && perm.fields[0] === '*') return true;
+  return applyFieldMask(knownFields, perm.fields).includes('status');
 }
 
 /**

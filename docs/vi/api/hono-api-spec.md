@@ -1,15 +1,15 @@
 ---
 title: Đặc tả Hono API — LumiBase
-version: 108
-lastUpdated: 2026-12-27T17:33:39.126Z
+version: 109
+lastUpdated: 2026-12-30T21:31:58.517Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 2ac2fb325f8c8491
+sourceHash: 6c8aab1a55484254
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-27T17:33:39.126Z
-codeVerifiedHash: 2ac2fb325f8c8491
-codeVerifiedClaims: 958
+codeVerified: 2026-12-30T21:31:58.517Z
+codeVerifiedHash: 6c8aab1a55484254
+codeVerifiedClaims: 990
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -661,7 +661,10 @@ CRUD quản trị cho các nhà phát hành tin tưởng (chỉ admin):
 }
 ```
 
-> Cho việc truy cập server-to-server dài hạn, hãy tạo một API key (`POST /api/v1/api-keys`, tiền tố token `lbk_`) thay vì dùng token đăng nhập. Key tạo mà không có `expiresAt` sẽ hết hạn sau `API_KEY_DEFAULT_TTL_DAYS` (mặc định 90); gửi `"expiresAt": null` để có key không bao giờ hết hạn (#994). `GET /api/v1/api-keys/unused?days=90` liệt kê các key còn hiệu lực nhưng không được dùng trong số ngày đó, hoặc chưa từng được dùng — đó là những key cần xem lại và thu hồi.
+> Cho việc truy cập server-to-server dài hạn, hãy tạo một API key (`POST /api/v1/api-keys`, tiền tố token `lbk_`) thay vì dùng token đăng nhập. Key tạo mà không có `expiresAt` sẽ hết hạn sau `API_KEY_DEFAULT_TTL_DAYS` (mặc định 90); gửi `"expiresAt": null` để có key không bao giờ hết hạn (#994). `POST /api/v1/api-keys/:id/rotate` thay token của một key còn dùng hoặc đã hết hạn; key đã thu hồi thì vẫn bị thu hồi (`409 API_KEY_REVOKED`), hãy tạo key mới. `GET /api/v1/api-keys/unused?days=90` liệt kê các key còn hiệu lực nhưng không được dùng trong số ngày đó, hoặc chưa từng được dùng — đó là những key cần xem lại và thu hồi.
+> `agentScope` gắn key mới với một agent bên ngoài, chỉ gửi được agent goal và đọc run
+> của chính nó, khi `agent-runs.scoped-credentials` đang bật (nếu không thì `400
+> VALIDATION`). Xem [hợp đồng agent run](../features/agent-run-contract.md).
 
 ---
 
@@ -921,6 +924,14 @@ Admin cache purge (control-plane): `POST /api/v1/utils/cache/purge` với `{ tag
 | `GET` | `/api/v1/items/:collection/:id/versions/:key/compare` | Diff các trường với main → `{ main, version, changes }` |
 | `POST` | `/api/v1/items/:collection/:id/versions/:key/promote` | Áp dụng bản nháp vào main (ghi một revision); `meta.mainDiverged` |
 
+**Kết quả trả về của thao tác ghi.** Mọi thao tác ghi trả về một mục (tạo, hàng
+loạt, `PATCH`, `PUT`, revert, restore, promote) đều áp quyền `read` của người gọi
+lên mục đó, giống `GET`: các trường bị che được bỏ ra, và `data` là `{}` khi người
+gọi không có quyền `read` hoặc quy tắc dòng không khớp với mục vừa ghi. Các cột
+cấu trúc (`id`, `status`, `version`, …) luôn có mặt. `data` của một bản nháp vừa
+cập nhật cũng theo quy tắc này. Pin và trạng thái bản dịch chỉ nêu tên các trường
+người gọi được đọc, và pin tuân theo quy tắc dòng của `read` và `update`.
+
 **Sửa đồng thời (`ETag` / `If-Match`).** Mỗi item có bộ đếm `version`, tăng lên
 sau mỗi lần ghi làm đổi nội dung item. `GET /items/:collection/:id` trả nó dưới
 dạng `ETag` mạnh (`"3"`), và cũng có trong body response dưới tên `version`. Gửi
@@ -1064,7 +1075,15 @@ Một **Release** gom các bản sửa đổi mục cụ thể trên nhiều col
 
 **Response Xuất bản** (`{ data: { release, status, outcomes } }`): `status` là `published` | `partially_failed` | `failed`; mỗi outcome là `{ collection, itemId, outcome: 'published'|'skipped'|'failed', reason? }`. Xuất bản một phần / thất bại vẫn trả về **HTTP 200** kèm kết quả.
 
-**Mã lỗi:** `EMPTY_RELEASE` (422), `ALREADY_PUBLISHED` (409), `RELEASE_IMMUTABLE` (409, chỉnh sửa các mục của release đã xuất bản), `ITEM_NOT_FOUND` (404), `REVISION_STAGED` (409, ghim bản sửa đổi chưa commit), `VALIDATION_FAILED` (422, bao gồm `publishAt` trong quá khứ). Các yếu tố chặn xuất bản từng mục xuất hiện dưới dạng lý do outcome `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED`.
+**Mã lỗi:** `EMPTY_RELEASE` (422), `ALREADY_PUBLISHED` (409), `RELEASE_IMMUTABLE` (409, chỉnh sửa các mục của release đã xuất bản), `ITEM_NOT_FOUND` (404), `REVISION_STAGED` (409, ghim bản sửa đổi chưa commit), `VALIDATION_FAILED` (422, bao gồm `publishAt` trong quá khứ). Các yếu tố chặn xuất bản từng mục xuất hiện dưới dạng lý do outcome `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED` / `FORBIDDEN`.
+
+**Quyền.** Thêm một item cần `update` trên item đó gồm cả `status`; sửa, lên
+lịch, xuất bản hoặc xóa một release cần quyền đó trên mọi item trong release
+(`403 FORBIDDEN`). Khi đọc, các item mà người gọi không được đọc bị bỏ qua;
+release không còn item nào là `404`, trừ khi nó rỗng và do chính người gọi tạo.
+Site admin thấy và xóa được mọi release. Phiên của người dùng cuối và người dùng
+không có quyền truy cập Studio nhận `403 APP_ACCESS_DENIED`; API key dùng quyền
+của chính nó.
 
 **Tóm tắt kiểm tra hợp lệ (#692).** `GET /releases/:id/validate` kiểm tra đầy đủ
 (gồm cả trường bắt buộc và điều kiện form-layout) mọi item mà release sẽ xuất
@@ -1078,7 +1097,12 @@ không bao giờ được xuất bản và nhận lý do outcome `VALIDATION_FAI
 hiển thị bản tóm tắt với liên kết mở trình soạn item ngay tại trường lỗi
 (`#field=<name>`).
 
-Các release lên lịch được xuất bản qua nhịp `content-scheduler` dùng chung (`sweepDueReleases`) — idempotent và nhận biết `maintenanceWindow`.
+Các release lên lịch được xuất bản qua nhịp `content-scheduler` dùng chung (`sweepDueReleases`) — idempotent và nhận biết `maintenanceWindow`. Chúng được
+xuất bản với quyền mà người lên lịch đang có tại thời điểm đó. Khi không rõ người
+lên lịch hoặc người đó không còn được phép, release chuyển sang `failed`, và
+`statusReason` bắt đầu bằng `SCHEDULER_UNKNOWN`, `PRINCIPAL_NOT_MEMBER`,
+`PRINCIPAL_INACTIVE`, `API_KEY_REVOKED` hoặc `APP_ACCESS_DENIED`. Release thất bại
+có thể được lên lịch lại.
 
 ---
 
@@ -1683,14 +1707,14 @@ Xem [features/websockets-realtime.md](../features/websockets-realtime.md) để 
 
 ## 9b. Push notifications
 
-Web Push (VAPID) + realtime trong ứng dụng cho các sự kiện agent. Giới hạn theo tenant; VAPID key là tài nguyên triển khai dùng chung. Xem [features/push-notifications.md](../features/push-notifications.md).
+Web Push (VAPID) + realtime trong ứng dụng cho các sự kiện agent. Giới hạn theo tenant; VAPID key là tài nguyên triển khai dùng chung. Cần quyền vào Studio. Xem [features/push-notifications.md](../features/push-notifications.md).
 
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `GET` | `/api/v1/push/vapid-public-key` | Public key của Application-server (`404 PUSH_NOT_CONFIGURED` khi chưa đặt). Cùng một key cho mọi tenant. |
 | `GET` | `/api/v1/push/status` | `{ vapidConfigured, realtimeAvailable, subscriptions }` cho site đang hoạt động. |
-| `POST` | `/api/v1/push/test` | Gửi một thông báo `test` tới site đang hoạt động (cả hai phương thức truyền tải). |
-| `POST` | `/api/v1/push/subscriptions` | Upsert một đăng ký trình duyệt: `{ endpoint, keys: { p256dh, auth } }`. |
+| `POST` | `/api/v1/push/test` | Gửi một thông báo `test` tới site đang hoạt động (cả hai phương thức truyền tải). Chỉ site admin. |
+| `POST` | `/api/v1/push/subscriptions` | Upsert một đăng ký trình duyệt: `{ endpoint, keys: { p256dh, auth } }`. `endpoint` là một URL `https` công khai (nếu không thì `400 PUSH_ENDPOINT_NOT_ALLOWED`); 10 cho mỗi người và 500 cho mỗi site (`409 PUSH_SUBSCRIPTION_LIMIT`). |
 | `DELETE` | `/api/v1/push/subscriptions` | Xóa đăng ký theo `{ endpoint }`. |
 
 ---
@@ -1771,9 +1795,16 @@ Key **material** chỉ nằm trong `KeyProvider` runtime (Workers Secrets / env:
 
 Gắn tại `/api/v1/editorial`. Bật/tắt theo từng collection qua collection `meta.editorialWorkflow`; `meta.requireSeparateReviewer` bắt buộc người đánh giá khác với tác giả. Các chuyển trạng thái audit `editorial_transition`.
 
+Mọi route cần `update` trên item, và chuyển trạng thái làm đổi `status` cần quyền
+ghi `status`; duyệt một item có `publishAt` cần quyền xuất bản item đó. Duyệt và từ
+chối cần một người đã đăng nhập: API key hoặc phiên mạo danh nhận
+`403 HUMAN_REVIEWER_REQUIRED`. Phiên của người dùng cuối và người dùng không có
+quyền truy cập Studio nhận `403 APP_ACCESS_DENIED`. Item bị thay đổi trong lúc
+chuyển trạng thái trả `409 ITEM_CHANGED`.
+
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
-| `GET`  | `/api/v1/editorial/reviews` | Liệt kê các yêu cầu đánh giá (lọc theo trạng thái/người được giao). |
+| `GET`  | `/api/v1/editorial/reviews` | Liệt kê yêu cầu đánh giá của các item mà người gọi được đọc (lọc theo trạng thái/người được giao). |
 | `POST` | `/api/v1/editorial/:collection/:id/submit-review` | Chuyển `draft → in_review`; giao cho người đánh giá. |
 | `POST` | `/api/v1/editorial/:collection/:id/approve` | `in_review → approved` (→ xuất bản theo workflow). |
 | `POST` | `/api/v1/editorial/:collection/:id/reject` | `in_review → rejected`. Body `{ reason }`. |
@@ -1821,7 +1852,7 @@ Beacon công khai + đọc đã xác thực cho module pageview tích hợp sẵ
 | Phương thức | Đường dẫn | Mô tả |
 |--------|------|-------------|
 | `POST` | `/api/v1/pageviews/:site_id/hit` | Beacon công khai; được lọc bot/DNT/GPC, giới hạn tốc độ; trả về `204` |
-| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Số lượt xem/lượt xem duy nhất hằng ngày đã xác thực trong một khoảng |
+| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Số lượt xem/lượt xem duy nhất hằng ngày trong một khoảng. Chỉ site admin; `400 INVALID_QUERY` khi khoảng dài hơn 366 ngày hoặc `to` trước `from` |
 
 ---
 
@@ -2269,7 +2300,8 @@ chúng, khách nhận `control` và không được liệt kê. `Vary` thêm
 |--------|------|-------------|
 | `GET` | `/api/v1/utils/health` | Kiểm tra sức khỏe (DB, cache, storage, search, queue) |
 | `GET` | `/api/v1/utils/version` | Thông tin phiên bản API |
-| `POST` | `/api/v1/utils/render-template` | Render một display template phía server |
+| `POST` | `/api/v1/utils/render-template` | Render một display template phía server. Cần người dùng đã đăng nhập hoặc API key |
+| `POST` | `/api/v1/utils/revalidate` | Gửi các cache tag `{ tags }` tới những đích revalidation của site. Chỉ site admin |
 | `POST` | `/api/v1/utils/jsonata/test` | Đánh giá biểu thức JSONata |
 | `GET` | `/api/v1/metrics` | Prometheus metrics (chỉ ở chế độ Docker) |
 | `GET` | `/api/v1/openapi.json` | Tài liệu OpenAPI 3.1 trực tiếp theo site và quyền của người gọi — `404` cho tới khi được bật |
