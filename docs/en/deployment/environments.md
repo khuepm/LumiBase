@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-12-12T11:11:26.478Z
-contentHash: 1f03884272273f95
-codeVerified: 2026-12-12T11:11:26.478Z
-codeVerifiedHash: 1f03884272273f95
+version: 2
+lastUpdated: 2026-12-27T17:33:48.079Z
+contentHash: 317e79694620b13e
+codeVerified: 2026-12-27T17:33:48.079Z
+codeVerifiedHash: 317e79694620b13e
 codeVerifiedClaims: 28
 ---
 
@@ -50,8 +50,8 @@ pnpm dev
 The CMS listens on `http://localhost:1989` and Studio on
 `http://localhost:2026`. See [Local development](./local-development.md).
 
-- `LUMIBASE_DEV_AUTH=true` skips the external identity provider. It exists for
-  this environment only.
+- `LUMIBASE_DEV_AUTH=true` skips sign-in: the CMS accepts unsigned `dev:` tokens.
+  It exists for this environment only.
 - Data is disposable. Reset it whenever a migration you are writing goes wrong.
 
 ## Development

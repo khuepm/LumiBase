@@ -136,26 +136,20 @@ echo $(head -c 32 /dev/urandom | xxd -p -c 64)
 echo $(head -c 32 /dev/urandom | xxd -p -c 64)
 ```
 
-## Authentication (OIDC)
+## Authentication
+
+The CMS signs users in itself, so no external identity provider is needed. External OIDC issuers are optional and configured per site through `/api/v1/admin/auth/issuers`, not through environment variables.
 
 | Variable | Type | Required | Default | Runtime | Description |
 |----------|------|----------|---------|---------|-------------|
-| `LOGTO_ISSUER` | `string` | No | — | Both | OIDC issuer URL (e.g., Logto instance). Required for production. |
-| `LOGTO_AUDIENCE` | `string` | No | — | Both | OIDC audience identifier. Typically your API URL. |
 | `JWT_SECRET` | `string` | Yes in production | — | Both | Secret used for application JWT verification/signing. In Cloudflare production, set with `wrangler secret put JWT_SECRET --env production`; never hardcode in `[env.production.vars]`. |
 | `JWT_SECRET_FILE` | `string` | No | — | Docker | File path containing `JWT_SECRET`. Used for Docker secrets when `JWT_SECRET` is unset. |
-| `LUMIBASE_DEV_AUTH` | `string` | No | `false` | Both | Enable dev auth mode. Accepts `Bearer dev:<logtoId>` tokens. **Never enable in production; `pnpm release:check` blocks production deploys when it is `true`.** |
+| `LUMIBASE_DEV_AUTH` | `string` | No | `false` | Both | Enable dev auth mode. Accepts `Bearer dev:<email>:<role>` tokens. **Never enable in production; `pnpm release:check` blocks production deploys when it is `true`.** |
 
-### Authentication Examples
+### Generating a JWT Secret
 
 ```bash
-# Logto Cloud
-LOGTO_ISSUER=https://your-tenant.logto.app/oidc
-LOGTO_AUDIENCE=https://api.yourdomain.com
-
-# Self-hosted Logto
-LOGTO_ISSUER=https://auth.yourdomain.com/oidc
-LOGTO_AUDIENCE=https://api.yourdomain.com
+openssl rand -base64 48
 ```
 
 ## Encryption
@@ -217,8 +211,6 @@ Secrets set via `wrangler secret put`:
 | `JWT_SECRET` | Application JWT signing/verification secret |
 | `CF_ACCESS_CERTS_URL` | Cloudflare Access JWKS URL |
 | `CF_ACCESS_AUDIENCE` | Cloudflare Access application audience tag |
-| `LOGTO_ISSUER` | OIDC issuer URL |
-| `LOGTO_AUDIENCE` | OIDC audience |
 | `ENCRYPTION_KEY` | AES-GCM key |
 | `MEILISEARCH_HOST` | MeiliSearch Cloud URL |
 | `MEILISEARCH_API_KEY` | MeiliSearch API key |

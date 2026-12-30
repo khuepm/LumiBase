@@ -17,7 +17,7 @@ import { nanoid } from 'nanoid';
 /**
  * Tenancy + identity tables. Every domain table elsewhere references
  * `sites.id` (Strict Rule #2: multi-tenancy). Membership lives in
- * `user_sites` so a single Logto identity can belong to many sites.
+ * `user_sites` so a single account can belong to many sites.
  */
 
 const id = () => text('id').$defaultFn(() => nanoid()).primaryKey();

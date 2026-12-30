@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-12-17T05:21:25.228Z
+version: 4
+lastUpdated: 2026-12-27T17:33:49.760Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: ae4147998ab9b3b7
+sourceHash: 4f74e75734961e26
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:21:25.228Z
-codeVerifiedHash: ae4147998ab9b3b7
+codeVerified: 2026-12-27T17:33:49.760Z
+codeVerifiedHash: 4f74e75734961e26
 codeVerifiedClaims: 46
 ---
 
@@ -54,6 +54,8 @@ Sources: `apps/docs/content/deployment/docker.md`, `apps/docs/content/guides/bac
 ## Phase 0 — Foundation (DONE)
 
 Goal: a working monorepo skeleton, the core schema, Logto auth, CI.
+
+> Logto was the first sign-in provider and is no longer used. The CMS signs users in itself: see [ADR-007](../architecture/decisions/adr-007-logto-for-auth.md).
 
 - [x] `[OPS]` Create `apps/cms` (Hono + Cloudflare Workers template + wrangler config).
 - [x] `[OPS]` Create `apps/studio` (Vite + React + TS + Tailwind + shadcn init).
@@ -230,7 +232,7 @@ Goal: create/manage collections & fields via API + UI.
 ## Phase POST-GA4 — SCIM 2.0 provisioning (DONE)
 
 - [x] `[BE]` `/scim/v2/Users` + `/Groups` + ServiceProviderConfig + Schemas + ResourceTypes (RFC 7644 subset).
-- [x] `[BE]` A separate Bearer token auth (`SCIM_TOKEN`), not using Logto JWT.
+- [x] `[BE]` A separate Bearer token auth, not using the user session JWT.
 - [x] `[BE]` Mapping: SCIM Group → LumiBase Team.
 - [x] `[DOC]` `features/scim-provisioning.md`.
 

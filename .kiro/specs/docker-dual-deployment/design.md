@@ -773,8 +773,7 @@ For all env where env.LUMIBASE_RUNTIME == 'docker' OR undefined
 | `IMGPROXY_KEY` | string | Yes | — | Imgproxy signing key (hex) |
 | `IMGPROXY_SALT` | string | Yes | — | Imgproxy signing salt (hex) |
 | `PORT` | number | No | `3000` | HTTP server port |
-| `LOGTO_ISSUER` | string | No | — | OIDC issuer URL |
-| `LOGTO_AUDIENCE` | string | No | — | OIDC audience |
+| `JWT_SECRET` | string | Yes in production | — | Signs and verifies session tokens (min 32 characters) |
 | `ENCRYPTION_KEY` | string | No | — | AES-GCM encryption key (base64) |
 
 ### Prometheus Metrics Schema

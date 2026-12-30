@@ -1,13 +1,15 @@
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   emptyPipelineForm,
+  safeConnectionLabel,
   toCreatePayload,
   validatePipelineForm,
   validateSyncInterval,
   type PipelineFormValues,
 } from '../pipeline-form';
 import { recommendApproach } from '../recommender';
-import { deletionResources, remediationSteps } from '../presentation';
+import { deletionResources, remediationSteps, timeSinceLastSyncMs } from '../presentation';
 import type { PipelineSummary } from '../types';
 
 /**
@@ -183,20 +185,63 @@ describe('deletion + remediation helpers', () => {
   }
 
   it('lists replication slot cleanup for slot-based approaches (Req 6.5)', () => {
-    const resources = deletionResources(pipeline({ connectorType: 'materialized_engine' }));
-    expect(resources.some((r) => r.toLowerCase().includes('replication slot'))).toBe(true);
+    expect(deletionResources(pipeline({ connectorType: 'materialized_engine' }))).toContain('delete.slot');
+    expect(deletionResources(pipeline({ connectorType: 'debezium_kafka' }))).toContain('delete.slot');
   });
 
   it('does not list replication slots for Airbyte', () => {
     const resources = deletionResources(pipeline({ connectorType: 'airbyte' }));
-    expect(resources.some((r) => r.toLowerCase().includes('replication slot'))).toBe(false);
-    expect(resources.some((r) => r.toLowerCase().includes('airbyte'))).toBe(true);
+    expect(resources).not.toContain('delete.slot');
+    expect(resources).toContain('delete.airbyte');
   });
 
   it('always returns at least one remediation step (Req 6.4)', () => {
-    expect(remediationSteps(pipeline({ statusMessage: null })).length).toBeGreaterThan(0);
-    expect(
-      remediationSteps(pipeline({ statusMessage: 'replication slot failure' })).length,
-    ).toBeGreaterThan(0);
+    expect(remediationSteps(pipeline({ connectorType: 'materialized_engine' }))).toEqual(['remedy.fallback']);
+    expect(remediationSteps(pipeline({ statusMessage: 'replication slot failure' }))).toContain('remedy.slot');
+  });
+});
+
+describe('safeConnectionLabel', () => {
+  it.each([
+    ['postgresql://u:p@db.internal:5432/app', 'db.internal:5432/app'],
+    ['clickhouse://ch.example.com', 'ch.example.com'],
+    ['clickhouse://ch:8123/db?password=hunter2', 'ch:8123/db'],
+    ['postgres://u:p@[::1]:5432/app', '[::1]:5432/app'],
+  ])('shows where %s points', (input, label) => {
+    expect(safeConnectionLabel(input)).toBe(label);
+  });
+
+  it.each([
+    'postgresql://user:12/ss@host/db',
+    'postgresql://user:12?ss@host/db',
+    'postgresql://user:12#ss@host/db',
+    'postgresql://user:p@ss@host/db',
+    'host=db password=hunter2',
+    'not a url',
+  ])('refuses %s rather than risk showing part of a password', (input) => {
+    expect(safeConnectionLabel(input)).toBeNull();
+  });
+
+  it('never contains a password, whatever characters it has', () => {
+    fc.assert(
+      fc.property(fc.string({ minLength: 1, maxLength: 12 }), (raw) => {
+        // Bracketed so a match can only come from the password itself.
+        const password = `Zq${raw}qZ`;
+        const label = safeConnectionLabel(`postgresql://admin:${password}@db.internal:5432/app`);
+        expect(label === null || label === 'db.internal:5432/app').toBe(true);
+      }),
+      { numRuns: 500 },
+    );
+  });
+});
+
+describe('timeSinceLastSyncMs', () => {
+  const metrics = { replicationLagMs: 5_000, eventsPerSecond: 1, errorCount: 0, collectedAt: '' };
+
+  it('is a duration for Airbyte only, and absent before its first sync', () => {
+    expect(timeSinceLastSyncMs('airbyte', metrics)).toBe(5_000);
+    expect(timeSinceLastSyncMs('airbyte', { ...metrics, replicationLagMs: 0 })).toBeNull();
+    expect(timeSinceLastSyncMs('debezium_kafka', metrics)).toBeNull();
+    expect(timeSinceLastSyncMs('materialized_engine', metrics)).toBeNull();
   });
 });

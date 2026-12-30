@@ -6,7 +6,7 @@
 ## Identity
 
 **LumiBase** — Content Operating System (Content OS): an Edge-native, AI-native headless CMS where agents operate content under governed autonomy and humans set intent/taste/accountability.  
-Stack: Hono.js · PostgreSQL · Drizzle ORM · Logto · Cloudflare Workers / Docker · Turborepo · pnpm
+Stack: Hono.js · PostgreSQL · Drizzle ORM · built-in auth (session JWT) · Cloudflare Workers / Docker · Turborepo · pnpm
 
 ## Codebase layout
 
@@ -144,7 +144,7 @@ pnpm db:migrate
 pnpm dev
 ```
 
-Required env vars: `DATABASE_URL`, `LOGTO_ENDPOINT`, `LOGTO_APP_ID`, `JWT_SECRET`
+Required env vars: `DATABASE_URL`, `JWT_SECRET` (at least 32 characters)
 
 See `docs/en/deployment/environment-variables.md` for the full reference.
 
@@ -180,7 +180,7 @@ Standard commands: see **Environment setup** / **Testing** above and `docs/en/de
   `docker compose -f docker/docker-compose.yml up -d postgres redis rustfs rustfs-init meilisearch imgproxy`
 - Postgres URL from compose is `postgresql://lumibase:lumibase_dev@localhost:5432/lumibase` (password `lumibase_dev`, not `lumibase`).
 - `pnpm db:migrate` does **not** auto-load `packages/database/.env` — export `DATABASE_URL` (or pass it inline) before migrating.
-- There is **no root `.env.example`**. Use `docs/en/deployment/local-development.md` + `docker/.env.example`. For Wrangler, put secrets in `apps/cms/.dev.vars` (gitignored). Logto is **not** in compose; local auth uses JWT + setup wizard (`LUMIBASE_DEV_AUTH=true` in wrangler `[vars]`).
+- There is **no root `.env.example`**. Use `docs/en/deployment/local-development.md` + `docker/.env.example`. For Wrangler, put secrets in `apps/cms/.dev.vars` (gitignored). No external identity provider is needed: the CMS signs users in itself, and local auth uses JWT + setup wizard (`LUMIBASE_DEV_AUTH=true` in wrangler `[vars]`).
 
 ### Running CMS + Studio
 - `pnpm lumibase` / `turbo run dev` needs an interactive TUI (`interactive: true` in `turbo.json`). In non-TUI agents, run separately:

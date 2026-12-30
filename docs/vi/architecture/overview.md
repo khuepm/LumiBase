@@ -1,11 +1,11 @@
 ---
-version: 3
-lastUpdated: 2026-10-17T16:36:17.354Z
+version: 4
+lastUpdated: 2026-12-27T17:33:45.570Z
 sourceLang: vi
-contentHash: 0d8d73675bbebcf8
-codeVerified: 2026-10-17T16:36:17.354Z
-codeVerifiedHash: 0d8d73675bbebcf8
-codeVerifiedClaims: 2
+contentHash: 1a16a8a667e42216
+codeVerified: 2026-12-27T17:33:45.570Z
+codeVerifiedHash: 1a16a8a667e42216
+codeVerifiedClaims: 4
 ---
 
 # Tổng quan Kiến trúc
@@ -29,7 +29,7 @@ codeVerifiedClaims: 2
 │     • src/serve.ts  → Node.js / Docker (@hono/node-server)       │
 │                                                                  │
 │ Các Router:                                                      │
-│   /auth            (Logto OIDC)                                  │
+│   /auth            (built-in sign-in, session JWT)               │
 │   /collections /fields /relations  (schema admin)                │
 │   /items/:collection                (CRUD content)               │
 │   /typegen                          (TS types from schema)       │
@@ -187,11 +187,11 @@ Xem [features/runtime-abstraction.md](../features/runtime-abstraction.md) để 
 
 ## 7. Bảo mật
 
-- Logto JWT validate ở edge (JWKS cache qua `CacheProvider`).
+- CMS tự đăng nhập người dùng và phát hành session JWT (HS256 với `JWT_SECRET`, hoặc ES256 với khoá ký token); `withAuth()` xác minh token ở mỗi request. Assertion của Cloudflare Access, API key và JWT từ issuer bên ngoài mà site tin cậy (xác minh bằng JWKS của issuer đó) cũng được chấp nhận.
 - CSRF cho Studio (same-origin + token).
 - Per-field encryption (AES-GCM, key in Workers Secret hoặc env var) cho field flagged `sensitive: true`.
 - Extension chạy trong **isolated module** (dynamic import từ R2/S3), bị giới hạn bởi capability manifest. Marketplace bundles phải có signature ed25519/RSA-PSS hợp lệ.
-- SCIM token riêng (`SCIM_TOKEN` env), không dùng Logto JWT pipeline.
+- SCIM bearer token riêng (lưu dạng hash trong `scim_tokens`), không bao giờ là session JWT của người dùng.
 - AI HITL: skill nguy hiểm (capability `schema:write` hoặc tên bắt đầu bằng `delete`) bắt buộc qua `ai_approvals`; Agent Harness mở rộng cùng nguyên tắc này cho plan/tool/artifact approval.
 
 ## 8. Quan sát hệ thống (Observability)

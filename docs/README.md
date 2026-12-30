@@ -51,7 +51,7 @@ LumiBase is an Edge-native Headless CMS built on Hono.js + PostgreSQL + Cloudfla
   - [ADR-004: Tag-based cache invalidation](./en/architecture/decisions/adr-004-tag-based-cache-invalidation.md)
   - [ADR-005: Hono.js over Express](./en/architecture/decisions/adr-005-hono-over-express.md)
   - [ADR-006: Drizzle ORM over Prisma](./en/architecture/decisions/adr-006-drizzle-over-prisma.md)
-  - [ADR-007: Logto for authentication](./en/architecture/decisions/adr-007-logto-for-auth.md)
+  - [ADR-007: Logto for authentication (superseded)](./en/architecture/decisions/adr-007-logto-for-auth.md)
   - [ADR-008: JSON Policy DSL](./en/architecture/decisions/adr-008-policy-dsl-json.md)
 
 ## Core Features

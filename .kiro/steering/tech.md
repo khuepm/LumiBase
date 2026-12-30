@@ -10,7 +10,7 @@
 | Cache | Cloudflare KV (CF) / Redis (Docker) | Tag-based invalidation |
 | Storage | Cloudflare R2 (CF) / S3/MinIO (Docker) | Via runtime abstraction |
 | Queue | CF Queues (CF) / BullMQ+Redis (Docker) | Via runtime abstraction |
-| Auth | Logto (OIDC) | Multi-tenant organizations, self-hostable |
+| Auth | Built into `apps/cms` | Password, passkey, magic link / email code, social login, TOTP; session JWT (`JWT_SECRET` or ES256 keys). Optional: Cloudflare Access for Studio, external OIDC issuers per site |
 | Search | MeiliSearch | Self-hosted or cloud |
 | AI | Gemini/OpenAI/Anthropic/Workers AI | Via AISecureHarness + HITL |
 | Frontend (admin) | React + Vite + TailwindCSS + Shadcn | Studio SPA |
@@ -87,7 +87,7 @@ Request
   └→ withRuntime()       ← injects c.get('runtime') = { cache, storage, db, queue, search, media }
   └→ cors
   └→ withTenant()        ← resolves siteId from subdomain or X-Lumi-Site header
-  └→ withAuth()          ← validates JWT (JWKS from Logto), loads LumiBase user row
+  └→ withAuth()          ← verifies the CMS session JWT, API key, Cloudflare Access or trusted external JWT; loads LumiBase user row
   └→ withDb()            ← creates scoped Drizzle db instance
   └→ withRLS()           ← enforces site_id scoping at query level
   └→ route handler
@@ -127,5 +127,5 @@ See `docs/en/architecture/decisions/` for full ADRs:
 - **ADR-004**: Tag-based cache invalidation
 - **ADR-005**: Hono.js (Web Standards, Workers compatible)
 - **ADR-006**: Drizzle ORM (no binary engine)
-- **ADR-007**: Logto (OIDC, multi-tenant, self-hostable)
+- **ADR-007**: Logto — superseded; sign-in is built into the CMS (see ADR-011)
 - **ADR-008**: JSON Policy DSL (field-level, config-as-code)

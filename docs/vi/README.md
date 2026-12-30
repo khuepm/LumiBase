@@ -1,10 +1,10 @@
 ---
-version: 19
-lastUpdated: 2026-12-24T22:09:34.346Z
-sourceLang: en
-contentHash: 9f108645d24a3b5d
-codeVerified: 2026-12-24T22:09:34.346Z
-codeVerifiedHash: 1dda158264c365b3
+version: 20
+lastUpdated: 2026-12-30T22:18:13.299Z
+sourceLang: vi
+contentHash: 4d784c9628d336b8
+codeVerified: 2026-12-30T22:18:13.299Z
+codeVerifiedHash: 4d784c9628d336b8
 codeVerifiedClaims: 4
 translatedFrom: en
 sourceHash: 1dda158264c365b3
@@ -63,7 +63,7 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
   - [access-manifest-v1.md](./features/access-manifest-v1.md) — JSON schema contract `lumibase.access@v1` cho access import/export.
   - [system-collections-access.md](./features/system-collections-access.md) — Gom nhóm system/sensitive collection cho seed và Permission Builder.
   - [raw-data-editing.md](./features/raw-data-editing.md) — Raw editor cho mọi field.
-  - [user-management.md](./features/user-management.md) — Quản lý user, invitation, SSO/Logto.
+  - [user-management.md](./features/user-management.md) — Quản lý user, invitation, đăng nhập có sẵn, SSO.
   - [extensions-system.md](./features/extensions-system.md) — SDK extension + phân quyền sandbox.
   - [system-config.md](./features/system-config.md) — Hệ thống config (settings, env, theming, modules).
   - [bookmarks-presets.md](./features/bookmarks-presets.md) — Bookmark/Preset cho list view.
@@ -71,7 +71,7 @@ Tài liệu kỹ thuật cho LumiBase — **Content Operating System (Content OS
   - [display-templates.md](./features/display-templates.md) — Template hiển thị (listing + detail).
   - [websockets-realtime.md](./features/websockets-realtime.md) — Realtime subscribe/publish + presence + collaborative cursors.
   - [typegen.md](./features/typegen.md) — Sinh `lumibase-types.ts` (schema → TypeScript) như Directus.
-  - [cloudflare-auth.md](./features/cloudflare-auth.md) — Logto/Cloudflare auth integration.
+  - [cloudflare-auth.md](./features/cloudflare-auth.md) — Cloudflare Access cho Studio, đăng nhập JWT có sẵn cho frontend.
 - **Content OS (v0.5 — AI-native)** (`ai-native-vision.md` + `.kiro/specs/content-os/`)
   - [ai-native-vision.md](./ai-native-vision.md) — Tầm nhìn & 7 nguyên lý: intent-driven, reconciliation loop, trust gradient (L0–L4), tenant constitution, provenance-first, multi-agent newsroom, Studio as Mission Control.
   - [.kiro/specs/content-os/requirements.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/requirements.md) — 17 EARS requirements (provenance, real skills, queued runs, MCP server, content intents/SLO, trust ledger, veto window, kill switch, constitution, agent org).

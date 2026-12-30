@@ -1,13 +1,13 @@
 ---
-version: 1
-lastUpdated: 2026-07-25T08:19:21.531Z
+version: 2
+lastUpdated: 2026-12-27T17:33:48.368Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 5bfafd0745c87140
-mtEngine: claude
-syncStatus: machine-translated
-codeVerified: 2026-07-25T08:19:21.531Z
-codeVerifiedHash: 5bfafd0745c87140
+sourceHash: 5b68269bebd8c5f7
+mtEngine: manual
+syncStatus: human-translated
+codeVerified: 2026-12-27T17:33:48.368Z
+codeVerifiedHash: 5b68269bebd8c5f7
 codeVerifiedClaims: 8
 ---
 
@@ -37,12 +37,12 @@ Implementation: `apps/cms/src/routes/scim.ts`.
 
 ## Auth & security (token rotation)
 
-SCIM does **not** authenticate through the Logto JWT pipeline for end-user identity. It uses its own bearer tokens instead:
+SCIM does **not** authenticate with a user session JWT. It uses its own bearer tokens instead:
 - **Stored securely**: the actual token is hashed with **SHA-256** before being written to the `scim_tokens` table. The plaintext token is shown exactly **once**, at creation.
 - **Rotation**: a new token can be issued and the old one revoked. On rotation the old token keeps a **24-hour** grace period before expiring completely, so the integration is not interrupted.
 - **Audit logging**: every SCIM configuration change (create user, edit group, delete, …) is recorded automatically in the `activity` log, tagged with the label of the token that performed it.
 
-### SCIM token management APIs (require a Logto JWT):
+### SCIM token management APIs (require a signed-in site admin):
 - `POST /api/v1/scim-tokens`: mint a new token (returns the plaintext once only).
 - `GET /api/v1/scim-tokens`: list issued tokens (partially redacted — metadata only).
 - `DELETE /api/v1/scim-tokens/:id`: revoke a token immediately.

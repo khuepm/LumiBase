@@ -46,18 +46,14 @@ export interface RecommendationInput {
   readonly preferManagedService: boolean;
 }
 
-/** Output of {@link recommendApproach}: a choice plus a parameter-aware rationale. */
+/** Why an engine is suggested; a key under `engineReasons` in the `dataSync` bundle. */
+export type RecommendationReason = 'streaming' | 'managed' | 'simple' | 'reuseKafka' | 'default';
+
+/** Output of {@link recommendApproach}: a choice plus why it was made. */
 export interface RecommendationOutput {
   readonly recommended: CdcConnectorType;
-  readonly rationale: string;
+  readonly reason: RecommendationReason;
 }
-
-/** Human-readable labels used inside the rationale copy. */
-const LABELS: Readonly<Record<CdcConnectorType, string>> = {
-  debezium_kafka: 'Debezium + Kafka',
-  materialized_engine: 'Materialized Engine',
-  airbyte: 'Airbyte',
-};
 
 /**
  * Recommend a CDC connector approach for the given workload profile.
@@ -76,11 +72,6 @@ export function recommendApproach(
     preferManagedService,
   } = input;
 
-  const profile =
-    `~${estimatedRowsPerSecond} rows/s, ${maxLatencySeconds}s max latency, ` +
-    `Kafka ${hasKafkaInfrastructure ? 'available' : 'unavailable'}, ` +
-    `managed preference ${preferManagedService ? 'on' : 'off'}`;
-
   // Rule 1 — high volume or very low latency → Debezium+Kafka.
   if (
     estimatedRowsPerSecond > HIGH_VOLUME_ROWS_PER_SECOND ||
@@ -88,9 +79,7 @@ export function recommendApproach(
   ) {
     return {
       recommended: 'debezium_kafka',
-      rationale:
-        `${LABELS.debezium_kafka}: the workload is high throughput or needs ` +
-        `near-real-time latency (${profile}).`,
+      reason: 'streaming',
     };
   }
 
@@ -98,9 +87,7 @@ export function recommendApproach(
   if (preferManagedService) {
     return {
       recommended: 'airbyte',
-      rationale:
-        `${LABELS.airbyte}: a managed service is preferred and the latency ` +
-        `budget tolerates scheduled syncs (${profile}).`,
+      reason: 'managed',
     };
   }
 
@@ -112,10 +99,7 @@ export function recommendApproach(
   ) {
     return {
       recommended: 'materialized_engine',
-      rationale:
-        `${LABELS.materialized_engine}: low volume with no Kafka and a ` +
-        `relaxed latency budget — direct replication, no extra infra ` +
-        `(${profile}).`,
+      reason: 'simple',
     };
   }
 
@@ -123,17 +107,12 @@ export function recommendApproach(
   if (hasKafkaInfrastructure) {
     return {
       recommended: 'debezium_kafka',
-      rationale:
-        `${LABELS.debezium_kafka}: no single criterion dominates, but Kafka ` +
-        `is already available to reuse (${profile}).`,
+      reason: 'reuseKafka',
     };
   }
 
   return {
     recommended: 'materialized_engine',
-    rationale:
-      `${LABELS.materialized_engine}: no single criterion dominates and no ` +
-      `Kafka infrastructure is available — the lowest-overhead option ` +
-      `(${profile}).`,
+    reason: 'default',
   };
 }

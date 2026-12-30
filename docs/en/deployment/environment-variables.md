@@ -1,11 +1,11 @@
 ---
-version: 63
-lastUpdated: 2026-12-26T18:04:17.690Z
+version: 64
+lastUpdated: 2026-12-30T22:18:32.753Z
 sourceLang: en
-contentHash: 0af611c03cc3cbf1
-codeVerified: 2026-12-26T18:04:17.690Z
-codeVerifiedHash: 0af611c03cc3cbf1
-codeVerifiedClaims: 202
+contentHash: ca05aef3273f1223
+codeVerified: 2026-12-30T22:18:32.753Z
+codeVerifiedHash: ca05aef3273f1223
+codeVerifiedClaims: 216
 ---
 
 # Environment Variables Reference
@@ -31,7 +31,7 @@ This page documents every environment variable and Cloudflare binding used by Lu
 | `TOKEN_SIGNING_KEY_<id>` | ✗ | — | EC P-256 key as a JWK JSON string; `<id>` is its `kid`. Published (public part only) at `/.well-known/jwks.json`. **Set as a secret.** Also read from `TOKEN_SIGNING_KEY_<id>_FILE` on Docker. See [Token signing keys](../operations/token-signing-keys.md) |
 | `TOKEN_SIGNING_ACTIVE_KEY_ID` | ✗ | — | Which `TOKEN_SIGNING_KEY_<id>` signs session tokens (ES256). Unset: they are signed with HS256 over `JWT_SECRET` |
 | `SESSION_TOKEN_HS256` | ✗ | `accept` | `reject` stops HS256 session tokens from verifying, closing the migration to ES256. Needs `TOKEN_SIGNING_ACTIVE_KEY_ID` |
-| `LUMIBASE_DEV_AUTH` | Local dev only | `false` | Set to `true` to bypass Logto auth in local dev. **Never enable in production; `pnpm release:check` fails if production resolves to `true`.** |
+| `LUMIBASE_DEV_AUTH` | Local dev only | `false` | Set to `true` to accept unsigned `Bearer dev:<email>:<role>` tokens in local dev, skipping sign-in. **Never enable in production; `pnpm release:check` fails if production resolves to `true`.** |
 | `LUMIBASE_ALLOW_ORG_SIGNUP` | Optional | unset | Set to `true` to allow authenticated Studio users to create organizations. Bootstrap instance operators may create organizations without this flag. Site creation and deletion use the organization API; the legacy admin site-management routes and their test-only flag have been removed. |
 | `LUMIBASE_MCP_ORG_TOOLS` | Optional | `on` | Set to `off` to disable organization MCP globally, regardless of `contentOs.mcp.allowOrganizationTools`. Any other value leaves the per-organization setting authoritative; that setting defaults to `false`. This does not disable site MCP. |
 | `LUMIBASE_REALTIME_ENABLED` | ✗ | — | **Not implemented.** Nothing reads this yet; setting it has no effect. Tracked as the "explicit enablement" goal in [realtime implementation](../architecture/realtime-websocket-implementation.md). |
@@ -111,14 +111,16 @@ rather than a typed error.
 
 ---
 
-## Authentication (Logto)
+## Authentication (Cloudflare Access)
+
+The CMS signs users in itself (password, passkey, magic link, social login, TOTP), so sign-in
+needs only `JWT_SECRET` from [Core runtime](#core-runtime). Trusted external OIDC issuers are
+configured per site through `/api/v1/admin/auth/issuers`, not here: see
+[External JWT authentication](../security/external-jwt-auth.md). The variables below matter only
+when Studio sits behind Cloudflare Access.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `LOGTO_ENDPOINT` | ✓ | Logto instance URL (e.g., `https://your-tenant.logto.app`) |
-| `LOGTO_APP_ID` | ✓ | Logto application ID |
-| `LOGTO_APP_SECRET` | ✓ | Logto application secret |
-| `LOGTO_JWKS_URI` | ✗ | Override JWKS URL (auto-derived from `LOGTO_ENDPOINT` if not set) |
 | `CF_ACCESS_CERTS_URL` | CF Access only | Cloudflare Access JWKS URL for admin tunnel auth |
 | `CF_ACCESS_AUDIENCE` | CF Access only | Cloudflare Access application audience tag |
 

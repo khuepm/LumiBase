@@ -17,9 +17,9 @@
  *   GET    /scim/v2/Schemas
  *   GET    /scim/v2/ResourceTypes
  *
- * Auth: this router expects a separate `Authorization: Bearer <token>` set
- * outside the normal Logto JWT pipeline. The expected token is read from
- * `c.env.SCIM_TOKEN`. For local dev, set `SCIM_TOKEN=dev-scim` in wrangler.toml.
+ * Auth: this router expects its own `Authorization: Bearer <token>`, separate
+ * from user session JWTs. The token is looked up by SHA-256 hash in the
+ * `scim_tokens` table; mint one through `/api/v1/scim-tokens`.
  */
 
 import { teams, teamMembers, userSites, users, scimTokens, activity } from "@lumibase/database";

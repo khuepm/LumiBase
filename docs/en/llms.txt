@@ -37,7 +37,7 @@
 - [architecture/decisions/adr-004-tag-based-cache-invalidation.md](./architecture/decisions/adr-004-tag-based-cache-invalidation.md)
 - [architecture/decisions/adr-005-hono-over-express.md](./architecture/decisions/adr-005-hono-over-express.md)
 - [architecture/decisions/adr-006-drizzle-over-prisma.md](./architecture/decisions/adr-006-drizzle-over-prisma.md)
-- [architecture/decisions/adr-007-logto-for-auth.md](./architecture/decisions/adr-007-logto-for-auth.md)
+- [architecture/decisions/adr-007-logto-for-auth.md](./architecture/decisions/adr-007-logto-for-auth.md) — superseded: sign-in is built into the CMS
 - [architecture/decisions/adr-008-policy-dsl-json.md](./architecture/decisions/adr-008-policy-dsl-json.md)
 
 ## Features
@@ -62,7 +62,7 @@
 - [features/scim-provisioning.md](./features/scim-provisioning.md) — SCIM 2.0 provisioning
 - [features/materialized-collections.md](./features/materialized-collections.md) — materialized read tables
 - [features/firebase-sync.md](./features/firebase-sync.md) — sync content to Firebase Firestore/RTDB in real time
-- [features/cloudflare-auth.md](./features/cloudflare-auth.md) — Logto/Cloudflare auth
+- [features/cloudflare-auth.md](./features/cloudflare-auth.md) — Cloudflare Access for Studio, built-in JWT sign-in for frontends
 - [features/display-templates.md](./features/display-templates.md) — display templates
 - [features/raw-data-editing.md](./features/raw-data-editing.md) — raw field editor
 - [features/system-config.md](./features/system-config.md) — settings, theming

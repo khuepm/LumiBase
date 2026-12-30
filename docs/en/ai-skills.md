@@ -1,10 +1,10 @@
 ---
-version: 16
-lastUpdated: 2026-12-25T08:01:59.623Z
+version: 17
+lastUpdated: 2026-12-30T22:18:14.683Z
 sourceLang: en
-contentHash: 9e3e9b03c8320f4b
-codeVerified: 2026-12-25T08:01:59.623Z
-codeVerifiedHash: 9e3e9b03c8320f4b
+contentHash: 85d1fea2e75fe268
+codeVerified: 2026-12-30T22:18:14.683Z
+codeVerifiedHash: 85d1fea2e75fe268
 codeVerifiedClaims: 12
 ---
 
@@ -32,7 +32,7 @@ This document contains the structured AI prompts and skills used to guide AI-ass
 * **Runtime:** Node.js (Edge-compatible, prefer Hono.js or ElysiaJS).
 * **Database:** PostgreSQL (Hybrid RDBMS + JSONB).
 * **Infrastructure:** Cloudflare Stack (Workers, R2, Hyperdrive, KV).
-* **Authentication:** Logto (OIDC, Multi-tenancy).
+* **Authentication:** Built into the CMS (session JWT, API keys; external OIDC issuers are optional, per site).
 * **Communications:** Resend (Email), Webhooks (Event-driven).
 * **Frontend Reference:** Next.js (App Router, SSR), TailwindCSS, Shadcn UI.
 

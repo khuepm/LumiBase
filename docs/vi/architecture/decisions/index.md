@@ -1,9 +1,9 @@
 ---
-version: 11
-lastUpdated: 2026-12-24T22:03:48.492Z
+version: 12
+lastUpdated: 2026-12-30T22:18:28.395Z
 sourceLang: en
 translatedFrom: en
-sourceHash: c35bf97f87d84dc5
+sourceHash: 1fda734925f547b4
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -22,7 +22,7 @@ LumiBase tuân theo [mẫu ADR](https://adr.github.io/) để ghi lại các quy
 | [ADR-004](./adr-004-tag-based-cache-invalidation.md) | Vô hiệu hóa cache dựa trên tag | Accepted |
 | [ADR-005](./adr-005-hono-over-express.md) | Hono.js thay cho Express/Elysia | Accepted |
 | [ADR-006](./adr-006-drizzle-over-prisma.md) | Drizzle ORM thay cho Prisma | Accepted |
-| [ADR-007](./adr-007-logto-for-auth.md) | Logto cho xác thực | Accepted |
+| [ADR-007](./adr-007-logto-for-auth.md) | Logto cho xác thực | Superseded by ADR-011 (đăng nhập có sẵn trong CMS) |
 | [ADR-008](./adr-008-policy-dsl-json.md) | JSON Policy DSL cho phân quyền | Accepted |
 | [ADR-009](./adr-009-graphql-yoga.md) | GraphQL Yoga với schema động trên ItemService | Accepted |
 | [ADR-010](./adr-010-lumibase-table-prefix.md) | Tiền tố `lumibase_` cho toàn bộ bảng hệ thống | Accepted |

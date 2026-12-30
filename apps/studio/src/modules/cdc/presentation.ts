@@ -1,121 +1,104 @@
 /**
- * Pure presentation helpers shared across the CDC panel components
- * (ClickHouse CDC — task 13.3; design "Studio CDC Panel" §6).
- *
- * Keeping these as plain functions (no React) lets the list, wizard, and
- * detail views render consistent labels/badges and lets tests assert the
- * copy without rendering. They also back two requirement-specific behaviours:
- *   - {@link deletionResources} — the resource list shown in the delete
- *     confirmation dialog, which MUST include PostgreSQL replication slots for
- *     slot-based approaches (Req 6.5);
- *   - {@link remediationSteps} — at least one actionable remediation step for
- *     an errored pipeline (Req 6.4).
+ * Pure presentation helpers shared by the Data sync screens (#1254; originally
+ * ClickHouse CDC task 13.3). They return `dataSync` message keys, not copy, so
+ * every screen renders them in the active language.
  */
 
-import type { CdcConnectorType, PipelineStatus, PipelineSummary } from './types';
+import type { CdcConnectorType, PipelineMetrics, PipelineStatus, PipelineSummary } from './types';
+import type { DataSyncT } from './data-sync-i18n';
 
-/** Human-readable label for each connector approach. */
-export const CONNECTOR_LABELS: Readonly<Record<CdcConnectorType, string>> = {
-  debezium_kafka: 'Debezium + Kafka',
-  materialized_engine: 'Materialized Engine',
-  airbyte: 'Airbyte',
+/** Badge classes per status. Each badge also carries its label as text. */
+const STATUS_BADGE_CLASSES: Readonly<Record<PipelineStatus, string>> = {
+  active: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300',
+  paused: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
+  error: 'bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-200',
+  provisioning: 'bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-300',
 };
 
-/** Tailwind badge classes per pipeline status (matches existing studio badges). */
-export const STATUS_BADGE_CLASSES: Readonly<Record<PipelineStatus, string>> = {
-  active: 'bg-emerald-100 text-emerald-800',
-  paused: 'bg-amber-100 text-amber-800',
-  error: 'bg-red-100 text-red-800',
-  provisioning: 'bg-blue-100 text-blue-800',
-};
+/** A status this build does not know is shown as unknown, never as healthy. */
+export function statusView(status: string): { key: PipelineStatus | 'unknown'; badge: string } {
+  return Object.hasOwn(STATUS_BADGE_CLASSES, status)
+    ? { key: status as PipelineStatus, badge: STATUS_BADGE_CLASSES[status as PipelineStatus] }
+    : { key: 'unknown', badge: 'bg-muted text-muted-foreground' };
+}
 
-/**
- * The CDC approaches that own a PostgreSQL replication slot. Deleting one of
- * these tears down the slot on the Source_Database (Req 1.8), which the delete
- * confirmation dialog must disclose (Req 6.5).
- */
-const SLOT_BASED_APPROACHES: ReadonlySet<CdcConnectorType> = new Set([
-  'debezium_kafka',
-  'materialized_engine',
-]);
-
-/** Whether a connector approach is replication-slot-based (Req 1.8 / 6.5). */
+/** Approaches that own a PostgreSQL replication slot (Req 1.8 / 6.5). */
 export function isSlotBasedApproach(connectorType: CdcConnectorType): boolean {
-  return SLOT_BASED_APPROACHES.has(connectorType);
+  return connectorType === 'debezium_kafka' || connectorType === 'materialized_engine';
 }
 
-/** Format an ISO timestamp for display, or an em dash when absent. */
-export function formatTimestamp(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+/** Setup guide for an engine, in the reader's language where one exists. */
+export function setupGuideUrl(connectorType: CdcConnectorType, language?: string): string {
+  const page: Record<CdcConnectorType, string> = {
+    materialized_engine: 'setup-materialized-engine',
+    debezium_kafka: 'setup-debezium-kafka',
+    airbyte: 'setup-airbyte',
+  };
+  return `https://docs.lumibase.dev/${language?.startsWith('vi') ? 'vi' : 'en'}/docs/cdc/${page[connectorType]}/`;
+}
+
+/** `3600` → "1 hour". Falls back to seconds when it is not a round number. */
+export function formatInterval(seconds: number, t: DataSyncT): string {
+  const [value, unit] =
+    seconds > 0 && seconds % 3600 === 0
+      ? [seconds / 3600, 'hours']
+      : seconds > 0 && seconds % 60 === 0
+        ? [seconds / 60, 'minutes']
+        : [seconds, 'seconds'];
+  return t(`interval.${unit}${value === 1 ? 'One' : 'Other'}`, { value });
+}
+
+/** How a sync keeps ClickHouse current. No real-time claim for scheduled ones. */
+export function describeUpdates(
+  connectorType: CdcConnectorType,
+  config: Record<string, unknown>,
+  t: DataSyncT,
+): string {
+  if (connectorType !== 'airbyte') return t('updates.continuous');
+  const seconds = (config.sync_schedule as { interval_seconds?: unknown } | undefined)?.interval_seconds;
+  return typeof seconds === 'number'
+    ? t('updates.every', { interval: formatInterval(seconds, t) })
+    : t('updates.scheduled');
 }
 
 /**
- * The list of resources that deleting a pipeline will remove, surfaced in the
- * confirmation dialog (Req 6.5). For slot-based approaches the PostgreSQL
- * replication slot(s) on the Source_Database are listed explicitly so the
- * operator understands WAL retention is being released (Req 1.8).
+ * Milliseconds since the last scheduled sync, or `null` when the connector does
+ * not measure it. Only Airbyte's `replicationLagMs` is a duration: Debezium
+ * reports its buffered event count there and the Materialized Engine a constant
+ * 0, so neither may be shown as a delay (backlog B268). Airbyte reports 0 until
+ * a first sync completes.
+ */
+export function timeSinceLastSyncMs(
+  connectorType: CdcConnectorType,
+  metrics: PipelineMetrics,
+): number | null {
+  return connectorType === 'airbyte' && metrics.replicationLagMs > 0 ? metrics.replicationLagMs : null;
+}
+
+/**
+ * Message keys for what deleting a sync removes, listed in the confirmation
+ * dialog (Req 6.5). Slot-based approaches name the replication slot, because
+ * dropping it releases the WAL the source retains (Req 1.8).
  */
 export function deletionResources(pipeline: PipelineSummary): string[] {
-  const resources: string[] = [
-    `Pipeline configuration "${pipeline.pipelineName}"`,
-    'Replication connector and its provisioned resources',
-    'Retained health metrics history',
+  return [
+    'delete.configuration',
+    'delete.engine',
+    'delete.history',
+    ...(isSlotBasedApproach(pipeline.connectorType) ? ['delete.slot'] : []),
+    ...(pipeline.connectorType === 'debezium_kafka' ? ['delete.kafka'] : []),
+    ...(pipeline.connectorType === 'airbyte' ? ['delete.airbyte'] : []),
   ];
-
-  if (isSlotBasedApproach(pipeline.connectorType)) {
-    resources.push(
-      'PostgreSQL replication slot(s) on the source database (releases retained WAL)',
-    );
-  }
-  if (pipeline.connectorType === 'debezium_kafka') {
-    resources.push('Kafka topics provisioned for this pipeline');
-  }
-  if (pipeline.connectorType === 'airbyte') {
-    resources.push('Airbyte source, destination, and connection');
-  }
-
-  return resources;
 }
 
-/**
- * At least one actionable remediation step for an errored pipeline (Req 6.4),
- * keyed off the connector type and (loosely) the status message. These are
- * placeholder, human-readable hints — the authoritative diagnostics come from
- * the Health Monitor; the panel just needs to always offer a next action.
- */
+/** Message keys for at least one next step on an errored sync (Req 6.4). */
 export function remediationSteps(pipeline: PipelineSummary): string[] {
   const message = (pipeline.statusMessage ?? '').toLowerCase();
   const steps: string[] = [];
-
-  if (message.includes('replication slot') || message.includes('slot')) {
-    steps.push(
-      'Verify the PostgreSQL replication slot exists and has not been dropped on the source database.',
-    );
-  }
-  if (message.includes('timeout') || message.includes('unreachable') || message.includes('connect')) {
-    steps.push(
-      'Check network connectivity and credentials for the source database and ClickHouse sink.',
-    );
-  }
-  if (message.includes('schema')) {
-    steps.push(
-      'Reconcile the schema drift on the affected table, then restart the pipeline.',
-    );
-  }
-
-  if (pipeline.connectorType === 'debezium_kafka') {
-    steps.push('Confirm the Kafka broker is reachable and the Debezium connector is registered.');
-  } else if (pipeline.connectorType === 'airbyte') {
-    steps.push('Open the Airbyte connection and review the latest failed sync job logs.');
-  }
-
-  // Always provide a fallback action so Req 6.4 ("at least one remediation
-  // step") holds even when the status message is empty/unrecognised.
-  if (steps.length === 0) {
-    steps.push('Run a health check to identify the unreachable service, then restart the pipeline.');
-  }
-
-  return steps;
+  if (message.includes('slot')) steps.push('remedy.slot');
+  if (/timeout|unreachable|connect/.test(message)) steps.push('remedy.connect');
+  if (message.includes('schema')) steps.push('remedy.schema');
+  if (pipeline.connectorType === 'debezium_kafka') steps.push('remedy.kafka');
+  if (pipeline.connectorType === 'airbyte') steps.push('remedy.airbyte');
+  return steps.length > 0 ? steps : ['remedy.fallback'];
 }

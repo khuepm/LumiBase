@@ -355,7 +355,10 @@ components:
           type: object
           required: [logtoId, siteId, roles]
           properties:
-            logtoId: { type: string }
+            logtoId:
+              type: string
+              deprecated: true
+              description: Kept for older clients. Same value as the external id, or the user id when there is none. LumiBase does not use Logto.
             email: { type: string, format: email, nullable: true }
             roles:
               type: array

@@ -283,6 +283,20 @@ _No unreleased changes yet._
 - A new webhook or extension subscription starts at the head of the feed. Use replay to send it the retained history.
 - `POST /cdc/subscriptions/:id/ack` answers 409 `ACK_NOT_ALLOWED` for webhook and extension subscriptions, and
   `POST …/dispatch` answers `dispatched: false` when this runtime cannot deliver that kind.
+- **Studio: CDC is now Data sync, under Settings → Integrations.** The separate CDC item is gone from the main
+  navigation. Setup is three steps (Data, Destination, Review), in English and Vietnamese, and the pages say
+  what is known: one-way PostgreSQL → ClickHouse, whole tables, and no copying until the sync is started.
+  Only administrators of the site can open it. The `/api/v1/cdc` API, the SDK, the MCP tools and existing
+  pipelines are unchanged. **Upgrade note:** bookmarks to `/cdc`, `/cdc/new` and `/cdc/<id>` (with or without
+  the admin path) redirect to `/settings/data-sync`. Known limitation, unchanged by this work: the CMS does not
+  create the replication engine for a saved sync, so starting a new one is refused with `CONNECTOR_ERROR`
+  (#1254).
+- **Docs: sign-in is described as built into the CMS, not as Logto.** LumiBase has signed users in itself since before
+  1.0, but the docs, agent instructions and config samples still named Logto as the auth provider and listed `LOGTO_*`
+  variables that nothing reads. They are gone, and ADR-007 is marked superseded by ADR-011. Nothing changes at runtime:
+  sign-in needs only `JWT_SECRET`, and a site can still trust Logto or another OIDC provider as an external issuer.
+  `logtoId` in `GET /api/v1/auth/me` is still sent and is now marked deprecated in the OpenAPI file; use `userId`, or
+  `externalId` for an external identity (#1380).
 - One `PATCH /api/v1/releases/:id` adds or removes at most 200 items; build a larger release with several requests.
 - "Forgot admin path" sends at most three mails per bootstrap admin per day, whoever asks, and none while the rate limiter
   cannot answer. A backup code keeps working. An IPv6 client is counted by its /64.

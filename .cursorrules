@@ -16,7 +16,7 @@
 **Database:** PostgreSQL · Drizzle ORM · Cloudflare Hyperdrive (CF) or pg pool (Docker)  
 **Cache:** Cloudflare KV (CF) or Redis (Docker) — tag-based invalidation via `CacheProvider`  
 **Storage:** Cloudflare R2 (CF) or MinIO/S3 (Docker) via `StorageProvider`  
-**Auth:** Logto (OIDC/OAuth2, multi-tenant organizations)  
+**Auth:** Built into the CMS: password, passkey, magic link / email code, social login, TOTP; session JWT signed with `JWT_SECRET`. Optional: Cloudflare Access (Studio), external OIDC issuers per site  
 **Queue:** Cloudflare Queues (CF) or BullMQ/Redis (Docker)  
 **Search:** MeiliSearch  
 **AI:** Gemini / OpenAI / Anthropic / Workers AI via `AISecureHarness`  

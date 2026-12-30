@@ -1,9 +1,12 @@
 ---
 title: ClickHouse CDC
-version: 1
-lastUpdated: 2026-07-05T11:00:40.057Z
+version: 2
+lastUpdated: 2026-12-15T17:29:15.679Z
 sourceLang: en
-contentHash: ef8d8fe4645cd386
+contentHash: 256bd991c3075de5
+codeVerified: 2026-12-15T17:29:15.679Z
+codeVerifiedHash: 256bd991c3075de5
+codeVerifiedClaims: 6
 ---
 
 # ClickHouse CDC
@@ -44,6 +47,28 @@ Use this table to select an approach. The thresholds match the built-in recommen
 | **Manual configuration steps** | **Most** (~8): publication, replication slot, Debezium connector, Kafka topics, Kafka table engine, materialized view, sink table, network wiring | **Few** (~3): create `MaterializedPostgreSQL` database, grant replication, select tables | **Fewest** (~3): create source, destination, and connection (UI/API-driven) |
 
 > The Studio pipeline wizard surfaces a recommendation from the same engine when you enter your estimated volume and latency requirements (Requirement 6.3).
+
+## Manage syncs in Studio
+
+Open **Settings → Integrations → Data sync**. The page is for administrators of the current site. It covers one direction only: PostgreSQL → ClickHouse.
+
+1. **Data** — name the sync, enter the PostgreSQL connection string, and list the tables to copy. Each table is copied in full: rows are not filtered by site, collection, or field.
+2. **Destination** — enter the ClickHouse connection string and choose continuous or scheduled updates. **Advanced settings** holds the replication engine and the suggestion described above.
+3. **Review** — check what will be saved. Passwords in connection strings are not shown.
+
+**Save sync** checks the connections and stores the configuration, encrypted. It does not set up the replication engine and does not copy data, so a new sync shows **Setup pending**.
+
+> **Known limitation:** the CMS does not yet create the engine resources for a saved sync. **Start sync** and `POST /api/v1/cdc/pipelines/:id/start` are therefore refused with `502 CONNECTOR_ERROR`, and the status stays **Setup pending**. See [CDC Troubleshooting](./troubleshooting.md).
+
+Old `/cdc`, `/cdc/new`, and `/cdc/<id>` addresses redirect to the new page. The API under `/api/v1/cdc` is unchanged.
+
+Three Studio areas have similar names and are independent of each other:
+
+| Area | Use it to |
+|------|-----------|
+| **Data sync** | Copy PostgreSQL tables to an external ClickHouse warehouse |
+| **[Change Feed](../features/cdc-change-feed.md)** | Send content changes to webhooks, extensions, or a pull consumer |
+| **Insights** | Build dashboards inside Studio; it does not need Data sync |
 
 ## Documentation update policy
 

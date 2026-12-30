@@ -1,13 +1,13 @@
 ---
-version: 20
-lastUpdated: 2026-12-24T22:09:34.346Z
-sourceLang: en
+version: 21
+lastUpdated: 2026-12-30T22:18:13.299Z
+sourceLang: vi
 translatedFrom: vi
-sourceHash: 36fd4bafe62adf69
+sourceHash: 4d784c9628d336b8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T22:09:34.346Z
-codeVerifiedHash: 1dda158264c365b3
+codeVerified: 2026-12-30T22:18:13.299Z
+codeVerifiedHash: 4d784c9628d336b8
 codeVerifiedClaims: 4
 contentHash: 1dda158264c365b3
 ---
@@ -63,7 +63,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
   - [access-manifest-v1.md](./features/access-manifest-v1.md) — JSON schema contract `lumibase.access@v1` for access import/export.
   - [system-collections-access.md](./features/system-collections-access.md) — System/sensitive collection grouping for seeding and Permission Builder.
   - [raw-data-editing.md](./features/raw-data-editing.md) — A Raw editor for every field.
-  - [user-management.md](./features/user-management.md) — User management, invitations, SSO/Logto.
+  - [user-management.md](./features/user-management.md) — User management, invitations, built-in sign-in, SSO.
   - [extensions-system.md](./features/extensions-system.md) — The extension SDK + sandbox permissions.
   - [system-config.md](./features/system-config.md) — The config system (settings, env, theming, modules).
   - [bookmarks-presets.md](./features/bookmarks-presets.md) — Bookmarks/Presets for the list view.
@@ -71,7 +71,7 @@ Technical documentation for LumiBase — an Edge-native **Content Operating Syst
   - [display-templates.md](./features/display-templates.md) — Display templates (listing + detail).
   - [websockets-realtime.md](./features/websockets-realtime.md) — Realtime subscribe/publish + presence + collaborative cursors.
   - [typegen.md](./features/typegen.md) — Generate `lumibase-types.ts` (schema → TypeScript), like Directus.
-  - [cloudflare-auth.md](./features/cloudflare-auth.md) — Logto/Cloudflare auth integration.
+  - [cloudflare-auth.md](./features/cloudflare-auth.md) — Cloudflare Access for Studio, built-in JWT sign-in for frontends.
 - **Content OS (v0.5 — AI-native)** (`ai-native-vision.md` + `.kiro/specs/content-os/`)
   - [ai-native-vision.md](./ai-native-vision.md) — The vision & 7 principles: intent-driven, reconciliation loop, trust gradient (L0–L4), tenant constitution, provenance-first, multi-agent newsroom, Studio as Mission Control.
   - [.kiro/specs/content-os/requirements.md](https://github.com/khuepm/lumibase/blob/main/.kiro/specs/content-os/requirements.md) — 17 EARS requirements (provenance, real skills, queued runs, MCP server, content intents/SLO, trust ledger, veto window, kill switch, constitution, agent org).

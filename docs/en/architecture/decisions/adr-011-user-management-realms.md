@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-13T05:12:59.322Z
+version: 4
+lastUpdated: 2026-12-27T17:33:45.110Z
 sourceLang: en
-contentHash: 8903a12a39b4e9c1
-codeVerified: 2026-12-13T05:12:59.322Z
-codeVerifiedHash: 8903a12a39b4e9c1
+contentHash: 4c78fb3029df71ab
+codeVerified: 2026-12-27T17:33:45.110Z
+codeVerifiedHash: 4c78fb3029df71ab
 codeVerifiedClaims: 24
 ---
 
@@ -216,4 +216,4 @@ the existing HITL `ai_approvals` path (Strict Rule #4).
 - `apps/cms/src/services/auth/{frontend-role,token-audience,email-verification}.ts`
 - `apps/cms/src/modules/auth/registration-guard.ts`
 - `apps/cms/src/services/auth/identity-pool.ts`, `apps/cms/src/routes/admin-identity-pools.ts` (#1202)
-- ADR-007 (Logto for auth), ADR-008 (Policy DSL)
+- ADR-007 (Logto for auth, superseded), ADR-008 (Policy DSL)

@@ -1,8 +1,8 @@
 ---
-version: 5
-lastUpdated: 2026-11-15T17:03:01.851Z
+version: 6
+lastUpdated: 2026-12-27T17:33:45.953Z
 sourceLang: en
-contentHash: 19a64dc7db3b899b
+contentHash: 31c28198c14e5246
 ---
 
 # Contributing to LumiBase
@@ -51,15 +51,14 @@ cp .env.example .env
 Minimum required for local dev:
 ```env
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/lumibase
-LOGTO_ENDPOINT=http://localhost:3001
-LOGTO_APP_ID=your-local-logto-app-id
+JWT_SECRET=replace-me-with-at-least-32-characters-long
 LUMIBASE_RUNTIME=docker
 ```
 
 ### Start infrastructure
 
 ```bash
-# Start PostgreSQL + Redis + MeiliSearch + Logto
+# Start PostgreSQL + Redis + MeiliSearch + RustFS + imgproxy
 docker compose -f docker/docker-compose.yml up -d
 ```
 

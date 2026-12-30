@@ -1,13 +1,13 @@
 ---
-version: 2
-lastUpdated: 2026-12-17T05:21:24.764Z
+version: 3
+lastUpdated: 2026-12-27T17:33:48.919Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: ed0539469aa41173
+sourceHash: 6605246548bd6f24
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-17T05:21:24.764Z
-codeVerifiedHash: ed0539469aa41173
+codeVerified: 2026-12-27T17:33:48.919Z
+codeVerifiedHash: 6605246548bd6f24
 codeVerifiedClaims: 12
 ---
 
@@ -15,20 +15,20 @@ codeVerifiedClaims: 12
 
 ## 1. The model
 
-- IdP: **Logto** (OIDC). Each `users.logtoId` maps 1-1.
+- Identity: LumiBase's own `users` table; no external IdP is required. `users.externalId` holds the subject when the account comes from an external OIDC issuer or SCIM.
 - Membership: `user_sites` (role per site) + `user_policies` (override).
 - Team/Group: `teams` + `team_members`, to make it easy to assign a policy per group (a policy can carry `appliesToTeams: [...]`).
 
 ## 2. Features
 
 - **Invite user** by email (Resend), single-use token, pick the default role + policy.
-- **SSO**: redirect to Logto; on first login → auto-create the `users` row and assign the site's default role.
+- **SSO**: Cloudflare Access for Studio, or an external OIDC issuer the site trusts ([External JWT authentication](../security/external-jwt-auth.md)); with JIT provisioning on, the first valid token creates the `users` row and a membership with the mapped role.
 - **Bulk import**: CSV / SCIM (Phase 2).
 - **Impersonate**: not in core. A host mints its own token with an RFC 8693 `act` claim; such a token is refused the owner-only self-service actions (`403 IMPERSONATION_FORBIDDEN`, #1250).
-- **Session manager**: list active sessions (Logto session API + local cache), revoke them individually.
+- **Session manager**: list active sessions (the CMS's own refresh-token sessions), revoke them individually.
 - **Device list**: by `userAgent` + IP + lastSeen.
-- **TFA**: supported through Logto (TOTP, WebAuthn).
-- **Password reset**: delegated to Logto.
+- **TFA**: built in (TOTP with recovery codes, passkeys/WebAuthn).
+- **Password reset**: built in, through a single-use emailed link.
 - **Suspend / reactivate**: sets `users.status`.
 
 ## 3. Profile
