@@ -221,7 +221,12 @@ describe('Docker: the worker process registers every sweep with node-cron', () =
       expect(job, `cron task ${task} is registered`).toBeDefined();
       expect(job!.cron).toBe(cron);
       await job!.run();
-      await vi.waitFor(() => expect(spies.get(fn)!).toHaveBeenCalled());
+      // `audit-rotation` starts several sweeps in the background. Wait for all of them, or a late one is counted in the
+      // next test.
+      const sameTask = SWEEPS.filter((sweep) => sweep.docker?.task === task);
+      await vi.waitFor(() => {
+        for (const sweep of sameTask) expect(spies.get(sweep.fn)!, sweep.fn).toHaveBeenCalled();
+      });
       expectSweptOnce(fn, pass);
     },
   );
