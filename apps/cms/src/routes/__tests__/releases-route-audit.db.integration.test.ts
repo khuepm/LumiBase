@@ -8,6 +8,7 @@ import { ItemService } from '../../services/item-service';
 import { ReleaseService, sweepDueReleases } from '../../services/release-service';
 import { releasesRouter } from '../releases';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
+import { unlimitedCaller } from '../../__tests__/helpers/workflow-caller';
 
 /**
  * Route-level audit tests for Content Releases (task 8.2 — Req 12.1-12.4):
@@ -94,7 +95,7 @@ describe.skipIf(!hasDbIntegrationUrl)('releases route — publish audit (DB inte
   }
 
   it('manual success → release_published with counts-only metadata (Req 12.1, 12.4)', async () => {
-    const svc = new ReleaseService({ db, siteId: SITE });
+    const svc = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
     const release = await svc.create({ name: 'OK' });
     const a = await makeItem('articles', 'A');
     await svc.patch(release!.id, { addItems: [{ collection: 'articles', itemId: a, targetStatus: 'published' }] });
@@ -112,7 +113,7 @@ describe.skipIf(!hasDbIntegrationUrl)('releases route — publish audit (DB inte
   });
 
   it('manual partial (best_effort, editorial gate) → release_partially_published (Req 12.2)', async () => {
-    const svc = new ReleaseService({ db, siteId: SITE });
+    const svc = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
     const release = await svc.create({ name: 'Mixed', atomicityMode: 'best_effort' });
     const ok = await makeItem('gated', 'Approved');
     const blocked = await makeItem('gated', 'Draft');
@@ -136,7 +137,7 @@ describe.skipIf(!hasDbIntegrationUrl)('releases route — publish audit (DB inte
   });
 
   it('manual failed (all_or_nothing, deleted item blocks preflight) → release_publish_failed (Req 12.3)', async () => {
-    const svc = new ReleaseService({ db, siteId: SITE });
+    const svc = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
     const release = await svc.create({ name: 'Blocked', atomicityMode: 'all_or_nothing' });
     const a = await makeItem('articles', 'A');
     await svc.patch(release!.id, { addItems: [{ collection: 'articles', itemId: a, targetStatus: 'published' }] });
@@ -152,7 +153,7 @@ describe.skipIf(!hasDbIntegrationUrl)('releases route — publish audit (DB inte
   });
 
   it('scheduled success via sweep → release_published with trigger scheduled (Req 12.1)', async () => {
-    const svc = new ReleaseService({ db, siteId: SITE });
+    const svc = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE, ADMIN) });
     // create() rejects a past publishAt, so schedule in the future and run
     // the sweep with a `now` beyond it.
     const publishAt = new Date(Date.now() + 60_000);

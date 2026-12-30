@@ -680,6 +680,13 @@
       "when": 1799654400009,
       "tag": "0096_extensions_site_slug_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1799654400010,
+      "tag": "0097_release_principals",
+      "breakpoints": true
     }
   ]
 }

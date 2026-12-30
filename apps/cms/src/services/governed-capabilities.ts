@@ -1,4 +1,5 @@
 import { systemDbFor } from '../middleware/db';
+import { isImpersonated } from '../middleware/impersonation-guard';
 import type { Context } from 'hono';
 import type { AppEnv } from '../env';
 import type { MagicContext } from './permission-dsl';
@@ -261,6 +262,7 @@ export function approvalDeciderFromAuth(
     !auth?.apiKeyId &&
     !auth?.apiKey &&
     !auth?.oauth &&
+    !isImpersonated(auth) &&
     callerClassFromAuth(auth) === 'standard';
   return human ? { kind: 'human', userId: auth!.userId! } : { kind: 'api_key' };
 }

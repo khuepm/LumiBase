@@ -12,6 +12,7 @@ import {
 import { ItemService, ItemServiceError } from '../item-service';
 import { EditorialService } from '../editorial-service';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
+import { unlimitedCaller } from '../../__tests__/helpers/workflow-caller';
 
 /**
  * DB-backed editorial workflow integration (task 8.6; Req 8, 9). Skips when
@@ -57,7 +58,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Editorial workflow — DB integration', (
   });
 
   const svc = (userId?: string) => new ItemService({ db, siteId: SITE, userId: userId ?? null });
-  const editorial = (userId: string) => new EditorialService({ db, siteId: SITE, userId });
+  const editorial = (userId: string) => new EditorialService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE, userId) });
 
   it('blocks direct draft -> published on a workflow collection (Req 8.2)', async () => {
     const item = await svc('author').create(GATED, { data: { title: 'X' } });

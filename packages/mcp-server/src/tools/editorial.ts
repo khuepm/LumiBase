@@ -51,7 +51,7 @@ export function registerEditorialTools(server: McpServer, client: LumiBaseClient
   server.registerTool(
     'approve_content',
     {
-      description: 'Approve an item in editorial review (a publish-gate decision). Optional reason is audited.',
+      description: 'Approve an item in editorial review (a publish-gate decision). Needs a signed-in person: an API key is refused. Optional reason is audited.',
       inputSchema: {
         collection: collectionNameSchema,
         id: idPathSegmentSchema,
@@ -70,7 +70,7 @@ export function registerEditorialTools(server: McpServer, client: LumiBaseClient
   server.registerTool(
     'reject_content',
     {
-      description: 'Reject an item in editorial review. Optional reason is audited.',
+      description: 'Reject an item in editorial review. Needs a signed-in person: an API key is refused. Optional reason is audited.',
       inputSchema: {
         collection: collectionNameSchema,
         id: idPathSegmentSchema,

@@ -1,11 +1,11 @@
 ---
-version: 109
-lastUpdated: 2026-12-27T17:33:39.126Z
+version: 110
+lastUpdated: 2026-12-30T21:20:53.418Z
 sourceLang: en
-contentHash: 2ac2fb325f8c8491
-codeVerified: 2026-12-27T17:33:39.126Z
-codeVerifiedHash: 2ac2fb325f8c8491
-codeVerifiedClaims: 958
+contentHash: 05ab7ed65c0e471d
+codeVerified: 2026-12-30T21:20:53.418Z
+codeVerifiedHash: 05ab7ed65c0e471d
+codeVerifiedClaims: 962
 ---
 
 # Hono API Specification — LumiBase
@@ -113,7 +113,10 @@ Error response:
 > cross-collection (omit `collection`) queries and is diacritics-insensitive for
 > Vietnamese. `locale=<code>` searches and returns translatable fields in one
 > language; `POST /api/v1/search/reindex` (site admin) rebuilds a collection's
-> documents page by page. See [features/search.md](../features/search.md).
+> documents page by page and removes those without a live item (`orphanScan`).
+> Encrypted fields cannot be searched and are not in the hits. Hits are checked against the current items
+> (`meta.liveChecked`), and `meta.failedCollections` names collections that could
+> not be searched. See [features/search.md](../features/search.md).
 
 ### Filter operators
 
@@ -711,6 +714,8 @@ HS*/`none` algorithm), `ISSUER_ALREADY_EXISTS` (409), `NOT_FOUND` (404).
 > (`POST /api/v1/api-keys`, token prefix `lbk_`) instead of using a login token.
 > A key created without `expiresAt` expires after `API_KEY_DEFAULT_TTL_DAYS`
 > (default 90); send `"expiresAt": null` for a key that never expires (#994).
+> `POST /api/v1/api-keys/:id/rotate` replaces the token of a live or expired key; a
+> revoked key stays revoked (`409 API_KEY_REVOKED`), so create a new one instead.
 > `GET /api/v1/api-keys/unused?days=90` lists live keys not used for that many
 > days, or never — the ones to review and revoke.
 
@@ -1011,6 +1016,14 @@ active `siteId`.
 | `GET` | `/api/v1/items/:collection/:id/versions/:key/compare` | Field diff vs main → `{ main, version, changes }` |
 | `POST` | `/api/v1/items/:collection/:id/versions/:key/promote` | Apply version to main (writes a revision); `meta.mainDiverged` |
 
+**What a write returns.** Every write that answers with an item (create, bulk,
+`PATCH`, `PUT`, revert, restore, promote) applies the caller's `read` permission
+to it, like `GET`: masked fields are left out, and `data` is `{}` when the caller
+has no `read` grant or its row rule does not match the written item. The
+structural columns (`id`, `status`, `version`, …) are always present. The same
+holds for the `data` of an updated version. Pins and translation status name only
+fields the caller may read, and pins follow the row rule of `read` and `update`.
+
 **Concurrent edits (`ETag` / `If-Match`).** Every item has a `version` counter
 that each write changing its content increments. `GET /items/:collection/:id`
 returns it as a strong `ETag` (`"3"`), and it is also present as `version` in
@@ -1199,7 +1212,16 @@ partial/failed publish still returns **HTTP 200** with the outcomes.
 `RELEASE_IMMUTABLE` (409, editing a published release's items), `ITEM_NOT_FOUND`
 (404), `REVISION_STAGED` (409, pinning an uncommitted revision),
 `VALIDATION_FAILED` (422, incl. `publishAt` in the past). Per-item publish
-blockers surface as outcome reasons `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED`.
+blockers surface as outcome reasons `EDITORIAL_GATE_REQUIRED` / `ITEM_DELETED` /
+`FORBIDDEN`.
+
+**Permissions.** Adding an item needs `update` on it including `status`;
+changing, scheduling, publishing or deleting a release needs that on every item
+in it (`403 FORBIDDEN`). Reads leave out the items the caller may not read; a
+release with none left is a `404`, unless it is empty and the caller created it.
+A site admin sees and can delete every release. End-user sessions and users
+without Studio access get `403 APP_ACCESS_DENIED`; API keys use their own
+permissions.
 
 **Validation summary (#692).** `GET /releases/:id/validate` validates, in full
 (required fields and form-layout conditions included), every item the release
@@ -1213,7 +1235,11 @@ still publish. Studio's **Releases** page shows the summary with links that open
 the item editor at the field (`#field=<name>`).
 
 Scheduled releases publish via the shared `content-scheduler` tick
-(`sweepDueReleases`) — idempotent and `maintenanceWindow`-aware.
+(`sweepDueReleases`) — idempotent and `maintenanceWindow`-aware. They publish with
+the rights their scheduler holds at that moment. When the scheduler is unknown or
+no longer allowed the release becomes `failed`, and `statusReason` starts with
+`SCHEDULER_UNKNOWN`, `PRINCIPAL_NOT_MEMBER`, `PRINCIPAL_INACTIVE`,
+`API_KEY_REVOKED` or `APP_ACCESS_DENIED`. A failed release can be scheduled again.
 
 ---
 
@@ -1845,15 +1871,15 @@ See [features/websockets-realtime.md](../features/websockets-realtime.md) for fu
 ## 9b. Push notifications
 
 Web Push (VAPID) + in-app realtime for agent events. Tenant-scoped; the VAPID
-key is a shared deployment resource. See
+key is a shared deployment resource. Needs Studio access. See
 [features/push-notifications.md](../features/push-notifications.md).
 
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/v1/push/vapid-public-key` | Application-server public key (`404 PUSH_NOT_CONFIGURED` when unset). Same key for every tenant. |
 | `GET` | `/api/v1/push/status` | `{ vapidConfigured, realtimeAvailable, subscriptions }` for the active site. |
-| `POST` | `/api/v1/push/test` | Dispatch a one-off `test` notification to the active site (both transports). |
-| `POST` | `/api/v1/push/subscriptions` | Upsert a browser subscription: `{ endpoint, keys: { p256dh, auth } }`. |
+| `POST` | `/api/v1/push/test` | Dispatch a one-off `test` notification to the active site (both transports). Site admins only. |
+| `POST` | `/api/v1/push/subscriptions` | Upsert a browser subscription: `{ endpoint, keys: { p256dh, auth } }`. `endpoint` is a public `https` URL (`400 PUSH_ENDPOINT_NOT_ALLOWED` otherwise); 10 per person and 500 per site (`409 PUSH_SUBSCRIPTION_LIMIT`). |
 | `DELETE` | `/api/v1/push/subscriptions` | Remove a subscription by `{ endpoint }`. |
 
 ---
@@ -1946,9 +1972,16 @@ Mounted at `/api/v1/editorial`. Per-collection toggle via collection
 `meta.editorialWorkflow`; `meta.requireSeparateReviewer` enforces a different
 reviewer than the author. Transitions audit `editorial_transition`.
 
+Every route needs `update` on the item, and a transition that changes `status`
+needs the right to write `status`; approving an item that has a `publishAt` needs
+the right to publish it. Approve and reject need a signed-in person: an API key
+or an impersonated session gets `403 HUMAN_REVIEWER_REQUIRED`. End-user sessions
+and users without Studio access get `403 APP_ACCESS_DENIED`. An item that changed
+during the transition answers `409 ITEM_CHANGED`.
+
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET`  | `/api/v1/editorial/reviews` | List review requests (filter by status/assignee). |
+| `GET`  | `/api/v1/editorial/reviews` | List review requests for the items the caller may read (filter by status/assignee). |
 | `POST` | `/api/v1/editorial/:collection/:id/submit-review` | Move `draft → in_review`; assign a reviewer. |
 | `POST` | `/api/v1/editorial/:collection/:id/approve` | `in_review → approved` (→ publish per workflow). |
 | `POST` | `/api/v1/editorial/:collection/:id/reject` | `in_review → rejected`. Body `{ reason }`. |
@@ -1963,7 +1996,7 @@ hard-deletes `items` + `revisions` while **preserving** the tamper-evident
 |--------|------|-------------|
 | `POST` | `/api/v1/admin/erasure` | Create an erasure request. Body `{ collection, filter }` + reason. Stores a subject hash, never plaintext. |
 | `POST` | `/api/v1/admin/erasure/:id/confirm` | Second-admin confirmation (dual-control). |
-| `POST` | `/api/v1/admin/erasure/:id/execute` | Execute the confirmed erasure; audits `data_erased` with `recordCount`. |
+| `POST` | `/api/v1/admin/erasure/:id/execute` | Execute the confirmed erasure; audits `data_erased` with `recordCount`. Also removes the items from the search engine and returns the outcome as `search`; when a removal was not confirmed the request is `failed`, and calling `execute` again retries only that. |
 
 ### Field access log & Subject Access Request
 
@@ -2023,7 +2056,7 @@ minutes.
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/api/v1/pageviews/:site_id/hit` | Public beacon; bot/DNT/GPC-filtered, rate-limited; returns `204` |
-| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Authenticated daily views/uniques for a range |
+| `GET` | `/api/v1/pageviews/stats?from=&to=&path=` | Daily views/uniques for a range. Site admin only; `400 INVALID_QUERY` when the range is over 366 days or `to` is before `from` |
 
 ---
 
@@ -2508,7 +2541,8 @@ the assigned arms, never the visitor id. See
 |--------|------|-------------|
 | `GET` | `/api/v1/utils/health` | Health check (DB, cache, storage, search, queue) |
 | `GET` | `/api/v1/utils/version` | API version info |
-| `POST` | `/api/v1/utils/render-template` | Render a display template server-side |
+| `POST` | `/api/v1/utils/render-template` | Render a display template server-side. Needs a signed-in user or an API key |
+| `POST` | `/api/v1/utils/revalidate` | Send cache tags `{ tags }` to the revalidation targets of the site. Site admins only |
 | `POST` | `/api/v1/utils/jsonata/test` | Evaluate JSONata expression |
 | `GET` | `/api/v1/metrics` | Prometheus metrics (Docker mode only) |
 | `GET` | `/api/v1/openapi.json` | Live OpenAPI 3.1 document for the caller's site and permissions — `404` until enabled |

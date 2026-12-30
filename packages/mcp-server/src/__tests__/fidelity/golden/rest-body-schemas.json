@@ -2067,6 +2067,7 @@
       },
       "maintenanceWindow": {},
       "addItems": {
+        "maxItems": 200,
         "type": "array",
         "items": {
           "type": "object",
@@ -2101,6 +2102,7 @@
         }
       },
       "removeItems": {
+        "maxItems": 200,
         "type": "array",
         "items": {
           "type": "object",
