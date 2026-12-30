@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-13T17:11:22.833Z
+version: 5
+lastUpdated: 2026-12-30T21:34:26.272Z
 sourceLang: en
-contentHash: aa734125ee7fe3d5
-codeVerified: 2026-12-13T17:11:22.833Z
-codeVerifiedHash: aa734125ee7fe3d5
+contentHash: 816b27590504701e
+codeVerified: 2026-12-30T21:34:26.272Z
+codeVerifiedHash: 816b27590504701e
 codeVerifiedClaims: 8
 ---
 
@@ -115,6 +115,10 @@ The job opens an SSH session to a host that can reach the production PostgreSQL 
 3. Otherwise it writes a `pg_dump` to `BACKUP_DIR` (the newest `BACKUP_KEEP` are kept), runs `apply`, and checks with a second preflight that nothing is left.
 
 Any failure fails the job, and the Worker is not deployed. The database credentials stay on the host, in `/etc/lumibase-migrate/env`; GitHub holds only the key.
+
+### Choose which releases reach production
+
+A tag deploys the hosted CMS only while the repository variable `DEPLOY_PRODUCTION` is `true`. Without it the release still publishes its GitHub Release, Docker image, Helm chart, npm packages, docs, landing page and marketplace site, but runs no migration and deploys neither the Worker nor the Studio. Set the variable before you push the tag of a release that should reach production; its migration job applies everything that earlier releases skipped.
 
 ### Set it up
 
