@@ -2,7 +2,7 @@
 
 Checklist bắt buộc trước khi đánh dấu một feature spec là hoàn thành. Áp dụng cho mọi spec trong `.kiro/specs/`.
 
-> DoD này ở cấp **feature**. Điều kiện thoát cho một **release major** (v1.0.0 trở đi) nằm ở `v1-release-criteria.md` cùng thư mục — đó là nơi gom security audit, scope freeze, quality gate, upgrade-path và semver policy cho cả bản phát hành.
+> DoD này ở cấp **feature**. Điều kiện thoát cho một **release major** nằm ở `v3-release-criteria.md` cùng thư mục cho major tiếp theo (v3.0.0) — đó là nơi gom security audit, scope freeze, quality gate, upgrade-path và docs/release mechanics cho cả bản phát hành. `v1-release-criteria.md` là bản lưu trữ của đợt v1.0.0 và là template cho các major sau; mục 6 (semver policy sau v1) của nó vẫn áp dụng.
 
 ## 1. Code & test
 
