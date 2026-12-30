@@ -161,6 +161,9 @@ describe('every Docker queue consumer is consumed on Workers or allow-listed (a)
   it('the retention sweep runs hourly on both entrypoints', () => {
     expect(SERVE).toMatch(/\bsweepRetention\(/);
     expect(CRON_PARITY).toMatch(/\bsweepRetention\(/);
+    // Retention also removes documents from the search engine.
+    expect(SERVE).toMatch(/sweepRetention\(\{ \.\.\.schedulerDeps/);
+    expect(SERVE).toMatch(/const schedulerDeps = \{[^}]*search: process\.env\.MEILISEARCH_HOST \? runtime\.search/);
   });
 });
 

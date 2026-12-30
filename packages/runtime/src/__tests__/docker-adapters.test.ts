@@ -94,6 +94,7 @@ const mockIndex = {
   search: vi.fn(),
   deleteDocuments: vi.fn(),
   getStats: vi.fn(),
+  getDocuments: vi.fn(),
 };
 
 const mockMeiliClient = {
@@ -607,6 +608,14 @@ describe('MeiliSearchProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     provider = new MeiliSearchProvider('http://localhost:7700', 'test-api-key');
+  });
+
+  it('lists the ids of an index from its documents, not from a search', async () => {
+    mockIndex.getDocuments.mockResolvedValue({ results: [{ id: 'a' }, { id: 7 }], total: 1202, offset: 1200, limit: 500 });
+    expect(await provider.documentIds('site__posts', { offset: 1200, limit: 500 })).toEqual({ ids: ['a', '7'], total: 1202 });
+    expect(mockMeiliClient.index).toHaveBeenCalledWith('site__posts');
+    expect(mockIndex.getDocuments).toHaveBeenCalledWith({ offset: 1200, limit: 500, fields: ['id'] });
+    expect(mockIndex.search).not.toHaveBeenCalled();
   });
 
   describe('index', () => {

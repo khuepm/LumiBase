@@ -113,7 +113,10 @@ Error response:
 > cross-collection (omit `collection`) queries and is diacritics-insensitive for
 > Vietnamese. `locale=<code>` searches and returns translatable fields in one
 > language; `POST /api/v1/search/reindex` (site admin) rebuilds a collection's
-> documents page by page. See [features/search.md](../features/search.md).
+> documents page by page and removes those without a live item (`orphanScan`).
+> Encrypted fields cannot be searched and are not in the hits. Hits are checked against the current items
+> (`meta.liveChecked`), and `meta.failedCollections` names collections that could
+> not be searched. See [features/search.md](../features/search.md).
 
 ### Filter operators
 
@@ -2000,7 +2003,7 @@ hard-deletes `items` + `revisions` while **preserving** the tamper-evident
 |--------|------|-------------|
 | `POST` | `/api/v1/admin/erasure` | Create an erasure request. Body `{ collection, filter }` + reason. Stores a subject hash, never plaintext. |
 | `POST` | `/api/v1/admin/erasure/:id/confirm` | Second-admin confirmation (dual-control). |
-| `POST` | `/api/v1/admin/erasure/:id/execute` | Execute the confirmed erasure; audits `data_erased` with `recordCount`. |
+| `POST` | `/api/v1/admin/erasure/:id/execute` | Execute the confirmed erasure; audits `data_erased` with `recordCount`. Also removes the items from the search engine and returns the outcome as `search`; when a removal was not confirmed the request is `failed`, and calling `execute` again retries only that. |
 
 ### Field access log & Subject Access Request
 
