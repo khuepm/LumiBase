@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { LumiBaseClient } from '../client.js';
 import { registerCrud } from './_crud.js';
 import { ASK_USER_LIMITS } from '@lumibase/contracts';
-import { fail, run } from './_shared.js';
+import { harnessOnly, run } from './_shared.js';
 import { encodePathSegment, idPathSegmentSchema } from './path.js';
 
 /** Same 5-field cron gate as `intentInputSchema` and the canonical `createIntent`. */
@@ -106,14 +106,6 @@ export function registerAgentTools(server: McpServer, client: LumiBaseClient) {
   // Harness-only skills: `GOVERNED_TOOLS` routes both to `POST /api/v1/mcp`.
   // There is no REST route to fall back on, so when the governed endpoint is
   // unavailable these handlers refuse instead of pretending to ask.
-  const harnessOnly = (tool: string) => async () =>
-    fail(
-      new Error(
-        `${tool} runs only through the governed harness (POST /api/v1/mcp), which is unavailable: ` +
-          'enable contentOs.mcp for this site.',
-      ),
-    );
-
   server.registerTool(
     'ask_user',
     {

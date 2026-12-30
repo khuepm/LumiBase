@@ -687,6 +687,13 @@
       "when": 1799654400010,
       "tag": "0097_agent_run_contract",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1799654400011,
+      "tag": "0098_feature_changes",
+      "breakpoints": true
     }
   ]
 }

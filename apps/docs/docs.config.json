@@ -90,6 +90,7 @@
           "features/jev-semantic-drift",
           "features/rls-request-scope",
           "features/release-flags",
+          "features/feature-lifecycle",
           "features/content-environments"
         ]
       },
