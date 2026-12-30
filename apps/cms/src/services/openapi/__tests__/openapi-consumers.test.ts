@@ -131,4 +131,45 @@ describe('openapi-typescript consumes the live document', () => {
     const diagnostics = typecheck({ 'openapi.ts': fromOpenApi, 'agree.ts': source });
     expect(diagnostics).toEqual([]);
   });
+
+  it('agrees with `lumibase typegen` on zoned datetimes and per-template blocks', async () => {
+    const required = { required: true, nullable: false } as const;
+    const manifest: TypegenManifest = {
+      version: 2,
+      site: 'site-a',
+      collections: [
+        collection('probe', [
+          field('starts_at', 'datetime', { ...required, timezone: true }),
+          field('stamped', 'timestamp', { timezone: true }),
+          field('zone', 'blocks', { ...required, allowedBlocks: ['hero', 'quote'] }),
+          field('single', 'blocks', { ...required, allowedBlocks: ['hero'] }),
+          field('localized_body', 'richtext', { ...required, translatable: true }),
+        ]),
+        collection('hero', [field('title', 'string', required), field('pos', 'geopoint')]),
+        collection('quote', [field('text', 'text', required), field('body', 'richtext')]),
+      ],
+    };
+    const fromOpenApi = await toTypescript(manifest);
+    const fromTypegen = generateTypes(manifest, { branded: false });
+    const checked = ['starts_at', 'stamped', 'zone', 'single'];
+    const checks = checked
+      .map(
+        (name) => `
+        const _${name}: [Equal<components['schemas']['probe.Fields']['${name}'], Probe['${name}']>] = [true];`,
+      )
+      .join('\n');
+    const source = `
+      type ID = string; type Locale = string;
+      import type { components } from './openapi';
+      type Equal<X, Y> = (<T>() => T extends X ? 1 : 2) extends (<T>() => T extends Y ? 1 : 2) ? true : false;
+      ${fromTypegen.replace(/^import .*$/gm, '')}
+      ${checks}
+      // Per-locale rich text: every locale value is a full document on both sides.
+      const doc: RichTextDocument = { type: 'doc', version: 1, content: [] };
+      const _localized: components['schemas']['probe.Fields']['localized_body'] = { en: doc };
+      export {};
+    `;
+    const diagnostics = typecheck({ 'openapi.ts': fromOpenApi, 'agree.ts': source });
+    expect(diagnostics).toEqual([]);
+  });
 });
