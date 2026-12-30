@@ -101,7 +101,9 @@ Các kỹ năng chạy qua **điểm cuối được kiểm soát** `POST /api/v
 | `createRole` / `createPolicy` | `access:create` | dangerous |
 | `deleteRole` / `deletePolicy` | `access:delete` | dangerous · irreversible |
 | `listIntents` / `createIntent` / `deleteIntent` | `intents:read` / `intents:write` | safe / dangerous |
-| `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous |
+| `listFlows` / `createFlow` / `deleteFlow` / `runFlow` | `flows:read` / `flows:write` / `flows:run` | safe / dangerous (site admin) |
+| `checkFlows` / `listFlowRevisions` | `flows:read` | safe (site admin) — xem [Flows](./features/flows-automation.md#agent-runbook) |
+| `updateFlow` / `revertFlow` | `flows:write` | dangerous · chỉ người duyệt (site admin) |
 | `listApiKeys` / `createApiKey` / `rotateApiKey` / `revokeApiKey` | `api-keys:read`/`create`/`write`/`delete` | safe / dangerous (`revoke` irreversible) |
 | `listUsers` / `inviteUser` / `updateUser` / `removeUser` | `users:read`/`write`/`delete` | safe / dangerous (`remove` irreversible) |
 | `listTeams` / `createTeam` / `deleteTeam` / `addTeamMember` / `removeTeamMember` | `teams:read`/`write`/`delete` | safe / dangerous |

@@ -213,6 +213,12 @@ const accountFilter: Sweep = async ({ db, runtime, env, scope }) => {
   return sweepAccountFilters({ db, runtime, env, scope });
 };
 
+/** Runs a dead worker left `running` (B166). Docker runs it hourly at :51. */
+const interruptedFlowRuns: Sweep = async ({ db, env, scope }) => {
+  const { sweepInterruptedFlowRuns } = await import('./services/flow-run-service');
+  return sweepInterruptedFlowRuns({ db, env: env as Record<string, string | undefined> | undefined, scope });
+};
+
 /** Sweeps Docker runs hourly. */
 export const HOURLY_SWEEPS: Record<string, Sweep> = {
   'retention-sweep': retention,
@@ -220,6 +226,7 @@ export const HOURLY_SWEEPS: Record<string, Sweep> = {
   'upload-expiry': uploadExpiry,
   'coedit-retention': coeditRetention,
   'account-filter': accountFilter,
+  'flow-run-sweep': interruptedFlowRuns,
 };
 
 /**

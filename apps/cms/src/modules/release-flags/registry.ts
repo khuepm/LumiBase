@@ -156,6 +156,15 @@ const DEFINITIONS = [
     removeBy: '2027-12-31',
     siteSetting: { key: 'aiDecisions', field: 'drift' },
   },
+  {
+    key: 'flows.mail',
+    description: 'The Send Mail step of a flow sends real email to users of the site and allowed addresses. Off: the step is skipped.',
+    stage: 'dark',
+    siteToggle: true,
+    siteDefault: false,
+    owner: '.kiro/specs/flows-reliability',
+    removeBy: '2027-12-31',
+  },
 ] as const satisfies readonly ReleaseFlagDefinition[];
 
 export type ReleaseFlagKey = (typeof DEFINITIONS)[number]['key'];

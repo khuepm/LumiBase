@@ -178,7 +178,7 @@ export const UNGOVERNED_MUTATIONS: Readonly<Record<string, string>> = {
   translate_text: 'no-skill',
   update_cdc_subscription: 'no-skill',
   update_collection: 'no-skill',
-  update_flow: 'no-skill',
+  update_flow: 'contract-narrower-than-tool: updateFlow requires baseUpdatedAt',
   update_intent: 'no-skill',
   update_policy: 'no-skill',
   update_policy_permission: 'no-skill',
