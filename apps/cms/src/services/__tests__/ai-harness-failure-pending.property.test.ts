@@ -174,7 +174,7 @@ describe('Feature: ai-first-cms-engine, Property 7: Execution failure preserves 
           const harness = new AISecureHarness({ db, siteId });
 
           // Act
-          const result = await harness.executeApproved(approvalId, userId, ['*']);
+          const result = await harness.executeApproved(approvalId, userId, ['*'], { kind: 'human', userId: userId });
 
           // Assert: result has status 'denied'
           expect(result.status).toBe('denied');
@@ -219,7 +219,7 @@ describe('Feature: ai-first-cms-engine, Property 7: Execution failure preserves 
           const harness = new AISecureHarness({ db, siteId });
 
           // Act
-          const result = await harness.executeApproved(approvalId, userId, ['*']);
+          const result = await harness.executeApproved(approvalId, userId, ['*'], { kind: 'human', userId: userId });
 
           // Assert: result has status 'denied'
           expect(result.status).toBe('denied');
@@ -267,7 +267,7 @@ describe('Feature: ai-first-cms-engine, Property 7: Execution failure preserves 
           const harness = new AISecureHarness({ db, siteId });
 
           // Act
-          const result = await harness.executeApproved(approvalId, userId, ['*']);
+          const result = await harness.executeApproved(approvalId, userId, ['*'], { kind: 'human', userId: userId });
 
           // Assert: status is 'denied'
           expect(result.status).toBe('denied');
@@ -314,6 +314,7 @@ describe('Feature: ai-first-cms-engine, Property 7: Execution failure preserves 
         'approval-0001',
         'user-0001',
         ['*'],
+        { kind: 'human', userId: 'user-0001' },
       );
       expect(result.status).toBe('denied');
       expect(result.message).toBe(expected);

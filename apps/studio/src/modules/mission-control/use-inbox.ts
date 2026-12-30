@@ -66,6 +66,12 @@ export function entryLabel(entry: InboxEntry): string {
   }
 }
 
+/** Older is more urgent; a deadline can only move an approval up, never down. */
+function approvalUrgency(approval: AgentApproval, now: number): number {
+  const byAge = 1_000_000_000 - (now - new Date(approval.createdAt).getTime());
+  return approval.expiresAt ? Math.min(byAge, new Date(approval.expiresAt).getTime() - now) : byAge;
+}
+
 export function buildEntries(
   approvals: AgentApproval[],
   staged: StagedVeto[],
@@ -90,7 +96,7 @@ export function buildEntries(
       .map((approval): InboxEntry => ({
         kind: 'approval',
         id: entryId('approval', approval.id),
-        urgency: 1_000_000_000 + (now - new Date(approval.createdAt).getTime()) * -1,
+        urgency: approvalUrgency(approval, now),
         approval,
       })),
     // A run is parked on each question; the deadline orders them like veto

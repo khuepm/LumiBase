@@ -1,3 +1,4 @@
+import { approvalDeciderFromAuth } from '../services/governed-capabilities';
 import { resolveSiteAdminAccess } from '../services/site-admin-access';
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv, AuthPrincipal } from '../env';
@@ -54,6 +55,9 @@ export const withControlPlaneAccessGuard = (): MiddlewareHandler<AppEnv> => asyn
   if (hasSiteAdminAccess(auth, c.get('access'))) return next();
   if ((auth?.apiKey?.scope === 'organization' || auth?.userId) && (await resolveSiteAdminAccess(c)).allowed) return next();
   if (auth && isSelfIntrospection(c.req.method, c.req.path)) return next();
+  // A person acting for themselves: no API key, OAuth client, frontend session
+  // or impersonation, any of which an agent could be holding.
+  if (approvalDeciderFromAuth(auth).kind === 'human' && isRequesterQuestionRoute(c.req.method, c.req.path)) return next();
 
   await auditSecurityGuardDenied(c, 'control_plane_access_denied', {
     path: c.req.path,
@@ -96,6 +100,18 @@ export function isControlPlanePath(path: string, prefixes: readonly string[] = C
  */
 export function isSelfIntrospection(method: string, path: string): boolean {
   return method === 'GET' && (path === '/api/v1/permissions/me' || path === '/api/v1/permissions/me/');
+}
+
+/**
+ * The two routes on which the person who started a run reads and answers a
+ * question it asked them (B207). Being let through grants nothing: both handlers
+ * check that the caller is that person (`questionAnswerer` in `routes/agent.ts`).
+ */
+export function isRequesterQuestionRoute(method: string, path: string): boolean {
+  return (
+    (method === 'GET' && /^\/api\/v1\/agent\/questions\/[^/]+\/?$/.test(path)) ||
+    (method === 'POST' && /^\/api\/v1\/agent\/questions\/[^/]+\/answer\/?$/.test(path))
+  );
 }
 
 /**

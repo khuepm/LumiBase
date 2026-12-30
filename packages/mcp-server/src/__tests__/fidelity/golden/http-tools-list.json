@@ -2510,6 +2510,37 @@
       }
     },
     {
+      "name": "setApprovalTtl",
+      "description": "Propose how many hours new approvals wait before they expire (1 to 2160, or null for no deadline). Always waits for a person; approvals already pending keep their deadline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ttlHours": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2160
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "ttlHours",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "triggerDeployment",
       "description": "Trigger a build/deploy on a deployment target. High-risk: gated by HITL approval below autopilot autonomy.",
       "inputSchema": {

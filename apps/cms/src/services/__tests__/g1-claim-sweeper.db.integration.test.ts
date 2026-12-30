@@ -198,7 +198,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 stale approval-claim sweeper — DB in
       throw new Error('connection terminated unexpectedly');
     };
 
-    await expect(harness.executeApproved(legacyId, ADMIN, ['*'])).rejects.toThrow(
+    await expect(harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN })).rejects.toThrow(
       /connection terminated/,
     );
     runService.isCancelled = original;
@@ -283,7 +283,7 @@ describe.skipIf(!hasDbIntegrationUrl)('G1 stale approval-claim sweeper — DB in
       enableAgentHarnessAudit: true,
     });
 
-    const result = await harness.executeApproved(legacyId, ADMIN, ['*']);
+    const result = await harness.executeApproved(legacyId, ADMIN, ['*'], { kind: 'human', userId: ADMIN });
 
     expect(result.status).toBe('denied');
     expect(deleteCollection).not.toHaveBeenCalled();
