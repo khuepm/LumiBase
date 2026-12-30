@@ -6,6 +6,7 @@ import { getAdminBase } from '@/lib/admin-base';
 import { useDataSyncT } from '@/modules/cdc/data-sync-i18n';
 import { useEnvironmentsEnabled } from './environments-api';
 import { usePermissions } from '@/lib/use-permissions';
+import { useReleaseFlag } from '@/lib/release-flags';
 
 interface NavItem {
   id: string;
@@ -47,7 +48,10 @@ const NAV_GROUPS: NavGroup[] = [
   {
     id: 'audience',
     label: 'Audience',
-    items: [{ id: 'audience', label: 'Members & newsletters', to: '/settings/audience' }],
+    items: [
+      { id: 'audience', label: 'Members & newsletters', to: '/settings/audience' },
+      { id: 'forms', label: 'Forms', to: '/settings/forms' },
+    ],
   },
   {
     id: 'integrations',
@@ -84,6 +88,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'captcha', label: 'Bot protection', to: '/settings/captcha' },
       { id: 'encryption', label: 'Encryption', to: '/settings/encryption' },
       { id: 'updates', label: 'Updates', to: '/settings/updates' },
+      { id: 'features', label: 'Features', to: '/settings/features' },
       { id: 'release-flags', label: 'Release flags', to: '/settings/release-flags' },
     ],
   },
@@ -100,8 +105,10 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
   const showOrganization = organization?.role === 'owner' || organization?.role === 'admin';
   // A dark feature stays out of the navigation until its release flag is on (#853).
   const showEnvironments = useEnvironmentsEnabled();
+  const showForms = useReleaseFlag('forms') === true;
   // Translation memory needs its own grant (round 2): no link to a page that only answers 403.
-  const showTranslationMemory = usePermissions().can('lumibase_translation_memory', 'read');
+  const permissions = usePermissions();
+  const showTranslationMemory = permissions.can('lumibase_translation_memory', 'read');
   const dataSyncT = useDataSyncT();
 
   const adminBase = getAdminBase(location.pathname);
@@ -131,7 +138,7 @@ export function SettingsLayout({ children }: SettingsLayoutProps) {
             <ul>
               {(group.id === 'configuration' && showOrganization
                 ? [{ id: 'organization', label: 'Organization', to: '/settings/organization' }, ...group.items]
-                : group.items).filter((item) => (item.id !== 'environments' || showEnvironments) && (item.id !== 'translation-memory' || showTranslationMemory)).map((item) => (
+                : group.items).filter((item) => (item.id !== 'environments' || showEnvironments) && (item.id !== 'forms' || showForms) && (item.id !== 'translation-memory' || showTranslationMemory) && (item.id !== 'features' || permissions.isAdmin)).map((item) => (
                 <li key={item.id}>
                   <Link
                     to={item.to}

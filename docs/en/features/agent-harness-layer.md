@@ -1,11 +1,11 @@
 ---
-version: 10
-lastUpdated: 2026-12-23T13:13:47.980Z
+version: 20
+lastUpdated: 2026-12-26T18:35:23.644Z
 sourceLang: en
-contentHash: dbb60ce72d1094e0
-codeVerified: 2026-12-23T13:13:47.980Z
-codeVerifiedHash: dbb60ce72d1094e0
-codeVerifiedClaims: 31
+contentHash: eab8847011cae0db
+codeVerified: 2026-12-26T18:35:23.644Z
+codeVerifiedHash: eab8847011cae0db
+codeVerifiedClaims: 45
 ---
 
 # Agent Harness Layer
@@ -124,25 +124,25 @@ When a dangerous skill reaches Step 3, the harness resolves the effective autono
 - **≤ L2** — classic pre-execute HITL: an approval record is created and the run parks as `awaiting_approval`.
 - **L3 (veto window)** — stageable single-item patches (`updateItem` with a `data` patch) execute into a **staged revision** instead of live content, paired with a `kind='veto'` approval whose `autoCommitAt` defaults to 4 hours out. Silence means consent: a delayed queue job on `agent-veto-commits` (plus a 5-minute safety-net sweep) promotes the staging to live at the deadline with full provenance. A human veto (`POST /api/v1/agent/staged/:id/veto`, admin or `veto` role) before the deadline discards the staging — live content was never touched — and records a `veto` incident that automatically demotes the agent role on that capability. Fields pinned by a human **after** staging win at commit time: the pinned part of the patch is dropped (`auto_commit_partial`), never overwritten. Pending stagings are listed at `GET /api/v1/agent/staged` and announced via a `veto.staged` activity entry with a review deep-link. Commit failures leave the staging intact and retry with exponential backoff; exhausting the attempts opens an incident.
 - **L4 (autopilot)** — the dangerous action executes directly within capability and budget; the kill switch still applies.
-- Irreversible skills (`deleteCollection`, `deleteField`) are hard-capped at L2 by the resolver and can never stage or run on autopilot.
+- [Human-only skills](../ai-skills.md) (irreversible ones such as `deleteCollection`, and those that extend the system's own privileges) are hard-capped at L2 by the resolver and can never stage or run on autopilot.
 
 ### Agent-as-reviewer (Module C)
 
-With the `contentOs.agentReview` flag on, agents can decide routine approvals so humans only see exceptions (`POST /api/v1/agent/approvals/:id/agent-decide`). Hard rules: the reviewer needs `review:<domain>` for the approval's domain (schema-shaped tools → `review:schema`, item tools → `review:items`); **self-review is forbidden** — an approval belonging to goal-tree G can never be decided by a run inside G (ancestry paths are compared up to the root); veto-window approvals are human-only by definition. Only a confident approve (≥ the per-site `agentReviewMinConfidence`, default 0.8) finalizes — recorded with `approverType='agent'` and the reviewing run in `approverRunId`. A rejection or low-confidence verdict never finalizes: it escalates with a `review.escalated` activity entry and deep-link while the approval stays pending for a human (Req 11.4).
+With the `contentOs.agentReview` flag on, agents can decide routine approvals so humans only see exceptions (`POST /api/v1/agent/approvals/:id/agent-decide`). Hard rules: the reviewer needs `review:<domain>` for the approval's domain (schema-shaped tools → `review:schema`, item tools → `review:items`); **self-review is forbidden** — an approval belonging to goal-tree G can never be decided by a run inside G (ancestry paths are compared up to the root); veto-window approvals are human-only by definition, and so are the approvals of [human-only skills](../ai-skills.md) (`createApiKey`, `upsertSetting`, `deleteCollection`, …), which the reviewer can neither approve nor reject (`403 HUMAN_ONLY`). Only a confident approve (≥ the per-site `agentReviewMinConfidence`, default 0.8) finalizes — recorded with `approverType='agent'` and the reviewing run in `approverRunId`. A rejection or low-confidence verdict never finalizes: it escalates with a `review.escalated` activity entry and deep-link while the approval stays pending for a human (Req 11.4).
 
 ### Trust ledger: promotion is human-gated, demotion is automatic
 
 Autonomy levels are **earned**, and the asymmetry is deliberate: trust rises slowly through people, falls instantly through incidents.
 
-- **Promotion** (`trust-ledger-service.ts`) — a periodic sweep (`POST /api/v1/agent/autonomy/promotions/check`, or the `trust-promote-check` flow operation) evaluates every `(agentRole, capability)` grant below L4 against evidence: an unbroken streak of succeeded runs, enough decided approvals at the required approve-rate, and **zero open incidents**. Eligible candidates get a `kind='promotion'` approval proposing exactly **one level up** (capped at L4) with the evidence attached. The proposal is inert until a human decides it (`POST /api/v1/agent/autonomy/promotions/:id/decide`, admin-gated) — there is no auto-commit path for promotions, ever. Pending proposals are deduplicated and listed at `GET /api/v1/agent/autonomy/promotions`; current grants and open incidents at `GET /api/v1/agent/autonomy`.
+- **Promotion** (`trust-ledger-service.ts`) — a periodic sweep (`POST /api/v1/agent/autonomy/promotions/check`, or the `trust-promote-check` flow operation) evaluates every `(agentRole, capability)` grant below L4 against evidence: an unbroken streak of succeeded runs, enough decided approvals at the required approve-rate, and **zero open incidents**. Eligible candidates get a `kind='promotion'` approval proposing exactly **one level up** (capped at L4) with the evidence attached. The proposal is inert until an admin signed in to LumiBase decides it (`POST /api/v1/agent/autonomy/promotions/:id/decide`; `403 HUMAN_APPROVAL_REQUIRED` for anyone else) — there is no auto-commit path for promotions, ever. Pending proposals are deduplicated and listed at `GET /api/v1/agent/autonomy/promotions`; current grants and open incidents at `GET /api/v1/agent/autonomy`.
 - **Demotion** — event-driven from incident insert: −1 level immediately (severity `high` drops straight to L1), no human required. A veto records an incident, so a vetoed staging demotes the role on that capability as a side effect.
 
 ### Constitution: versioned publish-gate evaluators (Module D)
 
-A constitution is a versioned set of evaluators (`constitutions` table, at most one `active` per site) managed at `/api/v1/agent/constitution` (versions list, draft, `:id/dry-run`, `:id/activate` — admin or `constitution:write`). Two evaluator types: a deterministic **rule DSL** (`required`, `equals`, `max_length`, `min_length`, `regex`, `contains`, `not_contains` over content fields) and **`llm_judge`** prompts that fail loudly with `LLM_NOT_CONFIGURED` when no provider exists. Identity is `sha256` of the canonicalized evaluator list.
+A constitution is a versioned set of evaluators (`constitutions` table, at most one `active` per site) managed at `/api/v1/agent/constitution` (versions list, draft, `:id/dry-run`, `:id/activate` — admin or `constitution:write`). Two evaluator types: a deterministic **rule DSL** (`required`, `equals`, `max_length`, `min_length`, `regex`, `contains`, `not_contains` over content fields) and **`llm_judge`** prompts that fail loudly with `LLM_NOT_CONFIGURED` when no provider exists. A judge reads the whole content, up to 48,000 characters of JSON; longer content is refused with `LLM_JUDGE_CONTENT_TOO_LARGE`, never judged in part. Identity is `sha256` of the canonicalized evaluator list.
 
 - **Pinning (Property 12)** — the active hash is pinned to a run once (first-write-wins into run metrics); veto stagings carry it into revision provenance and artifact evaluations record it, so results stay reproducible even when a new version activates mid-run.
-- **Publish gate** — `publishArtifact` evaluates the active constitution against the artifact content: a blocking evaluator failure blocks publish; overriding requires an explicit reason and is recorded (`constitutionOverridden`) in the artifact metadata.
+- **Publish gate** — `publishArtifact` evaluates the active constitution against the artifact content: a blocking evaluator failure blocks publish, and an `llm_judge` that cannot answer counts as a failure. Publishing through `POST /api/v1/agent/artifacts/:id/publish` calls the site's model once per `llm_judge` and is charged to its generation quota; overriding requires an explicit reason and is recorded (`constitutionOverridden`) in the artifact metadata.
 - **Dry-run + diff audit** — drafts can be evaluated against real content samples before activation; activating archives the previous version and writes a `constitution.activated` activity entry with the added/removed evaluator ids and both hashes.
 
 ### Deciding an approval: claim, execute, quarantine
@@ -196,6 +196,70 @@ transition.
 
 Only `failed` reopens. A decided approval must not be revived, and a `deciding`
 row belongs to a live execution or to the sweeper.
+
+### Approvals: human-only and expiry
+
+**Who decides.** A decision names the person who made it. A caller without a user id, which means every API key, gets
+`403 HUMAN_APPROVAL_REQUIRED` on `POST /api/v1/agent/approvals/:id/decide` and `POST /api/v1/ai/approvals/:id/decide`,
+for `approved` and `rejected` alike. The approvals of [human-only skills](../ai-skills.md) additionally need a user
+signed in to LumiBase itself. The agent reviewer keeps its own route; a decision it makes behind an API key is recorded
+with `approverType='agent'`, its `approverRunId`, and no `decidedBy`.
+
+An external-action tool that was declared `humanOnly` when its call was parked, and is registered again without the
+flag, still needs a person for that approval, but then accepts a session from a trusted external issuer too, as every
+external-action tool does.
+
+**Deadline.** Every approval parked by the harness gets `expires_at`: 168 hours by default, or the site's own value
+(1 to 2160 hours, or `null` for no deadline). Veto windows and promotions keep their own rules and never expire this way.
+
+- A decision after the deadline is refused with `EXPIRED` (`409` on `/agent/approvals/:id/decide`, `403` on
+  `/ai/approvals/:id/decide`), whether or not the sweep has run. The deadline is part of the claim, so an approve that
+  races it cannot run an expired action. One claimed in time runs to its end.
+- The sweep (`sweepExpiredApprovals`, every 5 minutes on Docker and on the Cloudflare cron) marks overdue approvals
+  `expired` and fails their run with `stopReason: approval_expired`, unless another approval of that run still waits.
+  A dispatched goal is then blocked with `RUN_FAILED`; it is not proposed again on its own. Retry the run to ask again.
+  A pass handles 100 approvals and takes them one per site in turn, each site's oldest deadline first, so a site with
+  many overdue approvals does not delay the others.
+- Cancelling a run closes the approvals it was waiting on as `cancelled` (activity `approval.cancelled`). They leave the
+  inbox at once and cannot be decided.
+- One agent has at most 500 undecided approvals with a deadline on a site. A run of it that would ask for another is
+  deferred, not failed: the tool call is denied with `APPROVAL_BACKLOG_FULL` and the run ends `cancelled` with
+  `stopReason: deferred`. Reconciler work is tried again on its own with growing pauses; any other caller tries again
+  after some were decided, rejected or expired. Other agents are not affected, and approvals without a deadline do not count.
+  A site as a whole has at most 5,000, over all its agents, and answers the same way at that number.
+- `expired` is final: it cannot be reopened. Reopening a `failed` approval gives it a new deadline.
+- An expired approval breaks the agent's streak of succeeded runs, as an expired question does. It does not count as a
+  rejection.
+- Before the deadline (24 hours, or half of a shorter one) the site gets one `approval` notification with a link to the
+  inbox. The inbox shows the time left and moves approvals that are about to expire up.
+
+Changing the value affects approvals parked from then on. People change it in the Rollout panel of Mission Control or with
+`PUT /api/v1/agent/approvals/policy`; agents propose it with `setApprovalTtl`, which is human-only. The site setting
+behind it is `agentApprovals` (`{ "ttlHours": 168 }`); the settings API takes it only from an administrator signed in
+to LumiBase itself, and refuses a value outside the range with `SETTING_INVALID`. The
+feature `approvals` of the [feature catalog](feature-lifecycle.md) checks the policy but does not change the deadline.
+
+#### Upgrade notes
+
+- Migration `0100_agent_approvals_expiry_idx` adds one partial index for the sweep; no data changes. Approvals that were pending before the upgrade have no deadline and never expire;
+  `pendingWithoutExpiry` in the policy counts them. Decide or reject them by hand. They do not count toward the 500 one agent may have waiting.
+- A job that asks for more than 500 approvals as one agent is deferred at the limit. Split it, or decide as it goes.
+- New approvals expire after 168 hours. Set `ttlHours` to `null` to keep the earlier behaviour.
+- During a rolling upgrade, instances on the earlier version still park approvals without a deadline and still let the
+  agent reviewer decide human-only skills, until the last one is replaced.
+- After a rollback the earlier version refuses overdue approvals but does not sweep them: they stay `pending`.
+
+#### Agent runbook
+
+| Step | What the agent does |
+|---|---|
+| Discover | `getApprovalPolicy` returns the deadline, the counts of pending and expired approvals and `humanOnlySkills`; `GET /api/v1/agent/tools` has `humanOnly` per tool |
+| Preflight | Read `findings`. `APPROVAL_SWEEP_OVERDUE` means the sweep is not running, `APPROVAL_TTL_STORED_INVALID` that the stored value is ignored. `setApprovalTtl` refuses a bad value with `VALIDATION` before anything is parked |
+| Enable / disable | Expiry is on by default. To turn it off, propose `setApprovalTtl` with `{ "ttlHours": null, "reason": "…" }`. Human-only cannot be turned off |
+| Modify | `setApprovalTtl` with `{ "ttlHours": 72, "reason": "…" }` parks; a person approves it in Mission Control |
+| Upgrade | Nothing to run. Read the upgrade notes above and `pendingWithoutExpiry` |
+| Verify | `getApprovalPolicy` returns the approved `ttlHours`, `source: "site"` and no `findings`; `verifyFeature` with `{ "key": "approvals" }` reports the same findings |
+| Roll back | `setApprovalTtl` with the `before` value from the `approval.policy_updated` activity entry. Parked approvals keep their deadline |
 
 ### Kill switch (the human "stop" right)
 
@@ -277,10 +341,13 @@ otherwise pass as an approver with no human in the audit trail). Among users:
 - the run's requester, when that requester is a **user** who still resolves on
   the site.
 
-Today only site administrators reach this route: the control-plane guard in
-front of `/api/v1/agent` admits nobody else, and an administrator already
-counts as an approver. The requester rule is therefore not reachable yet; it
-takes effect once backlog B207 moves the answer route out of the control plane.
+The requester does not have to be an administrator. The control-plane guard in
+front of `/api/v1/agent` lets a signed-in Studio user through to exactly two
+routes, `GET /questions/:id` and `POST /questions/:id/answer`, and the handlers
+then check that the question is theirs: anyone else gets `404` on the read and
+`403` on the answer. API keys, OAuth tokens, frontend sessions and a session
+acting as another user stop at the guard. Studio itself has no answer screen for
+non-administrators yet.
 
 The answer is 1–2000 characters, trimmed; with `allowFreeText: false` it must be
 one of the options (`400 ANSWER_NOT_AN_OPTION`). The claim of the `pending` row
@@ -424,7 +491,7 @@ Item CRUD is additionally classified by impact (#578): `createItem` with `status
 
 Skills can be overridden per-site via the `agent_tools` database table without redeploying.
 
-Generation skills resolve the LLM through `createConfiguredLLMProvider`. When `LLM_PROVIDER` (plus credentials) is not configured they fail with an explicit `LLM_NOT_CONFIGURED` error — there is no silent stub fallback in production routes. Provider failures surface as `LLM_PROVIDER_ERROR`, malformed model output as `LLM_INVALID_JSON`. Successful LLM-backed runs record `{ llm: { provider, model, estimatedTokens } }` in `agent_runs.metrics`.
+Generation skills resolve the LLM through `createConfiguredLLMProvider`. When `LLM_PROVIDER` (plus credentials) is not configured they fail with an explicit `LLM_NOT_CONFIGURED` error — there is no silent stub fallback. The Copilot chat answers `503 LLM_NOT_CONFIGURED` when `LLM_PROVIDER` names an unknown provider or one without its credentials; the `echo` stub runs only when `LLM_PROVIDER` is unset or `echo`. Provider failures surface as `LLM_PROVIDER_ERROR`, malformed model output as `LLM_INVALID_JSON`. Successful LLM-backed runs record `{ llm: { provider, model, estimatedTokens } }` in `agent_runs.metrics`.
 
 ## App generation MVP
 

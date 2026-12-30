@@ -1,11 +1,13 @@
 import { flows, flowRuns, type Database } from '@lumibase/database';
 import type { CacheProvider, KeyProvider, QueueProvider } from '@lumibase/runtime';
 import { formatSafeError } from '@lumibase/contracts/utils';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { AuthenticatedPrincipalRef } from './effective-capability-service';
-import { runFlow, type FlowGraph, type FlowRunResult } from './flow-service';
+import type { EmailService } from './email/email-service';
+import { FLOW_MAX_NODES, flowRunActiveBudgetMs, runFlow, type FlowGraph, type FlowRunResult } from './flow-service';
 import { queuedJobAllowed, type SiteWorkGate } from '../platform/tenant-state';
 import { jobDbFor } from '../platform/database';
+import { siteScopeWhere, type SiteScope } from '../platform/site-scope';
 
 /**
  * Manual flow runs + AI chat async (high-load-cache-readiness §10.3).
@@ -40,6 +42,12 @@ export interface FlowRunExtras {
   cache?: CacheProvider;
   /** Provider/quota configuration (`DECISION_*`, `ENCRYPTION_KEY`, `LUMIBASE_ENV`). */
   processEnv?: Record<string, string | undefined>;
+  /**
+   * Transport of the `mail` node, built where the FULL environment is known:
+   * `processEnv` carries strings only, so the Workers `EMAIL` binding is not in
+   * it. `null` = email is not configured.
+   */
+  email?: EmailService | null;
 }
 
 export interface AiChatRunJob {
@@ -88,13 +96,26 @@ export async function createPendingRun(
   return run!;
 }
 
-export async function markRunRunning(db: Database, runId: string, siteId: string): Promise<void> {
-  await db
+/**
+ * `pending` → `running`, once (B166). `false` means another delivery of the job
+ * already took the run, or it has ended: the caller must not execute it. Nodes
+ * have side effects (http, deploy, mail) and a run has no per-step resume, so a
+ * redelivered job is acked instead of run again.
+ */
+export async function claimPendingRun(db: Database, runId: string, siteId: string): Promise<boolean> {
+  const claimed = await db
     .update(flowRuns)
     .set({ status: 'running', startedAt: new Date() })
-    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId)));
+    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId), eq(flowRuns.status, 'pending')))
+    .returning({ id: flowRuns.id });
+  return claimed.length === 1;
 }
 
+/**
+ * Record how a run ended. Only a `running` run is written: an outcome that
+ * arrives after the run was closed (redelivery, interrupted-run sweep) is
+ * dropped instead of overwriting the recorded one.
+ */
 export async function persistRunOutcome(
   db: Database,
   runId: string,
@@ -110,7 +131,7 @@ export async function persistRunOutcome(
       error: result.error ?? null,
       finishedAt: new Date(),
     })
-    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId)));
+    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId), eq(flowRuns.status, 'running')));
 }
 
 export async function persistAiChatOutcome(
@@ -129,7 +150,48 @@ export async function persistAiChatOutcome(
       error: error ?? null,
       finishedAt: new Date(),
     })
-    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId)));
+    .where(and(eq(flowRuns.id, runId), eq(flowRuns.siteId, siteId), eq(flowRuns.status, 'running')));
+}
+
+/**
+ * Longest a healthy run can stay `running`: its active budget, every node a
+ * 60-second sleep, and ten minutes of slack.
+ */
+export function flowRunLeaseMs(env?: Record<string, string | undefined>): number {
+  return flowRunActiveBudgetMs(env) + FLOW_MAX_NODES * 60_000 + 600_000;
+}
+
+/**
+ * Close runs whose worker died: their job is not run again ({@link
+ * claimPendingRun}), so nothing else would ever end them. Hourly (`serve.ts`,
+ * `cloudflare-cron-parity.ts`). Overlap is safe: both this and a late worker
+ * write only a `running` run. Returns how many it closed.
+ */
+export async function sweepInterruptedFlowRuns(deps: {
+  db: Database;
+  env?: Record<string, string | undefined>;
+  /** Sites this pass may touch (#1110); `undefined` = every site. */
+  scope?: SiteScope;
+  now?: Date;
+}): Promise<number> {
+  const now = deps.now ?? new Date();
+  const cutoff = new Date(now.getTime() - flowRunLeaseMs(deps.env));
+  const closed = await deps.db
+    .update(flowRuns)
+    .set({
+      status: 'error',
+      error: 'FLOW_RUN_INTERRUPTED: the worker stopped before this run ended. It was not run again.',
+      finishedAt: now,
+    })
+    .where(
+      and(
+        eq(flowRuns.status, 'running'),
+        sql`coalesce(${flowRuns.startedAt}, ${flowRuns.createdAt}) < ${cutoff.toISOString()}::timestamp`,
+        siteScopeWhere(flowRuns.siteId, deps.scope),
+      ),
+    )
+    .returning({ id: flowRuns.id });
+  return closed.length;
 }
 
 export async function executeFlowGraph(
@@ -153,11 +215,13 @@ export async function executeFlowGraph(
     db,
     siteId,
     keys,
+    flowId,
     runId,
     _signal: signal,
     principal: extras.principal ?? null,
     cache: extras.cache,
     processEnv: extras.processEnv,
+    email: extras.email,
   });
 }
 
@@ -173,7 +237,9 @@ export async function runFlowSyncWithTimeout(
 ): Promise<FlowRunResult> {
   const timeoutMs = flowSyncTimeoutMs(env);
   const signal = AbortSignal.timeout(timeoutMs);
-  await markRunRunning(db, runId, siteId);
+  if (!(await claimPendingRun(db, runId, siteId))) {
+    return { status: 'error', steps: {}, error: 'Flow run was already started' };
+  }
   try {
     const result = await executeFlowGraph(db, siteId, flowId, input, keys, runId, signal, {
       ...extras,
@@ -200,6 +266,7 @@ export async function processFlowRunJob(
   keys?: KeyProvider,
   env?: Record<string, string | undefined>,
   cache?: CacheProvider,
+  email?: EmailService | null,
 ): Promise<void> {
   if (job.kind === 'ai_chat') {
     const { executeAiChatRun } = await import('./ai-chat-run-worker');
@@ -207,7 +274,7 @@ export async function processFlowRunJob(
     return;
   }
 
-  await markRunRunning(db, job.runId, job.siteId);
+  if (!(await claimPendingRun(db, job.runId, job.siteId))) return;
   const timeoutMs = flowSyncTimeoutMs(env);
   const signal = AbortSignal.timeout(timeoutMs);
   try {
@@ -220,7 +287,7 @@ export async function processFlowRunJob(
       job.runId,
       signal,
       // The principal is a reference; ai:decision re-resolves it now.
-      { principal: job.principal ?? null, cache, processEnv: env },
+      { principal: job.principal ?? null, cache, processEnv: env, email },
     );
     await persistRunOutcome(db, job.runId, job.siteId, result);
   } catch (err) {
@@ -246,17 +313,18 @@ export interface FlowRunsWorkerDeps {
   cache?: CacheProvider;
   keys?: KeyProvider;
   env?: Record<string, string | undefined>;
+  email?: EmailService | null;
 }
 
 export function registerFlowRunsWorker(deps: FlowRunsWorkerDeps): void {
-  const { queue, keys, env, cache } = deps;
+  const { queue, keys, env, cache, email } = deps;
   if (!queue) return;
 
   queue.process<FlowRunJob>(FLOW_RUNS_QUEUE, async (job) => {
     if (!(await queuedJobAllowed(deps.tenantGate, FLOW_RUNS_QUEUE, job.data.siteId, 'write'))) return;
     try {
       if (job.name === 'flow:run' || job.name === 'ai:chat') {
-        await processFlowRunJob(await jobDbFor(deps.db, job.data.siteId), job.data, keys, env, cache);
+        await processFlowRunJob(await jobDbFor(deps.db, job.data.siteId), job.data, keys, env, cache, email);
       }
     } catch (err) {
       console.error('[flow-runs] job failed', { job: job.name, err: formatSafeError(err) });

@@ -115,6 +115,8 @@ DECLARE
     'lumibase_backend_template_installations',
     -- Flow engine (visual-flow-builder + high-load async runs).
     'lumibase_flows', 'lumibase_flow_runs',
+    -- Flow history and flow mail ledger (E06, 0098).
+    'lumibase_flow_revisions', 'lumibase_flow_mail_sends',
     -- Draft review profiles, runs and feedback (Jev J05, site-isolated). The
     -- retention purge (apps/cms/src/services/review-run-retention.ts) runs one
     -- transaction per site with app.site_id set, so it still deletes here.
@@ -156,6 +158,8 @@ DECLARE
     'lumibase_ap_activities', 'lumibase_ap_deliveries',
     -- Reader comments (#725): requests read/write their own site only.
     'lumibase_comment_settings', 'lumibase_comments',
+    -- Forms (#870): definitions, consent texts and submissions of one site.
+    'lumibase_form_definitions', 'lumibase_form_consent_versions', 'lumibase_form_submissions',
     'lumibase_member_settings', 'lumibase_member_tiers', 'lumibase_members',
     'lumibase_member_newsletters', 'lumibase_member_login_tokens',
     'lumibase_member_segments', 'lumibase_newsletters', 'lumibase_newsletter_sends',
@@ -185,7 +189,10 @@ DECLARE
     -- Governed retrieval (ADR-016, R05): pgvector chunk store. OPTIONAL — see below.
     'lumibase_retrieval_chunks',
     -- Governed retrieval: per-chunk embedding cache (0077, no pgvector needed).
-    'lumibase_retrieval_embeddings'
+    'lumibase_retrieval_embeddings',
+    -- Feature change history (feature-lifecycle): requests read and append
+    -- rows of their own site only; nothing reads it across sites.
+    'lumibase_feature_changes'
   ];
   -- Tables that exist only where the extension they need is available
   -- (lumibase_retrieval_chunks: pgvector, migration 0076). Skipped when absent,

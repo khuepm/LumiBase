@@ -214,6 +214,9 @@ describe('platform seams — tenant state mounts (index.ts)', () => {
    */
   const GATED_PUBLIC: Record<string, string> = {
     "app.use('/api/v1/deliver/*', withDeliveryTenantState(deliverPathSiteId));": 'read',
+    // Forms (#870) are registered by exact path and method, not with `app.route`.
+    "app.get('/api/v1/forms/:formId/public', withTenant(), withDb(), withTenantExists(), withPublicTenantState((c) => c.get('siteId'), 'read'), getPublicForm);": 'read',
+    "app.post('/api/v1/forms/:formId/submissions', withTenant(), withDb(), withTenantExists(), withPublicTenantState((c) => c.get('siteId'), 'write'), postSubmission);": 'write',
     "app.use('/api/v1/chat-agent/slack/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));": 'write',
     "app.use('/api/v1/chat-agent/webhook/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));": 'write',
     "app.use('/api/v1/integrations/git/webhook/:provider/:siteId/*', withPublicTenantState(pathParamSiteId('siteId'), 'write'));": 'write',
@@ -242,7 +245,7 @@ describe('platform seams — tenant state mounts (index.ts)', () => {
   };
   /** Public mounts left ungated on purpose; each is listed in the docs' mode table. */
   const UNGATED_PUBLIC = [
-    "app.route('/api/v1/utils', utilsRouter);",
+    "app.route('/api/v1/utils', publicUtilsRouter);",
     "app.route('/api/v1/system', systemRouter);",
     "app.route('/metrics', metricsRouter);",
     "app.route('/api/v1/ops', opsRouter);",
@@ -384,6 +387,7 @@ describe('platform seams — tenant state gate on background work', () => {
     'backend-template-effects-sweep': 'reconcileBackendTemplateInstallations',
     'retention-sweep': 'sweepRetention',
     'revision-retention': 'sweepRevisionRetention',
+    'form-routing': 'sweepFormRouting',
   };
   /**
    * Sweeps that run in every mode: they only scan, expire or quarantine what
@@ -395,6 +399,7 @@ describe('platform seams — tenant state gate on background work', () => {
     'malware-scan-sweep': 'a security control; pending files are scanned in every mode',
     'upload-expiry': 'releases storage held by abandoned uploads',
     'coedit-retention': 'prunes co-editing update history past its retention; nothing a tenant sees changes',
+    'flow-run-sweep': 'marks runs whose worker died as ended; executes nothing',
     'account-filter': 'rebuilds an instance-level account-existence filter; acts for no site',
   };
 

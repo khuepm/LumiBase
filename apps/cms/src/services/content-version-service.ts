@@ -14,6 +14,7 @@ import { collections, contentVersions, scopeSite } from '@lumibase/database';
 import type { Database } from '@lumibase/database';
 import { type Change, diffFields } from '@lumibase/contracts';
 import { and, eq } from 'drizzle-orm';
+import { ItemServiceError } from './item-service';
 
 export class ContentVersionError extends Error {
   constructor(
@@ -205,7 +206,23 @@ export class ContentVersionService {
       )
       .returning();
     if (!row) throw new ContentVersionError('NOT_FOUND', `Version "${key}" not found.`, 404);
-    return row as VersionRow;
+    const updated = row as VersionRow;
+    return { ...updated, data: await this.readableData(collection, itemId, updated.data ?? {}) };
+  }
+
+  /** What a write may answer with: what {@link get} would show, or nothing when the caller may not read the item. */
+  private async readableData(
+    collection: string,
+    itemId: string,
+    data: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    try {
+      await this.deps.items.assertItemAccess(collection, itemId, 'read');
+      return await this.deps.items.maskDataForRead(collection, data);
+    } catch (err) {
+      if (err instanceof ItemServiceError && (err.status === 403 || err.status === 404)) return {};
+      throw err;
+    }
   }
 
   async remove(collection: string, itemId: string, key: string): Promise<void> {

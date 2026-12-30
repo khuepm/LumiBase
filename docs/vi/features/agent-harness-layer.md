@@ -1,14 +1,14 @@
 ---
-version: 10
-lastUpdated: 2026-12-23T13:13:47.980Z
+version: 20
+lastUpdated: 2026-12-26T18:35:23.644Z
 sourceLang: en
 translatedFrom: en
-sourceHash: dbb60ce72d1094e0
+sourceHash: eab8847011cae0db
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T13:13:47.980Z
-codeVerifiedHash: dbb60ce72d1094e0
-codeVerifiedClaims: 31
+codeVerified: 2026-12-26T18:35:23.644Z
+codeVerifiedHash: eab8847011cae0db
+codeVerifiedClaims: 45
 ---
 
 <!--
@@ -138,6 +138,12 @@ vì một cách mà bản làm đơn giản sẽ sai:
 - **Execute.** Claim được giữ trong đúng một lần thực thi skill. Mọi đường không
   hoàn tất đều tự nhả claim — skill lỗi, kill switch, cancel, hay một exception.
 - **Finalize.** Chỉ một lần thực thi hoàn tất mới ghi `approved`.
+
+Approval của [kỹ năng chỉ người duyệt](../ai-skills.md) (`createApiKey`,
+`upsertSetting`, `deleteCollection`…) chỉ một người dùng đã đăng nhập mới duyệt
+được: agent reviewer nhận `403 HUMAN_ONLY` cho cả duyệt lẫn từ chối, các bên không
+phải người khác nhận `403 HUMAN_APPROVAL_REQUIRED`, và approval vẫn ở `pending`.
+Quyết định đề xuất thăng cấp tự trị cũng cần admin đăng nhập vào LumiBase.
 
 Một lỗi mà process **sống sót qua được** sẽ không quay về `pending`. Nếu skill đã
 chạm tới một service trước khi lỗi thì side effect có thể đã tồn tại, và đưa nó
@@ -270,10 +276,12 @@ lọt qua như một approver mà audit trail không có người nào). Trong s
 - người yêu cầu của run, khi người đó là một **user** vẫn còn resolve được trên
   site.
 
-Hiện tại chỉ quản trị viên site tới được route này: control-plane guard đứng trước
-`/api/v1/agent` không cho ai khác qua, và một quản trị viên vốn đã được tính là
-approver. Vì vậy quy tắc người yêu cầu chưa thể chạm tới; nó có hiệu lực khi backlog
-B207 đưa route trả lời ra khỏi control plane.
+Người yêu cầu không cần là quản trị viên. Control-plane guard đứng trước
+`/api/v1/agent` cho người dùng Studio đã đăng nhập đi qua đúng hai route,
+`GET /questions/:id` và `POST /questions/:id/answer`, rồi handler kiểm câu hỏi có
+phải của họ không: người khác nhận `404` khi đọc và `403` khi trả lời. API key,
+OAuth token, phiên frontend và phiên đang đóng vai người khác dừng ở guard. Studio
+chưa có màn trả lời cho người không phải quản trị viên.
 
 Câu trả lời dài 1–2000 ký tự, đã trim; với `allowFreeText: false` nó phải là một
 trong các options (`400 ANSWER_NOT_AN_OPTION`). Việc claim dòng `pending` và việc
@@ -338,6 +346,75 @@ người dùng mà không cần mở tab Studio; run trong hàng đợi vẫn kh
 succeeded/failed (hay sự kiện vòng đời nào khác). Việc gửi là best effort: trên
 Workers nó được giữ sống bằng `waitUntil` của queue consumer, trên Docker worker
 chờ nó xong, và một lần gửi lỗi không bao giờ làm fail run.
+
+### 5.5. Approval: chỉ người duyệt và hết hạn
+
+**Ai quyết định.** Một quyết định phải nêu được người đã đưa ra nó. Bên gọi không có user id, tức mọi API key, nhận
+`403 HUMAN_APPROVAL_REQUIRED` ở `POST /api/v1/agent/approvals/:id/decide` và `POST /api/v1/ai/approvals/:id/decide`,
+với cả `approved` lẫn `rejected`. Approval của [kỹ năng chỉ người duyệt](../ai-skills.md) còn cần người dùng đăng nhập
+trực tiếp vào LumiBase. Agent reviewer có route riêng; quyết định nó đưa ra sau một API key được ghi với
+`approverType='agent'`, `approverRunId` của nó, và không có `decidedBy`.
+
+Một external-action tool được khai `humanOnly` lúc lời gọi bị giữ lại, rồi đăng ký lại không còn cờ, vẫn cần một người
+cho approval đó, nhưng khi ấy nhận cả phiên từ external issuer tin cậy, như mọi external-action tool.
+
+**Hạn chót.** Mọi approval do harness giữ lại đều có `expires_at`: mặc định 168 giờ, hoặc giá trị riêng của site
+(1 đến 2160 giờ, hoặc `null` là không hạn). Cửa sổ phủ quyết và đề xuất thăng cấp giữ luật riêng, không hết hạn theo
+cách này.
+
+- Quyết định sau hạn bị từ chối với `EXPIRED` (`409` ở `/agent/approvals/:id/decide`, `403` ở
+  `/ai/approvals/:id/decide`), dù sweep đã chạy hay chưa. Hạn nằm ngay trong bước claim, nên một lần duyệt chạy đua với
+  nó không thể thực thi hành động đã hết hạn. Lần claim kịp hạn thì chạy tới cùng.
+- Sweep (`sweepExpiredApprovals`, 5 phút một lần trên Docker và trên cron Cloudflare) chuyển approval quá hạn sang
+  `expired` và fail run của nó với `stopReason: approval_expired`, trừ khi run đó còn approval khác đang chờ. Goal được
+  dispatch khi đó bị chặn với `RUN_FAILED`; nó không tự đề xuất lại. Thử lại run để hỏi lần nữa.
+  Mỗi lượt xử lý 100 approval và lấy lần lượt mỗi site một approval, hạn sớm nhất của từng site trước, nên một site có
+  nhiều approval quá hạn không làm chậm các site khác.
+- Huỷ một run sẽ đóng các approval mà run đó đang chờ với trạng thái `cancelled` (activity `approval.cancelled`). Chúng
+  rời inbox ngay và không quyết định được nữa.
+- Một agent có tối đa 500 approval có hạn đang chờ quyết định trên một site. Run của agent đó cần hỏi thêm sẽ được hoãn,
+  không bị coi là thất bại: tool call bị từ chối với `APPROVAL_BACKLOG_FULL` và run kết thúc ở `cancelled` với
+  `stopReason: deferred`. Việc của reconciler tự được thử lại với khoảng chờ tăng dần; bên gọi khác thử lại sau khi một
+  số approval đã được duyệt, từ chối hoặc hết hạn. Agent khác không bị ảnh hưởng, và approval không có hạn thì không tính.
+  Cả site có tối đa 5.000, tính trên mọi agent của nó, và trả lời theo cùng cách khi tới con số đó.
+- `expired` là trạng thái cuối: không reopen được. Reopen một approval `failed` thì nó nhận hạn mới.
+- Approval hết hạn làm đứt chuỗi run thành công của agent, như câu hỏi hết hạn. Nó không bị tính là một lần từ chối.
+- Trước hạn (24 giờ, hoặc nửa thời hạn nếu ngắn hơn) site nhận một thông báo `approval` kèm link tới inbox. Inbox hiện
+  thời gian còn lại và đẩy approval sắp hết hạn lên trên.
+
+Đổi giá trị chỉ ảnh hưởng approval được giữ lại từ lúc đó. Con người đổi ở khung Rollout của Mission Control hoặc bằng
+`PUT /api/v1/agent/approvals/policy`; agent đề xuất bằng `setApprovalTtl`, một kỹ năng chỉ người duyệt. Setting của
+site đứng sau nó là `agentApprovals` (`{ "ttlHours": 168 }`); API settings chỉ nhận nó từ một admin đã đăng nhập vào
+chính LumiBase, và từ chối giá trị ngoài khoảng với `SETTING_INVALID`. Tính năng
+`approvals` trong [feature catalog](feature-lifecycle.md) kiểm policy nhưng không đổi được hạn này.
+
+**Constitution và model.** Evaluator `llm_judge` đọc toàn bộ nội dung, tối đa 48.000 ký tự JSON; dài hơn thì bị từ chối
+với `LLM_JUDGE_CONTENT_TOO_LARGE`, không bao giờ chấm một phần. `POST /api/v1/agent/artifacts/:id/publish` gọi model của
+site một lần cho mỗi `llm_judge` và tính vào quota generation; judge không trả lời được thì tính là không đạt. Copilot
+chat trả `503 LLM_NOT_CONFIGURED` khi `LLM_PROVIDER` là tên lạ hoặc thiếu credential; stub `echo` chỉ chạy khi
+`LLM_PROVIDER` không đặt hoặc là `echo`.
+
+#### Lưu ý khi nâng cấp
+
+- Migration `0100_agent_approvals_expiry_idx` thêm một partial index cho sweep; dữ liệu không đổi. Approval đang chờ từ trước khi nâng cấp không có hạn và không bao giờ hết hạn;
+  `pendingWithoutExpiry` trong policy đếm chúng. Hãy tự duyệt hoặc từ chối. Chúng không tính vào mức 500 approval mà một agent được để chờ.
+- Một công việc hỏi quá 500 approval dưới tên một agent sẽ bị hoãn khi tới mức này. Hãy chia nhỏ nó, hoặc duyệt dần.
+- Approval mới hết hạn sau 168 giờ. Đặt `ttlHours` thành `null` để giữ cách làm cũ.
+- Trong lúc nâng cấp cuốn chiếu, instance bản cũ vẫn giữ approval không hạn và vẫn cho agent reviewer quyết định kỹ năng
+  chỉ người duyệt, cho tới khi instance cuối cùng được thay.
+- Sau khi rollback, bản cũ từ chối approval quá hạn nhưng không sweep: chúng nằm lại ở `pending`.
+
+#### Agent runbook
+
+| Bước | Agent làm gì |
+|---|---|
+| Khám phá | `getApprovalPolicy` trả hạn chót, số approval đang chờ và đã hết hạn, và `humanOnlySkills`; `GET /api/v1/agent/tools` có `humanOnly` cho từng tool |
+| Kiểm trước | Đọc `findings`. `APPROVAL_SWEEP_OVERDUE` nghĩa là sweep không chạy, `APPROVAL_TTL_STORED_INVALID` là giá trị đã lưu bị bỏ qua. `setApprovalTtl` từ chối giá trị sai với `VALIDATION` trước khi giữ lại bất cứ gì |
+| Bật / tắt | Hết hạn bật sẵn. Muốn tắt, đề xuất `setApprovalTtl` với `{ "ttlHours": null, "reason": "…" }`. Luật chỉ người duyệt không tắt được |
+| Sửa | `setApprovalTtl` với `{ "ttlHours": 72, "reason": "…" }` được giữ lại; một người duyệt trong Mission Control |
+| Nâng cấp | Không phải chạy gì. Đọc lưu ý nâng cấp ở trên và `pendingWithoutExpiry` |
+| Kiểm chứng | `getApprovalPolicy` trả `ttlHours` vừa duyệt, `source: "site"` và `findings` rỗng; `verifyFeature` với `{ "key": "approvals" }` báo cùng các finding đó |
+| Quay lại | `setApprovalTtl` với giá trị `before` trong dòng activity `approval.policy_updated`. Approval đã giữ lại vẫn giữ hạn của nó |
 
 ## 6. App Generation Layer
 

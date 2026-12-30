@@ -1,11 +1,11 @@
 ---
-version: 17
-lastUpdated: 2026-12-17T14:48:08.269Z
+version: 18
+lastUpdated: 2026-12-18T16:11:14.024Z
 sourceLang: en
-contentHash: c44470196904d589
-codeVerified: 2026-12-17T14:48:08.269Z
-codeVerifiedHash: c44470196904d589
-codeVerifiedClaims: 194
+contentHash: c6b11251ac59a63c
+codeVerified: 2026-12-24T22:03:48.549Z
+codeVerifiedHash: c6b11251ac59a63c
+codeVerifiedClaims: 198
 ---
 
 # Platform extension points
@@ -665,6 +665,10 @@ guard's `reasonCode`. A share link of a suspended site is answered like an
 unknown token (`404 NOT_FOUND`, "Share link not found."), and a video source
 like any other unavailable source.
 
+A public form is a `read` surface (`GET /api/v1/forms/:formId/public`) and
+sending an answer is a `write` one (`POST /api/v1/forms/:formId/submissions`), so
+a `read_only` site still shows its forms and refuses new answers.
+
 ### Background work
 
 `serve.ts` builds one gate per process; the Worker builds one per queue batch
@@ -676,15 +680,15 @@ everything without a lookup. Work is one of two kinds:
 
 | Kind | Meaning | Consumers and sweeps |
 |---|---|---|
-| `write` | Creates or changes the site's content, or acts on its behalf | `agent-runs`, `flow-runs`, `flow-events`, `agent-veto-commits`; content scheduler (publish, unpublish, releases, schedule flows), goal dispatch, retention, revision retention, import resume, locale generation resume, weekly content digest, members tick (newsletters, sequences, sending domains), ActivityPub tick (sync and delivery), Content Environments fork resume |
+| `write` | Creates or changes the site's content, or acts on its behalf | `agent-runs`, `flow-runs`, `flow-events`, `agent-veto-commits`; content scheduler (publish, unpublish, releases, schedule flows), goal dispatch, retention, revision retention, import resume, locale generation resume, weekly content digest, members tick (newsletters, sequences, sending domains), ActivityPub tick (sync and delivery), Content Environments fork resume, form routing (staff email, flows and the feed event of a submission) |
 | `maintain` | Brings derived state in line with content that already exists | `content-indexing`, `revalidation-dispatch`, `cdc-dispatch`, `encryption-envelope-migration`; deployment poll, backend template effects |
 
 A queued job that does not run is dropped: the consumer returns normally, so the
 queue acknowledges it and does not retry, and one line is logged without the job
 body. A sweep simply leaves the rows of a closed site in place, so they are
 picked up on the first pass after the site is open again. Sweeps that read a
-bounded batch — the content scheduler, goal dispatch, locale generation and the
-veto commit sweep — use `batchForOpenSites()`, which re-reads without the closed
+bounded batch — the content scheduler, goal dispatch, locale generation, the
+veto commit sweep and form routing — use `batchForOpenSites()`, which re-reads without the closed
 sites so their rows cannot hold the batch, and asks about each site once per
 pass. The members, ActivityPub and environment fork ticks pick their rows inside
 their own modules, all of which already honour the per-database `SiteScope`

@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-12-04T06:12:31.759Z
+version: 4
+lastUpdated: 2026-12-24T21:19:22.537Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6d985795f635a81d
+sourceHash: bf36450f9af0cde0
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-04T06:12:31.759Z
-codeVerifiedHash: 6d985795f635a81d
+codeVerified: 2026-12-24T22:03:53.752Z
+codeVerifiedHash: bf36450f9af0cde0
 codeVerifiedClaims: 6
 ---
 
@@ -79,6 +79,7 @@ Studio, IdP khẳng định MFA bằng claim OIDC chuẩn `amr` (`mfa`, `otp`, `
 | Rò rỉ thông tin | Token thô không bao giờ được ghi log; lỗi trả ra ngoài dùng mã tổng quát (`UNAUTHENTICATED`/`FORBIDDEN`); lý do cụ thể chỉ đi vào log máy chủ |
 | Issuer khẳng định các marker nội bộ của LumiBase (`dev`, `isBootstrap`, `tfaVerified`) | Các claim đó bị bỏ khỏi principal; MFA lấy từ `amr`/`acr`/`mfa` |
 | Token pass-through tới MCP / token MCP bị replay vào REST | MCP yêu cầu resource URI của chính nó trong `aud`; token chỉ dành cho MCP bị từ chối ở mọi path khác |
+| Token máy của issuer được coi là người | Phiên SSO tương tác và token máy trông giống nhau, nên các phiên này không duyệt được [kỹ năng chỉ người duyệt](../ai-skills.md) hay quyết định thăng cấp tự trị (`403 HUMAN_APPROVAL_REQUIRED`); hãy đăng nhập vào LumiBase để làm việc đó |
 
 ## Cấu hình một issuer
 

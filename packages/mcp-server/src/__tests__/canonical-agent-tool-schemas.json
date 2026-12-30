@@ -89,6 +89,10 @@
       "slug"
     ]
   },
+  "checkFlows": {
+    "properties": [],
+    "required": []
+  },
   "compareVersion": {
     "properties": [
       "collection",
@@ -103,6 +107,7 @@
   },
   "createApiKey": {
     "properties": [
+      "agentScope",
       "description",
       "expiresAt",
       "metadata",
@@ -172,6 +177,20 @@
       "graph",
       "name",
       "triggerType"
+    ]
+  },
+  "createForm": {
+    "properties": [
+      "consent",
+      "fields",
+      "key",
+      "name",
+      "settings",
+      "status"
+    ],
+    "required": [
+      "key",
+      "name"
     ]
   },
   "createIntent": {
@@ -473,6 +492,19 @@
     "properties": [],
     "required": []
   },
+  "getAgentRun": {
+    "properties": [
+      "includeResult",
+      "runId"
+    ],
+    "required": [
+      "runId"
+    ]
+  },
+  "getApprovalPolicy": {
+    "properties": [],
+    "required": []
+  },
   "getBackendTemplate": {
     "properties": [
       "slug",
@@ -516,6 +548,14 @@
       "deploymentId"
     ]
   },
+  "getFeature": {
+    "properties": [
+      "key"
+    ],
+    "required": [
+      "key"
+    ]
+  },
   "getItem": {
     "properties": [
       "collection",
@@ -525,6 +565,10 @@
       "collection",
       "id"
     ]
+  },
+  "getUpgradeStatus": {
+    "properties": [],
+    "required": []
   },
   "getUserAnswer": {
     "properties": [
@@ -572,6 +616,16 @@
       "email"
     ]
   },
+  "listAgentRuns": {
+    "properties": [
+      "cursor",
+      "goalId",
+      "limit",
+      "status",
+      "stopReason"
+    ],
+    "required": []
+  },
   "listApiKeys": {
     "properties": [],
     "required": []
@@ -606,7 +660,43 @@
     "properties": [],
     "required": []
   },
+  "listFeatureChanges": {
+    "properties": [
+      "cursor",
+      "feature",
+      "limit"
+    ],
+    "required": []
+  },
+  "listFeatures": {
+    "properties": [],
+    "required": []
+  },
+  "listFlowRevisions": {
+    "properties": [
+      "id",
+      "limit"
+    ],
+    "required": [
+      "id"
+    ]
+  },
   "listFlows": {
+    "properties": [],
+    "required": []
+  },
+  "listFormSubmissions": {
+    "properties": [
+      "cursor",
+      "form",
+      "limit",
+      "status"
+    ],
+    "required": [
+      "form"
+    ]
+  },
+  "listForms": {
     "properties": [],
     "required": []
   },
@@ -704,6 +794,19 @@
       "source"
     ]
   },
+  "preflightFeature": {
+    "properties": [
+      "change",
+      "key"
+    ],
+    "required": [
+      "key"
+    ]
+  },
+  "preflightUpgrade": {
+    "properties": [],
+    "required": []
+  },
   "promoteExperimentWinner": {
     "properties": [
       "arm",
@@ -725,6 +828,20 @@
       "collection",
       "itemId",
       "key"
+    ]
+  },
+  "proposeFeatureChange": {
+    "properties": [
+      "change",
+      "fingerprint",
+      "key",
+      "reason"
+    ],
+    "required": [
+      "change",
+      "fingerprint",
+      "key",
+      "reason"
     ]
   },
   "proposeSiteSkill": {
@@ -800,12 +917,34 @@
       "subscriptionId"
     ]
   },
+  "revertFlow": {
+    "properties": [
+      "baseUpdatedAt",
+      "id",
+      "revisionId"
+    ],
+    "required": [
+      "baseUpdatedAt",
+      "id",
+      "revisionId"
+    ]
+  },
   "revokeApiKey": {
     "properties": [
       "id"
     ],
     "required": [
       "id"
+    ]
+  },
+  "rollbackFeatureChange": {
+    "properties": [
+      "changeId",
+      "reason"
+    ],
+    "required": [
+      "changeId",
+      "reason"
     ]
   },
   "rotateApiKey": {
@@ -824,6 +963,16 @@
     ],
     "required": [
       "id"
+    ]
+  },
+  "setApprovalTtl": {
+    "properties": [
+      "reason",
+      "ttlHours"
+    ],
+    "required": [
+      "reason",
+      "ttlHours"
     ]
   },
   "triggerDeployment": {
@@ -870,6 +1019,30 @@
     ],
     "required": [
       "id"
+    ]
+  },
+  "updateFlow": {
+    "properties": [
+      "baseUpdatedAt",
+      "change",
+      "id"
+    ],
+    "required": [
+      "baseUpdatedAt",
+      "change",
+      "id"
+    ]
+  },
+  "updateForm": {
+    "properties": [
+      "expectedUpdatedAt",
+      "form",
+      "patch"
+    ],
+    "required": [
+      "expectedUpdatedAt",
+      "form",
+      "patch"
     ]
   },
   "updateItem": {
@@ -955,6 +1128,14 @@
     ],
     "required": [
       "document"
+    ]
+  },
+  "verifyFeature": {
+    "properties": [
+      "key"
+    ],
+    "required": [
+      "key"
     ]
   }
 }

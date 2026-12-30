@@ -6,7 +6,19 @@ import {
   agentRuns,
   type Database,
 } from '@lumibase/database';
-import { ASK_USER_LIMITS } from '@lumibase/contracts';
+import {
+  ASK_USER_LIMITS,
+  dispatchKeySchema,
+  goalListQuerySchema,
+  RUN_CONTRACT_VERSION,
+  RUN_OUTPUT_MAX_BYTES,
+  RUN_PAGE,
+  RUN_RESULT_MAX_ARTIFACTS,
+  RUN_RESULT_MAX_TOOL_CALLS,
+  RUN_RESULT_SCHEMA_VERSIONS,
+  runListQuerySchema,
+  type RunContract,
+} from '@lumibase/contracts';
 import { and, desc, eq, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -14,6 +26,31 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { observeApprovalDecision } from '../services/agent-metrics';
 import { AGENT_RUNS_QUEUE, type AgentRunJobPayload } from '../services/agent-run-worker';
+import {
+  AgentRunReadService,
+  InvalidCursorError,
+  stopReasonOf,
+  type AgentGoalRow,
+  type AgentRunRow,
+  type RunAccess,
+} from '../services/agent-run-read-service';
+import {
+  AGENT_SCOPE_BUDGET_KEYS,
+  AGENT_SCOPE_MAX_IN_FLIGHT,
+  AgentGoalDispatch,
+  AgentRunLimitError,
+  dispatchFingerprint,
+  fingerprintMetadata,
+  fingerprintOf,
+  goalForCaller,
+} from '../services/agent-goal-dispatch';
+import {
+  admitsAgentScopedRequest,
+  AGENT_SCOPED_CREDENTIALS_FLAG,
+  agentNameForScope,
+  agentScopesEnabled,
+  runAccessFor,
+} from '../services/agent-scoped-credential';
 import { AgentArtifactService } from '../services/agent-artifact-service';
 import { AgentEvaluationService } from '../services/agent-evaluation-service';
 import { AgentMemoryService } from '../services/agent-memory-service';
@@ -28,22 +65,46 @@ import {
   QUESTION_REFUSAL_STATUS,
 } from '../services/agent-question-service';
 import { parseApprovalRequester } from '../services/approval-requester';
+import { agentRunSchemaReady } from '../modules/agent-runs/schema-check';
+import { isLocalHumanDecider } from '../services/external-action-audit';
 import {
   approvalDeciderFromAuth,
+  deciderNotAUser,
   principalRefFromAuth,
   resolveRequestCapabilities,
 } from '../services/governed-capabilities';
 import { ToolSecretError, ToolSecretService, TOOL_SECRET_MAX_LENGTH, TOOL_SECRET_MIN_LENGTH } from '../services/tool-secret-service';
 import { ToolRegistryService } from '../services/tool-registry-service';
+import {
+  ApprovalPolicyError,
+  ApprovalPolicyService,
+  approvalDeadline,
+  approvalNotExpired,
+} from '../services/approval-policy-service';
+import { describeApprovalPolicy } from '../modules/approvals/skills';
 import { quotaGateFor } from '../platform/quota';
 
 export const agentRouter = new Hono<AppEnv>();
+
+/**
+ * Second gate for agent-scoped API keys (#1116), behind the two guards in front
+ * of `/api/v1/agent`. It asks only whether the key row has an agent scope, so a
+ * malformed scope, an administrator grant or a switched-off flag stops here even
+ * if an outer guard is ever loosened. Stays before every route.
+ */
+agentRouter.use('*', async (c, next) => {
+  if (c.get('auth')?.apiKey?.agentScope == null || (await admitsAgentScopedRequest(c))) return next();
+  return c.json(
+    { errors: [{ code: 'AGENT_SCOPE_FORBIDDEN', message: 'This agent-scoped API key may not use this endpoint.' }] },
+    403,
+  );
+});
 
 const createGoalSchema = z.object({
   title: z.string().min(1).max(200),
   description: z.string().max(2000).optional(),
   source: z.enum(['user', 'flow', 'api', 'schedule']).default('api'),
-  assigneeAgent: z.string().default('lumibase-copilot'),
+  assigneeAgent: z.string().trim().min(1).max(100).default('lumibase-copilot'),
   priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'),
   successCriteria: z.record(z.string(), z.unknown()).default({}),
   /** `async` enqueues a run via the QueueProvider and returns immediately (Req 3.2). */
@@ -56,6 +117,8 @@ const createGoalSchema = z.object({
     })
     .optional(),
   budget: z.record(z.string(), z.unknown()).default({}),
+  /** The caller's name for this submission: sending it again returns the first goal (#1116). */
+  dispatchKey: dispatchKeySchema.optional(),
 });
 
 const artifactSchema = z.object({
@@ -83,27 +146,110 @@ const generateAppSchema = z.object({
   approvalPolicy: z.string().default('before_commit'),
 });
 
+/** Admin responses add the raw metrics and budget; an agent-scoped key never gets them. */
+async function runForCaller(access: RunAccess, reads: AgentRunReadService, run: AgentRunRow) {
+  const [summary] = await reads.summarize([run]);
+  return access.kind === 'admin' ? { ...summary!, metrics: run.metrics, budget: run.budget } : summary!;
+}
+
+/**
+ * Whose goals and runs a request to a route that predates agent-scoped keys may
+ * touch. Those routes leave administrators to the guards in front of the router,
+ * as before; only a key with an agent scope is decided here. Newer routes ask
+ * {@link runAccessFor}, which re-resolves administrators too.
+ */
+async function guardedRunAccess(c: Context<AppEnv>): Promise<RunAccess | null> {
+  return c.get('auth')?.apiKey?.agentScope == null ? { kind: 'admin' } : runAccessFor(c);
+}
+
+const runAccessDenied = (c: Context<AppEnv>) =>
+  c.json({ errors: [{ code: 'FORBIDDEN', message: 'Agent goals and runs require an admin or an agent-scoped API key.' }] }, 403);
+
+const notFound = (c: Context<AppEnv>, what: 'Goal' | 'Run') =>
+  c.json({ errors: [{ code: 'NOT_FOUND', message: `${what} not found` }] }, 404);
+
+const invalidCursor = (c: Context<AppEnv>, error: InvalidCursorError) =>
+  c.json({ errors: [{ code: 'INVALID_CURSOR', message: error.message }] }, 400);
+
 agentRouter.get('/goals', async (c) => {
-  const db = c.get('db');
-  const siteId = c.get('siteId');
-  const rows = await db
-    .select()
-    .from(agentGoals)
-    .where(eq(agentGoals.siteId, siteId))
-    .orderBy(desc(agentGoals.createdAt))
-    .limit(100);
-  return c.json({ data: rows });
+  const access = await guardedRunAccess(c);
+  if (!access) return runAccessDenied(c);
+  const parsed = goalListQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return validationError(c, parsed.error);
+  try {
+    const { rows, nextCursor } = await new AgentRunReadService(c.get('db'), c.get('siteId')).listGoals(access, parsed.data);
+    return c.json({ data: rows.map((goal) => goalForCaller(access, goal)), meta: { nextCursor, limit: parsed.data.limit } });
+  } catch (error) {
+    if (error instanceof InvalidCursorError) return invalidCursor(c, error);
+    throw error;
+  }
 });
 
+agentRouter.get('/goals/:id', async (c) => {
+  const access = await runAccessFor(c);
+  if (!access) return runAccessDenied(c);
+  const reads = new AgentRunReadService(c.get('db'), c.get('siteId'));
+  const goal = await reads.getGoal(access, c.req.param('id'));
+  if (!goal) return notFound(c, 'Goal');
+  const run = await reads.latestRun(goal.id);
+  return c.json({ data: { ...goalForCaller(access, goal), latestRun: run ? await runForCaller(access, reads, run) : null } });
+});
+
+/** The answer to a dispatch key that was used before. Reads only, so it works on a frozen site too. */
+async function replayGoal(c: Context<AppEnv>, access: RunAccess, goal: AgentGoalRow, fingerprint: string | null) {
+  if (fingerprintOf(goal) !== fingerprint) {
+    return c.json(
+      { errors: [{ code: 'DISPATCH_KEY_CONFLICT', message: 'This dispatchKey was already used for a different request.' }] },
+      409,
+    );
+  }
+  const run = await new AgentRunReadService(c.get('db'), c.get('siteId')).latestRun(goal.id);
+  const body = goalForCaller(access, goal);
+  return c.json({
+    data: run
+      ? { goal: body, runId: run.id, status: run.status, stopReason: stopReasonOf(run), replayed: true }
+      : { ...body, replayed: true },
+  });
+}
+
 agentRouter.post('/goals', async (c) => {
+  const access = await guardedRunAccess(c);
+  if (!access) return runAccessDenied(c);
   const parsed = createGoalSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
     return validationError(c, parsed.error);
+  }
+  const ownerAgent = access.kind === 'agent' ? access.scope : null;
+  if (ownerAgent !== null) {
+    if (parsed.data.execution !== 'async') {
+      return c.json(
+        { errors: [{ code: 'AGENT_SCOPE_ASYNC_ONLY', message: 'An agent-scoped API key submits goals with execution: "async".' }] },
+        400,
+      );
+    }
+    const refused = Object.keys(parsed.data.budget).filter((key) => !AGENT_SCOPE_BUDGET_KEYS.has(key));
+    if (refused.length > 0) {
+      const message = `An agent-scoped API key may only set budget: ${[...AGENT_SCOPE_BUDGET_KEYS].join(', ')}.`;
+      return c.json({ errors: [{ code: 'VALIDATION', message, path: ['budget'] }] }, 400);
+    }
+    // Whatever the body says: the name decides autonomy and the kill switch.
+    parsed.data.assigneeAgent = agentNameForScope(ownerAgent);
+    parsed.data.source = 'api';
   }
   const db = c.get('db');
   const siteId = c.get('siteId');
   const auth = c.get('auth');
   const queue = c.get('runtime').queue;
+
+  // Before every check that a repeated request could newly fail: the caller asks
+  // what became of a submission, and its own run may be what fills the limit.
+  const { dispatchKey } = parsed.data;
+  const dispatch = new AgentGoalDispatch(db, siteId, ownerAgent);
+  const fingerprint = dispatchKey ? await dispatchFingerprint(parsed.data) : null;
+  if (dispatchKey) {
+    const known = await dispatch.find(dispatchKey);
+    if (known) return replayGoal(c, access, known, fingerprint);
+  }
 
   // A frozen site rejects new goal/run creation; reads stay available (Req 14.4).
   {
@@ -148,31 +294,61 @@ agentRouter.post('/goals', async (c) => {
     assigneeAgent: parsed.data.assigneeAgent,
     priority: parsed.data.priority,
     successCriteria: parsed.data.successCriteria,
-    metadata: { requestId: safeRequestId(c.get('requestId')), ...(parsed.data.execution === 'async' ? { asyncTask: maskSecrets(parsed.data.task) } : {}) },
+    ownerAgent,
+    dispatchKey: dispatchKey ?? null,
+    metadata: {
+      requestId: safeRequestId(c.get('requestId')),
+      ...(parsed.data.execution === 'async' ? { asyncTask: maskSecrets(parsed.data.task) } : {}),
+      ...fingerprintMetadata(fingerprint),
+    },
   }).returning())[0];
+
+  /**
+   * The unique index decides a race between equal dispatch keys. The loser waits
+   * for the winner to commit and then fails, on the index or on a limit the
+   * winner's run just filled; either way the goal it asked for now exists.
+   */
+  const orReplay = async (error: unknown): Promise<Response> => {
+    const winner = dispatchKey ? await dispatch.find(dispatchKey) : null;
+    if (winner) return replayGoal(c, access, winner, fingerprint);
+    if (error instanceof AgentRunLimitError) {
+      return c.json({ errors: [{ code: 'AGENT_RUN_LIMIT', message: error.message }] }, 429);
+    }
+    throw error;
+  };
 
   if (parsed.data.execution === 'async') {
     const runService = new AgentRunService(db, siteId, queue, buildAgentNotifier(c));
     // Count dimension `agent.runs` (#1113): the goal and its run are written
     // together under the dimension's lock, so a refusal writes neither. With
     // no resolver registered `admit` runs them on the request's handle.
-    const { goal, run } = await quotaGateFor(c, 'rest').admit(
+    const submitted = await quotaGateFor(c, 'rest').admit(
       { dimension: ENTITLEMENT_DIMENSIONS.agentRuns, siteId, count: countActiveAgentRuns },
-      async (tx) => {
-        const created = await insertGoal(tx ?? db);
-        const started = await new AgentRunService(tx ?? db, siteId, queue).ensureRun({
-          requestId: c.get('requestId'),
-          goalId: created!.id,
-          agentName: parsed.data.assigneeAgent,
-          title: parsed.data.title,
-          contextMessage: parsed.data.description,
-          createdBy: auth.userId ?? null,
-          budget: parsed.data.budget,
-          status: 'queued',
-        });
-        return { goal: created, run: started };
+      async (gateTx) => {
+        const write = async (tx: typeof db) => {
+          await dispatch.admit(tx);
+          const created = await insertGoal(tx);
+          const started = await new AgentRunService(tx, siteId, queue).ensureRun({
+            requestId: c.get('requestId'),
+            goalId: created!.id,
+            agentName: parsed.data.assigneeAgent,
+            title: parsed.data.title,
+            contextMessage: parsed.data.description,
+            createdBy: auth.userId ?? null,
+            budget: parsed.data.budget,
+            status: 'queued',
+            principalAgentScope: ownerAgent,
+          });
+          return { goal: created, run: started };
+        };
+        if (gateTx) return write(gateTx);
+        // A dispatch key must never name a goal whose run was not written, and the
+        // scope's bound is counted under a lock: both need one transaction.
+        return dispatchKey || ownerAgent !== null ? db.transaction((tx) => write(tx as unknown as typeof db)) : write(db);
       },
-    );
+    ).catch(orReplay);
+    if (submitted instanceof Response) return submitted;
+    const { goal, run } = submitted;
     const payload: AgentRunJobPayload = {
       requestId: safeRequestId(c.get('requestId')) ?? undefined,
       siteId,
@@ -194,13 +370,16 @@ agentRouter.post('/goals', async (c) => {
       // A transport can accept a job and then lose the acknowledgement. Only
       // settle an unclaimed row; never overwrite a worker's actual outcome.
       await runService.failQueuedRun(run.runId, 'enqueue_failed');
-      return c.json({ errors: [{ code: 'ENQUEUE_FAILED', message: 'The run could not be queued. Retry this run after queue recovery.', goalId: goal!.id, runId: run.runId }] }, 503);
+      return c.json({ errors: [{ code: 'ENQUEUE_FAILED', message: ownerAgent !== null
+        ? 'The run could not be queued and has failed. Submit the goal again with a new dispatchKey.'
+        : 'The run could not be queued. Retry this run after queue recovery.', goalId: goal!.id, runId: run.runId }] }, 503);
     }
-    return c.json({ data: { goal, runId: run.runId, status: 'queued' } }, 202);
+    return c.json({ data: { goal: goalForCaller(access, goal!), runId: run.runId, status: 'queued' } }, 202);
   }
 
-  const goal = await insertGoal(db);
-  return c.json({ data: goal }, 201);
+  const goal = await insertGoal(db).catch(orReplay);
+  if (goal instanceof Response) return goal;
+  return c.json({ data: goalForCaller(access, goal!) }, 201);
 });
 
 // ── Agent roles + planner delegation (content-os task 10; Req 10.1-10.5) ───
@@ -395,6 +574,17 @@ agentRouter.post('/autonomy/promotions/:id/decide', async (c) => {
   if (!(await hasGovernanceCapability(c, 'agents:freeze'))) {
     return c.json(
       { errors: [{ code: 'FORBIDDEN', message: 'Promotion decisions require an admin.' }] },
+      403,
+    );
+  }
+  if (!isLocalHumanDecider(approvalDeciderFromAuth(c.get('auth')))) {
+    return c.json(
+      {
+        errors: [{
+          code: 'HUMAN_APPROVAL_REQUIRED',
+          message: 'Promotion decisions require a user signed in to LumiBase directly.',
+        }],
+      },
       403,
     );
   }
@@ -641,20 +831,95 @@ agentRouter.post('/staged/:id/veto', async (c) => {
 });
 
 agentRouter.post('/runs/:id/cancel', async (c) => {
+  const access = await guardedRunAccess(c);
+  if (!access) return runAccessDenied(c);
   const service = new AgentRunService(c.get('db'), c.get('siteId'), c.get('runtime').queue);
-  const cancelled = await service.cancelRun(c.req.param('id'));
+  const reason = access.kind === 'agent' ? 'cancelled_by_agent' : 'cancelled_by_user';
+  const cancelled = await service.cancelRun(c.req.param('id'), reason, access);
   if (!cancelled) {
     return c.json(
       { errors: [{ code: 'NOT_CANCELLABLE', message: 'Run not found or already in a terminal state' }] },
       409,
     );
   }
-  return c.json({ data: cancelled });
+  if (access.kind === 'admin') return c.json({ data: cancelled });
+  return c.json({ data: await runForCaller(access, new AgentRunReadService(c.get('db'), c.get('siteId')), cancelled) });
+});
+
+/** What this site supports of the run contract, and who the caller is to it. Reads only. */
+agentRouter.get('/run-contract', async (c) => {
+  const access = await runAccessFor(c);
+  if (!access) return runAccessDenied(c);
+  const queue = c.get('runtime').queue;
+  const enabled = await agentScopesEnabled(c);
+  const migrated = await agentRunSchemaReady(c.get('db'));
+  const queued = Boolean(queue) && queue!.supportsQueue?.(AGENT_RUNS_QUEUE) !== false;
+  const contract: RunContract = {
+    contractVersion: RUN_CONTRACT_VERSION,
+    resultSchemaVersions: [...RUN_RESULT_SCHEMA_VERSIONS],
+    limits: {
+      pageDefault: RUN_PAGE.defaultLimit,
+      pageMax: RUN_PAGE.maxLimit,
+      outputMaxBytes: RUN_OUTPUT_MAX_BYTES,
+      resultToolCalls: RUN_RESULT_MAX_TOOL_CALLS,
+      resultArtifacts: RUN_RESULT_MAX_ARTIFACTS,
+      scopedMaxActiveRuns: AGENT_SCOPE_MAX_IN_FLIGHT,
+    },
+    scopedCredentials: { flag: AGENT_SCOPED_CREDENTIALS_FLAG, enabled },
+    principal:
+      access.kind === 'agent'
+        ? { kind: 'agent', agentScope: access.scope, agentName: agentNameForScope(access.scope) }
+        : { kind: 'admin' },
+    checks: [
+      { id: 'migration', ok: migrated, ...(migrated ? {} : { code: 'MIGRATION_PENDING' as const }) },
+      { id: 'queue', ok: queued, ...(queued ? {} : { code: 'ASYNC_UNAVAILABLE' as const }) },
+      { id: 'scoped-credentials-flag', ok: enabled, ...(enabled ? {} : { code: 'FLAG_DISABLED' as const }) },
+    ],
+  };
+  return c.json({ data: contract });
 });
 
 agentRouter.get('/runs', async (c) => {
-  const service = new AgentRunService(c.get('db'), c.get('siteId'), c.get('runtime').queue);
-  return c.json({ data: await service.listRuns() });
+  const access = await guardedRunAccess(c);
+  if (!access) return runAccessDenied(c);
+  const parsed = runListQuerySchema.safeParse({ ...c.req.query(), status: c.req.queries('status') });
+  if (!parsed.success) return validationError(c, parsed.error);
+  try {
+    const reads = new AgentRunReadService(c.get('db'), c.get('siteId'));
+    const { rows, nextCursor } = await reads.listRuns(access, parsed.data);
+    return c.json({ data: access.kind === 'admin' ? rows : await reads.summarize(rows), meta: { nextCursor, limit: parsed.data.limit } });
+  } catch (error) {
+    if (error instanceof InvalidCursorError) return invalidCursor(c, error);
+    throw error;
+  }
+});
+
+agentRouter.get('/runs/:id', async (c) => {
+  const access = await runAccessFor(c);
+  if (!access) return runAccessDenied(c);
+  const reads = new AgentRunReadService(c.get('db'), c.get('siteId'));
+  const run = await reads.getRun(access, c.req.param('id'));
+  return run ? c.json({ data: await runForCaller(access, reads, run) }) : notFound(c, 'Run');
+});
+
+agentRouter.get('/runs/:id/result', async (c) => {
+  const access = await runAccessFor(c);
+  if (!access) return runAccessDenied(c);
+  const requested = c.req.query('schemaVersion');
+  if (requested !== undefined && !RUN_RESULT_SCHEMA_VERSIONS.some((version) => String(version) === requested)) {
+    return c.json(
+      {
+        errors: [{
+          code: 'UNSUPPORTED_SCHEMA_VERSION',
+          message: `schemaVersion must be one of ${RUN_RESULT_SCHEMA_VERSIONS.join(', ')}`,
+          supported: RUN_RESULT_SCHEMA_VERSIONS,
+        }],
+      },
+      400,
+    );
+  }
+  const result = await new AgentRunReadService(c.get('db'), c.get('siteId')).runResult(access, c.req.param('id'));
+  return result ? c.json({ data: result }) : notFound(c, 'Run');
 });
 
 /**
@@ -889,7 +1154,7 @@ agentRouter.delete('/tool-secrets/:name', async (c) => {
 });
 
 /** Values `GET /approvals?status=` accepts (B209); `all` lifts the filter. */
-export const APPROVAL_LIST_STATUSES = ['pending', 'deciding', 'approved', 'rejected', 'expired', 'failed', 'all'] as const;
+export const APPROVAL_LIST_STATUSES = ['pending', 'deciding', 'approved', 'rejected', 'expired', 'cancelled', 'failed', 'all'] as const;
 
 agentRouter.get('/approvals', async (c) => {
   const db = c.get('db');
@@ -922,6 +1187,47 @@ agentRouter.get('/approvals', async (c) => {
   return c.json({ data: rows });
 });
 
+/** The policy view, with the same tool catalogue `GET /tools` lists. */
+async function approvalPolicyView(c: Context<AppEnv>) {
+  const db = c.get('db');
+  const siteId = c.get('siteId');
+  return describeApprovalPolicy(db, siteId, skillCatalog(await siteExternalToolRegistry({ db, siteId, env: c.env })));
+}
+
+/** How long approvals wait on this site, and whether expiry is working. */
+agentRouter.get('/approvals/policy', async (c) => c.json({ data: await approvalPolicyView(c) }));
+
+/**
+ * Changes how long approvals parked from now on wait. A person only: with an
+ * API key an agent could remove the deadline of its own proposals.
+ */
+agentRouter.put('/approvals/policy', async (c) => {
+  const decider = approvalDeciderFromAuth(c.get('auth'));
+  // The same people who may approve `setApprovalTtl`, so neither is a way around the other.
+  if (!isLocalHumanDecider(decider) || !decider.userId) {
+    return c.json(
+      { errors: [{ code: 'HUMAN_APPROVAL_REQUIRED', message: 'The approval policy is changed by a signed-in administrator.' }] },
+      403,
+    );
+  }
+  if (!(await resolveRequestCapabilities(c)).controlPlaneAdmin) {
+    return c.json({ errors: [{ code: 'CONTROL_PLANE_FORBIDDEN', message: 'Changing the approval policy requires an admin.' }] }, 403);
+  }
+  const body = (await c.req.json().catch(() => null)) as { ttlHours?: number | null } | null;
+  try {
+    await new ApprovalPolicyService({ db: c.get('db'), siteId: c.get('siteId') }).setTtl({
+      ttlHours: body?.ttlHours as number | null,
+      actorUserId: decider.userId,
+    });
+  } catch (err) {
+    if (err instanceof ApprovalPolicyError) {
+      return c.json({ errors: [{ code: err.code, message: err.message }] }, err.status as 400);
+    }
+    throw err;
+  }
+  return c.json({ data: await approvalPolicyView(c) });
+});
+
 // ── askUser clarification questions (#710) ─────────────────────────────────
 
 /**
@@ -938,13 +1244,9 @@ agentRouter.get('/approvals', async (c) => {
  * - `'requester'` — the run's requester, when that requester is a **user** who
  *   still resolves on this site and is the caller.
  *
- * Today the `'requester'` branch is not reachable in production: every
- * `/api/v1/agent/*` route sits behind the control-plane guard, which admits only
- * site administrators (plus organization-scoped keys, refused above), and an
- * administrator already matches `'approver'`. So today only administrators —
- * who hold `approvals:decide` through the admin bypass — answer. The requester
- * branch takes effect once backlog B207 reclassifies the answer route out of
- * the control plane; it is kept so that change needs no new rule.
+ * The control-plane guard admits a signed-in non-administrator to the two routes
+ * that use this (`isRequesterQuestionRoute`), so for them this check is the only
+ * one: it has to hold on its own.
  *
  * Evaluated after existence so a 403 cannot be used to probe ids.
  */
@@ -996,8 +1298,19 @@ agentRouter.get('/questions', async (c) => {
   return c.json({ data: await questionService(c).list(status) });
 });
 
+/**
+ * One question, for whoever may answer it. The guard lets a non-administrator
+ * reach this route, so it checks the caller itself, and a caller who may not
+ * see the question gets the answer for one that does not exist.
+ */
 agentRouter.get('/questions/:id', async (c) => {
-  const question = await questionService(c).get(c.req.param('id'));
+  const service = questionService(c);
+  const row = await service.loadRow(c.req.param('id'));
+  const visible =
+    row !== null &&
+    // Administrator API keys read questions, though they cannot answer one.
+    ((await resolveRequestCapabilities(c)).controlPlaneAdmin || (await questionAnswerer(c, row.requestedByPrincipal)) !== null);
+  const question = visible ? await service.get(row.id) : null;
   if (!question) {
     return c.json({ errors: [{ code: 'NOT_FOUND', message: 'Question not found' }] }, 404);
   }
@@ -1085,7 +1398,7 @@ agentRouter.post('/approvals/:id/agent-decide', async (c) => {
       }
       const result = await (await buildAuthorizedHarness(c)).executeApproved(
         legacyApprovalId,
-        auth.userId ?? auth.externalId ?? 'agent-reviewer',
+        auth.userId ?? null,
         deciderCapabilities,
         // The caller of this route is a reviewing agent, whatever credential
         // it presents.
@@ -1121,6 +1434,12 @@ async function canDecideApprovals(c: Context<AppEnv>): Promise<boolean> {
   const grant = await resolveRequestCapabilities(c);
   return grant.controlPlaneAdmin || grant.capabilities.includes('approvals:decide');
 }
+
+/** Harness refusals this route reports under their own code; the rest stay `EXECUTION_FAILED`. */
+const DECIDE_REFUSAL_STATUS: Readonly<Record<string, 403 | 409>> = {
+  HUMAN_APPROVAL_REQUIRED: 403,
+  EXPIRED: 409,
+};
 
 /**
  * Human approval decision (#453 / G1).
@@ -1171,6 +1490,7 @@ agentRouter.post('/approvals/:id/decide', async (c) => {
       403,
     );
   }
+  if (!auth.userId) return deciderNotAUser(c);
   if (existing.kind === QUESTION_KIND) {
     // A rejection here would mark the row decided and leave its run parked in
     // `waiting_user` until the timeout; an approval has nothing to execute.
@@ -1213,12 +1533,16 @@ agentRouter.post('/approvals/:id/decide', async (c) => {
     // ran, with the approver's reach.
     const result = await (await buildAuthorizedHarness(c)).executeApproved(
       existing.legacyApprovalId,
-      auth.userId ?? auth.externalId ?? 'unknown',
+      auth.userId,
       (await resolveRequestCapabilities(c)).capabilities,
       approvalDeciderFromAuth(auth),
     );
 
     if (result.status !== 'executed') {
+      const refusal = result.code ? DECIDE_REFUSAL_STATUS[result.code] : undefined;
+      if (refusal) {
+        return c.json({ errors: [{ code: result.code, message: result.message ?? 'Refused' }] }, refusal);
+      }
       // Kill switch, cancellation, expiry, a lost race, or a genuine failure.
       // The harness has already released its claim, so the approval is pending
       // again and an operator can retry or reject it.
@@ -1259,12 +1583,16 @@ agentRouter.post('/approvals/:id/decide', async (c) => {
   // `/ai/approvals/:id/decide`.
   if (existing.legacyApprovalId) {
     const { buildAuthorizedHarness } = await import('./ai');
-    const rejected = await (await buildAuthorizedHarness(c)).rejectApproval(
+    const harness = await buildAuthorizedHarness(c);
+    const rejected = await harness.rejectApproval(
       existing.legacyApprovalId,
-      auth.userId ?? auth.externalId ?? 'unknown',
+      auth.userId,
       approvalDeciderFromAuth(auth),
     );
     if (!rejected) {
+      if (await harness.approvalExpired(existing.legacyApprovalId)) {
+        return c.json({ errors: [{ code: 'EXPIRED', message: 'Approval expired' }] }, 409);
+      }
       return c.json({ errors: [{ code: 'CONFLICT', message: 'Approval already processed' }] }, 409);
     }
 
@@ -1299,6 +1627,7 @@ agentRouter.post('/approvals/:id/decide', async (c) => {
       eq(agentApprovals.id, approvalId),
       eq(agentApprovals.siteId, siteId),
       eq(agentApprovals.status, 'pending'),
+      approvalNotExpired(new Date()),
     ))
     .returning();
 
@@ -1386,6 +1715,12 @@ agentRouter.post('/approvals/:id/reopen', async (c) => {
     transaction?: <T>(cb: (tx: typeof db) => Promise<T>) => Promise<T>;
   };
 
+  // A reopened approval gets a fresh deadline. Other kinds keep their own.
+  const expiresAt =
+    existing.kind === 'approval'
+      ? approvalDeadline(await new ApprovalPolicyService({ db, siteId }).getTtl(), new Date())
+      : null;
+
   const reopenWithin = async (tx: typeof db) => {
     // Only `failed` reopens. A decided approval must not be revived, and a
     // `deciding` row belongs to a live execution or the claim sweeper.
@@ -1395,6 +1730,7 @@ agentRouter.post('/approvals/:id/reopen', async (c) => {
         status: 'pending',
         decidedAt: null,
         decidedBy: null,
+        ...(existing.kind === 'approval' ? { expiresAt } : {}),
         decisionReason: `reopened by ${auth.userId ?? 'unknown'}: ${parsed.data.reason}`.slice(0, 1000),
       })
       .where(and(
@@ -1468,8 +1804,18 @@ agentRouter.post('/artifacts/:id/publish', async (c) => {
   if (!body.success) {
     return validationError(c, body.error);
   }
-  const service = new AgentArtifactService(c.get('db'), c.get('siteId'));
-  const result = await service.publishArtifact(c.req.param('id'), body.data.overrideReason);
+  const { aiScopeFor, resolveBudgetedConfiguredLLM } = await import('../services/ai-provider-resolution');
+  const { generationBudgetForRequest, GenerationQuotaError, generationQuotaResponse } = await import('../services/generation-quota');
+  const service = new AgentArtifactService(c.get('db'), c.get('siteId'), {
+    llm: await resolveBudgetedConfiguredLLM(aiScopeFor(c), generationBudgetForRequest(c)),
+  });
+  let result: Awaited<ReturnType<typeof service.publishArtifact>>;
+  try {
+    result = await service.publishArtifact(c.req.param('id'), body.data.overrideReason);
+  } catch (err) {
+    if (err instanceof GenerationQuotaError) return generationQuotaResponse(c, err);
+    throw err;
+  }
   if (!result.allowed) {
     return c.json({ errors: [{ code: 'FORBIDDEN', message: result.message }] }, 403);
   }

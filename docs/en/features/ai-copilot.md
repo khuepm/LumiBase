@@ -1,14 +1,14 @@
 ---
-version: 11
-lastUpdated: 2026-12-04T06:12:48.204Z
+version: 13
+lastUpdated: 2026-12-24T22:14:55.639Z
 sourceLang: vi
-contentHash: ecc8983d3122446b
-codeVerified: 2026-12-04T06:12:48.204Z
-codeVerifiedHash: 3cb03a86184084cd
+contentHash: 86d89c38d3028a8a
+codeVerified: 2026-12-24T22:14:55.639Z
+codeVerifiedHash: 8b968ea909644f6a
 codeVerifiedClaims: 34
 
 translatedFrom: vi
-sourceHash: 3cb03a86184084cd
+sourceHash: 8b968ea909644f6a
 mtEngine: manual
 syncStatus: human-translated
 ---
@@ -164,7 +164,7 @@ The system supports multiple LLM providers (configured via the `LLM_PROVIDER` en
 - **Anthropic / Claude**: Uses the Claude model family via native `tool_use`.
 - **Gemini**: Uses the Gemini REST `generateContent` with function declarations.
 - **Workers AI**: Runs directly at the edge on Cloudflare Workers AI (defaults to `@cf/meta/llama-3.1-8b-instruct`).
-- **Echo**: A keyword matcher (fallback mock) for test environments or when API credentials are missing.
+- **Echo**: A keyword matcher (mock) for test environments, used when `LLM_PROVIDER` is unset or `echo`. A provider without its credentials is not replaced by it: the chat answers `503 LLM_NOT_CONFIGURED`.
 
 ### 2. Context Memory (Conversation history)
 The `ai_conversations` and `ai_messages` tables store the state of conversation threads:

@@ -1,13 +1,13 @@
 ---
-version: 12
-lastUpdated: 2026-12-23T18:26:18.629Z
+version: 13
+lastUpdated: 2026-12-25T07:58:31.029Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: 0d1d67a5fdf8373a
+sourceHash: d966b7cf69f188a3
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-24T01:26:55.490Z
-codeVerifiedHash: 0d1d67a5fdf8373a
+codeVerified: 2026-12-25T07:58:31.029Z
+codeVerifiedHash: d966b7cf69f188a3
 codeVerifiedClaims: 40
 contentHash: 8431450c18c2e01f
 ---
@@ -112,7 +112,7 @@ Every transport now calls one resolver (`services/governed-capabilities.ts`) bac
 
 A consequence worth stating: because only `items:*` and `schema:*` are derived for non-admins, every control-plane skill (`access:*`, `config:*`, `flows:*`, `intents:*`, `cdc:manage`, `deployments:*`, `users:*`, `teams:*`, `api-keys:*`, `extensions:*`) is in practice **admin-only**. That is the fail-closed state: opening one to non-admins means adding a pseudo-resource to the `permissions` table and extending the table above — not loosening `checkCapabilities`.
 
-**A site API key never reads the control plane**, even with the Administrator role. REST refuses such a key on every administration route, so `access:read`, `api-keys:read`, `cdc:manage`, `config:read`, `extensions:read`, `flows:read`, `teams:read` and `users:read` are refused to it on MCP and in Copilot chat as well (`CONTROL_PLANE_READ_CAPABILITIES` in `services/effective-capability-service.ts`). Items, schema, deployments and AI decisions keep working. An agent that must read administration data signs in through OAuth as a site admin or uses an organization key.
+**A site API key never reads the control plane**, even with the Administrator role. REST refuses such a key on every administration route, so `access:read`, `api-keys:read`, `cdc:manage`, `config:read`, `extensions:read`, `flows:read`, `forms:read`, `teams:read` and `users:read` are refused to it on MCP and in Copilot chat as well (`CONTROL_PLANE_READ_CAPABILITIES` in `services/effective-capability-service.ts`). Items, schema, deployments and AI decisions keep working. An agent that must read administration data signs in through OAuth as a site admin or uses an organization key.
 
 **Fail-closed in two layers:** a request with no identifiable principal (anonymous) resolves to no capabilities. A resolution that fails (database down) resolves to `denied` — it does **not** throw out of the route and does **not** fall back to something permissive.
 

@@ -1,5 +1,6 @@
 import { agentArtifacts, agentEvaluations, type Database } from '@lumibase/database';
 import { and, desc, eq } from 'drizzle-orm';
+import type { ConfiguredLLM } from './llm-provider';
 
 export type AgentArtifactType =
   | 'schema_diff'
@@ -37,6 +38,8 @@ export class AgentArtifactService {
   constructor(
     private readonly db: Database,
     private readonly siteId: string,
+    /** Only publishing uses it: the judge behind the `llm_judge` evaluators of the constitution. */
+    private readonly deps: { llm?: ConfiguredLLM | null } = {},
   ) {}
 
   async createArtifact(input: {
@@ -134,8 +137,14 @@ export class AgentArtifactService {
     // failure vetoes publish; overriding requires an explicit reason and is
     // recorded in the artifact metadata.
     const { ConstitutionService } = await import('./constitution-service');
-    const gate = await new ConstitutionService({ db: this.db, siteId: this.siteId }).publishGate(
+    const gate = await new ConstitutionService({
+      db: this.db,
+      siteId: this.siteId,
+      ...(this.deps.llm ? { llm: this.deps.llm } : {}),
+    }).publishGate(
       artifact.content as Record<string, unknown>,
+      // An override publishes whatever the judge says, also when it cannot run.
+      { propagateQuota: !overrideReason },
     );
     if (!gate.allowed && !overrideReason) {
       const detail = gate.failures

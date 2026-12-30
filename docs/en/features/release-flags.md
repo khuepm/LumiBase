@@ -1,10 +1,10 @@
 ---
-version: 7
-lastUpdated: 2026-11-28T18:08:36.118Z
+version: 9
+lastUpdated: 2026-12-25T01:50:58.518Z
 sourceLang: en
-contentHash: 7bd5b241f7da2b58
-codeVerified: 2026-11-28T18:08:36.118Z
-codeVerifiedHash: 7bd5b241f7da2b58
+contentHash: ebcd54e99afb14b9
+codeVerified: 2026-12-25T01:50:58.518Z
+codeVerifiedHash: ebcd54e99afb14b9
 codeVerifiedClaims: 50
 ---
 
@@ -200,7 +200,7 @@ because the accepted manifest stays in force. `/metrics` exposes
 | Method and path | Who | Purpose |
 |---|---|---|
 | `GET /api/v1/release-flags` | Any member | Members get `{ key, enabled }` for released flags only, so unreleased keys stay hidden; site admins get every flag with stage, source, owner and removal date. |
-| `PUT /api/v1/release-flags/site` | Site admin | `{ "flags": { "<key>": true \| false \| null } }`. `null` clears the choice. |
+| `PUT /api/v1/release-flags/site` | Site admin | `{ "flags": { "<key>": true \| false \| null } }`. `null` clears the choice. An API key or a connector token gets `403 HUMAN_REQUIRED` for switching on a `humanOnly` flag. Each change is recorded in the [feature history](feature-lifecycle.md#history-and-rollback). |
 | `GET /api/v1/orgs/{orgId}/release-flags` | Organization member (`org:read`), including an `lbo_` key | The flags an organization can default, with the deployment's release state, `siteDefault` and the organization's `organizationValue`. Roles without `org:settings:write` see released flags only. |
 | `PUT /api/v1/orgs/{orgId}/release-flags` | Organization owner or admin (`org:settings:write`), as a person | `{ "flags": { "<key>": true \| false \| null } }`. `null` clears the default. Refuses `UNKNOWN_FLAG`, `NOT_SITE_TOGGLE` and `NOT_ORGANIZATION_DEFAULT` (a switch that predates the registry). Organization keys get `403`, like other organization settings. |
 | `GET /api/v1/release-flags/manifest` | Bootstrap admin | Accepted manifest (with `trusted`: whether its key is still trusted), trusted key ids, last pull result. |
@@ -270,6 +270,16 @@ Rules for a new flag:
    off, so every migration behind a flag must be additive and safe while the
    feature is off.
 3. When the feature is generally available, delete the flag and its checks.
+4. Work that protects people must not ask the flag. [Forms](./forms.md) keeps
+   retention, erasure, access requests and key rotation running while it is off.
+5. Every flag belongs to one feature of the
+   [feature catalog](feature-lifecycle.md). A test fails for a flag without one.
+6. Set `humanOnly: true` on a flag that decides how closely people watch agents.
+   Only a signed-in site admin can then switch it on, agents cannot propose it,
+   and an organization cannot set a default for it. Anyone who may change flags
+   can still switch it off. Today these are `content-os.agent-review`,
+   `content-os.veto-window`, `feature-lifecycle.agent-writes` and
+   `agent-runs.scoped-credentials`.
 
 ## Existing switches
 

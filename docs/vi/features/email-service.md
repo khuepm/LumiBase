@@ -1,10 +1,10 @@
 ---
-version: 3
-lastUpdated: 2026-12-13T04:39:39.565Z
+version: 4
+lastUpdated: 2026-12-24T21:52:53.820Z
 sourceLang: vi
-contentHash: b54b746477f225e8
-codeVerified: 2026-12-13T04:39:39.565Z
-codeVerifiedHash: b54b746477f225e8
+contentHash: f25f7d5ed762af50
+codeVerified: 2026-12-24T21:52:53.820Z
+codeVerifiedHash: f25f7d5ed762af50
 codeVerifiedClaims: 32
 ---
 
@@ -77,7 +77,7 @@ Khi không có transport (Workers thiếu MailChannels, hoặc Docker thiếu `L
 | Cú pháp | Hành vi |
 |---|---|
 | `{{ name }}` | Thay + **escape HTML** (mặc định, an toàn cho biến không tin cậy). |
-| `{{{ name }}}` | Thay **không escape** (chỉ dùng cho HTML đã tin cậy). |
+| `{{{ name }}}` | Thay **không escape** (chỉ dùng cho HTML đã tin cậy). Giá trị được chèn không bao giờ được đọc như mã của template. |
 | `{{content}}` | Slot trong layout để chèn body template đã render. |
 
 Biến được tham chiếu nhưng không có trong `variables` ⇒ render thành chuỗi rỗng và được gom vào `missing` (không bao giờ để lại literal `{{x}}` trong mail). Nếu không có `bodyText`, engine tự suy ra text/plain từ HTML.

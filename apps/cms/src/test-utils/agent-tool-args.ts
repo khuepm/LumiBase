@@ -67,6 +67,12 @@ const CANDIDATES: unknown[] = [
     namespaceMap: {},
     targetFingerprint: 'sha256:x',
   },
+  // Flow change (`updateFlow.change`, E06).
+  { patch: { name: 'x' } },
+  // `proposeFeatureChange.reason` / `.fingerprint`, `rollbackFeatureChange.changeId` (feature-lifecycle).
+  'a reason for it',
+  '0'.repeat(64),
+  '00000000-0000-7000-8000-000000000000',
 ];
 
 /**

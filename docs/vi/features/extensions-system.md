@@ -1,11 +1,11 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 6
-lastUpdated: 2026-11-21T11:15:33.714Z
+version: 7
+lastUpdated: 2026-12-25T01:12:26.531Z
 sourceLang: vi
-contentHash: 49923aaa838060ad
-codeVerified: 2026-11-21T11:15:33.714Z
-codeVerifiedHash: 49923aaa838060ad
+contentHash: 267f321e40cc42b3
+codeVerified: 2026-12-25T01:12:26.531Z
+codeVerifiedHash: 267f321e40cc42b3
 codeVerifiedClaims: 6
 ---
 
@@ -315,7 +315,7 @@ export default (ctx) => ({ mcp: defineMcp({ tools: [appendNote] }) });
 | `medium` | autonomy grant của agent = L4 |
 | `high` | không bao giờ — mỗi lần gọi chờ một người đã đăng nhập duyệt |
 
-Quy tắc HITL: tool có `capability` `schema:write`, hoặc tên bắt đầu bằng `delete`, luôn là `high` bất kể khai báo; `reversible: false` cũng luôn cần người duyệt. Handler có ngân sách 10 giây và truy cập item qua sandbox với quyền của principal gọi.
+Quy tắc HITL: tool có `capability` `schema:write`, hoặc tên bắt đầu bằng `delete`, luôn là `high` bất kể khai báo; `reversible: false` cũng luôn cần người duyệt. Handler có ngân sách 10 giây và truy cập item qua sandbox với quyền của principal gọi, kể cả khi lời gọi được một người khác duyệt.
 
 **Hai transport.** `POST /api/v1/mcp` liệt kê tool cho caller có capability của tool; `@lumibase/mcp-server` (stdio) phát hiện các tool `ext_*` từ `tools/list` của endpoint governed lúc khởi động và chuyển mọi lời gọi về đó — không có fallback REST. Không có ở chế độ read-only hoặc khi `contentOs.mcp` tắt. `GET /api/v1/agent/tools` liệt kê chúng với metadata `external`.
 

@@ -65,6 +65,8 @@ const CONTROL_PLANE_READS: Array<[tool: string, args: Record<string, unknown>, r
   ['listExtensions', {}, '/extensions'],
   ['listFlows', {}, '/flows'],
   ['listCdcSubscriptions', {}, '/cdc/subscriptions'],
+  ['listForms', {}, '/forms'],
+  ['listFeatures', {}, '/system/feature-catalog'],
 ];
 
 describe.skipIf(!hasDbIntegrationUrl)('site API key and the control plane — DB integration', { timeout: 180_000 }, () => {
@@ -216,6 +218,23 @@ describe.skipIf(!hasDbIntegrationUrl)('site API key and the control plane — DB
       const seen: Record<string, string> = {};
       for (const [tool, args] of CONTROL_PLANE_READS) seen[tool] = (await call(token, tool, args)).status;
       expect(seen).toEqual(Object.fromEntries(CONTROL_PLANE_READS.map(([tool]) => [tool, 'executed'])));
+    }
+  });
+
+  it('refuses the key the tools that decide on the caller themselves', async () => {
+    const submissions = await call(tokens.key, 'listFormSubmissions', { form: 'contact' });
+    expect(submissions.status).toBe('denied');
+    // Refused for the capability, not because forms happen to be off here.
+    expect(submissions.text).toContain('Insufficient capabilities');
+    for (const [tool, args] of [
+      ['listAgentRuns', {}],
+      ['getAgentRun', { runId: 'run_mcpkey' }],
+      ['getUpgradeStatus', {}],
+      ['preflightUpgrade', {}],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const res = await call(tokens.key, tool, args);
+      expect([tool, res.status]).not.toEqual([tool, 'executed']);
+      expect([tool, /FORBIDDEN|require an admin|bootstrap admin/.test(res.text)]).toEqual([tool, true]);
     }
   });
 

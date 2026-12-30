@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   CloudflareCacheProvider,
   type KVNamespace,
@@ -370,6 +370,27 @@ describe("CloudflareStorageProvider", () => {
         limit: 1000,
       });
     });
+  });
+});
+
+describe("CloudflareSearchProvider — documentIds", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lists the ids of an index from its documents, not from a search", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ results: [{ id: "a" }, { id: 7 }], total: 1202 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new CloudflareSearchProvider("https://search.example.com/", "key");
+    expect(await provider.documentIds("site__posts", { offset: 1200, limit: 500 })).toEqual({ ids: ["a", "7"], total: 1202 });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://search.example.com/indexes/site__posts/documents?fields=id&offset=1200&limit=500",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("fails with the engine's answer", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"code":"index_not_found"}', { status: 404 })));
+    const provider = new CloudflareSearchProvider("https://search.example.com", "key");
+    await expect(provider.documentIds("site__posts", { offset: 0, limit: 1 })).rejects.toThrow("index_not_found");
   });
 });
 

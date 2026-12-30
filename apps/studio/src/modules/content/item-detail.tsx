@@ -1177,6 +1177,11 @@ function ItemEditor({
               only serves items inside the current Publish_Window. */}
           <div className="mt-4 space-y-2 border-t pt-3">
             <h2 className="text-xs font-semibold uppercase text-muted-foreground">Scheduling</h2>
+            {itemQuery.data.publishBlockedReason === 'EDITORIAL_GATE_REQUIRED' && (
+              <p role="alert" className="text-xs text-destructive">
+                The publish time has passed, but this item is not approved yet. It is published once a reviewer approves it.
+              </p>
+            )}
             <label className="block text-xs text-muted-foreground">
               Publish at
               <input

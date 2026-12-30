@@ -1,15 +1,15 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 12
-lastUpdated: 2026-12-23T15:13:22.394Z
+version: 18
+lastUpdated: 2026-12-26T19:23:55.302Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ce56677ee253e638
+sourceHash: 3b8ccbbb113a7399
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T15:13:22.394Z
-codeVerifiedHash: ce56677ee253e638
-codeVerifiedClaims: 84
+codeVerified: 2026-12-26T19:23:55.302Z
+codeVerifiedHash: 3b8ccbbb113a7399
+codeVerifiedClaims: 96
 ---
 
 <!-- check-parity: allow inline-code -->
@@ -95,7 +95,16 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   (key theo IP đơn thuần, nên kẻ tấn công không thể nhân đôi ngân sách bằng cách
   chia đều qua hai path). Cửa sổ cố định; `Retry-After` giảm đơn điệu. Limiter này
   **in-memory theo từng process** (xem phần
-  [Khoảng trống](#khoảng-trống--khuyến-nghị)).
+  [Khoảng trống](#khoảng-trống--khuyến-nghị)). Client IPv6 được đếm theo /64 của
+  nó. Các client không xác định được địa chỉ dùng chung 1 request / 60 giây cho mỗi
+  endpoint thay cho một bucket theo giờ, nên một đợt request chỉ chặn admin thật
+  một phút. Ai cứ gửi đều một request mỗi phút tới cùng endpoint thì giữ admin đó
+  ở ngoài chừng nào họ còn gửi: không có gì phân biệt các client như vậy. Mail mà `/forgot-path` gửi có giới hạn riêng, không phụ thuộc
+  vào người gọi: `takeRecoveryMail` cho phép 3 mail cho mỗi bootstrap admin mỗi
+  ngày, chạy trước dòng audit và trước khi gửi, và không gửi gì khi limiter không
+  trả lời được hoặc chỉ đếm trong bộ nhớ của một instance. Câu trả lời cho người gọi vẫn
+  là `200` như thường, nên nếu không thấy mail thì hãy kiểm tra bộ đếm dùng chung
+  trước (Redis trên Docker, binding `PAGEVIEW_COUNTER` trên Workers); mã dự phòng vẫn dùng được. Mail chứa admin path và không chứa token.
 - **Brake cho setup** — bề mặt setup công khai (mount *trước* auth, chỉ truy cập
   được khi chưa khởi tạo) bị throttle theo IP trong
   `apps/cms/src/modules/setup/routes.ts`: `GET /setup/state` ở 60 req / 60 s, và
@@ -122,6 +131,29 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   cho mọi `triggerSource`; trả `429 RATE_LIMITED` + `Retry-After` và không tạo
   dòng `deployments` nào. Dùng `RateLimiterProvider` của runtime (Redis `INCR` ở
   Docker) và **fail open** khi limiter không truy cập được.
+- **Biểu mẫu công khai** (#870) — `apps/cms/src/modules/forms/public-routes.ts` là
+  đường ghi ẩn danh duy nhất lưu một dòng mà nhân viên sẽ đọc. Thứ tự kiểm tra:
+  content type (chỉ JSON, nên trang lạ phải qua CORS preflight), giới hạn theo IP
+  (theo dải /64 với IPv6, `LUMIBASE_FORMS_RATE_LIMIT`; bỏ qua khi không biết địa
+  chỉ client, không bao giờ là một bucket dùng chung), giới hạn body khi đọc
+  stream (`LUMIBASE_FORMS_MAX_BODY_BYTES`, 64 KiB, tối đa 256 KiB), trạng thái biểu mẫu, origin,
+  bước xác minh là người tuỳ chọn
+  (`apps/cms/src/modules/forms/challenge.ts`, Turnstile hoặc hCaptcha, fail
+  closed, gắn với website của biểu mẫu và action của widget chúng ta), câu trả
+  lời, rồi với câu trả lời sắp được lưu là giới hạn theo biểu mẫu
+  (`LUMIBASE_FORMS_FORM_RATE_LIMIT`) và giới hạn ngày theo site
+  (`LUMIBASE_FORMS_SITE_DAILY_LIMIT`, một IP dùng được một phần mười). Các giới hạn
+  này **fail closed**: trả `503 RATE_LIMIT_UNAVAILABLE` khi limiter không truy cập
+  được. Lượt đọc biểu mẫu bị giới hạn theo IP và fail open. Email thông báo chỉ tới
+  người dùng đang hoạt động của site hoặc allow-list flow mail của site, bị giới
+  hạn theo biểu mẫu và giờ, và theo site và ngày tính bằng số người nhận
+  (`FORMS_NOTIFY_MAILS_PER_DAY`, fail closed; setting `formsMail` của site chỉ hạ
+  được mức này). Event và flow của một câu trả lời được thử năm lần, và lượt quét
+  định tuyến chia batch xoay vòng giữa các site. Các route trả `404` cho tới khi release flag `forms`
+  được bật. Honeypot và thời gian điền tối thiểu đánh dấu
+  spam trong khi bên gọi vẫn nhận `201`. Mẫu kiểm tra do nhân viên đặt có ngân
+  sách chi phí (`formPatternCost`), nên một biểu thức chính quy chậm không thể
+  làm nghẽn máy chủ. Xem [Biểu mẫu](../features/forms.md).
 - **Policy** — ngưỡng login nằm trong bảng `settings` (`login_security_policy`)
   với fallback `STANDARD_LOCKOUT_POLICY`, nên operator chỉnh giới hạn mà không cần
   redeploy.
@@ -326,7 +358,7 @@ không phải tất cả đều là bug; một số cố ý ủy thác cho upstr
 |---|---|---|
 | Trung bình | **Recovery limiter** (`recovery/rate-limit.ts`) in-memory theo process — không chia sẻ giữa Workers isolate / nhiều Node process | Hậu thuẫn bằng store dùng chung (Redis qua `LUMIBASE_REDIS_URL`, hoặc counter dựa DB như login limiter Postgres-backed). Interface `CounterStore` đã có; `RedisCounterStore` nằm trong kế hoạch (Phase C+) |
 | Trung bình | Throttle API chung **thô và không nguyên tử** (read-modify-write có thể đếm hụt khi concurrency cao) và fail open | Chấp nhận được như lưới an toàn; muốn quota per-endpoint chính xác thì dùng counter nguyên tử (Durable Object / Redis `INCR`) |
-| Trung bình | Không có IP allowlist/blocklist, không CAPTCHA / chống bot | Ủy thác cho WAF upstream (Cloudflare) ở production; cân nhắc CAPTCHA trên các endpoint nhạy cảm nhất |
+| Trung bình | Không có IP allowlist/blocklist, không CAPTCHA / chống bot ngoài biểu mẫu công khai | Ủy thác cho WAF upstream (Cloudflare) ở production; cân nhắc CAPTCHA trên các endpoint nhạy cảm nhất |
 | Thấp | API key hỗ trợ hết hạn + thu hồi (`api_keys.expiresAt` / `revokedAt`) nhưng **không** có policy xoay khóa bắt buộc | Thêm policy rotation / nhắc hết hạn nếu compliance yêu cầu |
 | Thấp | Kênh realtime có read-gate khi subscribe và field masking nhưng **không** rate-limit per-connection | Thêm limiter per-connection cho tầng realtime |
 

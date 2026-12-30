@@ -85,11 +85,11 @@ const round = (value: number | null, digits = 2): number | null =>
   value === null ? null : Math.round(value * 10 ** digits) / 10 ** digits;
 
 /** A jsonb number field, or 0 when absent or not a number. */
-function jsonNumber(column: SQL | PgColumn, key: string): SQL<number> {
+export function jsonNumber(column: SQL | PgColumn, key: string): SQL<number> {
   return sql<number>`case when jsonb_typeof(${column}->${key}) = 'number' then (${column}->>${key})::numeric else 0 end`;
 }
 
-const tokensOf = sql<number>`coalesce(nullif(${jsonNumber(agentToolCalls.cost, 'tokens')}, 0), ${jsonNumber(agentToolCalls.cost, 'estimatedTokens')}, 0)`;
+export const tokensOf = sql<number>`coalesce(nullif(${jsonNumber(agentToolCalls.cost, 'tokens')}, 0), ${jsonNumber(agentToolCalls.cost, 'estimatedTokens')}, 0)`;
 const usdOf = jsonNumber(agentToolCalls.cost, 'usd');
 
 function dayKey(value: unknown): string {

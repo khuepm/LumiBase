@@ -1,0 +1,62 @@
+{
+  "title": "Tính năng",
+  "intro": "Mỗi tính năng của site này cần gì và làm gì, đang bật hay tắt, và đã thay đổi những gì. Tắt một tính năng vẫn giữ nguyên dữ liệu của nó.",
+  "loading": "Đang tải tính năng…",
+  "error": "Không tải được danh sách tính năng.",
+  "forbidden": "Chỉ admin của site xem được trang này.",
+  "on": "Bật",
+  "off": "Tắt",
+  "alwaysOn": "Luôn bật",
+  "notSet": "chưa đặt",
+  "switches": "Công tắc",
+  "config": "Cấu hình",
+  "default": "mặc định",
+  "humanOnly": "Chỉ con người đổi được",
+  "notReleased": "Deployment này chưa phát hành tính năng, nên không bật được ở đây.",
+  "notSiteToggle": "Mục này không thuộc quyền chọn của site.",
+  "enabledBy": {
+    "release": "theo bản phát hành",
+    "site": "site đã chọn",
+    "organization": "mặc định của organization",
+    "site-default": "mặc định của site"
+  },
+  "whenOff": "Khi tắt: {{effect}}",
+  "switchOn": "Bật {{key}}",
+  "switchOff": "Tắt {{key}}",
+  "verify": "Kiểm tra ngay",
+  "verifying": "Đang kiểm tra…",
+  "verifyOk": "Không thấy vấn đề nào.",
+  "verifyFailed": "Không chạy được phép kiểm tra.",
+  "severity": {
+    "blocker": "Chặn",
+    "warning": "Cảnh báo",
+    "info": "Lưu ý"
+  },
+  "history": "Lịch sử",
+  "historyEmpty": "Chưa có thay đổi nào.",
+  "historyError": "Không tải được lịch sử.",
+  "more": "Xem thay đổi cũ hơn",
+  "kind": {
+    "change": "Thay đổi",
+    "rollback": "Hoàn tác"
+  },
+  "by": {
+    "user": "bởi một người",
+    "api_key": "bởi một API key",
+    "agent": "agent {{agent}} đề xuất, một người đã duyệt"
+  },
+  "rollback": "Hoàn tác",
+  "rollbackTitle": "Hoàn tác thay đổi này của {{feature}}?",
+  "rolledBack": "Đã hoàn tác",
+  "rollbackIntro": "Các giá trị sau trở về như trước khi thay đổi:",
+  "changeIntro": "Thao tác này thay đổi tính năng cho cả site:",
+  "reason": "Lý do",
+  "reasonHint": "Được giữ trong lịch sử. Đừng ghi secret vào đây.",
+  "checking": "Đang kiểm tra thay đổi…",
+  "blocked": "Không thực hiện được thay đổi này:",
+  "review": "Trước khi xác nhận:",
+  "confirm": "Xác nhận",
+  "cancel": "Huỷ",
+  "saving": "Đang lưu…",
+  "saved": "Đã lưu."
+}

@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 8
-lastUpdated: 2026-12-19T02:44:08.482Z
+version: 9
+lastUpdated: 2026-12-25T06:40:24.576Z
 translatedFrom: en
-sourceHash: 7f92102236f766be
+sourceHash: 4148b4f3318da999
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-19T02:44:08.482Z
-codeVerifiedHash: 7f92102236f766be
+codeVerified: 2026-12-25T08:02:31.433Z
+codeVerifiedHash: 4148b4f3318da999
 codeVerifiedClaims: 24
 ---
 
@@ -265,7 +265,8 @@ Khi xuất bản, cùng phép kiểm tra này chạy trước. Item không hợp
 được xuất bản; outcome của nó là `failed` với lý do `VALIDATION_FAILED` kèm
 `issues`. Vì vậy release `all_or_nothing` thất bại toàn bộ khi còn item không hợp
 lệ; release `best_effort` vẫn xuất bản các item hợp lệ. Release hẹn giờ đi qua
-cùng cổng kiểm tra.
+cùng cổng kiểm tra. Ai được đọc, sửa và xuất bản một release được mô tả trong
+[Content Releases](./content-releases.md#ai-dùng-được-release).
 
 Trong Studio, **Content → Releases** liệt kê các release. **Check** hiển thị bản
 tóm tắt; mỗi lỗi liên kết tới trình soạn item với `#field=<name>`, cuộn tới

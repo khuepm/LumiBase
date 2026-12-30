@@ -64,6 +64,7 @@
   "get_deployment",
   "get_deployment_logs",
   "get_effective_preset",
+  "get_feature",
   "get_flow",
   "get_flow_run",
   "get_health",
@@ -94,6 +95,8 @@
   "list_deployment_targets",
   "list_deployments",
   "list_extensions",
+  "list_feature_changes",
+  "list_features",
   "list_fields",
   "list_flow_runs",
   "list_flows",
@@ -121,6 +124,8 @@
   "list_webhooks",
   "lookup_tm",
   "pause_intent",
+  "preflight_feature",
+  "propose_feature_change",
   "publish_extension",
   "publish_release",
   "query_insights",
@@ -135,6 +140,7 @@
   "resume_intent",
   "revoke_api_key",
   "revoke_share",
+  "rollback_feature_change",
   "rotate_api_key",
   "run_flow",
   "run_panel",
@@ -161,5 +167,6 @@
   "update_webhook",
   "upsert_field",
   "upsert_setting",
-  "upsert_tm"
+  "upsert_tm",
+  "verify_feature"
 ]

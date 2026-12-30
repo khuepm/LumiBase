@@ -85,7 +85,7 @@ export function TmSuggestPopover({
       <div className="mt-1 rounded-md border bg-muted/20 p-2 text-xs" data-testid="tm-suggest">
         <p className="text-muted-foreground" data-testid="tm-suggest-forbidden">
           You do not have permission to use translation memory. Ask an administrator for
-          “Translation memory” access (Settings → Access).
+          “Translation memory and interface strings” access (Settings → Access).
         </p>
       </div>
     );

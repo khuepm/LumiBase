@@ -54,7 +54,7 @@ function makeDb() {
     }),
     update: () => ({
       set(set: Record<string, unknown>) {
-        const isSkip = 'output' in set;
+        const isSkip = 'output' in set && !('status' in set); // a run's outcome also writes `output`
         if (isSkip) skippedUpdates.push(set);
         const match = isSkip && inserted.some((r) => r['status'] === 'skipped');
         return { where: () => Object.assign(Promise.resolve(undefined), { returning: async () => (match ? [{ id: 'skip_1' }] : []) }) };

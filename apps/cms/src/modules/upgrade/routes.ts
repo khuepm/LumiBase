@@ -13,33 +13,16 @@
  * request is audited at instance scope (`system.upgrade_requested`,
  * `system.upgrade_request_failed`).
  */
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../../env';
-import { systemDbFor } from '../../middleware/db';
 import { isBootstrapAdmin } from '../../middleware/bootstrap-admin';
-import { resolveBuildMetadata } from '../../routes/system';
-import { resolveUpgradeConfig, upgradeEnvFrom } from './config';
-import { requestUpgrade, runPreflight, upgradeStatus, type UpgradeDeps } from './service';
-
-type AppContext = Context<AppEnv>;
+import { setUpgradeFetchForTests, upgradeDepsFor } from './deps';
+import { requestUpgrade, runPreflight, upgradeStatus } from './service';
 
 export const upgradeRouter = new Hono<AppEnv>();
 
-/** Test seam: the releases manifest / hook fetch. */
-let fetchOverride: typeof fetch | undefined;
-export function setUpgradeFetchForTests(impl: typeof fetch | undefined): void {
-  fetchOverride = impl;
-}
-
-function deps(c: AppContext): UpgradeDeps {
-  return {
-    systemDb: systemDbFor(c),
-    config: resolveUpgradeConfig(upgradeEnvFrom(c.env)),
-    currentVersion: resolveBuildMetadata(c.env).version,
-    fetchImpl: fetchOverride,
-  };
-}
+export { setUpgradeFetchForTests };
 
 upgradeRouter.use('*', async (c, next) => {
   if (!(await isBootstrapAdmin(c))) {
@@ -51,9 +34,9 @@ upgradeRouter.use('*', async (c, next) => {
   return next();
 });
 
-upgradeRouter.get('/preflight', async (c) => c.json({ data: await runPreflight(deps(c)) }));
+upgradeRouter.get('/preflight', async (c) => c.json({ data: await runPreflight(upgradeDepsFor(c)) }));
 
-upgradeRouter.get('/', async (c) => c.json({ data: await upgradeStatus(deps(c)) }));
+upgradeRouter.get('/', async (c) => c.json({ data: await upgradeStatus(upgradeDepsFor(c)) }));
 
 const requestSchema = z.object({
   targetVersion: z.string().trim().min(1).max(64),
@@ -72,7 +55,7 @@ upgradeRouter.post('/', async (c) => {
     );
   }
   const auth = c.get('auth');
-  const outcome = await requestUpgrade(deps(c), parsed.data, {
+  const outcome = await requestUpgrade(upgradeDepsFor(c), parsed.data, {
     userId: auth?.userId ?? null,
     email: auth?.email ?? null,
     ip: c.get('ip') ?? null,

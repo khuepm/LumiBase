@@ -1,10 +1,10 @@
 ---
 sourceLang: en
-version: 1
-lastUpdated: 2026-11-14T01:59:40.964Z
-contentHash: db84dfc33d0b34e2
-codeVerified: 2026-11-14T01:59:40.964Z
-codeVerifiedHash: db84dfc33d0b34e2
+version: 2
+lastUpdated: 2026-12-25T06:37:10.531Z
+contentHash: a179afc8e81b9503
+codeVerified: 2026-12-25T06:37:10.531Z
+codeVerifiedHash: a179afc8e81b9503
 codeVerifiedClaims: 2
 ---
 
@@ -27,8 +27,8 @@ it empty.
 | Title | `<Component>: <weakness> allows <actor> to <impact>` — e.g. "CMS: missing site scope on item export allows an authenticated user to read another site's items". Under 100 characters, no version numbers. |
 | CVE identifier | Leave "Request CVE ID later" until triage is done; request it from the draft before publishing (runbook §6). |
 | Ecosystem / package | `npm` and the package name for an npm package. For the CMS, its Docker image, Studio or the shell, choose `Other` and the product name `lumibase`. Add one entry per affected package. |
-| Affected versions | A range per supported major, e.g. `>= 2.0.0, < 2.0.1` and `>= 1.0.0, < 1.0.2`. |
-| Patched versions | The first fixed version for each range, e.g. `2.0.1`, `1.0.2`. |
+| Affected versions | Every affected range, including versions that are no longer supported, e.g. `>= 1.0.0, < 2.7.1`. |
+| Patched versions | The first fixed version, e.g. `2.7.1`. Fixes are not backported (runbook §5). |
 | Severity | Use the CVSS calculator in the form; the vector is published. Apply the floors in policy §4. |
 | Weaknesses (CWE) | The most specific CWE, e.g. `CWE-639` (authorization bypass through user-controlled key) for a tenant-isolation bypass. |
 | Credits | The reporter as "Reporter"; anyone who wrote or reviewed the fix as "Remediation developer" or "Remediation reviewer". Skip for anonymous reporters. |
@@ -44,8 +44,7 @@ it empty.
 
 | Component | Affected | Patched |
 |-----------|----------|---------|
-| <CMS (Workers and Docker image ghcr.io/khuepm/lumibase-cms)> | <>= 2.0.0, < 2.0.1> | <2.0.1> |
-| <CMS 1.0.x line> | <>= 1.0.0, < 1.0.2> | <1.0.2> |
+| <CMS (Workers and Docker image ghcr.io/khuepm/lumibase-cms)> | <>= 1.0.0, < 2.7.1> | <2.7.1> |
 
 Deployments on <Cloudflare Workers / Docker / both> are affected.
 <State any configuration that is required for exposure, or "in the default configuration".>

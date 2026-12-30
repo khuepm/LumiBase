@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-11-12T18:29:49.521Z
+version: 6
+lastUpdated: 2026-12-26T17:59:18.202Z
 sourceLang: en
 translatedFrom: en
-sourceHash: d2b8d013b525ed73
+sourceHash: 421e0b36555d9f59
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-11-12T18:29:49.521Z
-codeVerifiedHash: d2b8d013b525ed73
+codeVerified: 2026-12-26T17:59:18.202Z
+codeVerifiedHash: 421e0b36555d9f59
 codeVerifiedClaims: 28
 ---
 
@@ -70,17 +70,27 @@ Mỗi notification mang `{ id, kind, severity, title, body, deepLink, entityId, 
 
 ## API
 
-Tất cả nằm dưới `/api/v1` đã xác thực và scope theo tenant:
+Tất cả nằm dưới `/api/v1` đã xác thực và scope theo tenant, cho người dùng có
+quyền vào Studio:
 
 - `GET /api/v1/push/vapid-public-key` — trả `{ data: { publicKey } }`, hoặc
   `404 PUSH_NOT_CONFIGURED` khi chưa đặt VAPID key.
 - `GET /api/v1/push/status` — `{ data: { vapidConfigured, realtimeAvailable,
   subscriptions } }` cho site đang hoạt động (nuôi panel check trong Settings).
 - `POST /api/v1/push/test` — gửi một notification `test` một lần tới site đang
-  hoạt động qua cả hai transport; trả về một bản tóm tắt việc gửi. Scope chặt theo
-  site.
+  hoạt động qua cả hai transport; trả về một bản tóm tắt việc gửi. Chỉ site admin,
+  scope chặt theo site.
 - `POST /api/v1/push/subscriptions` — body `{ endpoint, keys: { p256dh, auth } }`;
-  upsert subscription của caller cho site đang hoạt động.
+  upsert subscription của caller cho site đang hoạt động. Mỗi notification chỉ gửi
+  tới subscription mà người dùng của nó có quyền vào Studio của site vào lúc đó.
+  Endpoint phải là một URL `https` công khai dài tối đa 2.048 ký tự: địa chỉ
+  loopback, private, link-local hoặc metadata nhận
+  `400 PUSH_ENDPOINT_NOT_ALLOWED`, và việc gửi đi qua `guardedFetch`, không theo
+  redirect. Một người giữ 10 subscription trên mỗi site (cái mới thay cái cũ
+  nhất); một site giữ 500. Site đã đầy sẽ xoá trước, trong 50 cái cũ nhất, những
+  cái không được gửi gì (không có người dùng, hoặc người dùng không có quyền vào
+  Studio); nếu không xoá được cái nào, cái mới nhận `409 PUSH_SUBSCRIPTION_LIMIT`. Một
+  notification được gửi tới 8 subscription cùng lúc.
 - `DELETE /api/v1/push/subscriptions` — body `{ endpoint }`; xoá nó đi.
 
 ## Multi-tenancy

@@ -1,10 +1,10 @@
 ---
-version: 11
-lastUpdated: 2026-12-15T01:18:50.358Z
+version: 12
+lastUpdated: 2026-12-18T16:01:03.216Z
 sourceLang: en
-contentHash: d5875da8df0e63f9
-codeVerified: 2026-12-15T01:18:50.358Z
-codeVerifiedHash: d5875da8df0e63f9
+contentHash: fdec4a95b5e7d571
+codeVerified: 2026-12-24T22:03:53.180Z
+codeVerifiedHash: fdec4a95b5e7d571
 codeVerifiedClaims: 36
 ---
 
@@ -472,6 +472,17 @@ The CMS cannot re-read an unsaved draft. For a snapshot run it detects a changed
 Sending the same `idempotencyKey` again returns the stored run without calling the provider a second time. The CMS looks the run up by site, caller and key only, and does not compare the content. A key that stays the same after the draft changes therefore returns the review of the old draft. Build the key from the content hash and the profile version, as above, and never use a fixed id. For an item run, also change the key once `getReview` reports `stale`. Keys are 8–128 characters. Errors use the same codes as `decide`. These include 403 `DECISION_DISABLED`, 504 `DECISION_TIMEOUT`, and 429 with `retryAfter`, plus the `REVIEW_*` codes: 409 `REVIEW_STALE`, 422 `REVIEW_FIELD_NOT_ALLOWED`, and 404 `REVIEW_PROFILE_NOT_FOUND` / `REVIEW_RUN_NOT_FOUND`. `decisionErrorCode(err)` returns `null` for an aborted request, a network failure, or a code this SDK version does not know. In those cases, read `err.body`. A complete example that compiles against the public entry is in `packages/sdk/examples/draft-review.ts`.
 
 ---
+
+## Forms
+
+```ts
+import { formFieldErrors, readForm, submitForm } from '@lumibase/sdk';
+
+const form = await client.request(readForm('contact'));
+const { id } = await client.request(submitForm(form.id, { name: 'Ada' }, { idempotencyKey: crypto.randomUUID() }));
+```
+
+`readForm` and `submitForm` are also available as `forms.get` and `forms.submit`. A refused answer rejects with a `LumiError`: on `422`, `formFieldErrors(error)` gives one message per question; on `429`, `error.retryAfter` is the wait in seconds. `mountForm(element, client, 'contact')` renders the whole form instead. Guide: [Forms](../features/forms.md).
 
 ## Change Feed
 

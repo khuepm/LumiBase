@@ -13,6 +13,7 @@ import { sweepExpiredUploads } from '../services/files/tus/expiry';
 import { sweepVideos } from '../modules/video/sweeper';
 import { sweepPendingScans } from '../modules/malware-scan/sweeper';
 import { sweepCoEditRetention } from '../services/coedit-retention';
+import { sweepFormRouting } from '../modules/forms/routing';
 import { sweepAccountFilters } from '../modules/account-filter/sweep';
 
 /**
@@ -28,11 +29,13 @@ vi.mock('../services/scheduler-worker', () => ({
 vi.mock('../services/revision-retention', () => ({ sweepRevisionRetention: vi.fn(async () => 0) }));
 vi.mock('../services/coedit-retention', () => ({ sweepCoEditRetention: vi.fn(async () => ({ expired: 0, reseeded: 0, purged: 0 })) }));
 vi.mock('../modules/account-filter/sweep', () => ({ sweepAccountFilters: vi.fn(async () => ({ rebuilt: 0, synced: 0, failed: 0 })) }));
+vi.mock('../modules/forms/routing', () => ({ sweepFormRouting: vi.fn(async () => 0) }));
 vi.mock('../services/goal-dispatch-service', () => ({
   runGoalDispatchTick: vi.fn(async () => ({ sites: 0, dispatched: 0, completed: 0, skipped: 0, blocked: 0 })),
 }));
 vi.mock('../services/deployment/status-poller', () => ({ sweepAllSites: vi.fn(async () => ({ checked: 0, errors: 0 })) }));
 vi.mock('../services/files/tus/expiry', () => ({ sweepExpiredUploads: vi.fn(async () => ({ expired: 0 })) }));
+vi.mock('../services/flow-run-service', () => ({ sweepInterruptedFlowRuns: vi.fn(async () => 0) }));
 vi.mock('../services/veto-commit-worker', () => ({ sweepDueVetoCommits: vi.fn(async () => 0) }));
 vi.mock('../services/backend-templates/installer', () => ({
   reconcileBackendTemplateInstallations: vi.fn(async () => ({ scanned: 0, completed: 0 })),
@@ -51,6 +54,7 @@ const runtime = {
   search: { marker: 'search' },
   keys: { marker: 'keys' },
   queue: { marker: 'queue' },
+  rateLimiter: { marker: 'rateLimiter' },
 } as unknown as RuntimeContext;
 const deps = { db, runtime };
 
@@ -58,9 +62,9 @@ beforeEach(() => vi.clearAllMocks());
 
 describe('sweep schedule (B131)', () => {
   it('splits the sweeps by the cadence Docker runs them at', () => {
-    expect(Object.keys(MINUTE_SWEEPS).sort()).toEqual(['cdc-dispatch', 'content-scheduler', 'deployment-poll', 'goal-dispatch']);
+    expect(Object.keys(MINUTE_SWEEPS).sort()).toEqual(['cdc-dispatch', 'content-scheduler', 'deployment-poll', 'form-routing', 'goal-dispatch']);
     expect(Object.keys(FIVE_MINUTE_SWEEPS)).toEqual(['veto-sweep', 'video-sweep', 'malware-scan-sweep', 'backend-template-effects-sweep']);
-    expect(Object.keys(HOURLY_SWEEPS)).toEqual(['retention-sweep', 'revision-retention', 'upload-expiry', 'coedit-retention', 'account-filter']);
+    expect(Object.keys(HOURLY_SWEEPS)).toEqual(['retention-sweep', 'revision-retention', 'upload-expiry', 'coedit-retention', 'account-filter', 'flow-run-sweep']);
   });
 });
 
@@ -72,6 +76,21 @@ describe('runWorkerSweeps passes the Docker providers (B131)', () => {
     expect(runGoalDispatchTick).toHaveBeenCalledWith({ db, queue: runtime.queue, runtime });
     expect(sweepAllSites).toHaveBeenCalledWith({ db, keys: runtime.keys, queue: runtime.queue });
     expect(runCdcDispatchSweep).toHaveBeenCalledOnce();
+    expect(sweepFormRouting).toHaveBeenCalledWith({
+      db,
+      systemDb: db,
+      emailService: null,
+      queue: runtime.queue,
+      cache: runtime.cache,
+      rateLimiter: runtime.rateLimiter,
+      notifyHourlyLimit: 60,
+      notifyMailsPerDay: 500,
+    });
+  });
+
+  it('the retention sweep gets the search engine when a host is configured', async () => {
+    await runWorkerSweeps(HOURLY_SWEEPS, { ...deps, env: { MEILISEARCH_HOST: 'https://search.test' } as never });
+    expect(sweepRetention).toHaveBeenCalledWith({ db, queue: runtime.queue, search: runtime.search });
   });
 
   it('veto and retention sweeps', async () => {

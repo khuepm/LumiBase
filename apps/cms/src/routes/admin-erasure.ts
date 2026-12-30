@@ -44,6 +44,10 @@ const buildService = (c: Context<AppEnv>) => {
   return new ErasureService({
     db: c.get('db'),
     siteId: c.get('siteId'),
+    keys: c.get('runtime')?.keys,
+    queue: c.get('runtime')?.queue,
+    // The provider exists even without a host; only use it when one is configured.
+    search: c.env?.MEILISEARCH_HOST ? c.get('runtime')?.search : undefined,
     userId: auth?.userId ?? null,
     actorEmail: typeof auth?.email === 'string' ? auth.email : null,
   });

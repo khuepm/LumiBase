@@ -1,3 +1,4 @@
+import { agentScopesEnabled } from '../services/agent-scoped-credential';
 import { noteRequestMembers } from '../modules/account-filter/service';
 import { emitSettingEvent } from '../modules/cdc/change-feed/settings-events';
 import { publicLLMFailure } from '../services/llm-provider';
@@ -8,7 +9,11 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { buildAgentNotifier } from '../modules/notifications/notify-context';
+import { managedSettingsKeys } from '../modules/feature-catalog/catalog';
+import { FEATURE_CATALOG } from '../modules/feature-catalog/registry';
 import { backendTemplateToolsFor } from './backend-templates';
+import { formToolsFor } from '../modules/forms/routes';
+import { featureLifecycleToolsFor } from '../modules/feature-catalog/tool-context';
 import { siteExternalToolRegistry } from '../extensions/mcp-extension-tools';
 import { AISecureHarness } from '../services/ai-harness';
 import { systemDbFor } from '../middleware/db';
@@ -16,7 +21,7 @@ import { AccessService } from '../services/access-service';
 import { ConfigService } from '../services/config-service';
 import { environmentLimitsFromEnv, type EnvironmentLimitsEnv } from '../services/environments/limits';
 import { ExtensionsService } from '../services/extensions-service';
-import { approvalDeciderFromAuth, approvalRequesterFromAuth, principalRefFromAuth, resolveRequestCapabilities } from '../services/governed-capabilities';
+import { approvalDeciderFromAuth, deciderNotAUser, approvalRequesterFromAuth, principalRefFromAuth, resolveRequestCapabilities } from '../services/governed-capabilities';
 import { copilotChatRefusal } from '../services/copilot-chat-authorization';
 import { IntentService } from '../services/intent-service';
 import { SchemaService } from '../services/schema-service';
@@ -192,7 +197,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
   // An approved extension tool (#715) is released here, so this harness must
   // know the site's extension tools exactly as the one that parked it did.
   const externalTools = await siteExternalToolRegistry({
-    db, siteId, env: c.env, dataAccess: itemService.extensionDataAccess(),
+    db, siteId, env: c.env,
   });
 
   return new AISecureHarness({
@@ -208,6 +213,8 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     accessService: new AccessService({
       db, systemDb: systemDbFor(c), siteId, userId: auth.userId ?? null, cache: runtime.cache,
       onMember: (userId) => noteRequestMembers(c, [userId]),
+      agentScopesEnabled: () => agentScopesEnabled(c),
+      actor: { actorEmail: auth.email, ip: c.get('ip'), userAgent: c.get('userAgent'), requestId: c.get('requestId') },
     }),
     intentService: new IntentService({ db, siteId, userId: auth.userId ?? null, llm }),
     configService: new ConfigService({
@@ -215,6 +222,7 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
       siteId,
       environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
       env: c.env as unknown as Record<string, unknown>,
+      managedKeys: managedSettingsKeys(FEATURE_CATALOG),
       onSettingChange: (change) => emitSettingEvent(c, change, siteId, 'agent'),
     }),
     extensionsService: new ExtensionsService({
@@ -233,6 +241,9 @@ export async function buildAuthorizedHarness(c: Context<AppEnv>): Promise<AISecu
     env: c.env as unknown as Record<string, unknown>,
     // An approved `instantiateBackendTemplate` (#906) executes here.
     backendTemplates: backendTemplateToolsFor(c),
+    // Approved `createForm` / `updateForm` (#870) execute here.
+    forms: formToolsFor(c),
+    featureLifecycle: featureLifecycleToolsFor(c),
   });
 }
 
@@ -498,6 +509,7 @@ aiRouter.post('/chat', async (c) => {
       // Enables the deployment skills, which decrypt target tokens.
       keys: runtime.keys,
       cache: runtime.cache,
+      flowAccess: backendTemplateToolsFor(c),
       // Write ceilings (AGENT_*_WRITES_PER_MINUTE): on Workers they are bindings, not process.env.
       env: c.env as unknown as Record<string, unknown>,
       extensionsService: new ExtensionsService({
@@ -800,7 +812,7 @@ aiRouter.post('/approvals/:id/decide', async (c) => {
   const siteId = c.get('siteId');
   const auth = c.get('auth');
   const runtime = c.get('runtime');
-  const userId = auth.userId ?? auth.externalId ?? 'unknown';
+  const userId = auth.userId;
   const userCapabilities = await getUserCapabilities(c);
   const harness = new AISecureHarness({ db, siteId, env: c.env as unknown as Record<string, unknown> });
 
@@ -837,6 +849,8 @@ aiRouter.post('/approvals/:id/decide', async (c) => {
     );
   }
 
+  if (!userId) return deciderNotAUser(c);
+
   if (decision === 'approved') {
     // Wire up real services for skill execution on approval only after authorization.
     const authorizedHarness = await buildAuthorizedHarness(c);
@@ -852,7 +866,7 @@ aiRouter.post('/approvals/:id/decide', async (c) => {
         {
           errors: [
             {
-              code: 'FORBIDDEN',
+              code: result.code ?? 'FORBIDDEN',
               message: result.message ?? 'Approval not found or already processed',
             },
           ],
@@ -865,8 +879,14 @@ aiRouter.post('/approvals/:id/decide', async (c) => {
   }
 
   // decision === 'rejected'
-  const rejected = await harness.rejectApproval(approvalId, userId, approvalDeciderFromAuth(auth));
+  // The wired harness, as for an approve: without services it does not see the
+  // `agent_approvals` row, which would then stay pending in the inbox.
+  const rejecting = await buildAuthorizedHarness(c);
+  const rejected = await rejecting.rejectApproval(approvalId, userId, approvalDeciderFromAuth(auth));
   if (!rejected) {
+    if (await rejecting.approvalExpired(approvalId)) {
+      return c.json({ errors: [{ code: 'EXPIRED', message: 'Approval expired' }] }, 403);
+    }
     return c.json(
       {
         errors: [

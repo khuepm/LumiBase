@@ -37,7 +37,14 @@ import type { CacheProvider } from '@lumibase/runtime';
 import { SchemaService, type FieldInput, type RelationInput, type CollectionInput } from './schema-service';
 import { ConfigExportService } from './config-export-service';
 import { assertSettingWritable, isReservedSettingKey, SettingWriteError, type SettingWriteErrorCode } from './settings-write-guard';
+import { stableStringify } from './agent-artifact-service';
+import { HUMAN_ONLY_SETTINGS_KEYS, withoutLoosenings } from '../modules/release-flags/human-only';
+import { RELEASE_FLAGS, SITE_RELEASE_FLAGS_SETTINGS_KEY } from '../modules/release-flags/registry';
+import { invalidateSiteReleaseValues } from '../modules/release-flags/service';
+import { lockFeatureChanges } from '../modules/feature-catalog/change-service';
 import type { EnvironmentLimits } from './environments/limits';
+import { FormError } from '../modules/forms/errors';
+import { assertPublishable, FormService, type FormCapabilities } from '../modules/forms/service';
 import { serializeConfig } from './config-serialize';
 import {
   buildConfigDiff,
@@ -55,6 +62,21 @@ export interface ConfigImportServiceDeps {
   environmentLimits?: EnvironmentLimits;
   /** Instance env (Worker bindings / process env): checks a captcha secret's site binding on write. */
   env?: Record<string, unknown>;
+  /** Whether the site's release flag `forms` is on. Off (the default): forms in the manifest are reported, not applied. */
+  forms?: boolean;
+  /** What an active form may rely on here; omitted = neither encryption nor a challenge. */
+  formCapabilities?: FormCapabilities;
+  /**
+   * A signed-in person imports. Otherwise (the default) a flag only a person
+   * may switch on keeps the value the site has.
+   */
+  humanPrincipal?: boolean;
+  /**
+   * That person signed in to LumiBase itself, not through an external issuer.
+   * Otherwise the settings of `HUMAN_ONLY_SETTINGS_KEYS` keep their values, as
+   * on the settings routes.
+   */
+  localHuman?: boolean;
 }
 
 export interface ConfigImportError {
@@ -63,9 +85,9 @@ export interface ConfigImportError {
   message: string;
 }
 
-/** A setting the manifest carried that an import never writes (reported, not applied). */
+/** Something the manifest carried, or a field of a setting, that this import did not write. */
 export interface ConfigImportWarning {
-  code: SettingWriteErrorCode;
+  code: SettingWriteErrorCode | 'FORMS_DISABLED' | 'SETTING_HUMAN_ONLY_FIELD';
   key: string;
   message: string;
 }
@@ -94,8 +116,8 @@ export class ConfigImportService {
    * Validate + diff without writing.
    *
    * `scope: 'schema'` restricts both sides of the diff to collections, fields
-   * and relations: webhooks and settings in the manifest are ignored, and the
-   * site's current webhooks and settings are neither compared nor deleted. The
+   * and relations: webhooks, settings and forms in the manifest are ignored, and the
+   * site's current webhooks, settings and forms are neither compared nor deleted. The
    * GitOps schema apply (#348) uses it so a repo file can never touch
    * webhook URLs or settings through the schema gate.
    */
@@ -104,8 +126,8 @@ export class ConfigImportService {
     if (!parsed.ok) {
       return { dryRun: true, valid: false, errors: parsed.errors, diff: null };
     }
-    const { manifest, warnings } = this.importable(restrictToScope(parsed.manifest, opts.scope));
-    if (manifest.version !== CONFIG_MANIFEST_VERSION) {
+    const importable = this.importable(restrictToScope(parsed.manifest, opts.scope));
+    if (importable.manifest.version !== CONFIG_MANIFEST_VERSION) {
       return {
         dryRun: true,
         valid: false,
@@ -114,13 +136,21 @@ export class ConfigImportService {
       };
     }
 
-    const exporter = new ConfigExportService({ db: this.deps.db, siteId: this.deps.siteId });
+    const exporter = new ConfigExportService({ db: this.deps.db, siteId: this.deps.siteId, forms: this.deps.forms });
     const currentState = withoutReservedSettings(await exporter.loadState());
+    const guarded = this.withoutLoosenings(importable.manifest, currentState.settings, opts.scope);
+    const { manifest } = guarded;
+    const warnings = [...importable.warnings, ...guarded.warnings];
     const existingCollections = new Set(currentState.collections.map((c) => c.name));
 
     const integrity = validateManifestIntegrity(manifest, existingCollections);
     if (integrity.length > 0) {
       return { dryRun: true, valid: false, errors: integrity, diff: null };
+    }
+
+    const formErrors = this.unpublishableForms(manifest);
+    if (formErrors.length > 0) {
+      return { dryRun: true, valid: false, errors: formErrors, diff: null };
     }
 
     const current = serializeConfig(currentState, opts.scope === 'schema' ? { scope: 'schema' } : {});
@@ -168,6 +198,7 @@ export class ConfigImportService {
     } else {
       await run(this.deps.db);
     }
+    if (manifest.settings.length > 0 || mode === 'replace-all') await invalidateSiteReleaseValues(this.deps.cache, this.deps.siteId);
 
     return {
       dryRun: false,
@@ -186,16 +217,21 @@ export class ConfigImportService {
   /** The body that runs inside the outer transaction. */
   private async applyWithin(
     tx: Database,
-    manifest: ConfigManifest,
+    incoming: ConfigManifest,
     mode: ApplyMode,
     scope: ImportScope,
   ): Promise<void> {
+    // The values that decide whether an import loosens a gate must not change under it.
+    if (!(this.deps.humanPrincipal && this.deps.localHuman) && incoming.settings.some((s) => HUMAN_ONLY_SETTINGS.has(s.key))) {
+      await lockFeatureChanges(tx, this.deps.siteId);
+    }
     const schema = new SchemaService({ db: tx, siteId: this.deps.siteId });
 
     // Current state inside the tx, for merge-union + replace deletion decisions.
-    const exporter = new ConfigExportService({ db: tx, siteId: this.deps.siteId });
+    const exporter = new ConfigExportService({ db: tx, siteId: this.deps.siteId, forms: this.deps.forms });
     // Platform-owned keys are invisible to import: never written, never deleted.
     const currentState = withoutReservedSettings(await exporter.loadState());
+    const { manifest } = this.withoutLoosenings(incoming, currentState.settings, scope);
     const existingCollectionNames = new Set(currentState.collections.map((c) => c.name));
 
     const managedScopes = manifest.managedScopes ? new Set(manifest.managedScopes) : null;
@@ -274,6 +310,7 @@ export class ConfigImportService {
 
       // 4. Settings (upsert by key; delete per mode).
       await this.applySettings(tx, manifest, currentState.settings, mode, managedScopes);
+      await this.applyForms(tx, manifest, mode);
     }
 
     // 5. replace-all / replace-managed (in scope): delete collections absent
@@ -298,6 +335,37 @@ export class ConfigImportService {
         }
       }
     }
+  }
+
+  private get formCapabilities(): FormCapabilities {
+    return this.deps.formCapabilities ?? { encryption: false, challenge: false };
+  }
+
+  /** Active forms this deployment could not run, reported before anything is written. */
+  private unpublishableForms(manifest: ConfigManifest): ConfigImportError[] {
+    return (manifest.forms ?? []).flatMap((form, i) => {
+      try {
+        assertPublishable({ ...form, settings: { ...form.settings, notifyEmails: [] } }, this.formCapabilities);
+        return [];
+      } catch (err) {
+        if (err instanceof FormError) return [{ code: err.code, path: `forms[${i}]`, message: err.message }];
+        throw err;
+      }
+    });
+  }
+
+  /** Upsert by key. The recipients set on this instance are kept. */
+  private async applyForms(tx: Database, manifest: ConfigManifest, mode: ApplyMode): Promise<void> {
+    if (!manifest.forms) return;
+    const svc = new FormService({ db: tx, siteId: this.deps.siteId, capabilities: this.formCapabilities });
+    const current = new Map((await svc.list()).map((f) => [f.key, f.id]));
+    for (const form of manifest.forms) {
+      const id = current.get(form.key);
+      if (id) await svc.update(id, form);
+      else await svc.create({ ...form, settings: { ...form.settings, notifyEmails: [] } });
+      current.delete(form.key);
+    }
+    if (mode === 'replace-all') for (const id of current.values()) await svc.remove(id);
   }
 
   private async applyWebhooks(
@@ -363,7 +431,45 @@ export class ConfigImportService {
         throw err;
       }
     });
-    return { manifest: settings.length === manifest.settings.length ? manifest : { ...manifest, settings }, warnings };
+    const { forms, ...rest } = manifest;
+    const ignored = forms !== undefined && !this.deps.forms;
+    if (ignored) warnings.push({ code: 'FORMS_DISABLED', key: 'forms', message: 'Forms are switched off for this site. The forms of this manifest were not imported.' });
+    const allowed = ignored ? rest : manifest;
+    return { manifest: settings.length === manifest.settings.length ? allowed : { ...allowed, settings }, warnings };
+  }
+
+  /** What only a person may switch on, or only a person signed in to LumiBase may write, keeps the value the site has. */
+  private withoutLoosenings(
+    manifest: ConfigManifest,
+    current: ReadonlyArray<{ key: string; value?: unknown; scope?: string | null }>,
+    scope: ImportScope | undefined,
+  ): { manifest: ConfigManifest; warnings: ConfigImportWarning[] } {
+    const { humanPrincipal = false, localHuman = false } = this.deps;
+    if ((humanPrincipal && localHuman) || scope === 'schema') return { manifest, warnings: [] };
+    const isKept = (key: string) => !localHuman && HUMAN_ONLY_SETTINGS_KEYS.has(key);
+    const stored = new Map(current.map((s) => [s.key, s.value]));
+    const warnings: ConfigImportWarning[] = [];
+    const settings = manifest.settings.filter((s) => !isKept(s.key)).map((setting) => {
+      if (humanPrincipal) return setting;
+      const { value, kept } = withoutLoosenings(setting.key, stored.get(setting.key), setting.value, RELEASE_FLAGS);
+      if (kept.length === 0) return setting;
+      warnings.push({
+        code: 'SETTING_HUMAN_ONLY_FIELD',
+        key: setting.key,
+        message: `Only a signed-in person may switch on ${kept.join(', ')}. The site keeps its value.`,
+      });
+      return { ...setting, value: value as typeof setting.value };
+    });
+    // Carried over as stored, so that `replace-all` does not delete them either.
+    for (const { key, value, scope: storedScope } of current) {
+      if (isKept(key)) settings.push({ key, value, scope: storedScope === 'module' ? 'module' : 'site' });
+    }
+    for (const { key, value } of manifest.settings) {
+      if (isKept(key) && stableStringify(value) !== stableStringify(stored.get(key))) {
+        warnings.push({ code: 'SETTING_HUMAN_ONLY_FIELD', key, message: `Only a person signed in to LumiBase may change ${key}. The site keeps its value.` });
+      }
+    }
+    return { manifest: { ...manifest, settings }, warnings };
   }
 
   private async applySettings(
@@ -404,6 +510,11 @@ export class ConfigImportService {
   }
 }
 
+/** Settings keys that hold a flag only a person may switch on. */
+const HUMAN_ONLY_SETTINGS = new Set(
+  [...RELEASE_FLAGS.values()].filter((def) => def.humanOnly).map((def) => def.siteSetting?.key ?? SITE_RELEASE_FLAGS_SETTINGS_KEY),
+);
+
 // ── pure helpers ─────────────────────────────────────────────────────────────
 
 export type ImportScope = 'all' | 'schema';
@@ -415,7 +526,8 @@ export interface ImportScopeOptions {
 
 function restrictToScope(manifest: ConfigManifest, scope: ImportScope | undefined): ConfigManifest {
   if (scope !== 'schema') return manifest;
-  return { ...manifest, webhooks: [], settings: [] };
+  const { forms: _forms, ...rest } = manifest;
+  return { ...rest, webhooks: [], settings: [] };
 }
 
 function withoutReservedSettings<T extends { settings: Array<{ key: string }> }>(state: T): T {
@@ -423,8 +535,8 @@ function withoutReservedSettings<T extends { settings: Array<{ key: string }> }>
 }
 
 function sumStatus(diff: ConfigDiff, status: 'create' | 'update' | 'delete'): number {
-  return [diff.collections, diff.fields, diff.relations, diff.webhooks, diff.settings].reduce(
-    (acc, r) => acc + r[status],
+  return [diff.collections, diff.fields, diff.relations, diff.webhooks, diff.settings, diff.forms].reduce(
+    (acc, r) => acc + (r?.[status] ?? 0),
     0,
   );
 }

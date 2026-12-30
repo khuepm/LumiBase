@@ -1,13 +1,13 @@
 ---
-version: 16
-lastUpdated: 2026-12-20T08:38:47.562Z
+version: 18
+lastUpdated: 2026-12-25T08:02:40.846Z
 sourceLang: vi
 translatedFrom: vi
-sourceHash: c48d37c15304ac49
+sourceHash: f7ca8e908fab044e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-20T08:38:47.562Z
-codeVerifiedHash: c48d37c15304ac49
+codeVerified: 2026-12-25T08:02:40.846Z
+codeVerifiedHash: f7ca8e908fab044e
 codeVerifiedClaims: 50
 ---
 
@@ -205,6 +205,8 @@ There are three ways to translate content:
 | `POST` | `/api/v1/translations` | Create one string. |
 | `PATCH` | `/api/v1/translations/:id` | Change one string. |
 | `DELETE` | `/api/v1/translations/:id` | Delete one string. |
+
+Reading and exporting need Studio access. Writing also needs the policy permission `lumibase_translation_memory` for the action: `create` for `POST`, `update` for `PATCH`, `delete` for `DELETE`, and both `create` and `update` for bulk and import. Site admins have it. The same permission covers translation memory, so a role that may write one may write the other; Studio labels it “Translation memory and interface strings”.
 
 The namespace is `ui`, `field` or `content`. Every string has a `status`: `missing`, `machine`, `draft`, `review` or `approved`.
 

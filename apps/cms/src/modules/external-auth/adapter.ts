@@ -87,6 +87,9 @@ function toTrustedIssuer(row: typeof authExternalIssuers.$inferSelect): TrustedI
 export async function tryExternalJwt(c: Context<AppEnv>, token: string): Promise<VerifyOutcome> {
   const db = c.get('db');
   const siteId = c.get('siteId');
+  // Issuers are trusted per site: a request that addresses none (the
+  // organization plane) has no issuer to ask, so the token is nobody's here.
+  if (!siteId) return { kind: 'skip' };
   // Defensive: auth middleware must keep working (fail-closed per-token, not
   // crash) if the runtime middleware has not populated the context.
   const cache = c.get('runtime')?.cache;

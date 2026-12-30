@@ -1,4 +1,6 @@
+import { approvalDeciderFromAuth } from '../services/governed-capabilities';
 import { resolveSiteAdminAccess } from '../services/site-admin-access';
+import { admitsAgentScopedRequest } from '../services/agent-scoped-credential';
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { isFrontendAudience } from '../services/auth/token-audience';
@@ -34,6 +36,8 @@ export const CONTROL_PLANE_PATHS = [
   '/api/v1/policies',
   '/api/v1/roles',
   '/api/v1/settings',
+  // Feature catalog: switches and config of every feature; the router also requires a site admin.
+  '/api/v1/system/feature-catalog',
   // In-app upgrade (#898); the router also requires the bootstrap admin.
   '/api/v1/system/upgrade',
   '/api/v1/teams',
@@ -53,7 +57,11 @@ export const withControlPlaneAccessGuard = (): MiddlewareHandler<AppEnv> => asyn
   if (isAdminPrincipal(auth)) return next();
   if (hasSiteAdminAccess(auth, c.get('access'))) return next();
   if ((auth?.apiKey?.scope === 'organization' || auth?.userId) && (await resolveSiteAdminAccess(c)).allowed) return next();
+  if (await admitsAgentScopedRequest(c)) return next();
   if (auth && isSelfIntrospection(c.req.method, c.req.path)) return next();
+  // A person acting for themselves: no API key, OAuth client, frontend session
+  // or impersonation, any of which an agent could be holding.
+  if (approvalDeciderFromAuth(auth).kind === 'human' && isRequesterQuestionRoute(c.req.method, c.req.path)) return next();
 
   await auditSecurityGuardDenied(c, 'control_plane_access_denied', {
     path: c.req.path,
@@ -96,6 +104,18 @@ export function isControlPlanePath(path: string, prefixes: readonly string[] = C
  */
 export function isSelfIntrospection(method: string, path: string): boolean {
   return method === 'GET' && (path === '/api/v1/permissions/me' || path === '/api/v1/permissions/me/');
+}
+
+/**
+ * The two routes on which the person who started a run reads and answers a
+ * question it asked them (B207). Being let through grants nothing: both handlers
+ * check that the caller is that person (`questionAnswerer` in `routes/agent.ts`).
+ */
+export function isRequesterQuestionRoute(method: string, path: string): boolean {
+  return (
+    (method === 'GET' && /^\/api\/v1\/agent\/questions\/[^/]+\/?$/.test(path)) ||
+    (method === 'POST' && /^\/api\/v1\/agent\/questions\/[^/]+\/answer\/?$/.test(path))
+  );
 }
 
 /**

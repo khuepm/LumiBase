@@ -80,6 +80,7 @@ function apiKeySnapshot(row: typeof apiKeys.$inferSelect): Record<string, unknow
     rotatedAt: row.rotatedAt?.toISOString() ?? null,
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     metadata: row.metadata,
+    agentScope: row.agentScope ?? null,
   };
 }
 
@@ -477,6 +478,7 @@ export const withAuth = (): MiddlewareHandler<AppEnv> => async (c, next) => {
         externalId: ext.externalId,
         email: ext.email,
         roles: ext.roleIds,
+        externalIssuer: String(ext.payload.iss ?? '') || 'unknown',
         // Never the payload verbatim: LumiBase-reserved markers (`dev`,
         // `isBootstrap`, `tfaVerified`, …) are dropped so an external issuer
         // cannot assert them. See `external-auth/principal-raw.ts`.

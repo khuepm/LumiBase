@@ -32,6 +32,8 @@ function fakeDb(): Database {
   const fluent = {
     from: () => fluent,
     where: () => fluent,
+    leftJoin: () => fluent,
+    $dynamic: () => fluent,
     orderBy: () => Promise.resolve(sequence[i++] ?? []),
     then: (resolve: (v: unknown) => void, reject: (r?: unknown) => void) =>
       Promise.resolve(sequence[i++] ?? []).then(resolve, reject),
