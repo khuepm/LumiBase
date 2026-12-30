@@ -15,16 +15,32 @@
  * SQL file. If the database has applied rows whose hashes do not exist in the
  * local journal, the database was migrated from a history this checkout no
  * longer contains.
+ *
+ * One such database is healthy: the one a newer release has already migrated.
+ * It holds this build's whole history plus later migrations, which is what an
+ * old pod restarted during a rolling upgrade, or an app rolled back to its
+ * previous version, finds. `classifyHistory` tells the two apart.
  */
 
 export interface LocalMigrationLike {
   tag: string;
   hash: string;
+  /** Journal `when`. Without it an unknown applied row is never "ahead". */
+  when?: number;
 }
 
 export interface AppliedMigrationLike {
   hash: string;
+  /** `created_at` as a number: the journal `when` Drizzle recorded. */
+  createdAt?: number;
 }
+
+export type HistoryState =
+  /** Every applied migration is bundled (fresh and not-yet-current databases included). */
+  | { kind: 'in-sync' }
+  /** This build's whole history is applied, followed by `aheadBy` newer migrations. */
+  | { kind: 'database-ahead'; aheadBy: number; lastLocalTag: string }
+  | ({ kind: 'foreign' } & HistoryMismatch);
 
 export interface HistoryMismatch {
   /** Number of applied migrations recorded in the database. */
@@ -34,28 +50,65 @@ export interface HistoryMismatch {
 }
 
 /**
- * Returns a mismatch descriptor when the database carries applied migrations
- * that are absent from the local journal, or `null` when the histories agree
- * (fresh database, or every applied hash maps to a bundled migration).
+ * Compare the applied migrations with the bundled journal.
+ *
+ * `database-ahead` needs all of: an applied hash this build does not bundle,
+ * every bundled hash applied, and every unknown row newer than the last
+ * bundled migration. Anything else unknown is `foreign`: diverged branches
+ * (something bundled is missing), a pre-squash history or an edited migration
+ * file (an unknown row at or before the last bundled one).
+ */
+export function classifyHistory(
+  local: readonly LocalMigrationLike[],
+  applied: readonly AppliedMigrationLike[],
+): HistoryState {
+  const localHashes = new Set(local.map((migration) => migration.hash));
+  const unknown = applied.filter((migration) => !localHashes.has(migration.hash));
+  if (unknown.length === 0) {
+    return { kind: 'in-sync' };
+  }
+
+  const appliedHashes = new Set(applied.map((migration) => migration.hash));
+  const last = local.at(-1);
+  const lastWhen = last?.when;
+  if (
+    last &&
+    lastWhen !== undefined &&
+    local.every((migration) => appliedHashes.has(migration.hash)) &&
+    unknown.every((migration) => migration.createdAt !== undefined && migration.createdAt > lastWhen)
+  ) {
+    return { kind: 'database-ahead', aheadBy: unknown.length, lastLocalTag: last.tag };
+  }
+
+  return {
+    kind: 'foreign',
+    appliedCount: applied.length,
+    unknownHashes: unknown.map((migration) => migration.hash),
+  };
+}
+
+/**
+ * Returns a mismatch descriptor when the database carries a foreign migration
+ * history, or `null` when it is safe to run this build's migrator (fresh
+ * database, every applied hash bundled, or a database that is simply ahead).
  */
 export function detectHistoryMismatch(
   local: readonly LocalMigrationLike[],
   applied: readonly AppliedMigrationLike[],
 ): HistoryMismatch | null {
-  if (applied.length === 0) {
-    return null;
-  }
+  const state = classifyHistory(local, applied);
+  return state.kind === 'foreign'
+    ? { appliedCount: state.appliedCount, unknownHashes: state.unknownHashes }
+    : null;
+}
 
-  const localHashes = new Set(local.map((migration) => migration.hash));
-  const unknownHashes = applied
-    .map((migration) => migration.hash)
-    .filter((hash) => !localHashes.has(hash));
-
-  if (unknownHashes.length === 0) {
-    return null;
-  }
-
-  return { appliedCount: applied.length, unknownHashes };
+/** What the runner prints instead of applying when the database is ahead. */
+export function formatDatabaseAhead(state: { aheadBy: number; lastLocalTag: string }): string {
+  return (
+    `[migrate] Database is ahead of this build by ${state.aheadBy} migration(s) ` +
+    `(this build ends at ${state.lastLocalTag}). Nothing to apply. ` +
+    'This is expected during a rolling upgrade or an app rollback.'
+  );
 }
 
 /** Human-readable refusal message for a detected mismatch. */
