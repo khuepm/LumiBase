@@ -107,6 +107,7 @@
   },
   "createApiKey": {
     "properties": [
+      "agentScope",
       "description",
       "expiresAt",
       "metadata",
@@ -477,6 +478,15 @@
     "properties": [],
     "required": []
   },
+  "getAgentRun": {
+    "properties": [
+      "includeResult",
+      "runId"
+    ],
+    "required": [
+      "runId"
+    ]
+  },
   "getApprovalPolicy": {
     "properties": [],
     "required": []
@@ -579,6 +589,16 @@
     "required": [
       "email"
     ]
+  },
+  "listAgentRuns": {
+    "properties": [
+      "cursor",
+      "goalId",
+      "limit",
+      "status",
+      "stopReason"
+    ],
+    "required": []
   },
   "listApiKeys": {
     "properties": [],

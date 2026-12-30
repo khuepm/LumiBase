@@ -1139,6 +1139,8 @@ export interface ApiKeyResource {
   publishable: boolean;
   /** Origins the key may be used from in a browser. Empty = no constraint. */
   allowedOrigins: string[];
+  /** The external agent this key belongs to; null for an ordinary key. Fixed when the key is created. */
+  agentScope: string | null;
   createdAt: string;
   roles: Array<{ roleId: string; priority: number }>;
   policies: Array<{ policyId: string; priority: number }>;
@@ -1153,6 +1155,8 @@ export interface ApiKeyCreateInput {
   publishable?: boolean;
   /** Browser origins the key may be used from. Empty/omitted = no constraint. */
   allowedOrigins?: string[];
+  /** Bind the key to one external agent. Refused while the site has `agent-runs.scoped-credentials` off. */
+  agentScope?: string;
 }
 
 export interface ApiKeyRotateInput {
