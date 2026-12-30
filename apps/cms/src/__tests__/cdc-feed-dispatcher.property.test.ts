@@ -420,6 +420,42 @@ describe('Change Feed dispatcher: lanes of one site', () => {
     await pass;
   });
 
+  it('failing lanes take turns, so one that has recovered does not wait for the ones that stay down', async () => {
+    const down = ['down_1', 'down_2'];
+    const store = new InMemorySubscriptionDispatchStore(
+      [...down, 'recovered'].map((id) => makeSub({ id, consecutiveFailures: 1 })),
+    );
+    let nowMs = NOW_MS;
+    const limiter = new SiteLaneLimiter(SITE_LANE_CONCURRENCY, SITE_FAILING_LANE_CONCURRENCY, SITE_LANE_LEASE_MS, () => nowMs);
+    const delivered: string[] = [];
+    const pass = () =>
+      new CdcDispatcher({
+        eventStore: new InMemoryCdcEventStore([makeEvent(NOW_MS - 60_000)]),
+        subscriptions: store,
+        deliveryLog: new InMemoryDeliveryLog(),
+        senders: {
+          webhook: {
+            deliver: async (sub) => {
+              // Asynchronous, so both failing slots are taken before either is given back.
+              await new Promise((resolve) => setTimeout(resolve, 1));
+              if (down.includes(sub.id)) return { ok: false, httpStatus: 500, errorMessage: 'boom' };
+              delivered.push(sub.id);
+              return { ok: true, httpStatus: 200, errorMessage: null };
+            },
+          },
+        },
+        laneLimiter: limiter,
+        sleep: async () => undefined,
+        now: () => new Date(NOW_MS),
+      }).dispatchSite('site_A');
+
+    await pass();
+    expect(delivered).toEqual([]); // both failing slots went to the ones that are down
+    nowMs += 30_000;
+    await pass();
+    expect(delivered).toEqual(['recovered']);
+  });
+
   it('a slot whose lane never came back is free again when its lease runs out', () => {
     let nowMs = 0;
     const limiter = new SiteLaneLimiter(SITE_LANE_CONCURRENCY, SITE_FAILING_LANE_CONCURRENCY, SITE_LANE_LEASE_MS, () => nowMs);

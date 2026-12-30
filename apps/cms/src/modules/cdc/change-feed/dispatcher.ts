@@ -89,6 +89,8 @@ export const SITE_LANE_LEASE_MS = 6 * 60_000;
 const LANE_LOCK_TTL_S = SITE_LANE_LEASE_MS / 1_000;
 /** How long a subscription that just failed is treated as failing by this process. */
 const SUSPECT_MS = 10 * 60_000;
+/** How long the turn of a failing lane is remembered once there are many of them. */
+const FAILING_TURN_MEMORY_MS = 60 * 60_000;
 
 interface LaneLease {
   siteId: string;
@@ -117,6 +119,8 @@ export interface LanePermit {
 export class SiteLaneLimiter {
   private readonly leases = new Set<LaneLease>();
   private readonly suspects = new Map<string, number>();
+  /** When each failing lane last got a slot; entries expire with the suspects. */
+  private readonly failingTurns = new Map<string, number>();
 
   constructor(
     private readonly limit = SITE_LANE_CONCURRENCY,
@@ -156,6 +160,20 @@ export class SiteLaneLimiter {
     return false;
   }
 
+  /** When the subscription last held a failing slot in this process; 0 when it did not. */
+  lastFailingTurn(siteId: string, subscriptionId: string): number {
+    return this.failingTurns.get(`${siteId}:${subscriptionId}`) ?? 0;
+  }
+
+  private noteFailingTurn(siteId: string, subscriptionId: string): void {
+    if (this.failingTurns.size >= 10_000) {
+      const oldest = this.now() - FAILING_TURN_MEMORY_MS;
+      for (const [key, at] of this.failingTurns) if (at <= oldest) this.failingTurns.delete(key);
+      if (this.failingTurns.size >= 10_000) this.failingTurns.clear();
+    }
+    this.failingTurns.set(`${siteId}:${subscriptionId}`, this.now());
+  }
+
   /**
    * Takes a slot for the lane, or returns null when its site has none free or
    * the subscription already has a lane in this process.
@@ -167,6 +185,7 @@ export class SiteLaneLimiter {
     if (failing && used.failing >= this.failingLimit) return null;
     const lease: LaneLease = { siteId, subscriptionId, failing, expiresAtMs: this.now() + this.leaseMs };
     this.leases.add(lease);
+    if (failing) this.noteFailingTurn(siteId, subscriptionId);
     return {
       renew: () => {
         // An expired lease was given away; taking it back could exceed the limit.
@@ -184,6 +203,7 @@ export class SiteLaneLimiter {
         if (lease.failing) return true;
         if (this.count(siteId).failing >= this.failingLimit) return false;
         lease.failing = true;
+        this.noteFailingTurn(siteId, subscriptionId);
         return true;
       },
       release: () => {
@@ -332,7 +352,11 @@ export class CdcDispatcher {
     const limiter = this.deps.laneLimiter ?? processLaneLimiter;
     const failing = (sub: DispatchableSubscription) =>
       sub.consecutiveFailures > 0 || limiter.isSuspect(siteId, sub.id);
-    const queue = [...subs].sort((a, b) => Number(failing(a)) - Number(failing(b)));
+    // Failing lanes take turns, the one that waited longest first. In a fixed
+    // order the same two consumers that stay down would take both failing slots
+    // pass after pass, and one that has recovered would wait until they are dead.
+    const turn = (sub: DispatchableSubscription) => (failing(sub) ? limiter.lastFailingTurn(siteId, sub.id) : 0);
+    const queue = [...subs].sort((a, b) => Number(failing(a)) - Number(failing(b)) || turn(a) - turn(b));
     const next = (): { sub: DispatchableSubscription; permit: LanePermit } | null => {
       for (let sub = queue.shift(); sub !== undefined; sub = queue.shift()) {
         const permit = limiter.tryAcquire(siteId, sub.id, failing(sub));
