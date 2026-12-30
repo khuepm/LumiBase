@@ -319,7 +319,7 @@ function ChangeDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-title`}
-        className="max-h-full w-full max-w-lg space-y-4 overflow-y-auto rounded-xl border bg-background p-6 shadow-lg"
+        className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-xl border bg-background p-6 shadow-lg"
         onClick={(event) => event.stopPropagation()}
         onSubmit={onSubmit}
       >

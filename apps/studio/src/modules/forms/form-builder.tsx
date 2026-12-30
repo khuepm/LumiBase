@@ -85,7 +85,7 @@ export function FormBuilder({ form, canEdit, canDelete, onDeleted, t }: { form: 
   const s = draft.settings;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]">
       <fieldset disabled={!canEdit} className="min-w-0 space-y-6">
         {!canEdit ? <p className="text-sm text-muted-foreground">{t('build.readOnly')}</p> : null}
         <div className="grid gap-3 sm:grid-cols-3">

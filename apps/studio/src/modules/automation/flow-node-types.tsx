@@ -90,7 +90,7 @@ export function ConditionNode({ data, selected }: { data: any; selected?: boolea
         aria-label="error edge"
         className="w-2.5 h-2.5 bg-slate-500"
       />
-      <span className="absolute bottom-1 left-1/2 ml-2 text-[8px] font-bold text-slate-500">ERROR</span>
+      <span className="absolute text-[8px] font-bold text-slate-500" style={{ bottom: 4, left: 'calc(50% + 8px)' }}>ERROR</span>
     </div>
   );
 }
