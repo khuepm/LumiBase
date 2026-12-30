@@ -61,21 +61,60 @@ interface ExtensionDetail extends PublishedExtension {
   publisherKeyId: string;
 }
 
+/** An approved row of `GET /marketplace/submissions`. */
+interface ApprovedSubmission {
+  id: string;
+  name: string;
+  version: string;
+  marketplaceSlug: string | null;
+  publisher: string | null;
+  bundleSha256: string | null;
+  publishedAt: string | null;
+}
+
 /**
  * Publish dialog (studio-ops-ui task 3; Req 3): completes the publish loop
- * in the UI — pick a registered extension, attach slug + signing material,
+ * in the UI — pick an approved submission, attach slug + signing material,
  * POST /marketplace/publish. Signature fields are pass-through: signing
  * happens offline with the publisher key; this form only carries the result.
  */
-function PublishDialog({
-  extensions,
-  onClose,
-}: {
-  extensions: Array<{ id: string; name: string }>;
-  onClose: () => void;
-}) {
+/** Pages of approved submissions the Publish dialog reads (100 rows each). */
+const PUBLISH_MAX_PAGES = 10;
+
+function PublishDialog({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   const client = getApiClient();
   const qc = useQueryClient();
+  // Publishing acts on rows of the shared catalog, never on the copies
+  // installed on this site (the API answers 404 for those).
+  const approvedQuery = useQuery({
+    queryKey: ['marketplace-submissions', 'approved'],
+    // The list is paged (100 rows at most per request): read every page, up to
+    // a bound, so a row past the first page can still be picked.
+    queryFn: async () => {
+      const rows: ApprovedSubmission[] = [];
+      let total = 0;
+      for (let page = 1; page <= PUBLISH_MAX_PAGES; page += 1) {
+        const res = await client.rawRequest<ApprovedSubmission[]>(
+          `/api/v1/marketplace/submissions?status=approved&published=false&perPage=100&page=${page}`,
+        );
+        rows.push(...res.data);
+        const meta = res.meta as { total?: number; totalPages?: number } | undefined;
+        total = meta?.total ?? rows.length;
+        if (res.data.length === 0 || page >= (meta?.totalPages ?? 1)) break;
+      }
+      return { rows, total };
+    },
+  });
+  const candidates = (approvedQuery.data?.rows ?? []).filter((ext) => !ext.publishedAt);
+  const notListed = Math.max(0, (approvedQuery.data?.total ?? 0) - (approvedQuery.data?.rows.length ?? 0));
+  // Never an empty dropdown (AGENTS.md, UI rules): while there is nothing to
+  // pick, the select is disabled and says why.
+  const emptyOption = approvedQuery.isPending
+    ? t('marketplace_publish_loading', 'Loading…')
+    : candidates.length === 0
+      ? t('marketplace_publish_no_item', 'No item')
+      : null;
   const [form, setForm] = useState({
     extensionId: '',
     marketplaceSlug: '',
@@ -95,6 +134,7 @@ function PublishDialog({
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['marketplace-extensions'] });
+      qc.invalidateQueries({ queryKey: ['marketplace-submissions'] });
       onClose();
     },
   });
@@ -103,6 +143,19 @@ function PublishDialog({
     (key: keyof typeof form) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
       setForm((prev) => ({ ...prev, [key]: e.target.value }));
+
+  const pick = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const ext = candidates.find((row) => row.id === e.target.value);
+    setForm((prev) => ({
+      ...prev,
+      extensionId: ext?.id ?? '',
+      marketplaceSlug: ext?.marketplaceSlug ?? '',
+      publisher: ext?.publisher ?? '',
+      bundleSha256: ext?.bundleSha256 ?? '',
+    }));
+  };
+
+  const slugLocked = Boolean(candidates.find((row) => row.id === form.extensionId)?.marketplaceSlug);
 
   const valid =
     form.extensionId &&
@@ -129,22 +182,53 @@ function PublishDialog({
           <span className="mb-1 block text-muted-foreground">Extension *</span>
           <select
             value={form.extensionId}
-            onChange={set('extensionId')}
+            onChange={pick}
             aria-label="Extension to publish"
-            className="w-full rounded-md border bg-background px-2 py-1.5"
+            aria-describedby="publish-extension-hint"
+            disabled={emptyOption !== null}
+            className="w-full rounded-md border bg-background px-2 py-1.5 disabled:opacity-60"
           >
-            <option value="">choose…</option>
-            {extensions.map((ext) => (
-              <option key={ext.id} value={ext.id}>
-                {ext.name}
+            {emptyOption !== null ? (
+              <option value="" disabled>
+                {emptyOption}
               </option>
-            ))}
+            ) : (
+              <>
+                <option value="">choose…</option>
+                {candidates.map((ext) => (
+                  <option key={ext.id} value={ext.id}>
+                    {`${ext.name} ${ext.version}`}
+                  </option>
+                ))}
+              </>
+            )}
           </select>
         </label>
+        {approvedQuery.isError && (
+          <p role="alert" className="text-xs text-destructive">
+            {approvedQuery.error instanceof Error ? approvedQuery.error.message : 'Could not load submissions.'}
+          </p>
+        )}
+        <div id="publish-extension-hint">
+          {approvedQuery.isSuccess && candidates.length === 0 && (
+            <p className="text-xs text-muted-foreground">
+              {t(
+                'marketplace_no_approved_how',
+                'No approved submissions are waiting to be published. Send one with "Submit extension", then approve it with POST /api/v1/marketplace/submissions/:id/review. Studio has no review screen yet.',
+              )}
+            </p>
+          )}
+          {notListed > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {t('marketplace_publish_not_listed', '{{count}} more approved submissions are not listed here. Publish or reject some to reach them.', { count: notListed })}
+            </p>
+          )}
+        </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="text-xs">
             <span className="mb-1 block text-muted-foreground">Marketplace slug *</span>
-            <input value={form.marketplaceSlug} onChange={set('marketplaceSlug')} placeholder="my-extension" className="w-full rounded-md border bg-background px-2 py-1.5 font-mono" />
+            {/* A submission is published under the slug it was submitted with: the API refuses another. */}
+            <input value={form.marketplaceSlug} onChange={set('marketplaceSlug')} readOnly={slugLocked} aria-readonly={slugLocked} placeholder="my-extension" className="w-full rounded-md border bg-background px-2 py-1.5 font-mono read-only:bg-muted read-only:text-muted-foreground" />
           </label>
           <label className="text-xs">
             <span className="mb-1 block text-muted-foreground">Publisher *</span>
@@ -442,13 +526,7 @@ export function MarketplacePage() {
       {submitting && <SubmitDialog onClose={() => setSubmitting(false)} />}
 
       {publishing && (
-        <PublishDialog
-          extensions={installed.map((ext) => ({
-            id: (ext as { id: string }).id,
-            name: (ext as { name: string }).name,
-          }))}
-          onClose={() => setPublishing(false)}
-        />
+        <PublishDialog onClose={() => setPublishing(false)} />
       )}
 
       {/* Filter and Search Bar */}

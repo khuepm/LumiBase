@@ -330,6 +330,17 @@ jobs:
       - name: Organization backfill and RLS regression gate
         run: pnpm --filter @lumibase/database exec vitest --run src/__tests__/organizations-migration.integration.test.ts
 
+      # Migration 0095 as a non-superuser owner under forced RLS: duplicate
+      # installed copies removed and kept recoverable, then the unique index.
+      # The suite skips itself without DATABASE_URL, so the two greps fail the
+      # step unless its first case ran and nothing was skipped.
+      - name: Extension dedupe migration (forced RLS, non-superuser owner)
+        run: |
+          set -o pipefail
+          pnpm --filter @lumibase/database exec vitest --run --reporter=verbose src/__tests__/extensions-site-slug-unique-migration.integration.test.ts | tee /tmp/ext-dedupe.log
+          grep -q "removes duplicates as a non-superuser owner under forced RLS" /tmp/ext-dedupe.log
+          ! grep -Eq "skipped|↓" /tmp/ext-dedupe.log
+
       # Two real migrator processes on a fresh database (and an N-1 → N
       # upgrade with the read-only `wait` gate): the advisory lock must make
       # them apply once and both exit 0. Each case creates its own database.
