@@ -100,6 +100,7 @@ export const ADMIN_CHANGE_AUDIT_PREFIXES = [
 export const ADMIN_CHANGE_AUDIT_EXCLUSIONS: Readonly<Record<string, string>> = {
   '/api/v1/dashboard':
     'Per-user Studio home layouts are personal preferences; the site-default layout routes audit themselves (`dashboard_default_set` / `dashboard_default_cleared`).',
+  '/api/v1/push': 'A person’s own browser subscriptions and a test message to them; stores no configuration.',
   '/api/v1/realtime': 'Mints short-lived subscription tickets; stores no configuration.',
   '/api/v1/system/upgrade':
     'Instance-wide, not site-scoped; the upgrade routes audit each request themselves at instance scope (`system.upgrade_requested` / `system.upgrade_request_failed`).',
