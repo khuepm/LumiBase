@@ -1,13 +1,13 @@
 ---
-version: 56
-lastUpdated: 2026-12-27T17:33:46.301Z
+version: 59
+lastUpdated: 2026-12-30T21:20:58.195Z
 sourceLang: en
 translatedFrom: en
-sourceHash: a87f8c6d12c19466
+sourceHash: 8f0fc795ef2a4851
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-27T17:33:46.301Z
-codeVerifiedHash: a87f8c6d12c19466
+codeVerified: 2026-12-30T21:20:58.195Z
+codeVerifiedHash: 8f0fc795ef2a4851
 codeVerifiedClaims: 22
 ---
 
@@ -197,7 +197,7 @@ Compiled schema phơi ra các system field được sinh tự động, bên cạ
 | `version` | integer, default 0 | Bộ đếm optimistic concurrency: tăng sau mỗi lần ghi làm đổi nội dung item (data, status, pin, xoá mềm kể cả cascade trong cây, crypto-shred, di chuyển item trong cây, đổi tên field làm chuyển giá trị sang key mới); rebase path của con cháu, đánh số lại sort của anh em và worker xoay khoá chỉ mã hoá lại thì không tăng. Được trả làm `ETag` của item; `If-Match` so sánh với nó. |
 | `sort` | integer |
 | `userCreated`, `userUpdated` | text FK users |
-| `publishAt`, `unpublishAt` | timestamp nullable | Khung thời gian scheduling (Req 7); worker reconcile đổi status, delivery filter theo khung này. |
+| `publishAt`, `unpublishAt` | timestamp nullable | Khung thời gian scheduling (Req 7); worker reconcile đổi status, delivery filter theo khung này. Đặt chúng cần quyền ghi `status`; trong collection có editorial workflow chỉ item đã duyệt mới được xuất bản, và item đến hạn còn chờ duyệt trả `publishBlockedReason`. |
 | `editorialState` | text nullable | Trạng thái human review (Req 9): `draft`/`in_review`/`approved`/`published`/`rejected`. Khác với veto-window của AI. |
 | `firstPublishedAt` | timestamp nullable | Lần xuất bản đầu tiên (#687, migration 0037). Gán một lần, xuất bản lại không làm đổi. |
 | `publishedAt` | timestamp nullable | Lần xuất bản gần nhất (#687). Giữ nguyên khi item bị gỡ xuất bản. |
@@ -215,7 +215,7 @@ Primary key `(siteId, id)`. Index: `(siteId, collectionId, status)`, GIN trên `
 - `PATCH ?saveRevision=false` không ghi revision (#693); `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` của collection cho phép lượt quét `revision-retention` mỗi giờ xoá dòng cũ (không bao giờ xoá revision mới nhất của một item, revision đang staged, revision được release ghim hay revision của agent).
 
 ### `releases` (Content Releases)
-- Một bundle publish xuyên collection. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdAt`, `updatedAt`.
+- Một bundle publish xuyên collection. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdByPrincipal jsonb`, `scheduledByPrincipal jsonb` (migration 0097: người dùng hoặc API key đứng sau mỗi thao tác; scheduler xuất bản với quyền hiện tại của principal đó, `NULL` nghĩa là không thể), `createdAt`, `updatedAt`.
 - Index: `releases_site_status_idx (siteId, status)`, `releases_publish_due_idx (siteId, status, publishAt)` (đối xứng với `items.publishDueIdx` cho vòng quét của scheduler).
 
 ### `release_items` (Content Releases)
@@ -537,7 +537,7 @@ Xem [features/firebase-sync.md](./features/firebase-sync.md). Migration: `0000_l
 
 | Bảng | Mục đích |
 |---|---|
-| `lumibase_cdc_change_events` | Outbox transactional chỉ-ghi-thêm: một row cho mỗi mutation đã commit (`resource` `item`/`collection`/`field`/`setting` — mặc định `item`, migration `0008`; `collection`, `item_id`, `operation`, `payload` đã mask, `changed_fields`, actor/source, `occurred_at` — độ chính xác mili giây, cùng đơn vị với cursor của feed, migration `0092`; mặc định `lumibase_cdc_event_time()`, giờ UTC lúc ghi, migration `0094`). `type` của envelope là `<plural-resource>.<operation>`. Thứ tự feed = keyset `(occurred_at, id)`; `id` có `COLLATE "C"`. Index `(site_id, occurred_at, id)` và `(site_id, collection, occurred_at, id)`. |
+| `lumibase_cdc_change_events` | Outbox transactional chỉ-ghi-thêm: một row cho mỗi mutation đã commit (`resource` `item`/`collection`/`field`/`setting` — mặc định `item`, migration `0008`; `collection`, `item_id`, `operation`, `payload` đã mask, `changed_fields`, actor/source, `occurred_at` — độ chính xác mili giây, cùng đơn vị với cursor của feed, migration `0092`; không có default của cột: trigger insert `lumibase_cdc_stamp_event` đóng dấu giờ UTC lúc ghi và giữ lock theo site mà feed reader chờ, còn trigger deferred `lumibase_cdc_restamp_event` giữ commit lock và đóng dấu lại lúc commit cho transaction cũ hơn 30 giây, migration `0095`). `type` của envelope là `<plural-resource>.<operation>`. Thứ tự feed = keyset `(occurred_at, id)`; `id` có `COLLATE "C"`. Index `(site_id, occurred_at, id)` và `(site_id, collection, occurred_at, id)`. |
 | `lumibase_cdc_subscriptions` | Registry consumer + checkpoint (`cursor_occurred_at` + `cursor_id`), kind `pull`/`webhook`/`extension`, status `active`/`paused`/`dead`/`stale`, filters, `consecutive_failures`. Unique `(site_id, name)`. |
 | `lumibase_cdc_deliveries` | Log chỉ-ghi-thêm cho từng lần thử gửi theo batch (attempt, status, http status, error message có giới hạn độ dài, duration). Được prune theo cùng cửa sổ retention với outbox. |
 | `lumibase_cdc_pruned` | Event mới nhất mà retention đã xoá, một row cho mỗi site (`site_id` PK, `occurred_at`, `event_id`). Quyết định một cursor cũ có bỏ lỡ gì không (410). Migration `0094`. |

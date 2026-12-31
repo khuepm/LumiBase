@@ -59,7 +59,10 @@
  * ── Rate limit FIRST, then validate, then service (Req 14.8) ─────────────
  *
  * Both endpoints share ONE 3-requests/IP/hour budget (Req 14.8 — combined
- * across `/recover` AND `/forgot-path`). The shared {@link
+ * across `/recover` AND `/forgot-path`; an IPv6 client counts by its /64, and
+ * clients with no resolvable address share a per-minute budget instead, see
+ * `rate-limit.ts`). The recovery mail is bounded separately, per admin and
+ * not per caller, inside the service. The shared {@link
  * checkRecoveryRateLimit} is consulted FIRST on every request — before
  * body parsing or any DB work — so an attacker can't burn cycles or
  * probe behind a denied request, and a single IP can't double its budget
@@ -95,15 +98,11 @@
  * per-request Drizzle client, honouring a test-only
  * `recoveryServiceOverride` on the context (mirrors the
  * `setupServiceOverride` convention in `setup/routes.ts`) so the handlers
- * are unit-testable without Postgres. The service defaults its unlock /
- * recovery token stores to the process-shared in-memory instances and
- * its email sender to the no-op {@link NoopRecoveryEmailSender}; per
- * design §12.3 / §4.8, `forgot-path` returns a generic 200 regardless of
- * whether a real email channel is configured, so the default no-op sender
- * is correct for now. Wiring a real sender backed by
- * `EmailChannelFactory.fromEnv(c.env)` plus a recovery-email template is
- * a follow-up (tracked with the StepRecovery / Studio recovery pages,
- * task 10.8) and does NOT change this route's observable contract.
+ * are unit-testable without Postgres. The service defaults its unlock
+ * token store to the process-shared in-memory instance. The
+ * email sender is {@link recoveryEmailSender} when the instance has an
+ * email transport, and the no-op one otherwise; per design §12.3 / §4.8,
+ * `forgot-path` answers the same generic 200 either way.
  *
  * The client IP is resolved with {@link extractClientIp} from
  * `login-guard/ip-extract` (the Hono-context form) — deliberately the
@@ -131,11 +130,13 @@ import { withSystemDb } from '../../middleware/db';
 import { hashPassword, targetPasswordPolicy } from '../../services/auth/password';
 import { extractClientIp } from '../login-guard/ip-extract';
 import { AuditLogger } from '../audit/logger';
+import { recoveryEmailSender } from './email';
 import { RecoveryService } from './service';
 import {
   checkRecoveryRateLimit,
   recoveryRateLimitHeaders,
   RECOVERY_RATE_LIMIT_CODE,
+  takeRecoveryMail,
 } from './rate-limit';
 
 // ── input schemas ────────────────────────────────────────────────────────
@@ -174,10 +175,7 @@ const resetPasswordBodySchema = z.object({
  * convention documented in `setup/routes.ts`.
  *
  * The default service relies on its own constructor defaults for the
- * unlock / recovery token stores (process-shared in-memory) and the
- * email sender (no-op). Wiring a real `EmailChannelFactory.fromEnv`
- * sender is a follow-up (task 10.8) and does not change the route
- * contract — `forgot-path` returns a generic 200 either way.
+ * unlock / recovery token stores (process-shared in-memory).
  */
 function buildService(
   c: Context<AppEnv>,
@@ -192,6 +190,8 @@ function buildService(
   return new RecoveryService({
     db: c.get('db'),
     audit: new AuditLogger({ db: c.get('db') }),
+    recoveryEmailSender: recoveryEmailSender(c),
+    recoveryMailBudget: (userId) => takeRecoveryMail(c.get('runtime')?.rateLimiter, userId),
   });
 }
 
@@ -212,7 +212,7 @@ recoveryRouter.post('/recover', async (c) => {
   //    budget is SHARED with /forgot-path via the same module-level
   //    counter keyed by IP alone.
   const ip = extractClientIp(c);
-  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip);
+  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip, 'recover');
   if (!limit.allowed) {
     return c.json(
       { errors: [{ code: RECOVERY_RATE_LIMIT_CODE }] },
@@ -281,7 +281,7 @@ recoveryRouter.post('/forgot-path', async (c) => {
   // 1. Rate limit FIRST — shares the SAME 3/IP/hour budget as /recover
   //    (Req 14.8). Denied → 429 + Retry-After.
   const ip = extractClientIp(c);
-  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip);
+  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip, 'forgot-path');
   if (!limit.allowed) {
     return c.json(
       { errors: [{ code: RECOVERY_RATE_LIMIT_CODE }] },
@@ -334,7 +334,7 @@ recoveryRouter.post('/forgot-path', async (c) => {
 
 recoveryRouter.post('/reset-password', async (c) => {
   const ip = extractClientIp(c);
-  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip);
+  const limit = await checkRecoveryRateLimit(c.get('runtime')?.rateLimiter, ip, 'reset-password');
   if (!limit.allowed) {
     return c.json(
       { errors: [{ code: RECOVERY_RATE_LIMIT_CODE }] },

@@ -1,10 +1,11 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { collections, fields, items, releases, sites, type Database } from '@lumibase/database';
+import { collections, fields, items, releases, roles, sites, users, userSites, type Database } from '@lumibase/database';
 import { ItemService } from '../item-service';
 import { ReleaseService, sweepDueReleases, withinMaintenanceWindow } from '../release-service';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
+import { unlimitedCaller } from '../../__tests__/helpers/workflow-caller';
 
 /**
  * DB-backed tests for Content Releases (Req 1–9). Skips when DATABASE_URL is
@@ -15,6 +16,8 @@ import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpe
 
 const SITE = 'site_release_it';
 const COLLECTION = 'articles';
+/** Schedules the releases the sweep publishes. */
+const ADMIN = 'usr_release_it_admin';
 
 describe.skipIf(!hasDbIntegrationUrl)('ReleaseService — DB integration', () => {
   let db: Database;
@@ -27,11 +30,15 @@ describe.skipIf(!hasDbIntegrationUrl)('ReleaseService — DB integration', () =>
   afterAll(async () => {
     if (!db) return;
     await db.delete(sites).where(eq(sites.id, SITE)).catch(() => undefined);
+    await db.delete(users).where(eq(users.id, ADMIN)).catch(() => undefined);
   });
 
   beforeEach(async () => {
     await db.delete(sites).where(eq(sites.id, SITE));
     await db.insert(sites).values({ organizationId: sql`(SELECT id FROM lumibase_organizations WHERE slug = 'default')`, id: SITE, name: 'Release IT' });
+    await db.insert(users).values({ id: ADMIN, email: 'release-it-admin@x.dev', status: 'active' }).onConflictDoNothing();
+    const [role] = await db.insert(roles).values({ siteId: SITE, name: 'Admin', adminAccess: true, appAccess: true }).returning({ id: roles.id });
+    await db.insert(userSites).values({ userId: ADMIN, siteId: SITE, roleId: role!.id });
     const [coll] = await db
       .insert(collections)
       .values({ siteId: SITE, name: COLLECTION, label: 'Articles' })
@@ -51,7 +58,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ReleaseService — DB integration', () =>
   }
 
   it('creates a draft release, adds cross-collection items, publishes (Req 1, 2, 5, 7)', async () => {
-    const svc = new ReleaseService({ db, siteId: SITE });
+    const svc = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
     const release = await svc.create({ name: 'Spring launch' });
     expect(release!.status).toBe('draft');
 
@@ -77,7 +84,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ReleaseService — DB integration', () =>
   });
 
   it('rejects publishing an empty release and double-publish (Req 7.2, 7.3)', async () => {
-    const svc = new ReleaseService({ db, siteId: SITE });
+    const svc = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
     const release = await svc.create({ name: 'Empty' });
     await expect(svc.publish(release!.id)).rejects.toMatchObject({ code: 'EMPTY_RELEASE' });
 
@@ -88,7 +95,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ReleaseService — DB integration', () =>
   });
 
   it('best_effort records a per-item outcome and partially_failed on a deleted item (Req 5.3, 5.6)', async () => {
-    const svc = new ReleaseService({ db, siteId: SITE });
+    const svc = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
     const release = await svc.create({ name: 'Mixed', atomicityMode: 'best_effort' });
     const a = await makeItem('A');
     const b = await makeItem('B');
@@ -117,7 +124,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ReleaseService — DB integration', () =>
     const revs = await item.listRevisions(COLLECTION, id);
     expect(revs.length).toBeGreaterThan(0);
 
-    const svc = new ReleaseService({ db, siteId: SITE });
+    const svc = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
     const release = await svc.create({ name: 'Pin' });
     // Pin the oldest revision (its delta.after holds a snapshot).
     const pinned = revs[revs.length - 1]!;
@@ -129,7 +136,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ReleaseService — DB integration', () =>
   });
 
   it('scheduled sweep publishes due releases idempotently (Req 6)', async () => {
-    const svc = new ReleaseService({ db, siteId: SITE });
+    const svc = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
     const a = await makeItem('A');
     const release = await svc.create({ name: 'Scheduled' });
     await svc.patch(release!.id, { addItems: [{ collection: COLLECTION, itemId: a }] });
@@ -137,7 +144,11 @@ describe.skipIf(!hasDbIntegrationUrl)('ReleaseService — DB integration', () =>
     // future-only validation, which is a UI guard, not a sweep guard).
     await db
       .update(releases)
-      .set({ status: 'scheduled', publishAt: new Date(Date.now() - 60_000) })
+      .set({
+        status: 'scheduled',
+        publishAt: new Date(Date.now() - 60_000),
+        scheduledByPrincipal: { type: 'user', siteId: SITE, userId: ADMIN },
+      })
       .where(eq(releases.id, release!.id));
 
     const n1 = await sweepDueReleases({ db });
@@ -151,7 +162,7 @@ describe.skipIf(!hasDbIntegrationUrl)('ReleaseService — DB integration', () =>
   });
 
   it('deletes a release and cascades its items (Req 9)', async () => {
-    const svc = new ReleaseService({ db, siteId: SITE });
+    const svc = new ReleaseService({ db, siteId: SITE, caller: unlimitedCaller(db, SITE) });
     const a = await makeItem('A');
     const release = await svc.create({ name: 'ToDelete' });
     await svc.patch(release!.id, { addItems: [{ collection: COLLECTION, itemId: a }] });

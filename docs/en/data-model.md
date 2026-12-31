@@ -1,10 +1,10 @@
 ---
-version: 56
-lastUpdated: 2026-12-27T17:33:46.301Z
+version: 59
+lastUpdated: 2026-12-30T21:20:58.195Z
 sourceLang: en
-contentHash: a87f8c6d12c19466
-codeVerified: 2026-12-27T17:33:46.301Z
-codeVerifiedHash: a87f8c6d12c19466
+contentHash: 8f0fc795ef2a4851
+codeVerified: 2026-12-30T21:20:58.195Z
+codeVerifiedHash: 8f0fc795ef2a4851
 codeVerifiedClaims: 22
 ---
 
@@ -193,7 +193,7 @@ Compiled schemas expose generated system fields in addition to user-defined rows
 | `version` | integer, default 0 | Optimistic-concurrency counter: incremented by every write that changes the item's content (data, status, pins, soft delete including tree cascade, crypto-shred, moving the item in a tree, a field rename moving its value to the new key); descendant path rebases, sibling sort renumbering and key-rotation re-encryption leave it alone. Served as the item's `ETag`; `If-Match` compares against it. |
 | `sort` | integer |
 | `userCreated`, `userUpdated` | text FK users |
-| `publishAt`, `unpublishAt` | timestamp nullable | Scheduling window (Req 7); the reconcile worker flips status, delivery filters to the window. |
+| `publishAt`, `unpublishAt` | timestamp nullable | Scheduling window (Req 7); the reconcile worker flips status, delivery filters to the window. Setting them needs the right to write `status`; in an editorial-workflow collection only an approved item is published, and a due item that waits returns `publishBlockedReason`. |
 | `editorialState` | text nullable | Human review state (Req 9): `draft`/`in_review`/`approved`/`published`/`rejected`. Distinct from the AI veto-window. |
 | `firstPublishedAt` | timestamp nullable | First publish (#687, migration 0037). Set once, never moved by a re-publish. |
 | `publishedAt` | timestamp nullable | Most recent publish (#687). Kept when the item is unpublished. |
@@ -211,7 +211,7 @@ Primary key `(siteId, id)`. Indexes: `(siteId, collectionId, status)`, GIN on `d
 - A `PATCH ?saveRevision=false` writes no revision (#693); a collection's `meta.revisionRetention: { maxRevisions?, maxAgeDays? }` lets the hourly `revision-retention` sweep prune old rows (never an item's newest, staged, release-pinned or agent revisions).
 
 ### `releases` (Content Releases)
-- A cross-collection publish bundle. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdAt`, `updatedAt`.
+- A cross-collection publish bundle. `id`, `siteId`, `name`, `description`, `status` (`draft`|`scheduled`|`published`|`failed`|`partially_failed`), `atomicityMode` (`all_or_nothing`|`best_effort`), `publishAt`, `publishedAt`, `maintenanceWindow jsonb`, `statusReason`, `createdBy → users.id (set null)`, `createdByPrincipal jsonb`, `scheduledByPrincipal jsonb` (migration 0097: the user or API key behind each; the scheduler publishes with that principal's current rights, `NULL` means it cannot), `createdAt`, `updatedAt`.
 - Indexes: `releases_site_status_idx (siteId, status)`, `releases_publish_due_idx (siteId, status, publishAt)` (mirrors `items.publishDueIdx` for the scheduler sweep).
 
 ### `release_items` (Content Releases)
@@ -534,7 +534,7 @@ See [features/firebase-sync.md](./features/firebase-sync.md). Migration: `0000_l
 
 | Table | Purpose |
 |---|---|
-| `lumibase_cdc_change_events` | Append-only transactional outbox: one row per committed mutation (`resource` `item`/`collection`/`field`/`setting` — default `item`, migration `0008`; `collection`, `item_id`, `operation`, masked `payload`, `changed_fields`, actor/source, `occurred_at` — millisecond precision, the same unit as the feed cursor, migration `0092`; default `lumibase_cdc_event_time()`, UTC time of the write, migration `0094`). The envelope `type` is `<plural-resource>.<operation>`. Feed order = keyset `(occurred_at, id)`; `id` has `COLLATE "C"`. Indexes `(site_id, occurred_at, id)` and `(site_id, collection, occurred_at, id)`. |
+| `lumibase_cdc_change_events` | Append-only transactional outbox: one row per committed mutation (`resource` `item`/`collection`/`field`/`setting` — default `item`, migration `0008`; `collection`, `item_id`, `operation`, masked `payload`, `changed_fields`, actor/source, `occurred_at` — millisecond precision, the same unit as the feed cursor, migration `0092`; no column default: the insert trigger `lumibase_cdc_stamp_event` stamps the UTC time of the write and takes the per-site lock the feed reader waits for, and the deferred trigger `lumibase_cdc_restamp_event` takes the commit lock and stamps again at commit for a transaction older than 30 seconds, migration `0095`). The envelope `type` is `<plural-resource>.<operation>`. Feed order = keyset `(occurred_at, id)`; `id` has `COLLATE "C"`. Indexes `(site_id, occurred_at, id)` and `(site_id, collection, occurred_at, id)`. |
 | `lumibase_cdc_subscriptions` | Consumer registry + checkpoint (`cursor_occurred_at` + `cursor_id`), kind `pull`/`webhook`/`extension`, status `active`/`paused`/`dead`/`stale`, filters, `consecutive_failures`. Unique `(site_id, name)`. |
 | `lumibase_cdc_deliveries` | Append-only delivery-attempt log per batch (attempt, status, http status, bounded error message, duration). Pruned on the same retention window as the outbox. |
 | `lumibase_cdc_pruned` | Newest event retention has deleted, one row per site (`site_id` PK, `occurred_at`, `event_id`). Decides whether an old cursor missed something (410). Migration `0094`. |

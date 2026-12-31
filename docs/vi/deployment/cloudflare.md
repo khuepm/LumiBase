@@ -1,13 +1,13 @@
 ---
-version: 3
-lastUpdated: 2026-12-13T17:11:22.833Z
+version: 5
+lastUpdated: 2026-12-30T21:34:26.272Z
 sourceLang: en
 translatedFrom: en
-sourceHash: aa734125ee7fe3d5
+sourceHash: 816b27590504701e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-13T17:11:22.833Z
-codeVerifiedHash: aa734125ee7fe3d5
+codeVerified: 2026-12-30T21:34:26.272Z
+codeVerifiedHash: 816b27590504701e
 codeVerifiedClaims: 8
 ---
 
@@ -118,6 +118,10 @@ Job mở một phiên SSH tới một máy kết nối được PostgreSQL produ
 3. Nếu có, script ghi một bản `pg_dump` vào `BACKUP_DIR` (giữ `BACKUP_KEEP` bản mới nhất), chạy `apply`, rồi chạy preflight lần nữa để chắc không còn gì chờ áp.
 
 Bất kỳ bước nào lỗi thì job fail, và Worker không được deploy. Thông tin đăng nhập database nằm lại trên máy đó, trong `/etc/lumibase-migrate/env`; GitHub chỉ giữ khóa.
+
+### Chọn bản phát hành nào lên production
+
+Tag chỉ deploy CMS đang chạy khi repository variable `DEPLOY_PRODUCTION` là `true`. Khi không có, bản phát hành vẫn có GitHub Release, Docker image, Helm chart, các gói npm, trang docs, landing và marketplace, nhưng không chạy migration và không deploy Worker lẫn Studio. Đặt variable này trước khi push tag của bản cần lên production; job migration của bản đó áp dụng mọi migration mà các bản trước đã bỏ qua.
 
 ### Set it up
 

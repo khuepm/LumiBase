@@ -1,9 +1,10 @@
 import { patchSchema } from '../utils/patch-schema';
 import { translations, scopeSite } from '@lumibase/database';
 import { and, eq } from 'drizzle-orm';
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
+import { translationPermissionRefusal, type TranslationAction } from '../services/translation-access';
 import {
   TranslationImportError,
   bulkUpsertTranslations,
@@ -17,6 +18,18 @@ import {
 } from '../services/translation-strings';
 
 export const translationsRouter = new Hono<AppEnv>();
+
+/**
+ * Writing a string needs the permission that writing a translation memory entry
+ * needs: both are served as they are. Reading needs Studio access only.
+ */
+const mayWrite = (...actions: TranslationAction[]): MiddlewareHandler<AppEnv> => async (c, next) => {
+  for (const action of actions) {
+    const refusal = await translationPermissionRefusal(c, action);
+    if (refusal) return c.json({ errors: [{ code: 'FORBIDDEN', message: refusal }] }, 403);
+  }
+  return next();
+};
 
 translationsRouter.get('/', async (c) => {
   const siteId = c.get('siteId');
@@ -61,7 +74,7 @@ function importFailure(error: unknown) {
   return null;
 }
 
-translationsRouter.post('/bulk', async (c) => {
+translationsRouter.post('/bulk', mayWrite('create', 'update'), async (c) => {
   const parsed = translationBulkSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
     return c.json({ errors: [{ code: 'VALIDATION', message: 'Invalid translation strings', details: parsed.error.issues }] }, 400);
@@ -102,7 +115,7 @@ const importSchema = z.object({
   dryRun: z.boolean().optional(),
 });
 
-translationsRouter.post('/import', async (c) => {
+translationsRouter.post('/import', mayWrite('create', 'update'), async (c) => {
   const parsed = importSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
     return c.json({ errors: [{ code: 'VALIDATION', message: 'Expected { format: "json" | "csv", content }', details: parsed.error.issues }] }, 400);
@@ -145,7 +158,7 @@ const translationSchema = z.object({
   status: z.string().optional(),
 });
 
-translationsRouter.post('/', async (c) => {
+translationsRouter.post('/', mayWrite('create'), async (c) => {
   const siteId = c.get('siteId');
   const db = c.get('db');
   const body = await c.req.json();
@@ -166,7 +179,7 @@ translationsRouter.post('/', async (c) => {
   return c.json({ data: row });
 });
 
-translationsRouter.patch('/:id', async (c) => {
+translationsRouter.patch('/:id', mayWrite('update'), async (c) => {
   const id = c.req.param('id');
   const siteId = c.get('siteId');
   const db = c.get('db');
@@ -193,7 +206,7 @@ translationsRouter.patch('/:id', async (c) => {
   return c.json({ data: row });
 });
 
-translationsRouter.delete('/:id', async (c) => {
+translationsRouter.delete('/:id', mayWrite('delete'), async (c) => {
   const id = c.req.param('id');
   const siteId = c.get('siteId');
   const db = c.get('db');

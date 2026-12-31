@@ -22,7 +22,7 @@ import {
   type DispatcherDeps,
   type EnvelopeSender,
 } from '../dispatcher';
-import { CursorExpiredError, DrizzleCdcEventStore, FeedReader } from '../feed-reader';
+import { CursorExpiredError, DrizzleCdcEventStore, FeedReader, resetWatermarkCache } from '../feed-reader';
 import { OutboxWriter, type OutboxMutationInput } from '../outbox-writer';
 import { DrizzleRetentionStore, pruneChangeFeed, readRetentionDays } from '../retention';
 import { createCdcFeedRouter } from '../routes';
@@ -74,6 +74,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Change Feed delivery cases', () => {
   });
 
   beforeEach(async () => {
+    resetWatermarkCache();
     await db.delete(sites).where(inArray(sites.id, ALL));
     for (const id of ALL) {
       await db.insert(sites).values({
@@ -288,6 +289,40 @@ describe.skipIf(!hasDbIntegrationUrl)('Change Feed delivery cases', () => {
     await wait(2_400);
     await poll();
     expect(seen).toEqual(['still_open', 'began_first']);
+  });
+
+  it('TC37 an open transaction of one site does not hold back the feed of another site (Req 5.4, 7.2)', async () => {
+    await db.transaction(async (tx) => {
+      await writer(tx as unknown as Database, A).write(mutation('open_in_a'), SYSTEM, 'api');
+      await wait(50);
+      await writer(db, B).write(mutation('committed_in_b'), SYSTEM, 'api');
+      await wait(2_400); // longer than SAFETY_LAG_MS
+
+      const inB = await reader(db, B).read(null, {}, 100);
+      expect(inB.events.map((event) => event.itemId)).toEqual(['committed_in_b']);
+      // Site A still waits for its own transaction.
+      await writer(db, A).write(mutation('later_in_a'), SYSTEM, 'api');
+      await wait(2_400);
+      resetWatermarkCache();
+      expect((await reader(db, A).read(null, {}, 100)).events).toEqual([]);
+    });
+  });
+
+  it('TC38 a long transaction takes its feed locks once, not once per second (Req 2.2)', async () => {
+    await db.transaction(async (tx) => {
+      const outbox = writer(tx as unknown as Database);
+      await outbox.write(mutation('first'), SYSTEM, 'api');
+      await wait(1_100);
+      await outbox.write(mutation('second'), SYSTEM, 'api');
+      await wait(1_100);
+      await outbox.write(mutation('third'), SYSTEM, 'api');
+      const locks = (await tx.execute(sql`
+        SELECT count(*)::int AS n FROM pg_locks
+        WHERE locktype = 'advisory' AND objsubid = 2 AND pid = pg_backend_pid()
+      `)) as unknown as Array<{ n: number }>;
+      // Its site's write lock, and the one lock readers of the previous release look for.
+      expect(locks[0]!.n).toBe(2);
+    });
   });
 
   it('TC05 events of one item written in one transaction keep their order (Req 1.6, ordering)', async () => {

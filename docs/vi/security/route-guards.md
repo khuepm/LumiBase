@@ -1,13 +1,13 @@
 ---
-version: 9
-lastUpdated: 2026-12-03T22:14:53.461Z
+version: 10
+lastUpdated: 2026-12-30T21:21:02.965Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 016155f8d8fe25ba
+sourceHash: e0ab3efe37d66f4c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-03T22:14:53.461Z
-codeVerifiedHash: 016155f8d8fe25ba
+codeVerified: 2026-12-30T21:21:02.965Z
+codeVerifiedHash: e0ab3efe37d66f4c
 codeVerifiedClaims: 32
 ---
 
@@ -68,6 +68,15 @@ Mỗi lớp trả lời một câu hỏi, theo thứ tự:
 6. **Bề mặt có tác dụng xuất bản cần permission, không chỉ quyền vào Studio.**
    `/api/v1/pages` ghi các dòng mà deliver API phát công khai, nên nó kiểm
    `lumibase_pages::<action>` (#986) thay vì tin vào `appAccess`.
+7. **Route mới mặc định không trả lời ai.** Test
+   `route-authz-sweep.db.integration.test.ts` gọi mọi route đã mount với tư cách
+   member không có quyền, end user, và API key không có policy. Route trả lời một
+   trong số đó phải có trong `route-authz-allowlist.ts` kèm lý do. Hãy thêm kiểm
+   tra trước; chỉ ghi vào danh sách khi route mở có chủ ý. Dòng không còn đúng
+   cũng làm test đỏ.
+8. **Kiểm tra phụ thuộc vào row thì nằm trong service.** Editorial review và
+   release hỏi `content-workflow-caller.ts` về quyền của người gọi trên từng item,
+   nên scheduler, agent và route nhận cùng một câu trả lời.
 
 ## Các test tripwire
 

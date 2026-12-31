@@ -51,7 +51,8 @@ const DELIVERY_COLLECTIONS = ['lumibase_pages'] as const;
 const AI_COLLECTIONS = ['lumibase_ai_decisions'] as const;
 /**
  * Translation memory and machine translation (`/api/v1/tm`):
- * `lumibase_translation_memory` read / create / update / delete entries;
+ * `lumibase_translation_memory` read / create / update / delete entries, and
+ * create / update / delete interface strings (`/api/v1/translations`);
  * `lumibase_machine_translation` create = run a paid translation (it also
  * needs translation-memory read). Their own group: memory entries are
  * served verbatim as translations, and translating spends a paid provider.
@@ -85,7 +86,7 @@ const SYSTEM_LABELS: Record<string, string> = {
   lumibase_pages: 'Delivery pages (page builder)',
   lumibase_ai_decisions: 'AI decisions',
   lumibase_machine_translation: 'Machine translation (paid; create = translate)',
-  lumibase_translation_memory: 'Translation memory',
+  lumibase_translation_memory: 'Translation memory and interface strings',
   'lumibase_deploy:*': 'Deploy: every environment',
   'lumibase_deploy:preview': 'Deploy: preview',
   'lumibase_deploy:staging': 'Deploy: staging',
@@ -130,7 +131,7 @@ export const ACCESS_COLLECTION_GROUPS: Record<AccessCollectionGroupId, Omit<Acce
   translation: {
     id: 'translation',
     label: 'Translation',
-    hint: 'Translation memory entries (read/create/update/delete) and paid machine translation (create = translate; also needs memory read).',
+    hint: 'Translation memory entries (read/create/update/delete), interface strings (create/update/delete; reading them needs Studio access only) and paid machine translation (create = translate; also needs memory read).',
   },
   deploy: {
     id: 'deploy',

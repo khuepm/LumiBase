@@ -2,10 +2,12 @@ import type { Database } from '@lumibase/database';
 import type { SearchProvider } from '@lumibase/runtime';
 import { Hono } from 'hono';
 import * as fc from 'fast-check';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppEnv } from '../../env';
 import { maskSearchHit, searchRouter, unreadableSearchAttribute } from '../search';
+import { ItemService } from '../../services/item-service';
 import { PermissionService, type CompiledPermission } from '../../services/permission-service';
+import { SchemaService } from '../../services/schema-service';
 import { buildSearchDocument } from '../../services/search-document';
 
 /**
@@ -26,6 +28,15 @@ function perm(fields: string[], rule: CompiledPermission['rule'] = null): Compil
     sources: [{ policyId: 'p', policyName: 'P' }],
   };
 }
+
+/** Every hit's item exists and is readable. */
+const allReadable = () =>
+  vi.spyOn(ItemService.prototype, 'readableIds').mockImplementation(async (_collection, ids) => new Set(ids));
+
+/** No collection has an encrypted field. */
+beforeEach(() => {
+  vi.spyOn(SchemaService.prototype, 'getCompiled').mockImplementation(async (name) => ({ name, fields: [] }) as never);
+});
 
 function makeDb(rows: unknown[]): Database {
   const fluent = {
@@ -49,6 +60,7 @@ function makeSearch(hits: Array<Record<string, unknown>>, totalHits = hits.lengt
 function buildApp(search: SearchProvider, collectionRows: unknown[] = [{ name: 'articles' }]) {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
+    c.env = {} as never;
     c.set('siteId', 'site_1');
     c.set('auth', { userId: 'user-1', email: 'u@example.test', roles: [], raw: {} } as never);
     c.set('db', makeDb(collectionRows));
@@ -64,7 +76,7 @@ describe('search — hidden fields (#738)', () => {
 
   it('drops a hit whose _title was derived from a hidden field, and reports the visible count', async () => {
     vi.spyOn(PermissionService.prototype, 'canAccess').mockResolvedValue(perm(['*', '-title']));
-    vi.spyOn(PermissionService.prototype, 'matches').mockReturnValue(true);
+    allReadable();
     const hits = [
       buildSearchDocument('articles', 'a', { title: 'Confidential merger', summary: 'Public text' }),
       buildSearchDocument('articles', 'b', { summary: 'Only public' }),
@@ -91,7 +103,7 @@ describe('search — hidden fields (#738)', () => {
 
   it('a row rule alone also hides the engine total', async () => {
     vi.spyOn(PermissionService.prototype, 'canAccess').mockResolvedValue(perm(['*'], { owner: { _eq: '$CURRENT_USER' } }));
-    vi.spyOn(PermissionService.prototype, 'matches').mockReturnValueOnce(true).mockReturnValue(false);
+    vi.spyOn(ItemService.prototype, 'readableIds').mockResolvedValue(new Set(['a']));
     const hits = [buildSearchDocument('articles', 'a', { title: 'x' }), buildSearchDocument('articles', 'b', { title: 'y' })];
     const res = await buildApp(makeSearch(hits, 40)).request('/api/v1/search?q=x&collection=articles');
     const body = (await res.json()) as { meta: Record<string, unknown> };
@@ -118,7 +130,7 @@ describe('search — hidden fields (#738)', () => {
 
   it('allows readable / meta attributes with quoted values', async () => {
     vi.spyOn(PermissionService.prototype, 'canAccess').mockResolvedValue(perm(['title']));
-    vi.spyOn(PermissionService.prototype, 'matches').mockReturnValue(true);
+    allReadable();
     const search = makeSearch([]);
     const res = await buildApp(search).request(
       `/api/v1/search?q=x&collection=articles&filter=${encodeURIComponent('_collection = "articles" AND title = "a b"')}&sort=_updatedAt:desc`,
@@ -131,7 +143,7 @@ describe('search — hidden fields (#738)', () => {
     vi.spyOn(PermissionService.prototype, 'canAccess').mockImplementation(async (collection?: string) =>
       collection === 'articles' ? perm(['title']) : perm(['*']),
     );
-    vi.spyOn(PermissionService.prototype, 'matches').mockReturnValue(true);
+    allReadable();
     const search = makeSearch([]);
     const res = await buildApp(search, [{ name: 'articles' }, { name: 'pages' }]).request(
       `/api/v1/search?q=x&filter=${encodeURIComponent('secret = "x"')}`,

@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 12
-lastUpdated: 2026-12-23T15:13:22.394Z
+version: 13
+lastUpdated: 2026-12-30T21:21:02.682Z
 sourceLang: en
 translatedFrom: en
-sourceHash: ce56677ee253e638
+sourceHash: 38775c41b3290091
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-23T15:13:22.394Z
-codeVerifiedHash: ce56677ee253e638
+codeVerified: 2026-12-30T21:21:02.682Z
+codeVerifiedHash: 38775c41b3290091
 codeVerifiedClaims: 84
 ---
 
@@ -95,7 +95,14 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   (key theo IP đơn thuần, nên kẻ tấn công không thể nhân đôi ngân sách bằng cách
   chia đều qua hai path). Cửa sổ cố định; `Retry-After` giảm đơn điệu. Limiter này
   **in-memory theo từng process** (xem phần
-  [Khoảng trống](#khoảng-trống--khuyến-nghị)).
+  [Khoảng trống](#khoảng-trống--khuyến-nghị)). Client IPv6 được đếm theo /64 của
+  nó. Các client không xác định được địa chỉ dùng chung 1 request / 60 giây cho mỗi
+  endpoint thay cho một bucket theo giờ, nên một đợt request chỉ chặn admin thật
+  một phút. Ai cứ gửi đều một request mỗi phút tới cùng endpoint thì giữ admin đó
+  ở ngoài chừng nào họ còn gửi: không có gì phân biệt các client như vậy. Mail mà `/forgot-path` gửi có giới hạn riêng, không phụ thuộc
+  vào người gọi: `takeRecoveryMail` cho phép 3 mail cho mỗi bootstrap admin mỗi
+  ngày, chạy trước dòng audit và trước khi gửi, và không gửi gì khi limiter không
+  trả lời được hoặc chỉ đếm trong bộ nhớ của một instance. Mail chứa admin path và không chứa token.
 - **Brake cho setup** — bề mặt setup công khai (mount *trước* auth, chỉ truy cập
   được khi chưa khởi tạo) bị throttle theo IP trong
   `apps/cms/src/modules/setup/routes.ts`: `GET /setup/state` ở 60 req / 60 s, và

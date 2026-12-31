@@ -1,10 +1,10 @@
 ---
-version: 9
-lastUpdated: 2026-12-03T22:14:53.461Z
+version: 10
+lastUpdated: 2026-12-30T21:21:02.965Z
 sourceLang: en
-contentHash: 016155f8d8fe25ba
-codeVerified: 2026-12-03T22:14:53.461Z
-codeVerifiedHash: 016155f8d8fe25ba
+contentHash: e0ab3efe37d66f4c
+codeVerified: 2026-12-30T21:21:02.965Z
+codeVerifiedHash: e0ab3efe37d66f4c
 codeVerifiedClaims: 32
 ---
 
@@ -65,6 +65,15 @@ Each layer answers one question, in order:
 6. **A surface that publishes needs a permission, not just Studio access.**
    `/api/v1/pages` writes rows the deliver API serves publicly, so it checks
    `lumibase_pages::<action>` (#986) instead of trusting `appAccess`.
+7. **A new route answers nobody by default.** The test
+   `route-authz-sweep.db.integration.test.ts` calls every mounted route as a
+   member without permissions, as an end user and as an API key without a policy.
+   A route that answers one of them must be listed in `route-authz-allowlist.ts`
+   with the reason. Add the check first; list a route only when it is open on
+   purpose. A line that no longer holds also fails the test.
+8. **A check that depends on the row belongs in the service.** Editorial reviews
+   and releases ask `content-workflow-caller.ts` for the caller's rights on each
+   item, so a scheduler, an agent and a route get the same answer.
 
 ## Tripwire tests
 
