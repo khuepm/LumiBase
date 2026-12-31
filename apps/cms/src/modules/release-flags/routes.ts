@@ -24,6 +24,9 @@ import type { AppEnv } from '../../env';
 import { systemDbFor } from '../../middleware/db';
 import { isSiteAdmin, requireSiteAdmin } from '../../middleware/site-admin';
 import { AuditLogger } from '../audit/logger';
+import { featureActorFromAuth } from '../feature-catalog/change-service';
+import { FeatureCatalogError } from '../feature-catalog/errors';
+import { featureChangeServiceFor, featureErrorResponse } from '../feature-catalog/request';
 import { parseReleasePublicKeys } from './manifest';
 import { readPullHealth, recordAcceptedManifest } from './pull-status';
 import { releaseEnvFrom, releaseFlagStates } from './middleware';
@@ -32,9 +35,9 @@ import {
   acceptReleaseManifest,
   lastReleasePullStatus,
   loadAcceptedManifest,
+  loadSiteReleaseValues,
   manifestUrlAllowed,
   pullReleaseManifest,
-  saveSiteReleaseValues,
   trustedAcceptedManifest,
   writeReleaseAudit,
   type AcceptOutcome,
@@ -137,9 +140,17 @@ releaseFlagsRouter.put('/site', requireSiteAdmin(), async (c) => {
   }
   if (problems.length) return c.json({ errors: problems }, 400);
 
-  const siteId = c.get('siteId');
-  const stored = await saveSiteReleaseValues(c.get('db'), c.get('runtime')?.cache, siteId, parsed.data.flags);
-  await audit(c, 'release_flags.site_updated', { changes: parsed.data.flags });
+  let changed: boolean;
+  try {
+    const results = await featureChangeServiceFor(c).applyFlags(parsed.data.flags, { actor: featureActorFromAuth(c.get('auth')) });
+    changed = results.length > 0;
+  } catch (err) {
+    if (err instanceof FeatureCatalogError) return featureErrorResponse(c, err);
+    throw err;
+  }
+  if (changed) await audit(c, 'release_flags.site_updated', { changes: parsed.data.flags });
+  const values = await loadSiteReleaseValues(c.get('db'), c.get('runtime')?.cache, c.get('siteId'));
+  const stored = Object.fromEntries(Object.entries(values).filter(([, value]) => typeof value === 'boolean'));
   c.set('releaseFlags', undefined);
   const states = await releaseFlagStates(c);
   return c.json({

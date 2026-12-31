@@ -31,6 +31,15 @@ export function okText(text: string): CallToolResult {
   return { content: [{ type: 'text', text }] };
 }
 
+/** Handler of a tool that has no REST route to fall back on when the governed endpoint is unavailable. */
+export const harnessOnly = (tool: string) => async (): Promise<CallToolResult> =>
+  fail(
+    new Error(
+      `${tool} runs only through the governed harness (POST /api/v1/mcp), which is unavailable: ` +
+        'enable contentOs.mcp for this site.',
+    ),
+  );
+
 /** Wraps a thrown value as an MCP error result. */
 export function fail(err: unknown): CallToolResult {
   return { content: [{ type: 'text', text: `Error: ${formatError(err)}` }], isError: true };

@@ -708,6 +708,13 @@
       "when": 1799654400013,
       "tag": "0100_agent_run_contract",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1799654400014,
+      "tag": "0101_feature_changes",
+      "breakpoints": true
     }
   ]
 }

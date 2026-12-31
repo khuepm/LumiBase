@@ -1,0 +1,62 @@
+{
+  "title": "Features",
+  "intro": "What each feature of this site needs and does, whether it is on, and what was changed. Switching a feature off keeps its data.",
+  "loading": "Loading features…",
+  "error": "Could not load the features.",
+  "forbidden": "Only site admins can see this page.",
+  "on": "On",
+  "off": "Off",
+  "alwaysOn": "Always on",
+  "notSet": "not set",
+  "switches": "Switches",
+  "config": "Configuration",
+  "default": "default",
+  "humanOnly": "Only a person can change this",
+  "notReleased": "This deployment has not released it, so it cannot be switched on here.",
+  "notSiteToggle": "This is not a choice of the site.",
+  "enabledBy": {
+    "release": "follows the release",
+    "site": "chosen for this site",
+    "organization": "organization default",
+    "site-default": "site default"
+  },
+  "whenOff": "When off: {{effect}}",
+  "switchOn": "Switch on {{key}}",
+  "switchOff": "Switch off {{key}}",
+  "verify": "Check now",
+  "verifying": "Checking…",
+  "verifyOk": "No problems found.",
+  "verifyFailed": "The check could not be run.",
+  "severity": {
+    "blocker": "Blocker",
+    "warning": "Warning",
+    "info": "Note"
+  },
+  "history": "History",
+  "historyEmpty": "No changes yet.",
+  "historyError": "Could not load the history.",
+  "more": "Show older changes",
+  "kind": {
+    "change": "Change",
+    "rollback": "Rollback"
+  },
+  "by": {
+    "user": "by a person",
+    "api_key": "by an API key",
+    "agent": "proposed by the agent {{agent}}, approved by a person"
+  },
+  "rollback": "Undo",
+  "rollbackTitle": "Undo this change of {{feature}}?",
+  "rolledBack": "Undone",
+  "rollbackIntro": "These values go back to what they were before the change:",
+  "changeIntro": "This changes the feature for the whole site:",
+  "reason": "Reason",
+  "reasonHint": "Kept in the history. Do not write secrets here.",
+  "checking": "Checking the change…",
+  "blocked": "This change cannot be made:",
+  "review": "Before you confirm:",
+  "confirm": "Confirm",
+  "cancel": "Cancel",
+  "saving": "Saving…",
+  "saved": "Saved."
+}
