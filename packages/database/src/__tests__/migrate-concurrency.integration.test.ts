@@ -81,12 +81,12 @@ describe.skipIf(!url)('migration runner concurrency (real PostgreSQL)', () => {
   }
 
   /** Start two runners while the test holds the lock; release once both wait. */
-  async function racingPair(databaseUrl: string, env: Record<string, string> = {}) {
+  async function racingPair(databaseUrl: string, env: Record<string, string> = {}, secondEnv = env) {
     const holder = postgres(databaseUrl, { max: 1 });
     try {
       const rows = await holder<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(${MIGRATION_LOCK_KEY}::bigint) AS locked`;
       expect(rows[0]?.locked).toBe(true);
-      const runs = [runMigrator(databaseUrl, ['apply'], env), runMigrator(databaseUrl, ['apply'], env)];
+      const runs = [runMigrator(databaseUrl, ['apply'], env), runMigrator(databaseUrl, ['apply'], secondEnv)];
       await until(
         () => runs.every((r) => r.output().includes('Another migration runner holds the lock')),
         'both runners to queue on the lock',
@@ -158,19 +158,50 @@ describe.skipIf(!url)('migration runner concurrency (real PostgreSQL)', () => {
     // MIGRATE_TARGET cuts the bundled journal, as the previous release's image has it.
     const older = { MIGRATE_TARGET: PREVIOUS };
     const ahead = `Database is ahead of this build by 1 migration(s) (this build ends at ${PREVIOUS})`;
-    const [apply, preflight, version, wait] = [
+    const [apply, forced, preflight, version, wait] = [
       runMigrator(db, ['apply'], older),
+      // The bypass is for a foreign history; it must not turn "ahead" into an apply.
+      runMigrator(db, ['apply'], { ...older, FORCE_MIGRATE: 'true' }),
       runMigrator(db, ['preflight'], older),
       runMigrator(db, ['version'], older),
       runMigrator(db, ['wait', '--timeout', '5'], older),
     ];
-    for (const run of [apply, preflight, version, wait]) expect(await run.code, run.output()).toBe(0);
-    for (const run of [apply, preflight, version]) {
+    for (const run of [apply, forced, preflight, version, wait]) expect(await run.code, run.output()).toBe(0);
+    for (const run of [apply, forced, preflight, version]) {
       expect(run.output()).toContain(ahead);
       expect(run.output()).not.toContain('Drop and recreate');
     }
     expect(version.output()).toContain(`Current schema version: ahead of ${PREVIOUS}`);
     expect(await migrationRows(db)).toEqual(before);
+
+    // An edited old migration is foreign, also under a target below the schema.
+    const sql = postgres(db, { max: 1 });
+    try {
+      await sql`UPDATE drizzle.__drizzle_migrations SET hash = 'edited' WHERE created_at = ${journal.entries[0]!.when}`;
+    } finally {
+      await sql.end();
+    }
+    const edited = await migrationRows(db);
+    const refused = runMigrator(db, ['apply'], { ...older, FORCE_MIGRATE: '' });
+    expect(await refused.code, refused.output()).toBe(1);
+    expect(refused.output()).toContain('is not in the local journal');
+    expect(await migrationRows(db)).toEqual(edited);
+  }, 180_000);
+
+  it('a restarting old build and the new one at once: only the new one applies', async () => {
+    const db = await freshDatabase();
+    const first = runMigrator(db, ['apply'], { MIGRATE_TARGET: PREVIOUS });
+    expect(await first.code, first.output()).toBe(0);
+
+    const [old, current] = await racingPair(db, { MIGRATE_TARGET: PREVIOUS }, {});
+    expect(old!.code, old!.output).toBe(0);
+    // Either order is possible; the lock decides.
+    expect(old!.output).toMatch(/Nothing to apply: the schema is already current|Database is ahead of this build by 1 migration/);
+    expect(old!.output).not.toContain('is not in the local journal');
+    expect(current!.code, current!.output).toBe(0);
+    expect(current!.output).toContain('Applied 1 migration(s)');
+    const rows = await migrationRows(db);
+    expect(rows.map((r) => Number(r.created_at))).toEqual(journal.entries.map((e) => e.when));
   }, 180_000);
 
   it('a foreign history is still refused and left untouched', async () => {
@@ -190,6 +221,13 @@ describe.skipIf(!url)('migration runner concurrency (real PostgreSQL)', () => {
     const refused = runMigrator(db, ['apply'], { FORCE_MIGRATE: '' });
     expect(await refused.code).toBe(1);
     expect(refused.output()).toContain('is not in the local journal');
+    expect(await migrationRows(db)).toEqual(before);
+
+    // The documented bypass still goes on. The unknown row is the newest, so nothing is newer to apply.
+    const forced = runMigrator(db, ['apply'], { FORCE_MIGRATE: 'true' });
+    expect(await forced.code, forced.output()).toBe(0);
+    expect(forced.output()).toContain('FORCE_MIGRATE=true set — continuing anyway.');
+    expect(forced.output()).toContain('Nothing to apply');
     expect(await migrationRows(db)).toEqual(before);
   }, 180_000);
 });

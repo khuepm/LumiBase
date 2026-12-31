@@ -97,6 +97,11 @@ describe('classifyHistory', () => {
     expect(classifyHistory(HISTORY, edited).kind).toBe('foreign');
   });
 
+  it('is foreign when this build bundles no migration but the database has some', () => {
+    expect(classifyHistory([], ALL_APPLIED).kind).toBe('foreign');
+    expect(classifyHistory([], []).kind).toBe('in-sync');
+  });
+
   it('never guesses "ahead" without timestamps', () => {
     const withoutWhen = HISTORY.map(({ tag, hash }) => ({ tag, hash }));
     expect(classifyHistory(withoutWhen, [...ALL_APPLIED, row('h3', 400)]).kind).toBe('foreign');

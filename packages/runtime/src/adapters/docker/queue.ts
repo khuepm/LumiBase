@@ -69,6 +69,20 @@ export class BullMQProvider implements QueueProvider {
     };
   }
 
+  async ping(): Promise<boolean> {
+    return (await this.connection.ping()) === 'PONG';
+  }
+
+  /** Remove a queue nothing uses any more, with every job in it. */
+  async removeQueue(queueName: string): Promise<void> {
+    const queue = new Queue(queueName, { connection: this.connection as any });
+    try {
+      await queue.obliterate({ force: true });
+    } finally {
+      await queue.close();
+    }
+  }
+
   /**
    * Gracefully close all queues and workers.
    * Call this during application shutdown.

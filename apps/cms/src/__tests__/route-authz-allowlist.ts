@@ -264,6 +264,8 @@ export const OPEN_ROUTES: readonly OpenRoutes[] = [
       'The caller’s own rows: conversations, imports, layout, presets, preview tokens, subscriptions, votes. A site admin sees more.',
     who: ['member'],
     routes: [
+      'GET /api/v1/agent/questions/:id',
+      'POST /api/v1/agent/questions/:id/answer',
       'DELETE /api/v1/dashboard/layout',
       'GET /api/v1/dashboard/layout',
       'PUT /api/v1/dashboard/layout',

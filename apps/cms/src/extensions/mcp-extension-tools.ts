@@ -92,8 +92,6 @@ export interface SiteExtensionMcpDeps {
   db: Database;
   siteId: string;
   env?: Bindings | Record<string, unknown>;
-  /** Actor-scoped item access handed to the sandbox (the request's ItemService). */
-  dataAccess?: ExtensionActorDataAccess;
   loadModule?: ExtensionModuleLoader;
   timeoutMs?: number;
 }
@@ -159,9 +157,11 @@ function withAbortingTimeout<T>(work: () => Promise<T>, ms: number, label: strin
 
 function sandboxLoader(deps: SiteExtensionMcpDeps): ExtensionModuleLoader {
   const env = (deps.env ?? {}) as Record<string, unknown>;
-  const sandbox = new ExtensionSandbox(env, deps.db, deps.dataAccess);
-  return (row) =>
-    sandbox.load({
+  // One sandbox per call: a loaded module keeps the item access it was given.
+  // The harness binds that of the principal the call runs for; a call without
+  // one has no item access, and nothing here stands in for it.
+  return (row, itemAccess) =>
+    new ExtensionSandbox(env, deps.db, itemAccess).load({
       name: row.name,
       bundleUrl: row.bundleUrl,
       siteId: row.siteId,

@@ -75,6 +75,11 @@ export class CloudflareQueueProvider implements QueueProvider {
     return null;
   }
 
+  /** Queues has no status call: the producer bindings being there is all a Worker can tell. */
+  async ping(): Promise<boolean> {
+    return Object.keys(this.queues).length > 0;
+  }
+
   /**
    * Invoke the registered handler for a queue message.
    * Call this from your Worker's `queue()` export handler.

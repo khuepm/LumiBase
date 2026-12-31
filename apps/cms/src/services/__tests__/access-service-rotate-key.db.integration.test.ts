@@ -66,6 +66,17 @@ describe.skipIf(!hasDbIntegrationUrl)('AccessService.rotateApiKey', () => {
     }
   });
 
+  it('keeps the limits of an agent-scoped key, which stays revoked once revoked', async () => {
+    const { id } = await key(false);
+    const agentScope = 'runs';
+    await db.update(apiKeys).set({ agentScope }).where(eq(apiKeys.id, id));
+    const service = new AccessService({ db, siteId: SITE });
+    await service.rotateApiKey(id);
+    expect((await stored(id)).agentScope).toBe(agentScope);
+    await service.revokeApiKey(id);
+    await expect(service.rotateApiKey(id)).rejects.toThrow('API_KEY_REVOKED');
+  });
+
   it('rotates an expired key', async () => {
     const { id } = await key(false);
     await db.update(apiKeys).set({ expiresAt: new Date(0) }).where(eq(apiKeys.id, id));
