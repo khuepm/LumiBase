@@ -35,6 +35,8 @@ email.missing; // variables the template used but you did not pass
   use the same variables.
 - `text` is `bodyText` when the template has one; otherwise it is derived from
   the rendered HTML, so every email has a `text/plain` part.
+- Each source is substituted once. A value that itself contains `{{x}}` stays
+  literal text; it never expands into another variable.
 
 **Subjects and `bodyText`.** `{{ name }}` HTML-escapes in the subject and in an
 explicit `bodyText` too, although both are plain text. Until that changes, use

@@ -52,9 +52,9 @@ const DOUBLE_RE = /\{\{\s*([\w.]+)\s*\}\}/g;
 /**
  * Render a template (optionally wrapped in a layout) against `vars`.
  *
- * The `content` slot in the layout is filled with the rendered template body
- * *before* the layout itself is substituted, so a layout may also reference
- * shared variables (e.g. `{{siteName}}`) from the same `vars` map.
+ * The layout is substituted against the same `vars` map, so it may reference
+ * shared variables (e.g. `{{siteName}}`); the rendered template body then fills
+ * its `content` slot. Each source is substituted exactly once.
  */
 export function renderTemplate(
   template: RenderTemplateInput,
@@ -68,11 +68,13 @@ export function renderTemplate(
 
   let html: string;
   if (layout) {
-    // Inject the rendered body into the layout's content slot first, then
-    // substitute the layout's own variables. `{{content}}` is treated as raw
-    // (the body is already escaped/trusted at this point).
-    const composed = layout.html.replace(/\{\{\{?\s*content\s*\}?\}\}/g, () => renderedBody);
-    html = substitute(composed, vars, missing);
+    // Substitute the layout's own variables first (`substitute` leaves the
+    // content slot alone), then inject the rendered body. The body goes in
+    // last and is never substituted again: a variable VALUE that contains
+    // `{{x}}` or `{{{x}}}` must stay literal text, not expand into another
+    // variable (unescaped, for the triple form).
+    const shell = substitute(layout.html, vars, missing);
+    html = shell.replace(/\{\{\{?\s*content\s*\}?\}\}/g, () => renderedBody);
   } else {
     html = renderedBody;
   }
