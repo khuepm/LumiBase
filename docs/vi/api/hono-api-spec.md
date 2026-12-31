@@ -662,6 +662,9 @@ CRUD quản trị cho các nhà phát hành tin tưởng (chỉ admin):
 ```
 
 > Cho việc truy cập server-to-server dài hạn, hãy tạo một API key (`POST /api/v1/api-keys`, tiền tố token `lbk_`) thay vì dùng token đăng nhập. Key tạo mà không có `expiresAt` sẽ hết hạn sau `API_KEY_DEFAULT_TTL_DAYS` (mặc định 90); gửi `"expiresAt": null` để có key không bao giờ hết hạn (#994). `POST /api/v1/api-keys/:id/rotate` thay token của một key còn dùng hoặc đã hết hạn; key đã thu hồi thì vẫn bị thu hồi (`409 API_KEY_REVOKED`), hãy tạo key mới. `GET /api/v1/api-keys/unused?days=90` liệt kê các key còn hiệu lực nhưng không được dùng trong số ngày đó, hoặc chưa từng được dùng — đó là những key cần xem lại và thu hồi.
+> `agentScope` gắn key mới với một agent bên ngoài, chỉ gửi được agent goal và đọc run
+> của chính nó, khi `agent-runs.scoped-credentials` đang bật (nếu không thì `400
+> VALIDATION`). Xem [hợp đồng agent run](../features/agent-run-contract.md).
 
 ---
 

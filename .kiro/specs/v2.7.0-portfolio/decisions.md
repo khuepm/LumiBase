@@ -56,3 +56,7 @@ Thứ tự tích hợp: E02 slice 1 (`humanOnly`) → E06 → E02 → E03 → E0
 | `0097_flow_revisions_mail_sends` | `0098_flow_revisions_mail_sends` |
 | `0098_release_principals` | `0099_release_principals` |
 | `0099_agent_approvals_expiry_idx` (commit 4d86eb4c4) | `0100_agent_approvals_expiry_idx` |
+
+**Số cuối cùng, ngày 2026-12-31:** v2.7.0 đã phát hành với `0094`–`0097` (`0097_release_principals` là của E21). Phần còn lại
+ship trong v2.8.0 với số: `0098_agent_approvals_expiry_idx`, `0099_flow_revisions_mail_sends`, `0100_agent_run_contract`,
+`0101_feature_changes`. Hai bảng trên chỉ còn giá trị tra cứu cho các spec viết trước ngày này. Forms chưa có số (PR #1353).
