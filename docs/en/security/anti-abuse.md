@@ -1,10 +1,10 @@
 ---
-version: 13
-lastUpdated: 2026-12-30T21:21:02.682Z
+version: 14
+lastUpdated: 2026-12-31T08:17:01.274Z
 sourceLang: en
-contentHash: 38775c41b3290091
-codeVerified: 2026-12-30T21:21:02.682Z
-codeVerifiedHash: 38775c41b3290091
+contentHash: 77eaf5a9388f593f
+codeVerified: 2026-12-31T08:17:01.274Z
+codeVerifiedHash: 77eaf5a9388f593f
 codeVerifiedClaims: 84
 ---
 
@@ -258,6 +258,9 @@ response.
 private/loopback/metadata targets; whitelist protocols; reject embedded
 credentials.
 
+- The guard is the `@lumibase/ssrf-guard` npm package (`packages/ssrf-guard`):
+  no dependencies, usable outside LumiBase. The CMS imports it through
+  `apps/cms/src/services/ssrf-guard.ts`.
 - `apps/cms/src/services/ssrf-guard.ts` exposes `validateOutboundUrl()` (sync,
   literal-string checks), `resolveAndValidateOutboundUrl()` (adds DNS
   resolution), and the `guardedFetch()` wrapper. It blocks `localhost`/

@@ -29,8 +29,9 @@ try {
 - `localhost` (with or without a trailing dot) and loopback addresses.
 - Private, reserved and link-local IP literals, including IPv6 forms that
   embed an IPv4 address.
-- Cloud metadata endpoints (`169.254.169.254`, `100.100.100.200`,
-  `metadata.google.internal`). The operator allowlist never lifts these.
+- Cloud metadata endpoints of AWS, GCP, Azure, Oracle and Alibaba Cloud, over
+  IPv4 and IPv6 (`169.254.169.254`, `fd00:ec2::254`,
+  `metadata.google.internal`, …). The operator allowlist never lifts these.
 - A redirect to any of the above: `guardedFetch` follows redirects by hand (at
   most `maxRedirects`, default 5), validates each hop, and drops
   `Authorization`, `Cookie` and `Proxy-Authorization` on a cross-origin hop.

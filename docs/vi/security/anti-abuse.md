@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 13
-lastUpdated: 2026-12-30T21:21:02.682Z
+version: 14
+lastUpdated: 2026-12-31T08:17:01.274Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 38775c41b3290091
+sourceHash: 77eaf5a9388f593f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:21:02.682Z
-codeVerifiedHash: 38775c41b3290091
+codeVerified: 2026-12-31T08:17:01.274Z
+codeVerifiedHash: 77eaf5a9388f593f
 codeVerifiedClaims: 84
 ---
 
@@ -256,6 +256,9 @@ lập trong database để một `.where()` bị thiếu không làm rò rỉ d�
 **Best practice:** validate mọi URL outbound do người dùng cung cấp; chặn target
 private/loopback/metadata; whitelist protocol; từ chối credential nhúng.
 
+- Guard này là package npm `@lumibase/ssrf-guard` (`packages/ssrf-guard`):
+  không có dependency, dùng được ngoài LumiBase. CMS import nó qua
+  `apps/cms/src/services/ssrf-guard.ts`.
 - `apps/cms/src/services/ssrf-guard.ts` cung cấp `validateOutboundUrl()` và wrapper
   `guardedFetch()`. Nó chặn `localhost`/`.localhost`, dải RFC 1918 / link-local /
   loopback, endpoint metadata cloud (`169.254.169.254`, `169.254.170.2`,
