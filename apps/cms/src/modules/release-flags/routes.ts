@@ -117,6 +117,7 @@ releaseFlagsRouter.get('/', async (c) => {
       siteDefault: def.siteDefault,
       owner: def.owner,
       removeBy: def.removeBy,
+      humanOnly: def.humanOnly === true,
     };
   });
   return c.json({ data });

@@ -1,5 +1,6 @@
 import { approvalDeciderFromAuth } from '../services/governed-capabilities';
 import { resolveSiteAdminAccess } from '../services/site-admin-access';
+import { admitsAgentScopedRequest } from '../services/agent-scoped-credential';
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv, AuthPrincipal } from '../env';
 import { isFrontendAudience } from '../services/auth/token-audience';
@@ -54,6 +55,7 @@ export const withControlPlaneAccessGuard = (): MiddlewareHandler<AppEnv> => asyn
   if (isAdminPrincipal(auth)) return next();
   if (hasSiteAdminAccess(auth, c.get('access'))) return next();
   if ((auth?.apiKey?.scope === 'organization' || auth?.userId) && (await resolveSiteAdminAccess(c)).allowed) return next();
+  if (await admitsAgentScopedRequest(c)) return next();
   if (auth && isSelfIntrospection(c.req.method, c.req.path)) return next();
   // A person acting for themselves: no API key, OAuth client, frontend session
   // or impersonation, any of which an agent could be holding.
