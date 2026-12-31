@@ -4,6 +4,7 @@ import { Puzzle, Download, Search, Check, ExternalLink, ShieldAlert, ShieldCheck
 import { useState } from 'react';
 import { getApiClient } from '@/lib/api';
 import { reloadExtensions } from '@/lib/extension-loader';
+import { cn } from '@/lib/cn';
 
 interface PublishedExtension {
   id: string;
@@ -228,7 +229,7 @@ function PublishDialog({ onClose }: { onClose: () => void }) {
           <label className="text-xs">
             <span className="mb-1 block text-muted-foreground">Marketplace slug *</span>
             {/* A submission is published under the slug it was submitted with: the API refuses another. */}
-            <input value={form.marketplaceSlug} onChange={set('marketplaceSlug')} readOnly={slugLocked} aria-readonly={slugLocked} placeholder="my-extension" className="w-full rounded-md border bg-background px-2 py-1.5 font-mono read-only:bg-muted read-only:text-muted-foreground" />
+            <input value={form.marketplaceSlug} onChange={set('marketplaceSlug')} readOnly={slugLocked} aria-readonly={slugLocked} placeholder="my-extension" className={cn('w-full rounded-md border bg-background px-2 py-1.5 font-mono', slugLocked && 'bg-muted text-muted-foreground')} />
           </label>
           <label className="text-xs">
             <span className="mb-1 block text-muted-foreground">Publisher *</span>
