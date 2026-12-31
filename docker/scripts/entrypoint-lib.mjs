@@ -132,8 +132,8 @@ export function jwtSecretProblem(env) {
   if (!value) return undefined; // reported as missing by missingProductionVars
   if (value.length >= MIN_JWT_SECRET_LENGTH) return undefined;
   return (
-    `JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters in production ` +
-    `(it is ${value.length}). Generate one with \`openssl rand -base64 48\`. ` +
+    `JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters in production. ` +
+    'Generate one with `openssl rand -base64 48`. ' +
     'Replacing it signs every user out, because existing tokens stop verifying.'
   );
 }

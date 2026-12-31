@@ -194,6 +194,8 @@ _No unreleased changes yet._
   site until it does. A transaction that writes events for several sites holds each of them.
 - Change Feed readers of one site share one open-transaction lookup per second per process, a transaction takes its
   feed locks once instead of once per second, and a process delivers on at most five lanes of one site at a time.
+- The start-up message for `JWT_SECRET` says only what is needed, and translation status treats every field and language
+  name as a plain key.
 - Change Feed: subscriptions that are failing take turns, so one that has recovered is not held up by others that stay
   down.
 - **Erasure, retention and crypto-shredding** remove the item from the search engine and report a removal that was not
