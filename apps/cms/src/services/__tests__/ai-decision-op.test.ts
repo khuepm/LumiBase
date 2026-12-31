@@ -321,7 +321,7 @@ describe('worker path', () => {
     const flowRow = { id: 'flw_1', siteId: SITE, graph: { entry: 'a', nodes: [{ id: 'a', key: 'test:capture-env' }] } };
     const db = {
       select: () => ({ from: () => ({ where: async () => [flowRow] }) }),
-      update: () => ({ set: () => ({ where: async () => undefined }) }),
+      update: () => ({ set: () => ({ where: () => Object.assign(Promise.resolve(undefined), { returning: async () => [{ id: 'run_9' }] }) }) }),
     } as unknown as Database;
     const cache = { marker: 'cache' } as never;
     await processFlowRunJob(

@@ -5,6 +5,7 @@ import { isQuotaExceededError, type QuotaExceededError, type QuotaGate } from '.
 import { validateGroundedContent, type GroundingSource } from './grounded-content';
 import { applyContentMigrationSchema, planContentMigration, type ContentMigrationArgs } from './content-migration-service';
 import { backendTemplateSkills, type BackendTemplateToolContext } from './backend-templates/agent-tools';
+import { flowSkills, type FlowToolAccess } from './flow-agent-tools';
 import { SettingWriteError } from './settings-write-guard';
 import { SkillError } from './skill-error';
 import {
@@ -279,6 +280,8 @@ export interface AISecureHarnessConfig {
    * build version and runtime providers.
    */
   backendTemplates?: BackendTemplateToolContext;
+  /** Admin check of the flow tools where no backend template context exists (chat, queue workers). */
+  flowAccess?: FlowToolAccess;
 }
 
 // ---------------------------------------------------------------------------
@@ -342,8 +345,12 @@ interface SkillServices {
   llm?: ConfiguredLLM | null;
   /** Backend template tools (#906); absent, they refuse with NOT_CONFIGURED. */
   backendTemplates?: BackendTemplateToolContext;
+  /** Admin check of the flow tools where no backend template context exists (chat, queue workers). */
+  flowAccess?: FlowToolAccess;
   /** The approval requester while an approval executes; null on a direct call. */
   requester?: () => MagicContext | null;
+  /** Deployment bindings, for tools that report configuration (never values). */
+  env?: Readonly<Record<string, unknown>>;
   /** Who released the approval being executed; null on a direct call. */
   approvedBy?: () => ApprovedBy | null;
   /** The registry this factory's skills end up in, external tools included. */
@@ -2774,6 +2781,8 @@ function buildCoreSkills(services: SkillServices): Record<string, SkillDefinitio
   Object.assign(
     skills,
     backendTemplateSkills(services.backendTemplates, services.requester ?? (() => null), () => services.markTouched?.()),
+    // E06: on a request, the same admin check serves both tool groups.
+    flowSkills({ db, siteId, cache: services.cache, env: services.env, keys: services.keys, access: services.flowAccess ?? services.backendTemplates }, services.requester ?? (() => null), () => services.markTouched?.()),
   );
   Object.assign(
     skills,
@@ -3135,6 +3144,7 @@ export class AISecureHarness {
         // Tenant context + KeyProvider enable the deployment skills.
         keys: config.keys,
         cache: config.cache,
+        env: config.env ?? (typeof process !== 'undefined' ? process.env : undefined),
         // Reaches the services this factory builds itself (deployments,
         // cdc-feed, content-versions), which the constructor cannot proxy.
         trackTouch: (service) => this.serviceTouch.wrap(service),
@@ -3142,6 +3152,7 @@ export class AISecureHarness {
         ...(config.attachments ? { attachments: config.attachments } : {}),
         ...(config.retrieval ? { retrieval: config.retrieval } : {}),
         backendTemplates: config.backendTemplates,
+        flowAccess: config.flowAccess,
         requester: () => this.activeRequester,
         approvedBy: () => (this.activeDecider ? { decider: this.activeDecider, approvalId: this.activeApprovalId } : null),
         registry: () => this.skills,

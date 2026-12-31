@@ -89,6 +89,10 @@
       "slug"
     ]
   },
+  "checkFlows": {
+    "properties": [],
+    "required": []
+  },
   "compareVersion": {
     "properties": [
       "collection",
@@ -610,6 +614,15 @@
     "properties": [],
     "required": []
   },
+  "listFlowRevisions": {
+    "properties": [
+      "id",
+      "limit"
+    ],
+    "required": [
+      "id"
+    ]
+  },
   "listFlows": {
     "properties": [],
     "required": []
@@ -804,6 +817,18 @@
       "subscriptionId"
     ]
   },
+  "revertFlow": {
+    "properties": [
+      "baseUpdatedAt",
+      "id",
+      "revisionId"
+    ],
+    "required": [
+      "baseUpdatedAt",
+      "id",
+      "revisionId"
+    ]
+  },
   "revokeApiKey": {
     "properties": [
       "id"
@@ -883,6 +908,18 @@
       "version"
     ],
     "required": [
+      "id"
+    ]
+  },
+  "updateFlow": {
+    "properties": [
+      "baseUpdatedAt",
+      "change",
+      "id"
+    ],
+    "required": [
+      "baseUpdatedAt",
+      "change",
       "id"
     ]
   },

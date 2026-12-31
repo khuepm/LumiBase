@@ -79,6 +79,7 @@ export const ROUTED_DOCKER_CRON_TASKS: readonly string[] = Object.freeze([
   'deployment-poll',
   'flow-schedule',
   'coedit-retention',
+  'flow-run-sweep',
   'environment-fork-resume',
   'members-tick',
   'activitypub-tick',

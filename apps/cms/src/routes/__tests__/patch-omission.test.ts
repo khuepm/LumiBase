@@ -25,16 +25,20 @@ const cases = [
 ];
 
 function fixture(test: typeof cases[number]) {
-  const rows: Record<string, unknown>[] = ['site-a', 'site-b'].map((siteId) => ({ id: 'same-id', siteId, ...test.stored }));
+  const rows: Record<string, unknown>[] = ['site-a', 'site-b'].map((siteId) => ({ id: 'same-id', siteId, updatedAt: new Date(0), ...test.stored }));
   const writes: Record<string, unknown>[] = [];
   function matching(table: Table, where: SQL) {
     const params = dialect.sqlToQuery(where).params;
     return getTableName(table) === test.table ? rows.filter((r) => params.includes(r.siteId) && params.includes(r.id)) : [];
   }
-  const db = {
+  const db: Database = {
     select: () => ({ from: (table: Table) => ({ where: (where: SQL) => {
       const selected = matching(table, where);
-      return Object.assign(Promise.resolve(selected), { limit: async () => selected });
+      return Object.assign(Promise.resolve(selected), {
+        limit: async () => selected,
+        for: async () => selected,
+        orderBy: () => ({ offset: async () => [] }),
+      });
     } }) }),
     update: (table: Table) => ({ set: (patch: Record<string, unknown>) => ({ where: (where: SQL) => {
       const selected = matching(table, where);
@@ -42,6 +46,9 @@ function fixture(test: typeof cases[number]) {
       writes.push(patch);
       return { returning: async () => selected };
     } }) }),
+    // The flow write path (E06) locks, stores a before-image and updates in one transaction.
+    insert: () => ({ values: () => ({ returning: async () => [{ id: 'rev' }] }) }),
+    transaction: async (fn: (tx: unknown) => unknown) => fn(db),
   } as unknown as Database;
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
