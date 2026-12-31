@@ -21,6 +21,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 ### Fixed
 - **Outbound URL checks no longer slow down on a hostile hostname.** A very long run of dots in a hostname could keep
   the SSRF guard busy for seconds.
+- **A hostile image can no longer stall an upload.** A file with crafted XMP metadata could keep the metadata reader
+  busy for tens of seconds; reading and GPS stripping now take time in proportion to the file size. The same applies to
+  a TOTP secret with a long run of `=`.
 - **Email templates: a variable's value can no longer pull in another variable.** With a layout, a value that contained
   `{{x}}` or `{{{x}}}` was expanded a second time, so text a user typed could insert another variable, unescaped for the
   triple form. Values are now always literal text.

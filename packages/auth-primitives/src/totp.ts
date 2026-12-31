@@ -38,7 +38,11 @@ export function base32Encode(bytes: Uint8Array): string {
 }
 
 export function base32Decode(input: string): Uint8Array {
-  const cleaned = input.replace(/=+$/g, '').replace(/\s+/g, '').toUpperCase();
+  // Padding comes off in a loop: `/=+$/` is quadratic on a long run of `=`
+  // that does not end the string.
+  let end = input.length;
+  while (end > 0 && input.charCodeAt(end - 1) === 0x3d) end -= 1;
+  const cleaned = input.slice(0, end).replace(/\s+/g, '').toUpperCase();
   let bits = 0;
   let value = 0;
   const out: number[] = [];

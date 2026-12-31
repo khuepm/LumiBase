@@ -99,8 +99,12 @@ const utf8 = new TextDecoder('utf-8', { fatal: false });
 
 function clean(value: string | undefined): string | undefined {
   if (value == null) return undefined;
+  // Trailing NULs come off in a loop: `/\u0000+$/` is quadratic on a long run
+  // of NULs that does not end the string.
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0) end -= 1;
   // eslint-disable-next-line no-control-regex
-  const out = value.replace(/\u0000+$/g, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
+  const out = value.slice(0, end).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
   return out.length > 0 ? out.slice(0, MAX_STRING) : undefined;
 }
 
@@ -465,14 +469,100 @@ function withoutMarkup(input: string): string {
   return out;
 }
 
-function xmpList(xml: string, prop: string): string[] {
-  const block = new RegExp(`<${prop}(?:\\s[^>]*)?>([\\s\\S]*?)</${prop}>`, 'i').exec(xml);
+// --- Linear markup scanning -------------------------------------------------
+//
+// XMP arrives inside an uploaded file, so every scan below must be linear in
+// the input. Patterns such as `<tag(?:\s[^>]*)?>[\s\S]*?</tag>` are not: on
+// many openings without a closing tag each attempt runs to the end of the
+// input, and a 400 kB file keeps the parser busy for tens of seconds. The
+// scanners here use `indexOf` through {@link Seek}, which never rescans.
+
+/**
+ * `indexOf(needle, from)` for positions that only move forward. A result is
+ * reused while the next position is still at or before it, and "not found"
+ * holds for every later position, so a whole run of queries costs one pass.
+ */
+class Seek {
+  private asked = -1;
+  private found = -1;
+
+  constructor(
+    private readonly text: string,
+    private readonly needle: string,
+  ) {}
+
+  from(pos: number): number {
+    if (this.asked !== -1 && pos >= this.asked && (this.found === -1 || pos <= this.found)) return this.found;
+    this.asked = pos;
+    this.found = this.text.indexOf(this.needle, pos);
+    return this.found;
+  }
+}
+
+/** Lower-cases A–Z only, so every index still lines up with the input. */
+function asciiLower(text: string): string {
+  return text.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+}
+
+const isSpace = (ch: string | undefined): boolean => ch !== undefined && /\s/.test(ch);
+const isAsciiLetter = (code: number): boolean => (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+
+interface ElementRange {
+  /** Index of the opening `<`. */
+  start: number;
+  contentStart: number;
+  contentEnd: number;
+  /** Index just past the closing tag. */
+  end: number;
+}
+
+/**
+ * Non-overlapping `<name …>…</name>` elements, in order: what
+ * `/<name(?:\s[^>]*)?>([\s\S]*?)<\/name>/g` matches. `text` and `name` are
+ * compared as given, so pass both lower-cased for a case-insensitive search.
+ */
+function findElements(text: string, name: string, limit: number): ElementRange[] {
+  const open = `<${name}`;
+  const close = `</${name}>`;
+  const opens = new Seek(text, open);
+  const closes = new Seek(text, close);
+  const gts = new Seek(text, '>');
+  const out: ElementRange[] = [];
+  let pos = 0;
+  while (out.length < limit) {
+    const start = opens.from(pos);
+    if (start === -1) break;
+    const after = start + open.length;
+    let contentStart: number;
+    if (text[after] === '>') {
+      contentStart = after + 1;
+    } else if (isSpace(text[after])) {
+      const gt = gts.from(after);
+      if (gt === -1) break; // no opening tag can end after this point
+      contentStart = gt + 1;
+    } else {
+      pos = start + 1; // a longer name that merely starts with `name`
+      continue;
+    }
+    const contentEnd = closes.from(contentStart);
+    if (contentEnd === -1) break; // nor can any later element be closed
+    out.push({ start, contentStart, contentEnd, end: contentEnd + close.length });
+    pos = contentEnd + close.length;
+  }
+  return out;
+}
+
+/** `xml` is the packet, `lower` its {@link asciiLower} form (same indices). */
+function xmpList(xml: string, lower: string, prop: string): string[] {
+  const block = findElements(lower, prop.toLowerCase(), 1)[0];
   if (block) {
-    const items = [...block[1]!.matchAll(/<rdf:li(?:\s[^>]*)?>([\s\S]*?)<\/rdf:li>/gi)]
-      .map((m) => xmpText(m[1]!))
+    const content = xml.slice(block.contentStart, block.contentEnd);
+    const contentLower = lower.slice(block.contentStart, block.contentEnd);
+    const items = findElements(contentLower, 'rdf:li', Number.POSITIVE_INFINITY)
+      .map((li) => xmpText(content.slice(li.contentStart, li.contentEnd)))
       .filter((v): v is string => !!v);
     if (items.length > 0) return items.slice(0, MAX_LIST);
-    const text = xmpText(block[1]!);
+    const text = xmpText(content);
     if (text) return [text];
   }
   const attr = new RegExp(`\\s${prop}="([^"]*)"`, 'i').exec(xml);
@@ -482,12 +572,13 @@ function xmpList(xml: string, prop: string): string[] {
 
 export function parseXmp(xml: string): XmpSummary | undefined {
   const out: XmpSummary = {};
-  const one = (prop: string) => xmpList(xml, prop)[0];
+  const lower = asciiLower(xml);
+  const one = (prop: string) => xmpList(xml, lower, prop)[0];
   out.title = one('dc:title');
   out.description = one('dc:description');
-  const creator = xmpList(xml, 'dc:creator');
+  const creator = xmpList(xml, lower, 'dc:creator');
   if (creator.length) out.creator = creator;
-  const subject = xmpList(xml, 'dc:subject');
+  const subject = xmpList(xml, lower, 'dc:subject');
   if (subject.length) out.subject = subject;
   out.rights = one('dc:rights');
   out.credit = one('photoshop:Credit');
@@ -500,11 +591,26 @@ export function parseXmp(xml: string): XmpSummary | undefined {
 /** Byte ranges of every `<x:xmpmeta …>…</x:xmpmeta>` packet in a buffer. */
 function xmpPacketRanges(b: Uint8Array, start = 0, end = b.length): Array<[number, number]> {
   const text = latin1.decode(b.subarray(start, end));
+  // `/<x:xmpmeta[\s>][\s\S]*?<\/x:xmpmeta>/g`, at most 64 packets.
+  const OPEN = '<x:xmpmeta';
+  const CLOSE = '</x:xmpmeta>';
+  const opens = new Seek(text, OPEN);
+  const closes = new Seek(text, CLOSE);
   const ranges: Array<[number, number]> = [];
-  const re = /<x:xmpmeta[\s>][\s\S]*?<\/x:xmpmeta>/g;
-  let m: RegExpExecArray | null;
-  let guard = 0;
-  while ((m = re.exec(text)) && guard++ < 64) ranges.push([start + m.index, start + m.index + m[0].length]);
+  let pos = 0;
+  while (ranges.length < 64) {
+    const at = opens.from(pos);
+    if (at === -1) break;
+    const next = text[at + OPEN.length];
+    if (next !== '>' && !isSpace(next)) {
+      pos = at + 1;
+      continue;
+    }
+    const close = closes.from(at + OPEN.length + 1);
+    if (close === -1) break; // no later packet can be closed either
+    ranges.push([start + at, start + close + CLOSE.length]);
+    pos = close + CLOSE.length;
+  }
   return ranges;
 }
 
@@ -517,20 +623,128 @@ function blankXmpGps(b: Uint8Array, start = 0, end = b.length): boolean {
   let changed = false;
   for (const [s, e] of xmpPacketRanges(b, start, end)) {
     const text = latin1.decode(b.subarray(s, e));
-    const patterns = [
-      /\sexif:GPS[A-Za-z]*="[^"]*"/g,
-      /<exif:GPS([A-Za-z]*)(?:\s[^>]*)?>[\s\S]*?<\/exif:GPS\1>/g,
-      /<exif:GPS[A-Za-z]*(?:\s[^>]*)?\/>/g,
-    ];
-    for (const re of patterns) {
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(text))) {
-        b.fill(0x20, s + m.index, s + m.index + m[0].length);
-        changed = true;
-      }
+    for (const [from, to] of [...gpsAttributeRanges(text), ...gpsElementRanges(text), ...gpsEmptyElementRanges(text)]) {
+      b.fill(0x20, s + from, s + to);
+      changed = true;
     }
   }
   return changed;
+}
+
+const GPS = 'exif:GPS';
+
+/** Index just past the ASCII letters that start at `pos`. */
+function lettersEnd(text: string, pos: number): number {
+  let end = pos;
+  while (end < text.length && isAsciiLetter(text.charCodeAt(end))) end += 1;
+  return end;
+}
+
+/** `/\sexif:GPS[A-Za-z]*="[^"]*"/g` — GPS properties written as attributes. */
+function gpsAttributeRanges(text: string): Array<[number, number]> {
+  const names = new Seek(text, GPS);
+  const quotes = new Seek(text, '"');
+  const out: Array<[number, number]> = [];
+  let pos = 0;
+  for (;;) {
+    const at = names.from(pos);
+    if (at === -1) break;
+    const nameEnd = lettersEnd(text, at + GPS.length);
+    // `at - 1 >= pos` keeps matches from overlapping, as the global regex does.
+    if (at - 1 < pos || !isSpace(text[at - 1]) || text[nameEnd] !== '=' || text[nameEnd + 1] !== '"') {
+      pos = at + 1;
+      continue;
+    }
+    const quote = quotes.from(nameEnd + 2);
+    if (quote === -1) break; // no later value can be closed either
+    out.push([at - 1, quote + 1]);
+    pos = quote + 1;
+  }
+  return out;
+}
+
+/** `/<exif:GPS([A-Za-z]*)(?:\s[^>]*)?>[\s\S]*?<\/exif:GPS\1>/g` — GPS properties written as elements. */
+function gpsElementRanges(text: string): Array<[number, number]> {
+  // Every closing tag, by property name, found in one pass. Looking each one
+  // up with `indexOf` instead would cost a full scan per distinct name.
+  const closers = new Map<string, number[]>();
+  const CLOSE = `</${GPS}`;
+  for (let at = text.indexOf(CLOSE); at !== -1; at = text.indexOf(CLOSE, at + 1)) {
+    const nameEnd = lettersEnd(text, at + CLOSE.length);
+    if (text[nameEnd] !== '>') continue;
+    const name = text.slice(at + CLOSE.length, nameEnd);
+    const list = closers.get(name);
+    if (list) list.push(at);
+    else closers.set(name, [at]);
+  }
+  if (closers.size === 0) return [];
+
+  const OPEN = `<${GPS}`;
+  const opens = new Seek(text, OPEN);
+  const gts = new Seek(text, '>');
+  const cursor = new Map<string, number>();
+  const out: Array<[number, number]> = [];
+  let pos = 0;
+  for (;;) {
+    const at = opens.from(pos);
+    if (at === -1) break;
+    const nameEnd = lettersEnd(text, at + OPEN.length);
+    let contentStart: number;
+    if (text[nameEnd] === '>') {
+      contentStart = nameEnd + 1;
+    } else if (isSpace(text[nameEnd])) {
+      const gt = gts.from(nameEnd);
+      if (gt === -1) break;
+      contentStart = gt + 1;
+    } else {
+      pos = at + 1;
+      continue;
+    }
+    const name = text.slice(at + OPEN.length, nameEnd);
+    const list = closers.get(name);
+    // Positions only move forward, so each list is walked once overall.
+    let i = cursor.get(name) ?? 0;
+    while (list && i < list.length && list[i]! < contentStart) i += 1;
+    cursor.set(name, i);
+    if (!list || i >= list.length) {
+      pos = at + 1;
+      continue;
+    }
+    const end = list[i]! + CLOSE.length + name.length + 1;
+    out.push([at, end]);
+    pos = end;
+  }
+  return out;
+}
+
+/** `/<exif:GPS[A-Za-z]*(?:\s[^>]*)?\/>/g` — empty GPS elements. */
+function gpsEmptyElementRanges(text: string): Array<[number, number]> {
+  const OPEN = `<${GPS}`;
+  const opens = new Seek(text, OPEN);
+  const gts = new Seek(text, '>');
+  const out: Array<[number, number]> = [];
+  let pos = 0;
+  for (;;) {
+    const at = opens.from(pos);
+    if (at === -1) break;
+    const nameEnd = lettersEnd(text, at + OPEN.length);
+    let end = -1;
+    if (text[nameEnd] === '/' && text[nameEnd + 1] === '>') {
+      end = nameEnd + 2;
+    } else if (isSpace(text[nameEnd])) {
+      const gt = gts.from(nameEnd + 1);
+      if (gt === -1) break;
+      // `\s[^>]*\/>`: the `/` sits right before the first `>` and after the space.
+      if (gt - 1 > nameEnd && text[gt - 1] === '/') end = gt + 1;
+    }
+    if (end === -1) {
+      pos = at + 1;
+      continue;
+    }
+    out.push([at, end]);
+    pos = end;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
