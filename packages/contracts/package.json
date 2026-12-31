@@ -132,12 +132,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@noble/post-quantum": "0.8.0",
+    "@noble/post-quantum": "0.8.1",
     "yjs": "13.6.33",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "ajv": "^8.20.0",
+    "ajv": "^8.21.0",
     "fast-check": "^4.10.2",
     "parse5": "^8.1.1",
     "tsup": "^9.0.0",
