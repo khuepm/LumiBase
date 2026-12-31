@@ -25,7 +25,7 @@ import {
   realWebm,
   realWebp,
   zipArchive,
-} from '../../services/upload-security/__tests__/corpus';
+} from '@lumibase/upload-security/corpus';
 
 const sha = (data: Uint8Array | ArrayBuffer) => createHash('sha256').update(new Uint8Array(data)).digest('hex');
 

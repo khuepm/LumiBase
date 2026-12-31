@@ -19,6 +19,8 @@ COPY packages/runtime/package.json ./packages/runtime/
 COPY packages/database/package.json ./packages/database/
 COPY packages/contracts/package.json ./packages/contracts/
 COPY packages/sdk/package.json ./packages/sdk/
+COPY packages/ssrf-guard/package.json ./packages/ssrf-guard/
+COPY packages/upload-security/package.json ./packages/upload-security/
 COPY apps/cms/package.json ./apps/cms/
 
 # Install all dependencies (including devDependencies for tsx, typescript, etc.)

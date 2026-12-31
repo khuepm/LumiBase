@@ -54,6 +54,8 @@
     "@lumibase/database": "workspace:*",
     "@lumibase/runtime": "workspace:*",
     "@lumibase/sdk": "workspace:*",
+    "@lumibase/ssrf-guard": "workspace:*",
+    "@lumibase/upload-security": "workspace:*",
     "@noble/hashes": "2.5.1",
     "@sentry/cloudflare": "^11.28.0",
     "@simplewebauthn/server": "^14.2.1",

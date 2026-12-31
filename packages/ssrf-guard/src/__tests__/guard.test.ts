@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveAndValidateOutboundUrl, validateOutboundUrl } from '../ssrf-guard';
+import { resolveAndValidateOutboundUrl, validateOutboundUrl } from '../guard';
 
 describe('validateOutboundUrl', () => {
   it('allows ordinary HTTPS URLs', () => {

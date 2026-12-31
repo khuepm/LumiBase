@@ -9,7 +9,11 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+- **Two security libraries, usable without LumiBase.** `@lumibase/ssrf-guard` (outbound URL validation and a
+  redirect-safe `fetch`) and `@lumibase/upload-security` (content sniffing, polyglot detection, SVG sanitiser and
+  serving headers) are now packages of their own, with no dependencies, for Node and edge runtimes. The CMS uses them
+  through the same import paths as before; its behaviour does not change.
 
 ## [2.7.0] - 2026-12-31
 
