@@ -1,12 +1,12 @@
 ---
 title: CDC Troubleshooting
-version: 2
-lastUpdated: 2026-12-15T17:29:16.017Z
+version: 3
+lastUpdated: 2026-12-31T06:11:20.949Z
 sourceLang: en
-contentHash: 7b078bb2466050b7
-codeVerified: 2026-12-15T17:29:16.017Z
-codeVerifiedHash: 7b078bb2466050b7
-codeVerifiedClaims: 42
+contentHash: e6deb678ce666cb5
+codeVerified: 2026-12-31T06:11:20.949Z
+codeVerifiedHash: e6deb678ce666cb5
+codeVerifiedClaims: 44
 ---
 
 # CDC Troubleshooting
@@ -82,6 +82,10 @@ The connectivity check has a 10-second timeout per endpoint and reports which en
 `POST /pipelines/:id/start`, `POST /pipelines/:id/stop`, and `GET /pipelines/:id/metrics` return `502 CONNECTOR_ERROR` for a pipeline whose engine resources the CMS did not create. Registering a pipeline only checks the connections and stores the configuration, so this applies to every newly registered pipeline. The status does not change, and no data is copied.
 
 This is a known limitation of the current version, not a configuration error: setting up the engine outside LumiBase does not clear it.
+
+### Symptom: a sync shows `error` and asks for its connections again
+
+The stored connections cannot be decrypted with the current `ENCRYPTION_KEY`, usually because the key was replaced. The other syncs are not affected. Restore the previous key, or enter the connections of this sync again. A sync that was never started can also be deleted as it is.
 
 ### Symptom: health check shows a service unreachable
 

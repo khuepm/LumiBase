@@ -1,11 +1,11 @@
 ---
 title: ClickHouse CDC
-version: 2
-lastUpdated: 2026-12-15T17:29:15.679Z
+version: 3
+lastUpdated: 2026-12-31T06:11:20.638Z
 sourceLang: en
-contentHash: 256bd991c3075de5
-codeVerified: 2026-12-15T17:29:15.679Z
-codeVerifiedHash: 256bd991c3075de5
+contentHash: 597c9da0a796a618
+codeVerified: 2026-12-31T06:11:20.638Z
+codeVerifiedHash: 597c9da0a796a618
 codeVerifiedClaims: 6
 ---
 
@@ -58,7 +58,7 @@ Open **Settings → Integrations → Data sync**. The page is for administrators
 
 **Save sync** checks the connections and stores the configuration, encrypted. It does not set up the replication engine and does not copy data, so a new sync shows **Setup pending**.
 
-> **Known limitation:** the CMS does not yet create the engine resources for a saved sync. **Start sync** and `POST /api/v1/cdc/pipelines/:id/start` are therefore refused with `502 CONNECTOR_ERROR`, and the status stays **Setup pending**. See [CDC Troubleshooting](./troubleshooting.md).
+> **Known limitation:** this version ships no client for ClickHouse, Kafka or Airbyte, so the CMS cannot create the engine resources for a saved sync. **Start sync** and `POST /api/v1/cdc/pipelines/:id/start` are therefore refused with `502 CONNECTOR_ERROR`, and the status stays **Setup pending**. See [CDC Troubleshooting](./troubleshooting.md).
 
 Old `/cdc`, `/cdc/new`, and `/cdc/<id>` addresses redirect to the new page. The API under `/api/v1/cdc` is unchanged.
 

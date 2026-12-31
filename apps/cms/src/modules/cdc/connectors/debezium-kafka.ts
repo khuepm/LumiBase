@@ -472,6 +472,7 @@ export interface DebeziumKafkaConnectorDeps {
 
 export class DebeziumKafkaConnector implements CdcConnector {
   readonly type: CdcConnectorType = 'debezium_kafka';
+  readonly simulated: boolean;
 
   private readonly kafka: KafkaPublisher;
   private readonly admin: DebeziumConnectorAdmin;
@@ -484,6 +485,7 @@ export class DebeziumKafkaConnector implements CdcConnector {
   private readonly pipelines = new Map<string, PipelineState>();
 
   constructor(deps: DebeziumKafkaConnectorDeps = {}) {
+    this.simulated = !deps.admin || !deps.kafka;
     this.kafka = deps.kafka ?? new InMemoryKafkaPublisher();
     this.admin = deps.admin ?? new NoopDebeziumConnectorAdmin();
     this.slotManager = deps.slotManager ?? new PgReplicationSlotManager();
@@ -491,6 +493,10 @@ export class DebeziumKafkaConnector implements CdcConnector {
     this.onStatusChange = deps.onStatusChange;
     this.bufferMaxBytes = deps.bufferMaxBytes ?? BUFFER_MAX_BYTES;
     this.bufferMaxAgeMs = deps.bufferMaxAgeMs ?? BUFFER_MAX_AGE_MS;
+  }
+
+  isProvisioned(pipelineId: string): boolean {
+    return this.pipelines.has(pipelineId);
   }
 
   // ── lifecycle ──────────────────────────────────────────────────────
@@ -617,12 +623,15 @@ export class DebeziumKafkaConnector implements CdcConnector {
    * is retried on failure; the surfaced error keeps the caller from deleting
    * registry state while a slot still lingers.
    */
-  async destroy(pipelineId: string): Promise<void> {
-    const state = this.pipelines.get(pipelineId);
-    if (!state) {
-      // Nothing provisioned in this process — idempotent no-op.
-      return;
-    }
+  async destroy(pipelineId: string, config?: ConnectorConfig): Promise<void> {
+    const running = this.pipelines.get(pipelineId);
+    const state = running ?? (config && {
+      // Provisioned by another process: both names follow from the id.
+      connectorName: connectorNameFor(pipelineId),
+      slotName: slotNameFor(pipelineId),
+      config,
+    });
+    if (!state) return;
 
     // 1. Remove the Debezium connector so it stops advancing the slot.
     await this.admin.removeConnector(state.connectorName);
@@ -634,7 +643,7 @@ export class DebeziumKafkaConnector implements CdcConnector {
     );
 
     // 3. Discard any buffered events and forget the pipeline.
-    state.buffer.drain();
+    running?.buffer.drain();
     this.pipelines.delete(pipelineId);
   }
 

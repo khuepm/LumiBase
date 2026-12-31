@@ -1,15 +1,15 @@
 ---
 title: CDC Troubleshooting
-version: 2
-lastUpdated: 2026-12-15T17:29:16.017Z
+version: 3
+lastUpdated: 2026-12-31T06:11:20.949Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 7b078bb2466050b7
+sourceHash: e6deb678ce666cb5
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T17:29:16.017Z
-codeVerifiedHash: 7b078bb2466050b7
-codeVerifiedClaims: 42
+codeVerified: 2026-12-31T06:11:20.949Z
+codeVerifiedHash: e6deb678ce666cb5
+codeVerifiedClaims: 44
 ---
 
 # Xử lý sự cố CDC
@@ -85,6 +85,10 @@ Lượt kiểm tra kết nối có timeout 10 giây cho mỗi endpoint và báo 
 `POST /pipelines/:id/start`, `POST /pipelines/:id/stop` và `GET /pipelines/:id/metrics` trả về `502 CONNECTOR_ERROR` với một pipeline mà CMS chưa tạo tài nguyên engine. Việc đăng ký pipeline chỉ kiểm tra kết nối và lưu cấu hình, nên điều này xảy ra với mọi pipeline mới đăng ký. Trạng thái không đổi và không có dữ liệu nào được sao chép.
 
 Đây là một hạn chế đã biết của phiên bản hiện tại, không phải lỗi cấu hình: tự thiết lập engine bên ngoài LumiBase không khắc phục được.
+
+### Triệu chứng: một đồng bộ hiện `error` và yêu cầu nhập lại kết nối
+
+Các kết nối đã lưu không giải mã được bằng `ENCRYPTION_KEY` hiện tại, thường là vì khoá đã bị thay. Các đồng bộ khác không bị ảnh hưởng. Hãy khôi phục khoá cũ, hoặc nhập lại các kết nối của đồng bộ này. Một đồng bộ chưa từng được start cũng có thể xoá luôn.
 
 ### Triệu chứng: health check báo một service không kết nối được
 
