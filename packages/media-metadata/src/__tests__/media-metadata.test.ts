@@ -6,8 +6,8 @@ import {
   metadataSearchText,
   parseXmp,
   stripGpsMetadata,
-} from '../media-metadata';
-import { XMP_WITH_GPS, buildJpeg, buildPng, buildWebp, pngCrcsValid, tiffBlock } from './fixtures';
+} from '../index';
+import { XMP_WITH_GPS, buildJpeg, buildPng, buildWebp, pngCrcsValid, tiffBlock } from '../fixtures';
 
 describe('extractMediaMetadata', () => {
   it('reads EXIF, GPS, IPTC and XMP from a JPEG and merges a searchable summary', () => {

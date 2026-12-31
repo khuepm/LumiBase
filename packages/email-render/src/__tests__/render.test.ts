@@ -4,7 +4,7 @@ import {
   extractVariables,
   htmlToText,
   renderTemplate,
-} from '../render';
+} from '../index';
 
 /**
  * Render engine coverage:

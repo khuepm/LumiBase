@@ -50,8 +50,12 @@
   "dependencies": {
     "@hono/node-server": "^2.1.13",
     "@lumibase/ai-skills": "workspace:*",
+    "@lumibase/auth-primitives": "workspace:*",
     "@lumibase/contracts": "workspace:*",
     "@lumibase/database": "workspace:*",
+    "@lumibase/email-render": "workspace:*",
+    "@lumibase/media-metadata": "workspace:*",
+    "@lumibase/pressure-limiter": "workspace:*",
     "@lumibase/runtime": "workspace:*",
     "@lumibase/sdk": "workspace:*",
     "@lumibase/ssrf-guard": "workspace:*",

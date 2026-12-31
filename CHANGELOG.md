@@ -14,6 +14,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   redirect-safe `fetch`) and `@lumibase/upload-security` (content sniffing, polyglot detection, SVG sanitiser and
   serving headers) are now packages of their own, with no dependencies, for Node and edge runtimes. The CMS uses them
   through the same import paths as before; its behaviour does not change.
+- **Four more libraries, on the same terms:** `@lumibase/media-metadata` (EXIF, IPTC and XMP reading, GPS stripping),
+  `@lumibase/auth-primitives` (password hashing and TOTP), `@lumibase/email-render` (the `{{variable}}` email renderer)
+  and `@lumibase/pressure-limiter` (load shedding for Node servers).
+
+### Fixed
+- **Outbound URL checks no longer slow down on a hostile hostname.** A very long run of dots in a hostname could keep
+  the SSRF guard busy for seconds.
 
 ## [2.7.0] - 2026-12-31
 
