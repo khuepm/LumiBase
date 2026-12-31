@@ -671,35 +671,49 @@
       "idx": 95,
       "version": "7",
       "when": 1799654400008,
-      "tag": "0095_agent_approvals_expiry_idx",
+      "tag": "0095_cdc_feed_per_site_watermark",
       "breakpoints": true
     },
     {
       "idx": 96,
       "version": "7",
       "when": 1799654400009,
-      "tag": "0096_flow_revisions_mail_sends",
+      "tag": "0096_extensions_site_slug_unique",
       "breakpoints": true
     },
     {
       "idx": 97,
       "version": "7",
       "when": 1799654400010,
-      "tag": "0097_agent_run_contract",
+      "tag": "0097_release_principals",
       "breakpoints": true
     },
     {
       "idx": 98,
       "version": "7",
       "when": 1799654400011,
-      "tag": "0098_feature_changes",
+      "tag": "0098_agent_approvals_expiry_idx",
       "breakpoints": true
     },
     {
       "idx": 99,
       "version": "7",
       "when": 1799654400012,
-      "tag": "0099_release_principals",
+      "tag": "0099_flow_revisions_mail_sends",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1799654400013,
+      "tag": "0100_agent_run_contract",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1799654400014,
+      "tag": "0101_feature_changes",
       "breakpoints": true
     }
   ]

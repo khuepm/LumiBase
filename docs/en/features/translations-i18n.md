@@ -6,7 +6,7 @@ translatedFrom: vi
 sourceHash: f7ca8e908fab044e
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:32:12.357Z
+codeVerified: 2026-12-30T21:21:02.021Z
 codeVerifiedHash: f7ca8e908fab044e
 codeVerifiedClaims: 50
 ---

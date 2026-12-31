@@ -1,10 +1,10 @@
 ---
-version: 21
-lastUpdated: 2026-12-30T21:32:07.265Z
+version: 22
+lastUpdated: 2026-12-31T07:58:00.698Z
 sourceLang: en
-contentHash: 36359ec695b29e89
-codeVerified: 2026-12-30T21:32:07.265Z
-codeVerifiedHash: 36359ec695b29e89
+contentHash: 62ebccf2269fb07b
+codeVerified: 2026-12-31T07:58:00.698Z
+codeVerifiedHash: 62ebccf2269fb07b
 codeVerifiedClaims: 45
 ---
 
@@ -241,7 +241,7 @@ feature `approvals` of the [feature catalog](feature-lifecycle.md) checks the po
 
 #### Upgrade notes
 
-- Migration `0095_agent_approvals_expiry_idx` adds one partial index for the sweep; no data changes. Approvals that were pending before the upgrade have no deadline and never expire;
+- Migration `0098_agent_approvals_expiry_idx` adds one partial index for the sweep; no data changes. Approvals that were pending before the upgrade have no deadline and never expire;
   `pendingWithoutExpiry` in the policy counts them. Decide or reject them by hand. They do not count toward the 500 one agent may have waiting.
 - A job that asks for more than 500 approvals as one agent is deferred at the limit. Split it, or decide as it goes.
 - New approvals expire after 168 hours. Set `ttlHours` to `null` to keep the earlier behaviour.

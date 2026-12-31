@@ -70,20 +70,22 @@ export function nextTranslationStatus(
   changes: ReadonlyArray<{ field: string; language: string }>,
   set: ReadonlyArray<{ field: string; language: string; status: SettableTranslationStatus }> = [],
 ): TranslationStatusMap {
-  const next: TranslationStatusMap = {};
-  for (const [field, byLanguage] of Object.entries(current ?? {})) next[field] = { ...byLanguage };
-  for (const { field, language } of changes) {
-    if (next[field]) delete next[field]![language];
-  }
+  // Maps, not objects: every field and language name stays a plain key.
+  const next = new Map<string, Map<string, string>>();
+  for (const [field, byLanguage] of Object.entries(current ?? {})) next.set(field, new Map(Object.entries(byLanguage)));
+  for (const { field, language } of changes) next.get(field)?.delete(language);
   for (const { field, language, status } of set) {
     if (status === 'draft') {
-      if (next[field]) delete next[field]![language];
-    } else {
-      (next[field] ??= {})[language] = status;
+      next.get(field)?.delete(language);
+      continue;
     }
+    const byLanguage = next.get(field) ?? new Map<string, string>();
+    byLanguage.set(language, status);
+    next.set(field, byLanguage);
   }
-  for (const field of Object.keys(next)) if (Object.keys(next[field]!).length === 0) delete next[field];
-  return next;
+  return Object.fromEntries(
+    [...next].filter(([, byLanguage]) => byLanguage.size > 0).map(([field, byLanguage]) => [field, Object.fromEntries(byLanguage)]),
+  );
 }
 
 /** The status of every translatable value of an item, `missing` included, for the given languages. */

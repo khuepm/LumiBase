@@ -1,13 +1,13 @@
 ---
-version: 4
-lastUpdated: 2026-12-30T21:32:08.219Z
+version: 3
+lastUpdated: 2026-12-25T07:52:26.045Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 6e42a83f288f3ca3
+sourceHash: 7522a98f3c07fcf1
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:32:08.219Z
-codeVerifiedHash: 6e42a83f288f3ca3
+codeVerified: 2026-12-30T21:21:00.600Z
+codeVerifiedHash: 7522a98f3c07fcf1
 codeVerifiedClaims: 4
 ---
 
@@ -80,7 +80,7 @@ do, và Studio hiển thị nó trên release. Nếu chỉ thiếu quyền trên
 thất bại. Release được lên lịch qua một ứng dụng mà một người đã kết nối bằng OAuth
 được ghi nhận cho người đó và xuất bản với toàn bộ quyền của họ.
 
-Các release lên lịch trước phiên bản 2.8.0 không có người lên lịch được ghi nhận.
+Các release lên lịch trước phiên bản 2.7.0 không có người lên lịch được ghi nhận.
 Khi đến hạn, chúng chuyển sang `failed` với `SCHEDULER_UNKNOWN`: hãy lên lịch lại.
 
 ## Cổng biên tập

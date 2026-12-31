@@ -56,3 +56,7 @@ Thứ tự tích hợp: E02 slice 1 (`humanOnly`) → E06 → E02 → E03 → E0
 | `0097_flow_revisions_mail_sends` | `0098_flow_revisions_mail_sends` |
 | `0098_release_principals` | `0099_release_principals` |
 | `0099_agent_approvals_expiry_idx` (commit 4d86eb4c4) | `0100_agent_approvals_expiry_idx` |
+
+**Đánh lại số ngày 2026-12-31:** 2.7.0 phát hành với `0095_cdc_feed_per_site_watermark`, `0096_extensions_site_slug_unique`
+và `0097_release_principals` (E21). Bốn migration còn lại thuộc 2.8.0, và đây là số có trong mã:
+`0098_agent_approvals_expiry_idx`, `0099_flow_revisions_mail_sends`, `0100_agent_run_contract`, `0101_feature_changes`.

@@ -47,6 +47,8 @@ export interface ResolvedKey {
 export type VerifyReason =
   | 'ok'
   | 'missing-fields'
+  /** The bundle could not be downloaded, so nothing was checked. */
+  | 'bundle-unavailable'
   | 'hash-mismatch'
   | 'unknown-key'
   | 'revoked-key'

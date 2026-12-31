@@ -1,10 +1,10 @@
 ---
-version: 12
-lastUpdated: 2026-12-30T21:32:13.525Z
+version: 11
+lastUpdated: 2026-12-25T06:19:58.336Z
 sourceLang: en
-contentHash: bec48e9c5e25bee6
-codeVerified: 2026-12-30T21:32:13.525Z
-codeVerifiedHash: bec48e9c5e25bee6
+contentHash: e8abb08a1b6091e8
+codeVerified: 2026-12-30T21:21:02.355Z
+codeVerifiedHash: e8abb08a1b6091e8
 codeVerifiedClaims: 22
 ---
 
@@ -263,10 +263,10 @@ Application rollback means routing traffic back to the previous app deployment w
 
 The older version runs its own migration step when it starts, on a database that holds newer migrations than it knows.
 
-- **Rolling back to 2.8.0 or later:** nothing to set. The runner sees that its whole history is applied and that only newer migrations follow, prints `Database is ahead of this build by N migration(s)`, applies nothing and exits 0. A history that differs in any other way is still refused.
-- **Rolling back to 2.7.x or earlier:** turn the migration step off first. Those runners refuse every migration they do not know, so the container stops after five attempts with `this database carries a migration history that is not in the local journal`. That message also tells you to drop and recreate the database. **Do not do that in a rollback: the database is healthy.** Do not use `FORCE_MIGRATE=true` either; it also turns off the check for a genuinely foreign history.
+- **Rolling back to 2.7.0 or later:** nothing to set. The runner sees that its whole history is applied and that only newer migrations follow, prints `Database is ahead of this build by N migration(s)`, applies nothing and exits 0. A history that differs in any other way is still refused.
+- **Rolling back to 2.6.x or earlier:** turn the migration step off first. Those runners refuse every migration they do not know, so the container stops after five attempts with `this database carries a migration history that is not in the local journal`. That message also tells you to drop and recreate the database. **Do not do that in a rollback: the database is healthy.** Do not use `FORCE_MIGRATE=true` either; it also turns off the check for a genuinely foreign history.
 
-| Deployment | Rolling back to 2.7.x or earlier |
+| Deployment | Rolling back to 2.6.x or earlier |
 |---|---|
 | Docker, Compose | Set `SKIP_MIGRATIONS=true` in the environment of the `cms` container (and of a separate worker container) together with the old image tag. In Compose it goes under `environment:` of the service; a line in `.env` alone does not reach the container. |
 | Helm | Do not use `helm rollback`: it restores the old values, whose migration step fails. Run `helm upgrade` with the old chart version and `--set migrations.mode=none`. See [Kubernetes (Helm chart)](../deployment/kubernetes-helm.md#rolling-back). |
@@ -291,7 +291,7 @@ docker compose pull cms
 docker compose up -d cms
 ```
 
-Going back to 2.7.x or earlier needs `SKIP_MIGRATIONS=true` on the container, see [The migration runner of the older version](#the-migration-runner-of-the-older-version).
+Going back to 2.6.x or earlier needs `SKIP_MIGRATIONS=true` on the container, see [The migration runner of the older version](#the-migration-runner-of-the-older-version).
 
 Do not roll back to `latest` blindly; update the compose image reference to the intended `X.Y.Z` tag or digest first.
 

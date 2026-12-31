@@ -1,13 +1,13 @@
 ---
-version: 13
-lastUpdated: 2026-12-30T21:32:12.107Z
+version: 12
+lastUpdated: 2026-12-31T07:58:04.385Z
 sourceLang: en
 translatedFrom: en
-sourceHash: cb7e325d96bff53c
+sourceHash: 69934f946b6917b8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:32:12.107Z
-codeVerifiedHash: cb7e325d96bff53c
+codeVerified: 2026-12-31T07:58:04.385Z
+codeVerifiedHash: 69934f946b6917b8
 codeVerifiedClaims: 18
 ---
 
@@ -237,7 +237,7 @@ Filter, sort, phân trang được forward thẳng xuống MeiliSearch — xem
 
 ## Nâng cấp
 
-Chúng tôi khuyên nâng cấp: các thay đổi này nằm trong 2.8.0 và không được backport. Không có migration, không có setting, và không tắt được các phép kiểm.
+Chúng tôi khuyên nâng cấp: các thay đổi này nằm trong 2.7.0 và không được backport. Không có migration, không có setting, và không tắt được các phép kiểm.
 
 **Sau khi nâng cấp, hãy [reindex](#reindex)** mọi collection có field mã hoá, và mọi collection từng có item bị erasure, crypto-shred hoặc bị chính sách retention xoá. Khi không chắc, chạy `lumibase reindex` cho toàn bộ instance. Trước lúc đó, document do phiên bản trước ghi vẫn nằm trong engine: field mã hoá của chúng được bỏ khỏi hit, nhưng một truy vấn vẫn có thể khớp trên các field đó.
 

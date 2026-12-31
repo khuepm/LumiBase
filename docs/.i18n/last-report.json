@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T01:22:58.327Z",
+  "generatedAt": "2026-12-31T04:33:56.329Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,8 +8,8 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 239,
-    "planned": 2
+    "upToDate": 238,
+    "planned": 3
   },
   "actions": [
     {
@@ -1802,13 +1802,13 @@
     },
     {
       "rel": "features/marketplace.md",
-      "type": "up-to-date",
-      "reason": "in sync",
+      "type": "translate",
+      "reason": "source changed since last sync",
       "enLang": "en",
       "viLang": "vi",
       "sourceLocale": "vi",
       "targetLocale": "en",
-      "willTranslate": false,
+      "willTranslate": true,
       "preservedTo": null,
       "missingPlaceholders": 0
     },

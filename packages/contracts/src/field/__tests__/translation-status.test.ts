@@ -54,6 +54,16 @@ describe('status', () => {
     expect(nextTranslationStatus(stored, [], [{ field: 'title', language: 'en', status: 'draft' }, { field: 'title', language: 'vi', status: 'draft' }])).toEqual({});
     expect(stored).toEqual({ title: { vi: 'approved', en: 'machine' } });
   });
+  it('never writes to Object.prototype for a field or language named __proto__', () => {
+    const set = [
+      { field: '__proto__', language: 'polluted', status: 'approved' as const },
+      { field: 'title', language: '__proto__', status: 'approved' as const },
+    ];
+    const next = nextTranslationStatus({ title: { en: 'approved' } }, [{ field: '__proto__', language: 'toString' }], set);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(typeof {}.toString).toBe('function');
+    expect(Object.keys(next)).toEqual(['title', '__proto__']);
+  });
   it('gives a view per field and one status per language', () => {
     const view = translationStatusView(FIELDS, data, stored, ['en', 'vi', 'fr']);
     expect(view).toEqual({

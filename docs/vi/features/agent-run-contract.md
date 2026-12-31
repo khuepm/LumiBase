@@ -1,13 +1,13 @@
 ---
-version: 8
+version: 9
 sourceLang: en
 translatedFrom: en
-lastUpdated: 2026-12-26T17:14:50.437Z
-sourceHash: c5a1bc30a2ec51c3
+lastUpdated: 2026-12-31T07:58:01.097Z
+sourceHash: 37525faf097abc1a
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:32:07.730Z
-codeVerifiedHash: c5a1bc30a2ec51c3
+codeVerified: 2026-12-31T07:58:01.097Z
+codeVerifiedHash: 37525faf097abc1a
 codeVerifiedClaims: 22
 ---
 
@@ -207,7 +207,7 @@ và chờ `404`.
 | Kiểm tra trước | `checks[]` của run contract: `migration`, `queue`, `scoped-credentials-flag`; mỗi mục có `ok`, và có `code` khi là false |
 | Bật hoặc tắt | Người vận hành: `LUMIBASE_RELEASE_FLAGS=agent-runs.scoped-credentials=on`. Sau đó một quản trị viên site, đăng nhập với tư cách người (API key hay agent không bật được): `PUT /api/v1/release-flags/site` với `{ "flags": { "agent-runs.scoped-credentials": true } }` |
 | Sửa đổi | Agent đề xuất `createApiKey` với `agentScope` và một người duyệt. **Skill không bao giờ giao token**: một người lấy token bằng `POST /api/v1/api-keys/:id/rotate`, lệnh này giữ nguyên scope, hoặc tạo key qua REST ngay từ đầu. Sau đó `revokeApiKey` cho key cũ |
-| Nâng cấp | Áp migration `0097` trước; so `resultSchemaVersions` với phiên bản mà client của bạn đọc |
+| Nâng cấp | Áp migration `0100` trước; so `resultSchemaVersions` với phiên bản mà client của bạn đọc |
 | Xác minh | `GET /api/v1/agent/run-contract` bằng key theo agent trả `principal.kind: "agent"`; `getAgentRun` cho một run của nó |
 | Quay lui | Tắt flag; thu hồi các key. Goal và run vẫn còn |
 
@@ -225,7 +225,7 @@ thành một agent run, nên hãy dùng chúng để tra cứu và poll bằng R
 
 ## Nâng cấp
 
-Áp migration `0097_agent_run_contract` **trước** phiên bản ứng dụng mới: các truy
+Áp migration `0100_agent_run_contract` **trước** phiên bản ứng dụng mới: các truy
 vấn của nó gọi tên những cột mới. Phiên bản trước vẫn chạy được trên schema mới.
 Migration dựng một index trên toàn bộ `lumibase_agent_runs` và giữ lock cho tới
 khi commit; trong lúc đó request bằng API key và agent run phải chờ. Với hàng

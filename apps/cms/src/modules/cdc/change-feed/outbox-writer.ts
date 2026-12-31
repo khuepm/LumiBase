@@ -236,9 +236,10 @@ export class OutboxWriter {
 
   /**
    * Append one Change_Event per mutation, in order. Masks pii/phi before the
-   * insert; never throws (Req 1.3). `occurred_at` is left to the column
-   * default, which stamps the DB clock and keeps the reader behind this
-   * transaction until it commits (migration 0094). `eventId` is the first one.
+   * insert; never throws (Req 1.3). `occurred_at` is left to the insert
+   * trigger, which stamps the DB clock and keeps the readers of this site
+   * behind this transaction until it commits (migration 0095). `eventId` is
+   * the first one.
    */
   async writeMany(
     mutations: OutboxMutationInput[],

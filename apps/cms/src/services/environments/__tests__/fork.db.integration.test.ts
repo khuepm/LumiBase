@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -158,7 +158,10 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — fork (DB integra
   });
 
   it('forks schema, access, settings, files and in-scope items with lineage', async () => {
-    const before = await db.select({ id: items.id, data: items.data, updatedAt: items.updatedAt, version: items.version }).from(items).where(eq(items.siteId, ORIGIN));
+    // Ordered by id: without ORDER BY, Postgres may return the rows in another
+    // physical order once the fork has touched them, and `toEqual` on arrays
+    // is order-sensitive.
+    const before = await db.select({ id: items.id, data: items.data, updatedAt: items.updatedAt, version: items.version }).from(items).where(eq(items.siteId, ORIGIN)).orderBy(asc(items.id));
     const env = await createEnv('staging');
     expect(env.row.status).toBe('ready');
     expect(env.row.forkedAt).toBeTruthy();
@@ -233,7 +236,7 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — fork (DB integra
     expect((await db.select().from(apiKeys).where(eq(apiKeys.siteId, child))).length).toBe(0);
 
     // The origin did not change by one byte.
-    const after = await db.select({ id: items.id, data: items.data, updatedAt: items.updatedAt, version: items.version }).from(items).where(eq(items.siteId, ORIGIN));
+    const after = await db.select({ id: items.id, data: items.data, updatedAt: items.updatedAt, version: items.version }).from(items).where(eq(items.siteId, ORIGIN)).orderBy(asc(items.id));
     expect(after).toEqual(before);
   });
 
@@ -332,12 +335,12 @@ describe.skipIf(!hasDbIntegrationUrl)('Content Environments — fork (DB integra
     expect(detail.status).toBe(200);
     expect(((await detail.json()) as { data: { changedItems: number; originChanged: boolean } }).data).toMatchObject({ changedItems: 1, originChanged: false });
 
-    const originFiles = await db.select().from(files).where(eq(files.siteId, ORIGIN));
+    const originFiles = await db.select().from(files).where(eq(files.siteId, ORIGIN)).orderBy(asc(files.id));
     const res = await call('DELETE', '/environments/to-delete');
     expect(res.status).toBe(200);
     expect((await db.select().from(sites).where(eq(sites.id, env.siteId))).length).toBe(0);
     expect(await db.select().from(environments).where(eq(environments.siteId, ORIGIN))).toEqual([]);
-    expect(await db.select().from(files).where(eq(files.siteId, ORIGIN))).toEqual(originFiles);
+    expect(await db.select().from(files).where(eq(files.siteId, ORIGIN)).orderBy(asc(files.id))).toEqual(originFiles);
     expect((await db.select().from(items).where(and(eq(items.siteId, ORIGIN), isNull(items.deletedAt)))).length).toBe(4);
   });
 });

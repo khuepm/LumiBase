@@ -1,10 +1,10 @@
 ---
-version: 13
-lastUpdated: 2026-12-30T21:32:12.107Z
+version: 12
+lastUpdated: 2026-12-31T07:58:04.385Z
 sourceLang: en
-contentHash: cb7e325d96bff53c
-codeVerified: 2026-12-30T21:32:12.107Z
-codeVerifiedHash: cb7e325d96bff53c
+contentHash: 69934f946b6917b8
+codeVerified: 2026-12-31T07:58:04.385Z
+codeVerifiedHash: 69934f946b6917b8
 codeVerifiedClaims: 18
 ---
 
@@ -235,7 +235,7 @@ for syntax.
 
 ## Upgrade
 
-We advise upgrading: these changes are in 2.8.0 and are not backported. There is no migration and no setting, and the checks cannot be turned off.
+We advise upgrading: these changes are in 2.7.0 and are not backported. There is no migration and no setting, and the checks cannot be turned off.
 
 **After the upgrade, [reindex](#reindex)** every collection that has encrypted fields, and every collection from which items were erased, crypto-shredded or removed by a retention policy. When unsure, run `lumibase reindex` for the whole instance. Until then, documents written by the earlier version stay in the engine: their encrypted fields are left out of the hits, but a query can still match on them.
 

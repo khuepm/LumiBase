@@ -6,7 +6,7 @@ translatedFrom: en
 sourceHash: 421e0b36555d9f59
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:32:11.297Z
+codeVerified: 2026-12-30T21:21:01.445Z
 codeVerifiedHash: 421e0b36555d9f59
 codeVerifiedClaims: 28
 ---

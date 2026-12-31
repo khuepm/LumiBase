@@ -1,10 +1,10 @@
 ---
-version: 4
-lastUpdated: 2026-12-30T21:32:08.219Z
+version: 3
+lastUpdated: 2026-12-25T07:52:26.045Z
 sourceLang: en
-contentHash: 6e42a83f288f3ca3
-codeVerified: 2026-12-30T21:32:08.219Z
-codeVerifiedHash: 6e42a83f288f3ca3
+contentHash: 7522a98f3c07fcf1
+codeVerified: 2026-12-30T21:21:00.600Z
+codeVerifiedHash: 7522a98f3c07fcf1
 codeVerifiedClaims: 4
 ---
 
@@ -77,7 +77,7 @@ item fails with `FORBIDDEN`. Set a new `publishAt` to schedule a failed release
 again. A release scheduled through an app that a person connected with OAuth is
 recorded for that person and publishes with their full rights.
 
-Releases scheduled before version 2.8.0 have no recorded scheduler. They become
+Releases scheduled before version 2.7.0 have no recorded scheduler. They become
 `failed` with `SCHEDULER_UNKNOWN` when they are due: schedule them again.
 
 ## Editorial gate

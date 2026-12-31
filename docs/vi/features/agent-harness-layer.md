@@ -1,13 +1,13 @@
 ---
-version: 21
-lastUpdated: 2026-12-30T21:32:07.265Z
+version: 22
+lastUpdated: 2026-12-31T07:58:00.698Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 36359ec695b29e89
+sourceHash: 62ebccf2269fb07b
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:32:07.265Z
-codeVerifiedHash: 36359ec695b29e89
+codeVerified: 2026-12-31T07:58:00.698Z
+codeVerifiedHash: 62ebccf2269fb07b
 codeVerifiedClaims: 45
 ---
 
@@ -396,7 +396,7 @@ chat trả `503 LLM_NOT_CONFIGURED` khi `LLM_PROVIDER` là tên lạ hoặc thi�
 
 #### Lưu ý khi nâng cấp
 
-- Migration `0095_agent_approvals_expiry_idx` thêm một partial index cho sweep; dữ liệu không đổi. Approval đang chờ từ trước khi nâng cấp không có hạn và không bao giờ hết hạn;
+- Migration `0098_agent_approvals_expiry_idx` thêm một partial index cho sweep; dữ liệu không đổi. Approval đang chờ từ trước khi nâng cấp không có hạn và không bao giờ hết hạn;
   `pendingWithoutExpiry` trong policy đếm chúng. Hãy tự duyệt hoặc từ chối. Chúng không tính vào mức 500 approval mà một agent được để chờ.
 - Một công việc hỏi quá 500 approval dưới tên một agent sẽ bị hoãn khi tới mức này. Hãy chia nhỏ nó, hoặc duyệt dần.
 - Approval mới hết hạn sau 168 giờ. Đặt `ttlHours` thành `null` để giữ cách làm cũ.

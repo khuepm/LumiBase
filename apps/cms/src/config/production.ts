@@ -96,7 +96,7 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env): 
   const jwtSecret = env.JWT_SECRET?.trim();
   if (jwtSecret && !DEV_SECRET_VALUES.has(jwtSecret) && jwtSecret.length < MIN_JWT_SECRET_LENGTH) {
     errors.push(
-      `JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters in production (it is ${jwtSecret.length}). Generate one with \`openssl rand -base64 48\`.`,
+      `JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters in production. Generate one with \`openssl rand -base64 48\`.`,
     );
   }
 

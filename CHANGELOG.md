@@ -20,61 +20,17 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Flows send real mail** (epic flows-reliability), keep earlier versions, run a redelivered job once and take the NO
   branch of a Condition.
 - Flow mail, agent-scoped keys and agent-proposed feature changes ship switched off.
-- **Search follows the items API:** every hit is checked against the current item, erased or shredded items leave the
-  search engine, and encrypted fields are not part of the search document. Reindex after upgrading.
-- **Security:** item writes and content versions answer with what the caller may read, and agent skills follow the same
-  checks as the REST routes.
+- **Security:** agent skills follow the same checks as the REST routes.
 
 ### Upgrade notes
-- Apply the migrations `0094`–`0099`, then re-apply `rls-policies.sql` if you use it.
-- Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`. Re-apply
-  `packages/database/migrations/rls-policies.sql` after it. A long transaction that wrote an event delays the feed of every site
-  on that database until it ends. The feed must read from the primary, not from a read replica.
+- Upgrade to 2.7.0 first, or follow its upgrade notes as well: they apply to every database that comes from 2.6 or earlier.
+- Apply the migrations `0098`–`0101`, then re-apply `rls-policies.sql` if you use it.
+- **Going back after this upgrade.** Keep the database as it is. 2.7.0 starts on it with nothing to set. 2.6 and earlier need
+  their migration step off, see `docs/en/operations/upgrades.md#rollback-app`.
 - **Support window.** Fixes, security fixes included, now ship only for the latest minor of the current major and are not
   backported. The earlier commitment to security fixes for `1.0.x` until 2027-05-10 ends with this release; upgrade to stay
   covered. See `SECURITY.md`.
-- **Going back to 2.7 or 2.6 after this upgrade.** Keep the database as it is and start the version you came from with its
-  migration step off, because its runner refuses migrations it does not know and its error message tells you to drop the database. Do not drop it.
-  - Docker and Compose: set `SKIP_MIGRATIONS=true` in the environment of the CMS container (in Compose under `environment:`;
-    `.env` alone does not reach it).
-  - Helm: not `helm rollback`, but `helm upgrade … --version <earlier version> -f my-values.yaml --set migrations.mode=none`.
-  - Cloudflare Workers: roll back the Worker only.
-
-  Remove the setting when you upgrade again. For the same reason, an older pod that restarts during the rollout to 2.8.0 stays
-  in `Init` until the rollout replaces it. Going back to 2.8.0 from a later version needs none of this (see Fixed). See
-  `docs/en/operations/upgrades.md#rollback-app`.
-- Item writes answer with only the fields the caller may read (see Changed). A client that writes with a restricted role and
-  relied on other fields in the response must be granted `read` on them. What is stored does not change.
-- **Editorial review, releases and publish times follow item permissions** (see Security). Check these before you upgrade:
-  - *Who loses access.* Members whose policies lack `update` on an item, or `update` on its `status` field, can no longer
-    submit, decide, bundle, schedule or publish it. Users without Studio access, end-user sessions and publishable
-    API keys can no longer use `/api/v1/editorial` and `/api/v1/releases`; API keys without a policy get nothing there.
-    Only site admins read pageview statistics. Grant `update` including `status` on the collections a role publishes, and `read` to publish
-    a release.
-  - *Reviews.* An API key may submit an item for review but not approve or reject it. With `requireSeparateReviewer`, a
-    review submitted by a key can only be rejected; a person then submits the item again.
-  - *Scheduled releases must be scheduled again.* Who scheduled them was not recorded, so when they are due they become
-    `failed` with `SCHEDULER_UNKNOWN` instead of being published. List them before upgrading:
-    `SELECT site_id, id, name, publish_at FROM lumibase_releases WHERE status = 'scheduled' ORDER BY publish_at;`
-    After the upgrade set a new `publishAt` on each. The server logs a warning with the number it did not publish.
-  - *Publish times on items.* In a collection with an editorial workflow, a due item now waits for an approval. List the
-    items with a pending publish time:
-    `SELECT site_id, collection_id, id, publish_at, editorial_state FROM lumibase_items WHERE publish_at IS NOT NULL AND status <> 'published' AND deleted_at IS NULL ORDER BY publish_at;`
-  - *Rolling upgrade.* A server on the older version keeps the older behaviour. Finish the rollout everywhere, workers
-    included, before you rely on these rules.
-- **Other routes that now ask for more** (see Security):
-  - *Translation strings.* Creating, changing, importing and deleting them needs `lumibase_translation_memory` for that
-    action in a policy. Migration `0093` gave it to the policies that could update content then (`delete` to those that
-    could delete content). Grant it to other roles that maintain interface strings. The permission covers both translation
-    memory and interface strings, and Studio labels it so: a role that has it for one can write the other.
-  - *Push notifications.* `/api/v1/push` needs Studio access, and `POST /api/v1/push/test` a site admin. A subscription
-    of someone without Studio access gets nothing until access is given back, and is removed if a full site needs the room.
-    A push endpoint must be a public https address (`PUSH_ENDPOINT_NOT_ALLOWED`); a stored one that is not is removed. One
-    person keeps 10 subscriptions per site and a site 500 (`PUSH_SUBSCRIPTION_LIMIT`).
-  - *Utilities.* `POST /api/v1/utils/render-template` needs a signed-in user or an API key, and
-    `POST /api/v1/utils/revalidate` a site admin: a build hook that calls it needs a key with admin rights.
-  - *Revoked API keys stay revoked.* Rotating one answers `409 API_KEY_REVOKED`. Create a new key instead. If you revoked
-    a key in the past and rotated it since, check on the API Keys page that it should be active.
+- **Agents and extension tools:**
   - *Agents.* `deleteFlow`, `deleteWebhook` and `triggerDeployment` wait for a signed-in person at every autonomy level. An
     agent that deployed by itself with an L3 or L4 grant now needs an approval per deploy; a flow with `deploy:trigger` or
     the deployments API does not.
@@ -126,7 +82,7 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - **Email templates.** A value inserted into a template is sent as it is; placeholders inside a value are no longer
   replaced. Templates render the same as before unless a variable's value itself contains `{{ name }}` or `{{{ name }}}` and
   relied on that: put the placeholder in the template or the layout instead.
-- Apply migration `0097_agent_run_contract` before deploying the new version, whose queries name its columns. It builds an
+- Apply migration `0100_agent_run_contract` before deploying the new version, whose queries name its columns. It builds an
   index over the whole of `lumibase_agent_runs`, and API key requests and agent runs wait until it commits: with millions of
   runs, use a maintenance window. Do not drop the columns when rolling back.
 - `GET /api/v1/agent/runs` now answers `400` for an invalid query parameter and returns pages (`meta.nextCursor`).
@@ -136,25 +92,13 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   `content-os.agent-review` or `content-os.veto-window`, through `PUT /api/v1/release-flags/site` or through
   `POST /api/v1/settings` (`403 HUMAN_REQUIRED`). A signed-in admin can, and anyone who could before can still switch
   them off.
-- Migration `0098` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
-- **Search: reindex after upgrading.** Run `lumibase reindex`, or `POST /api/v1/search/reindex` until `nextCursor` is
-  `null`, for every collection that has encrypted fields or from which items were erased, shredded or removed by a
-  retention policy. Until then the engine keeps the documents the earlier version wrote. These changes are not
-  backported. Details in `docs/en/features/search.md#upgrade`.
-  - Encrypted fields can no longer be searched, filtered or sorted on (`403 FIELD_FORBIDDEN`), and are not in the hits.
-  - A page can be shorter than `limit`; keep paging by `limit`.
-  - An erasure request ends as `failed` when the search engine did not confirm the removal, although the items are erased.
-    Execute it again to retry only that part.
-  - `POST /api/v1/search/reindex` takes more calls than before: after the items it checks the index for documents without
-    a live item. Clients that follow `nextCursor` need no change.
-  - `GET /api/v1/search` across collections answers `503` when none of them could be searched, and a reindex page of which
-    no item was accepted answers `503`: call again with the same cursor.
+- Migration `0101` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
 
 ### Added
 - **Flows send real mail (`flows.mail`, off by default).** The Send Mail step takes a template or its own subject and text,
   writes only to active users of the site and to `flowsMail.allowedRecipients`, stays within a budget per flow and per site,
   and sends at most once per run. New optional environment variables `FLOW_MAIL_SITE_RECIPIENTS_PER_DAY` and
-  `FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR`. Migration `0096` adds `lumibase_flow_revisions` and `lumibase_flow_mail_sends`.
+  `FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR`. Migration `0099` adds `lumibase_flow_revisions` and `lumibase_flow_mail_sends`.
 - **Earlier versions of a flow.** Each edit keeps the state before it; `GET /api/v1/flows/:id/revisions` lists them and
   `POST …/revisions/:revisionId/revert` goes back. `baseUpdatedAt` on a write answers `409 FLOW_VERSION_CONFLICT` instead of
   overwriting someone else's edit. Studio uses both.
@@ -202,24 +146,6 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   writes). A test fails when a field type has no schema.
 
 ### Security
-- **This release contains security fixes that apply to every earlier version.** Earlier versions get no backport: upgrade to
-  2.8.0. The upgrade notes say who needs which permission afterwards.
-- **Editorial review, content releases and publish times require the caller's item permissions.** Submitting a review
-  needs `update` on the item; a decision needs a signed-in person, and any transition that changes `status` needs the
-  right to write it. A release needs `update` including `status` on every item in it, and lists only what the caller may
-  read. Setting, changing or clearing `publishAt` / `unpublishAt` needs the right to write `status`. Users without Studio
-  access, end-user sessions and publishable API keys are refused.
-- **Scheduled publishing checks rights and approval when it runs.** A scheduled release publishes with the current rights
-  of whoever scheduled it, and an item with a due `publishAt` in an editorial-workflow collection publishes only once
-  approved. What was not published carries its reason (`statusReason`, `publishBlockedReason`), also in Studio.
-- **Pageview statistics are for site admins**, for at most 366 days per request.
-- **Writing translation strings needs a permission** (`lumibase_translation_memory`), over REST as for the translation
-  memory.
-- **Push notifications go to staff.** The push routes need Studio access, the test notification a site admin, and every
-  notification is sent only to subscriptions whose user has Studio access at that moment.
-- **`/api/v1/utils/render-template` and `/api/v1/utils/revalidate` run behind the normal sign-in chain**; the second is
-  for site admins.
-- **A revoked API key cannot be rotated** (`409 API_KEY_REVOKED`), over REST and by the `rotateApiKey` skill.
 - **`deleteFlow`, `deleteWebhook` and `triggerDeployment` are human-only skills.** Only a user signed in to LumiBase
   approves them.
 - **Config import and restore write the approval policy only for a person signed in to LumiBase**, like the settings
@@ -228,33 +154,6 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   no item access.
 
 ### Changed
-- **Studio: CDC is now Data sync, under Settings → Integrations.** The separate CDC item is gone from the main
-  navigation. Setup is three steps (Data, Destination, Review), in English and Vietnamese, and the pages say
-  what is known: one-way PostgreSQL → ClickHouse, whole tables, and no copying until the sync is started.
-  Only administrators of the site can open it. The `/api/v1/cdc` API, the SDK, the MCP tools and existing
-  pipelines are unchanged. **Upgrade note:** bookmarks to `/cdc`, `/cdc/new` and `/cdc/<id>` (with or without
-  the admin path) redirect to `/settings/data-sync`. Known limitation, unchanged by this work: the CMS does not
-  create the replication engine for a saved sync, so starting a new one is refused with `CONNECTOR_ERROR`
-  (#1254).
-- A new webhook or extension subscription starts at the head of the feed. Use replay to send it the retained history.
-- `POST /cdc/subscriptions/:id/ack` answers 409 `ACK_NOT_ALLOWED` for webhook and extension subscriptions, and
-  `POST …/dispatch` answers `dispatched: false` when this runtime cannot deliver that kind.
-- **Docs: sign-in is described as built into the CMS, not as Logto.** LumiBase has signed users in itself since before
-  1.0, but the docs, agent instructions and config samples still named Logto as the auth provider and listed `LOGTO_*`
-  variables that nothing reads. They are gone, and ADR-007 is marked superseded by ADR-011. Nothing changes at runtime:
-  sign-in needs only `JWT_SECRET`, and a site can still trust Logto or another OIDC provider as an external issuer.
-  `logtoId` in `GET /api/v1/auth/me` is still sent and is now marked deprecated in the OpenAPI file; use `userId`, or
-  `externalId` for an external identity (#1380).
-- One `PATCH /api/v1/releases/:id` adds or removes at most 200 items; build a larger release with several requests.
-- "Forgot admin path" sends at most three mails per bootstrap admin per day, whoever asks, and none while the rate limiter
-  cannot answer. A backup code keeps working. An IPv6 client is counted by its /64.
-- **Security:** the item returned by create, update, replace, bulk writes, revision revert and restore, and by the skills
-  and GraphQL mutations built on them, follows the caller's `read` permission, like `GET`: masked fields are left out, and
-  `data` is empty when the caller has no `read` grant or its row rule does not match the item. The same holds for the
-  `data` of an updated content version. Pins and translation status name only readable fields, and listing or releasing a
-  pin follows the row rule.
-- **Security:** the `rotateApiKey` skill keeps a publishable key publishable, like the REST route. If an agent rotated a
-  publishable key before this version, check its prefix: a key you ship to browsers must start with `lbk_pub_`.
 - In the flow editor the YES and NO handles of a Condition are the branches `true` and `false`; a separate ERROR handle is
   the `onError` edge.
 - **Security:** the skills that cannot be undone or that extend the system's own privileges are human-only:
@@ -293,27 +192,6 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   earlier are not changed. CI still builds the template on Next.js 15 and 16 (#677).
 
 ### Fixed
-- **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
-  seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
-  could arrive reversed; on a database whose time zone is not UTC events arrived hours late. A subscription that had
-  received everything turned `stale`, and a pull consumer got 410, after a quiet week.
-- A replay requested during a delivery is no longer undone, a late delivery no longer moves the checkpoint back, and
-  pausing a subscription stops its running backlog.
-- One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
-- **Security: search** returns an item only when the items API would return it to the same caller at that moment. This includes row
-  rules on system columns such as `status`, and deleted items are never returned. `meta.liveChecked` reports the check, and
-  `meta.failedCollections` names collections a cross-collection search could not reach. We advise upgrading; this is not
-  backported to earlier versions.
-- **Erasure, retention and crypto-shredding** remove the item from the search engine and report a removal that was not
-  confirmed, in the response of the erasure and in the audit log.
-- **Security: encrypted fields** are not part of the search document, on any write path, and search leaves them out of
-  every hit. Read them through the items API.
-- **Reindexing** a collection removes every document whose item is not live, in every collection and for an index of any
-  size, and reports `removed` and `orphanScan`. It no longer stops at an item whose key was destroyed, and `failed` counts
-  the items the engine did not accept. Search providers can implement the new optional `documentIds`.
-- "Forgot admin path" sends the bootstrap admin the sign-in address by email, when the instance has an email transport and
-  the address matches (#1346). The link uses `LUMIBASE_STUDIO_URL`, or `LUMIBASE_PUBLIC_URL`; without either the mail names
-  the path. A backup code at `/recovery/backup-code` keeps working and is the only way without email.
 - The health checks no longer add a job to the queue: `/health` and `/health/ready` ask the queue whether it answers. The
   worker removes the leftover `_health` queue once when it starts.
 - **Security:** flow agent skills apply the same site-admin check as the REST routes, to the caller and again to the
@@ -332,21 +210,219 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   pending in the Mission Control inbox.
 - The Approvals tab of the agent harness page never showed interrupted (`failed`) approvals, so their Reopen button was
   out of reach.
-- **App rollback and rolling upgrades:** the migration runner refused a database that a newer release had already migrated,
-  and told the operator to drop it. It now reports `Database is ahead of this build`, applies nothing and exits 0, so an
-  older version from 2.8.0 on starts again after a rollback or a pod restart. A history that differs in any other way is
-  still refused.
 
 ### Migrations
-- `0094_cdc_feed_no_lost_events`: the time and order of Change Feed events, and the table `lumibase_cdc_pruned`. It rebuilds
-  the indexes of `lumibase_cdc_change_events`, which is locked meanwhile.
-- `0095_agent_approvals_expiry_idx`: one partial index on `lumibase_agent_approvals` for the expiry sweep. Writes to that
+- `0098_agent_approvals_expiry_idx`: one partial index on `lumibase_agent_approvals` for the expiry sweep. Writes to that
   table wait while it is built.
-- `0096_flow_revisions_mail_sends`: earlier versions of flows and the mail ledger.
-- `0097_agent_run_contract`: columns and indexes on `lumibase_agent_goals`, `lumibase_agent_runs` and API keys. Apply it before the new version serves
-  requests; see the upgrade notes for large tables.
-- `0098_feature_changes`: the history of feature changes.
-- `0099_release_principals`: two nullable columns on `lumibase_releases`, who created and who scheduled a release.
+- `0099_flow_revisions_mail_sends`: earlier versions of flows and the mail ledger.
+- `0100_agent_run_contract`: columns and indexes on `lumibase_agent_goals`, `lumibase_agent_runs` and API keys. Apply it
+  before the new version serves requests; see the upgrade notes for large tables.
+- `0101_feature_changes`: the history of feature changes.
+
+## [2.7.0] - 2026-12-31
+
+### Version
+- `v2.7.0`
+
+### Date
+- `2026-12-31`
+
+### Highlights
+- **A Change Feed that does not lose, reorder or hold up events:** checkpoints move only forward, one site or one broken
+  consumer no longer delays the others, and a transaction that stays open holds only its own site, for a bounded time.
+- **Data sync** (#1254): the setup for replicating to ClickHouse moved to Settings → Integrations, in three steps, in
+  English and Vietnamese.
+- **Security:** search, item writes, editorial review, releases and publish times follow the caller's item permissions,
+  and encrypted fields are no longer in the search index. Read the upgrade notes: some roles need a permission they did
+  not need before.
+- **Marketplace:** one install per extension and site, and clear refusals when publishing.
+
+### Upgrade notes
+- Apply the migrations `0094`–`0097`, then re-apply `rls-policies.sql` if you use it.
+- **Going back to 2.6 after this upgrade.** Keep the database as it is and start 2.6.1 with its migration step off, because
+  the 2.6 runner refuses migrations it does not know and its error message tells you to drop the database. Do not drop it.
+  - Docker and Compose: set `SKIP_MIGRATIONS=true` in the environment of the CMS container (in Compose under `environment:`;
+    `.env` alone does not reach it).
+  - Helm: not `helm rollback`, but `helm upgrade … --version 2.6.1 -f my-values.yaml --set migrations.mode=none`.
+  - Cloudflare Workers: roll back the Worker only.
+
+  Remove the setting when you upgrade again. For the same reason, a 2.6 pod that restarts during the rollout to 2.7.0 stays
+  in `Init` until the rollout replaces it. Going back to 2.7.0 from a later version needs none of this (see Fixed). See
+  `docs/en/operations/upgrades.md#rollback-app`.
+- Item writes answer with only the fields the caller may read (see Security). A client that writes with a restricted role and
+  relied on other fields in the response must be granted `read` on them. What is stored does not change.
+- **Editorial review, releases and publish times follow item permissions** (see Security). Check these before you upgrade:
+  - *Who loses access.* Members whose policies lack `update` on an item, or `update` on its `status` field, can no longer
+    submit, decide, bundle, schedule or publish it. Users without Studio access, end-user sessions and publishable
+    API keys can no longer use `/api/v1/editorial` and `/api/v1/releases`; API keys without a policy get nothing there.
+    Only site admins read pageview statistics. Grant `update` including `status` on the collections a role publishes, and `read` to publish
+    a release.
+  - *Reviews.* An API key may submit an item for review but not approve or reject it. With `requireSeparateReviewer`, a
+    review submitted by a key can only be rejected; a person then submits the item again.
+  - *Scheduled releases must be scheduled again.* Who scheduled them was not recorded, so when they are due they become
+    `failed` with `SCHEDULER_UNKNOWN` instead of being published. List them before upgrading:
+    `SELECT site_id, id, name, publish_at FROM lumibase_releases WHERE status = 'scheduled' ORDER BY publish_at;`
+    After the upgrade set a new `publishAt` on each. The server logs a warning with the number it did not publish.
+  - *Publish times on items.* In a collection with an editorial workflow, a due item now waits for an approval. List the
+    items with a pending publish time:
+    `SELECT site_id, collection_id, id, publish_at, editorial_state FROM lumibase_items WHERE publish_at IS NOT NULL AND status <> 'published' AND deleted_at IS NULL ORDER BY publish_at;`
+  - *Rolling upgrade.* A server on the older version keeps the older behaviour. Finish the rollout everywhere, workers
+    included, before you rely on these rules.
+- **Other routes that now ask for more** (see Security):
+  - *Translation strings.* Creating, changing, importing and deleting them needs `lumibase_translation_memory` for that
+    action in a policy. Migration `0093` gave it to the policies that could update content then (`delete` to those that
+    could delete content). Grant it to other roles that maintain interface strings. The permission covers both translation
+    memory and interface strings, and Studio labels it so: a role that has it for one can write the other.
+  - *Push notifications.* `/api/v1/push` needs Studio access, and `POST /api/v1/push/test` a site admin. A subscription
+    of someone without Studio access gets nothing until access is given back, and is removed if a full site needs the room.
+    A push endpoint must be a public https address (`PUSH_ENDPOINT_NOT_ALLOWED`); a stored one that is not is removed. One
+    person keeps 10 subscriptions per site and a site 500 (`PUSH_SUBSCRIPTION_LIMIT`).
+  - *Utilities.* `POST /api/v1/utils/render-template` needs a signed-in user or an API key, and
+    `POST /api/v1/utils/revalidate` a site admin: a build hook that calls it needs a key with admin rights.
+  - *Revoked API keys stay revoked.* Rotating one answers `409 API_KEY_REVOKED`. Create a new key instead. If you revoked
+    a key in the past and rotated it since, check on the API Keys page that it should be active.
+- **Search: reindex after upgrading.** Run `lumibase reindex`, or `POST /api/v1/search/reindex` until `nextCursor` is
+  `null`, for every collection that has encrypted fields or from which items were erased, shredded or removed by a
+  retention policy. Until then the engine keeps the documents the earlier version wrote. Details
+  in `docs/en/features/search.md#upgrade`.
+  - Encrypted fields can no longer be searched, filtered or sorted on (`403 FIELD_FORBIDDEN`), and are not in the hits.
+  - A page can be shorter than `limit`; keep paging by `limit`.
+  - An erasure request ends as `failed` when the search engine did not confirm the removal, although the items are erased.
+    Execute it again to retry only that part.
+  - `POST /api/v1/search/reindex` takes more calls than before: after the items it checks the index for documents without
+    a live item. Clients that follow `nextCursor` need no change.
+  - `GET /api/v1/search` across collections answers `503` when none of them could be searched, and a reindex page of which
+    no item was accepted answers `503`: call again with the same cursor.
+- Migration `0094` rebuilds the outbox indexes (`lumibase_cdc_change_events`) and adds `lumibase_cdc_pruned`.
+- Migration `0095` moves the `occurred_at` stamp of `lumibase_cdc_change_events` from a column default to triggers. It
+  changes no data and no policy. It can run before or after the new code is deployed: instances of the previous
+  release keep waiting for open transactions, of every site as before, until they are replaced. The migration needs
+  the table for a moment; if a transaction that wrote events is open it gives up after 10 seconds without changing
+  anything. Run it again then.
+- Migration `0096` adds a unique index on installed extensions (`site_id`, `marketplace_slug`). Where a site holds
+  duplicate installed copies it deletes all but one first. **Back up the database before it.**
+  - Kept copy, per site and slug: an enabled copy before a disabled one; then by version read as
+    `[v]MAJOR.MINOR.PATCH[-prerelease][+build]` (a version of that form before one that is not, higher numbers first, a
+    release before a pre-release of the same numbers); then the newest.
+  - The kept copy keeps its own granted capabilities. Grants on a deleted copy are not carried over; grant them again
+    if needed.
+  - Every deleted row is copied whole to `lumibase_extensions_dedupe_0096` (`kept_id`, `removed_at`, `row`). Tool rows
+    (`lumibase_agent_tools`) of a deleted copy move to the kept copy when it has no tool of that name, and to
+    `lumibase_agent_tools_dedupe_0096` otherwise. Both tables exist only when a row was copied, are readable by the
+    database owner and `BYPASSRLS` roles, and can be dropped once reviewed.
+  - It works with a non-superuser owner under `FORCE ROW LEVEL SECURITY`. Only with duplicates and such an owner it
+    takes an `ACCESS EXCLUSIVE` lock on `lumibase_extensions` until the migration run commits. It waits at most 30
+    seconds for a lock and otherwise fails without changing anything; run it again.
+- `POST /marketplace/publish` no longer accepts a slug that differs from the submitted one, and
+  `POST /marketplace/submit` answers `200` when it replaces the account's earlier submission of the slug.
+- `GET /marketplace/submissions` returns at most 100 rows per request; read further pages with `page`.
+
+### Security
+- **This release contains security fixes that apply to every earlier version.** Upgrade to 2.7.0 to get
+  them. The upgrade notes say who needs which permission afterwards.
+- **Editorial review, content releases and publish times require the caller's item permissions.** Submitting a review
+  needs `update` on the item; a decision needs a signed-in person, and any transition that changes `status` needs the
+  right to write it. A release needs `update` including `status` on every item in it, and lists only what the caller may
+  read. Setting, changing or clearing `publishAt` / `unpublishAt` needs the right to write `status`. Users without Studio
+  access, end-user sessions and publishable API keys are refused.
+- **Scheduled publishing checks rights and approval when it runs.** A scheduled release publishes with the current rights
+  of whoever scheduled it, and an item with a due `publishAt` in an editorial-workflow collection publishes only once
+  approved. What was not published carries its reason (`statusReason`, `publishBlockedReason`), also in Studio.
+- **Pageview statistics are for site admins**, for at most 366 days per request.
+- **Writing translation strings needs a permission** (`lumibase_translation_memory`), over REST as for the translation
+  memory.
+- **Push notifications go to staff.** The push routes need Studio access, the test notification a site admin, and every
+  notification is sent only to subscriptions whose user has Studio access at that moment.
+- **`/api/v1/utils/render-template` and `/api/v1/utils/revalidate` run behind the normal sign-in chain**; the second is
+  for site admins.
+- **A revoked API key cannot be rotated** (`409 API_KEY_REVOKED`), over REST and by the `rotateApiKey` skill.
+- The item returned by create, update, replace, bulk writes, revision revert and restore, and by the skills
+  and GraphQL mutations built on them, follows the caller's `read` permission, like `GET`: masked fields are left out, and
+  `data` is empty when the caller has no `read` grant or its row rule does not match the item. The same holds for the
+  `data` of an updated content version. Pins and translation status name only readable fields, and listing or releasing a
+  pin follows the row rule.
+- The `rotateApiKey` skill keeps a publishable key publishable, like the REST route. If an agent rotated a
+  publishable key before this version, check its prefix: a key you ship to browsers must start with `lbk_pub_`.
+- **Search** returns an item only when the items API would return it to the same caller at that moment. This includes row
+  rules on system columns such as `status`, and deleted items are never returned. `meta.liveChecked` reports the check, and
+  `meta.failedCollections` names collections a cross-collection search could not reach.
+- **Encrypted fields** are not part of the search document, on any write path, and search leaves them out of
+  every hit. Read them through the items API.
+
+### Changed
+- **Studio: CDC is now Data sync, under Settings → Integrations.** The separate CDC item is gone from the main
+  navigation. Setup is three steps (Data, Destination, Review), in English and Vietnamese, and the pages say
+  what is known: one-way PostgreSQL → ClickHouse, whole tables, and no copying until the sync is started.
+  Only administrators of the site can open it. The `/api/v1/cdc` API, the SDK, the MCP tools and existing
+  pipelines are unchanged. **Upgrade note:** bookmarks to `/cdc`, `/cdc/new` and `/cdc/<id>` (with or without
+  the admin path) redirect to `/settings/data-sync`. Known limitation, unchanged by this work: the CMS does not
+  create the replication engine for a saved sync, so starting a new one is refused with `CONNECTOR_ERROR`
+  (#1254).
+- A new webhook or extension subscription starts at the head of the feed. Use replay to send it the retained history.
+- `POST /cdc/subscriptions/:id/ack` answers 409 `ACK_NOT_ALLOWED` for webhook and extension subscriptions, and
+  `POST …/dispatch` answers `dispatched: false` when this runtime cannot deliver that kind.
+- **Docs: sign-in is described as built into the CMS, not as Logto.** LumiBase has signed users in itself since before
+  1.0, but the docs, agent instructions and config samples still named Logto as the auth provider and listed `LOGTO_*`
+  variables that nothing reads. They are gone, and ADR-007 is marked superseded by ADR-011. Nothing changes at runtime:
+  sign-in needs only `JWT_SECRET`, and a site can still trust Logto or another OIDC provider as an external issuer.
+  `logtoId` in `GET /api/v1/auth/me` is still sent and is now marked deprecated in the OpenAPI file; use `userId`, or
+  `externalId` for an external identity (#1380).
+- One `PATCH /api/v1/releases/:id` adds or removes at most 200 items; build a larger release with several requests.
+- "Forgot admin path" sends at most three mails per bootstrap admin per day, whoever asks, and none while the rate limiter
+  cannot answer. A backup code keeps working. An IPv6 client is counted by its /64.
+
+### Fixed
+- Marketplace: the Studio **Publish extension** dialog listed the extensions installed on the site, which the API
+  always refused with `404`. It now lists approved submissions waiting to be published.
+- Marketplace: installing an extension twice through the API created two rows; the second install now answers
+  `409 ALREADY_INSTALLED`. Install also picks the newest published version of a slug.
+- Marketplace: a bundle that cannot be downloaded is reported as `BUNDLE_UNAVAILABLE` instead of a bad signature.
+- Marketplace: two installs of one extension running at the same time no longer leave two rows on the site; a unique
+  index refuses the second.
+- Marketplace: `POST /marketplace/publish` answers `409 SLUG_TAKEN` for a slug that another publisher has published,
+  `409 SLUG_MISMATCH` for a slug other than the one the row was submitted under, and holds a `lumibase-` slug to an
+  official signature. Two rows can no longer take one free slug at the same time.
+- Marketplace: `GET /marketplace/submissions` is paged (`page`, `perPage`, at most 100 rows) and takes
+  `published=true|false`. `POST /marketplace/submit` bounds its string lengths, keeps one unpublished row per account
+  and slug (a repeat replaces it and answers `200`), refuses a slug in another account's open submission, and answers
+  `429 SUBMISSION_LIMIT` when the account already has 10 submissions waiting for review or publication.
+- Studio: the **Publish extension** dialog reads every page of approved submissions and shows a disabled "No item"
+  entry with a hint when there is none.
+- **Change Feed no longer loses, reorders or falsely expires events.** An event written by a transaction longer than two
+  seconds (a config import) was skipped by consumers that had read on; events of one item written in one transaction
+  could arrive reversed; on a database whose time zone is not UTC events arrived hours late. A subscription that had
+  received everything turned `stale`, and a pull consumer got 410, after a quiet week.
+- A replay requested during a delivery is no longer undone, a late delivery no longer moves the checkpoint back, and
+  pausing a subscription stops its running backlog.
+- One consumer that is down no longer holds up other sites and subscriptions. Retention also runs for sites that only pull.
+- **Change Feed: an open transaction of one site no longer delays the feed of every site.** The reader waits only for
+  open transactions of its own site, and for at most 60 seconds before they commit. A transaction that stays open
+  longer loses no event: its events are stamped again when it commits, so their `occurred_at` is the time of the
+  commit. A commit the database cannot finish (a synchronous standby that does not answer) holds the feed of that one
+  site until it does. A transaction that writes events for several sites holds each of them.
+- Change Feed readers of one site share one open-transaction lookup per second per process, a transaction takes its
+  feed locks once instead of once per second, and a process delivers on at most five lanes of one site at a time.
+- The start-up message for `JWT_SECRET` says only what is needed, and translation status treats every field and language
+  name as a plain key.
+- Change Feed: subscriptions that are failing take turns, so one that has recovered is not held up by others that stay
+  down.
+- **Erasure, retention and crypto-shredding** remove the item from the search engine and report a removal that was not
+  confirmed, in the response of the erasure and in the audit log.
+- **Reindexing** a collection removes every document whose item is not live, in every collection and for an index of any
+  size, and reports `removed` and `orphanScan`. It no longer stops at an item whose key was destroyed, and `failed` counts
+  the items the engine did not accept. Search providers can implement the new optional `documentIds`.
+- "Forgot admin path" sends the bootstrap admin the sign-in address by email, when the instance has an email transport and
+  the address matches (#1346). The link uses `LUMIBASE_STUDIO_URL`, or `LUMIBASE_PUBLIC_URL`; without either the mail names
+  the path. A backup code at `/recovery/backup-code` keeps working and is the only way without email.
+- **App rollback and rolling upgrades:** the migration runner refused a database that a newer release had already migrated,
+  and told the operator to drop it. It now reports `Database is ahead of this build`, applies nothing and exits 0, so 2.7.0
+  starts again after a rollback from a later version. A history that differs in any other way is still refused.
+
+### Migrations
+- `0094_cdc_feed_no_lost_events`: outbox indexes and `lumibase_cdc_pruned`.
+- `0095_cdc_feed_per_site_watermark`: triggers that stamp and order events per site.
+- `0096_extensions_site_slug_unique`: one installed extension per site and slug.
+- `0097_release_principals`: two nullable columns on `lumibase_releases`, who created and who scheduled a release.
 
 ## [2.6.1] - 2026-12-25
 

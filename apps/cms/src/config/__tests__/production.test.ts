@@ -45,7 +45,7 @@ describe('production config validation', () => {
 
   it('rejects a JWT_SECRET shorter than 32 characters', () => {
     expect(() => validateProductionConfig(validEnv({ JWT_SECRET: 'a'.repeat(31) }))).toThrow(
-      /JWT_SECRET must be at least 32 characters in production \(it is 31\)/,
+      /JWT_SECRET must be at least 32 characters in production\. Generate/,
     );
     expect(() => validateProductionConfig(validEnv({ JWT_SECRET: `  ${'a'.repeat(31)}  ` }))).toThrow(
       /JWT_SECRET must be at least 32 characters/,

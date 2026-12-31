@@ -115,7 +115,7 @@ export interface FeatureEnvRequirement {
 }
 
 export interface FeatureRequirements {
-  /** Tags from `packages/database/drizzle/meta/_journal.json`, e.g. `0098_feature_changes`. */
+  /** Tags from `packages/database/drizzle/meta/_journal.json`, e.g. `0101_feature_changes`. */
   readonly migrations?: readonly string[];
   readonly env?: readonly FeatureEnvRequirement[];
   /** Runtime providers that must be configured (not necessarily reachable) on the deployment. */

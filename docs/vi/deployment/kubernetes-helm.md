@@ -1,13 +1,13 @@
 ---
 sourceLang: en
-version: 11
-lastUpdated: 2026-12-30T21:32:06.631Z
+version: 9
+lastUpdated: 2026-12-25T06:19:58.614Z
 translatedFrom: en
-sourceHash: 7dc45e98a016c7a7
+sourceHash: 4c6e029082ed89c8
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:32:06.631Z
-codeVerifiedHash: 7dc45e98a016c7a7
+codeVerified: 2026-12-30T21:20:59.979Z
+codeVerifiedHash: 4c6e029082ed89c8
 codeVerifiedClaims: 50
 ---
 
@@ -280,19 +280,19 @@ Migration lỗi sẽ rollback transaction của nó, nhả lock và giữ các p
 `Init`: rollout dừng lại, và pod cũ tiếp tục phục vụ.
 
 Một web pod cũ khởi động lại sau lần apply sẽ chạy migrator cũ của chính nó. Từ
-2.8.0 trở đi nó thấy database đi trước, không apply gì và khởi động bình thường.
-Pod của 2.7.x trở về trước từ chối lịch sử mới hơn và nằm ở `Init` cho tới khi
+2.7.0 trở đi nó thấy database đi trước, không apply gì và khởi động bình thường.
+Pod của 2.6.x trở về trước từ chối lịch sử mới hơn và nằm ở `Init` cho tới khi
 rollout thay nó, nên trong thời gian đó bạn có ít pod cũ hơn.
 
 ### Rollback
 
-Database giữ nguyên schema mới hơn. Về 2.8.0 trở lên, `helm rollback` hoạt động
-như thường lệ. Về 2.7.x trở về trước thì không: lệnh đó khôi phục values cũ, và
+Database giữ nguyên schema mới hơn. Về 2.7.0 trở lên, `helm rollback` hoạt động
+như thường lệ. Về 2.6.x trở về trước thì không: lệnh đó khôi phục values cũ, và
 migrator cũ từ chối lịch sử mới hơn. Thay vào đó, cài phiên bản chart cũ với
 migration tắt:
 
 ```bash
-helm upgrade lumibase oci://ghcr.io/khuepm/charts/lumibase --version 2.7.0 -n lumibase \
+helm upgrade lumibase oci://ghcr.io/khuepm/charts/lumibase --version 2.6.0 -n lumibase \
   -f my-values.yaml --set migrations.mode=none
 ```
 
