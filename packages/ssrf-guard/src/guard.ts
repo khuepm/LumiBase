@@ -619,5 +619,10 @@ function normalizeSet(values: Iterable<string>): Set<string> {
 
 /** Lowercase, brackets off, trailing dots off: `LOCALHOST.` and `localhost` are one host. */
 function normalizeHostname(value: string): string {
-  return value.trim().replace(/^\[/, '').replace(/\]$/, '').replace(/\.+$/, '').toLowerCase();
+  const host = value.trim().replace(/^\[/, '').replace(/\]$/, '');
+  // A loop, not `/\.+$/`: that pattern is quadratic on a long run of dots that
+  // does not end the string, and callers pass this function untrusted input.
+  let end = host.length;
+  while (end > 0 && host.charCodeAt(end - 1) === 0x2e) end -= 1;
+  return host.slice(0, end).toLowerCase();
 }
