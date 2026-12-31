@@ -127,13 +127,18 @@ export interface SettingEventDeps {
 }
 
 /** Append one settings event. Never throws. */
-export async function publishSettingEvent(deps: SettingEventDeps, change: SettingChange): Promise<void> {
+export function publishSettingEvent(deps: SettingEventDeps, change: SettingChange): Promise<void> {
+  return publishSettingEvents(deps, [change]);
+}
+
+/** Append one settings event per change, in order. Never throws. */
+export async function publishSettingEvents(deps: SettingEventDeps, changes: readonly SettingChange[]): Promise<void> {
+  if (changes.length === 0) return;
   try {
     const { db, siteId } = deps;
     const actor: OutboxActor = deps.actor ?? { type: 'system' };
-    const value = change.value;
-    const changedFields =
-      change.operation !== 'delete' && value !== null && typeof value === 'object' && !Array.isArray(value)
+    const changedFieldsOf = ({ operation, value }: SettingChange) =>
+      operation !== 'delete' && value !== null && typeof value === 'object' && !Array.isArray(value)
         ? Object.keys(value as Record<string, unknown>)
         : null;
     const written = await new OutboxWriter({
@@ -148,16 +153,16 @@ export async function publishSettingEvent(deps: SettingEventDeps, change: Settin
           metadata: { ...warning },
         });
       },
-    }).write(
-      {
-        resource: 'setting',
+    }).writeMany(
+      changes.map((change) => ({
+        resource: 'setting' as const,
         collection: SETTINGS_EVENT_COLLECTION,
         itemId: change.key,
         operation: change.operation,
         // The writer drops the payload of a delete; the key is the item id.
         payload: settingEventPayload(change),
-        changedFields,
-      },
+        changedFields: changedFieldsOf(change),
+      })),
       actor,
       deps.source ?? (actor.type === 'system' ? 'system' : actor.type === 'agent' ? 'agent' : 'api'),
     );
@@ -170,7 +175,8 @@ export async function publishSettingEvent(deps: SettingEventDeps, change: Settin
   }
 }
 
-function actorOf(c: Context<AppEnv>): OutboxActor {
+/** Who the Change Feed names for a write this request makes. */
+export function feedActorOf(c: Context<AppEnv>): OutboxActor {
   const auth = c.get('auth');
   if (auth?.apiKeyId) return { type: 'api_key', id: auth.apiKeyId };
   if (auth?.userId) return { type: 'user', id: auth.userId };
@@ -181,7 +187,7 @@ function depsOf(c: Context<AppEnv>, siteId: string): SettingEventDeps | null {
   const db = c.get('db');
   if (!db || !siteId) return null;
   const runtime = c.get('runtime');
-  return { db, siteId, cache: runtime?.cache, queue: runtime?.queue, actor: actorOf(c) };
+  return { db, siteId, cache: runtime?.cache, queue: runtime?.queue, actor: feedActorOf(c) };
 }
 
 /**
@@ -210,24 +216,27 @@ export function emitSettingEvent(
  * upsert one known key: publishes `settings.update` with the row as stored.
  * These keys always read as a default before their first write, so the first
  * write is an update from a consumer's point of view.
+ *
+ * Await it before answering, like {@link emitSettingEvent}: the row is read
+ * again here, so a caller that has its answer and saves once more would
+ * otherwise have the first event carry the second value (#1317).
  */
-export function emitSettingSaved(c: Context<AppEnv>, key: string, siteId = c.get('siteId')): void {
+export function emitSettingSaved(c: Context<AppEnv>, key: string, siteId = c.get('siteId')): Promise<void> {
   const deps = depsOf(c, siteId);
-  if (!deps) return;
-  runDetached(
-    c,
-    (async () => {
-      try {
-        const [row] = await deps.db
-          .select({ value: settings.value, scope: settings.scope })
-          .from(settings)
-          .where(and(eq(settings.siteId, siteId), eq(settings.key, key)))
-          .limit(1);
-        if (!row) return;
-        await publishSettingEvent(deps, { key, operation: 'update', value: row.value, scope: row.scope });
-      } catch {
-        // never surfaces
-      }
-    })(),
-  );
+  if (!deps) return Promise.resolve();
+  const published = (async () => {
+    try {
+      const [row] = await deps.db
+        .select({ value: settings.value, scope: settings.scope })
+        .from(settings)
+        .where(and(eq(settings.siteId, siteId), eq(settings.key, key)))
+        .limit(1);
+      if (!row) return;
+      await publishSettingEvent(deps, { key, operation: 'update', value: row.value, scope: row.scope });
+    } catch {
+      // never surfaces
+    }
+  })();
+  runDetached(c, published);
+  return published;
 }

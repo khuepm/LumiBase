@@ -233,7 +233,7 @@ adminEncryptionRouter.post('/envelope', async (c) => {
     enabled,
     migration: { direction, status: 'running', cursor: null, processed: 0, startedAt: now, updatedAt: now },
   });
-  emitSettingSaved(c, ENVELOPE_SETTINGS_KEY, siteId);
+  await emitSettingSaved(c, ENVELOPE_SETTINGS_KEY, siteId);
 
   const auth = c.get('auth');
   await new AuditLogger({ db, siteId }).write({

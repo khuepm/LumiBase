@@ -141,15 +141,15 @@ Còn lại → gom vào spec `.kiro/specs/cdc-feed-roadmap/` (requirements/desig
 
 ### I4 — Mọi đường ghi đều sinh event
 
-- [ ] 21.1 Publish và unpublish theo lịch. _Req 1.2 · TC18, TC19_
-- [ ] 21.2 Editorial workflow. _Req 1.2 · TC20_
-- [ ] 21.3 `changedFields` có `status`; payload có trạng thái sau khi ghi. _Req 1.1 · TC21_
-- [ ] 21.4 Hard delete, retention và erasure phát `delete`. _Req 1.2 · TC22_
-- [ ] 21.5 `set_null` và `reassign` của item phụ thuộc. _Req 1.2 · TC23_
-- [ ] 21.6 `updateSchema` phát `collections.create|update`, không phát `fields.update` cho field không đổi. _TC24_
-- [ ] 21.7 Reorder, đổi cây, và data move khi đổi field: phát event hoặc ghi rõ trong docs là không phát.
-- [ ] 21.8 `deleteCollection`: tài liệu hoá rằng item bên trong không có event riêng, hoặc phát đủ.
-- [ ] 21.9 Actor đúng cho MCP, AI, config import và API key; hiện ghi `system`. _Req 1.1_
+- [x] 21.1 Publish và unpublish theo lịch. _Req 1.2 · TC18, TC19_
+- [x] 21.2 Editorial workflow. _Req 1.2 · TC20_
+- [x] 21.3 `changedFields` có `status`; payload chỉ chứa field, docs ghi rõ phải đọc item để biết status. _Req 1.1 · TC21_
+- [x] 21.4 Hard delete, retention và erasure phát `delete`. _Req 1.2 · TC22_
+- [x] 21.5 `set_null` và `reassign` của item phụ thuộc. _Req 1.2 · TC23_
+- [x] 21.6 `updateSchema` phát `collections.create|update`, không phát `fields.update` cho field không đổi. _TC24_
+- [x] 21.7 Reorder, đổi cây, và data move khi đổi field: docs ghi rõ là không phát theo từng item.
+- [x] 21.8 `deleteCollection`: docs ghi rõ item bên trong không có event riêng.
+- [ ] 21.9 Actor đúng cho MCP, AI và API key; hiện ghi `system`. Config import đã ghi đúng người. _Req 1.1_
 
 ### I5 — Test giữ hành vi
 

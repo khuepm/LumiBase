@@ -91,7 +91,7 @@ openApiRouter.put('/openapi/config', async (c) => {
   const siteId = c.get('siteId');
   const before = await readOpenApiConfig(db, siteId);
   const data = await writeOpenApiConfig(db, siteId, parsed.data);
-  emitSettingSaved(c, OPENAPI_SETTINGS_KEY, siteId);
+  await emitSettingSaved(c, OPENAPI_SETTINGS_KEY, siteId);
   await new AuditLogger({ db, siteId }).write({
     event: 'openapi_config_updated',
     actorEmail: c.get('auth')?.email ?? null,

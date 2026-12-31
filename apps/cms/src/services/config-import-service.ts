@@ -33,12 +33,14 @@ import {
   type RelationConfig,
   stableKey,
 } from '@lumibase/contracts/schemas';
-import type { CacheProvider } from '@lumibase/runtime';
+import type { CacheProvider, QueueProvider } from '@lumibase/runtime';
+import { publishSettingEvents, type SettingChange } from '../modules/cdc/change-feed/settings-events';
+import type { OutboxActor } from '../modules/cdc/change-feed/outbox-writer';
 import { SchemaService, type FieldInput, type RelationInput, type CollectionInput } from './schema-service';
 import { ConfigExportService } from './config-export-service';
 import { assertSettingWritable, isReservedSettingKey, SettingWriteError, type SettingWriteErrorCode } from './settings-write-guard';
 import type { EnvironmentLimits } from './environments/limits';
-import { serializeConfig } from './config-serialize';
+import { canonicalize, serializeConfig } from './config-serialize';
 import {
   buildConfigDiff,
   hasDestructiveChange,
@@ -55,6 +57,10 @@ export interface ConfigImportServiceDeps {
   environmentLimits?: EnvironmentLimits;
   /** Instance env (Worker bindings / process env): checks a captcha secret's site binding on write. */
   env?: Record<string, unknown>;
+  /** Wakes the Change Feed delivery; the periodic sweep delivers without it. */
+  queue?: QueueProvider;
+  /** Who the Change Feed names for what this import writes (`system` when omitted). */
+  cdcActor?: OutboxActor;
 }
 
 export interface ConfigImportError {
@@ -183,6 +189,18 @@ export class ConfigImportService {
     };
   }
 
+  /**
+   * Announce written settings on the Change Feed. Inside the transaction, so
+   * they are published with it or not at all. Without the cache: the feed's
+   * on/off flag read here may never be committed.
+   */
+  private publishSettings(tx: Database, changes: SettingChange[]): Promise<void> {
+    return publishSettingEvents(
+      { db: tx, siteId: this.deps.siteId, queue: this.deps.queue, actor: this.deps.cdcActor },
+      changes,
+    );
+  }
+
   /** The body that runs inside the outer transaction. */
   private async applyWithin(
     tx: Database,
@@ -190,7 +208,7 @@ export class ConfigImportService {
     mode: ApplyMode,
     scope: ImportScope,
   ): Promise<void> {
-    const schema = new SchemaService({ db: tx, siteId: this.deps.siteId });
+    const schema = new SchemaService({ db: tx, siteId: this.deps.siteId, queue: this.deps.queue, cdcActor: this.deps.cdcActor });
 
     // Current state inside the tx, for merge-union + replace deletion decisions.
     const exporter = new ConfigExportService({ db: tx, siteId: this.deps.siteId });
@@ -369,14 +387,20 @@ export class ConfigImportService {
   private async applySettings(
     tx: Database,
     manifest: ConfigManifest,
-    current: Array<{ key: string }>,
+    current: ReadonlyArray<{ key: string; value?: unknown; scope?: string | null }>,
     mode: ApplyMode,
     managedScopes: Set<string> | null,
   ): Promise<void> {
     const incomingByKey = new Map(manifest.settings.map((s) => [s.key, s]));
-    const currentKeys = new Set(current.map((s) => s.key));
+    const currentByKey = new Map(current.map((s) => [s.key, s]));
+    const currentKeys = new Set(currentByKey.keys());
+    const changes: SettingChange[] = [];
 
     for (const setting of manifest.settings) {
+      const before = currentByKey.get(setting.key);
+      if (!before || !sameSetting(before, setting)) {
+        changes.push({ key: setting.key, operation: before ? 'update' : 'create', value: setting.value, scope: setting.scope });
+      }
       if (currentKeys.has(setting.key)) {
         await tx
           .update(settingsTable)
@@ -398,10 +422,20 @@ export class ConfigImportService {
           await tx
             .delete(settingsTable)
             .where(and(scopeSite(settingsTable.siteId, this.deps.siteId), eq(settingsTable.key, key)));
+          changes.push({ key, operation: 'delete' });
         }
       }
     }
+    await this.publishSettings(tx, changes);
   }
+}
+
+function sameSetting(
+  before: { value?: unknown; scope?: string | null },
+  after: { value?: unknown; scope?: string | null },
+): boolean {
+  return (before.scope ?? 'site') === (after.scope ?? 'site')
+    && JSON.stringify(canonicalize(before.value ?? null)) === JSON.stringify(canonicalize(after.value ?? null));
 }
 
 // ── pure helpers ─────────────────────────────────────────────────────────────

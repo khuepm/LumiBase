@@ -117,7 +117,9 @@ import { checkContentIntegrity, type ContentIntegrityActor } from '../modules/co
 import type { Bindings } from '../env';
 import {
   OutboxWriter,
+  maskChangeEventPayload,
   type OutboxActor,
+  type OutboxMutationInput,
 } from '../modules/cdc/change-feed/outbox-writer';
 import { CDC_DISPATCH_QUEUE } from '../modules/cdc/change-feed/dispatcher';
 import type { CdcOperation } from '@lumibase/contracts/schemas';
@@ -170,6 +172,21 @@ import { isEnvironmentSite } from './environments/isolation';
 import { mergeTranslatablePatch } from './translatable-patch';
 
 const BULK_INSERT_CHUNK = 100;
+/** Rows read and announced per round in {@link ItemService.announceDirectUpdate}. */
+const ANNOUNCE_BATCH = 200;
+
+/** The item's own columns (not its fields) that differ, by column name as in a tree move's event. */
+function changedItemColumns(
+  before: { status: string; sort: number; publishAt: Date | null; unpublishAt: Date | null },
+  after: { status: string; sort: number; publishAt: Date | null; unpublishAt: Date | null },
+): string[] {
+  const changed: string[] = [];
+  if (before.status !== after.status) changed.push('status');
+  if (before.sort !== after.sort) changed.push('sort');
+  if ((before.publishAt?.getTime() ?? null) !== (after.publishAt?.getTime() ?? null)) changed.push('publish_at');
+  if ((before.unpublishAt?.getTime() ?? null) !== (after.unpublishAt?.getTime() ?? null)) changed.push('unpublish_at');
+  return changed;
+}
 
 /** Search indexes this process configured on the direct (no queue) indexing path. */
 const DIRECT_CONFIGURED_INDEXES = makeConfiguredSet();
@@ -1253,6 +1270,10 @@ export class ItemService {
     payload: Record<string, unknown> | null,
     changedFields?: string[] | null,
   ): Promise<void> {
+    await this.writeCdcEvents([{ collection, itemId, operation, payload, changedFields }]);
+  }
+
+  private getOutboxWriter(): OutboxWriter {
     if (!this.outboxWriter) {
       this.outboxWriter = new OutboxWriter({
         db: this.deps.db,
@@ -1278,6 +1299,10 @@ export class ItemService {
         },
       });
     }
+    return this.outboxWriter;
+  }
+
+  private async writeCdcEvents(mutations: OutboxMutationInput[]): Promise<void> {
     const actor: OutboxActor =
       this.provenance.authorType === 'agent'
         ? { type: 'agent', id: this.provenance.runId ?? null }
@@ -1291,17 +1316,60 @@ export class ItemService {
         : actor.type === 'system'
           ? ('system' as const)
           : ('api' as const);
-    const result = await this.outboxWriter.write(
-      { collection, itemId, operation, payload, changedFields },
-      actor,
-      source,
-    );
+    const result = await this.getOutboxWriter().writeMany(mutations, actor, source);
     if (result.written && this.deps.queue) {
       // Latency optimization only — the 30s sweep is the correctness backstop
       // (Req 4.7), so a lost enqueue is harmless.
       this.deps.queue
         .enqueue(CDC_DISPATCH_QUEUE, 'dispatch', { siteId: this.deps.siteId })
         .catch(() => {});
+    }
+  }
+
+  /**
+   * Announce an update that another service wrote to the item rows directly
+   * (the content scheduler, the editorial workflow, clearing a relation), so a
+   * consumer that only reads the feed still learns about it. Call it once the
+   * write is committed. Never throws, and reads nothing when the feed is off.
+   *
+   * The rows are read back as stored, so the stored form of an encrypted field,
+   * which means nothing to a consumer, is masked.
+   */
+  async announceDirectUpdate(
+    collectionName: string,
+    ids: readonly string[],
+    changedFields: string[],
+  ): Promise<void> {
+    if (ids.length === 0) return;
+    try {
+      if (!(await this.getOutboxWriter().isFeedEnabled())) return;
+      const coll = await this.resolveCollection(collectionName);
+      const encrypted = await this.encryptedFieldNames(collectionName);
+      for (let start = 0; start < ids.length; start += ANNOUNCE_BATCH) {
+        const batch = ids.slice(start, start + ANNOUNCE_BATCH);
+        const rows = await this.deps.db
+          .select({ id: items.id, data: items.data })
+          .from(items)
+          .where(and(scopeSite(items.siteId, this.deps.siteId), eq(items.collectionId, coll.id), inArray(items.id, [...batch])));
+        const dataOf = new Map(rows.map((row) => [row.id, (row.data ?? {}) as Record<string, unknown>]));
+        await this.writeCdcEvents(
+          batch.flatMap((itemId) => {
+            const data = dataOf.get(itemId);
+            // Gone since: whoever removed it announces the delete.
+            if (!data) return [];
+            return [{
+              collection: collectionName,
+              itemId,
+              operation: 'update' as const,
+              payload: maskChangeEventPayload(data, encrypted),
+              changedFields,
+            }];
+          }),
+        );
+      }
+    } catch (err) {
+      // The write is committed: a feed problem must not turn it into an error.
+      console.error('[item-service] change feed announcement failed', formatSafeError(err));
     }
   }
 
@@ -2112,7 +2180,11 @@ export class ItemService {
       'update',
       row.id,
       row.data as Record<string, unknown>,
-      Object.keys(patch.data ?? {}),
+      [...new Set([
+        ...Object.keys(patch.data ?? {}),
+        ...Object.keys(hookPatch ?? {}),
+        ...changedItemColumns(rawRow, row),
+      ])],
     );
     // After hook — fire-and-forget.
     hooks?.dispatch('items.update.after', { collection: collectionName, item: row.data as Record<string, unknown>, itemId: row.id, userId: this.deps.userId ?? null, siteId: this.deps.siteId }).catch(() => {});
@@ -2932,6 +3004,7 @@ export class ItemService {
     if (deleted.length === 0) return false;
     if (searchRemoval) await removeFromSearch(this.deps, collectionName, id, searchRemoval);
     else await this.deindexItem(collectionName, id);
+    await this.writeCdcEvent(collectionName, 'delete', id, null);
     return true;
   }
 
@@ -2953,6 +3026,8 @@ export class ItemService {
       .returning({ id: items.id });
     if (updated.length === 0) return false;
     await removeFromSearch(this.deps, collectionName, id, searchRemoval);
+    // Its content is gone for good, so a consumer has to drop its copy as well.
+    await this.writeCdcEvent(collectionName, 'delete', id, null);
     return true;
   }
 
