@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 61
-lastUpdated: 2026-12-30T21:20:58.972Z
+version: 62
+lastUpdated: 2026-12-31T07:51:58.899Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 669e4267a412a16f
+sourceHash: 34380f1a2797fe99
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:20:58.972Z
-codeVerifiedHash: 669e4267a412a16f
+codeVerified: 2026-12-31T07:51:58.899Z
+codeVerifiedHash: 34380f1a2797fe99
 codeVerifiedClaims: 194
 ---
 

@@ -1,11 +1,11 @@
 ---
-version: 10
-lastUpdated: 2026-12-30T21:21:02.965Z
+version: 11
+lastUpdated: 2026-12-31T07:52:04.142Z
 sourceLang: en
-contentHash: e0ab3efe37d66f4c
-codeVerified: 2026-12-30T21:21:02.965Z
-codeVerifiedHash: e0ab3efe37d66f4c
-codeVerifiedClaims: 32
+contentHash: a06700693964fd10
+codeVerified: 2026-12-31T07:52:04.142Z
+codeVerifiedHash: a06700693964fd10
+codeVerifiedClaims: 34
 ---
 
 # Route guards — the `/api/v1` security chain

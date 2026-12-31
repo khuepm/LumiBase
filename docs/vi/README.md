@@ -1,10 +1,10 @@
 ---
-version: 20
-lastUpdated: 2026-12-30T21:31:57.941Z
-sourceLang: en
-contentHash: 9f108645d24a3b5d
-codeVerified: 2026-12-30T21:31:57.941Z
-codeVerifiedHash: 14e57cee365f6729
+version: 21
+lastUpdated: 2026-12-31T07:52:17.737Z
+sourceLang: vi
+contentHash: e8dc6c70c317bd7e
+codeVerified: 2026-12-31T07:52:17.737Z
+codeVerifiedHash: e8dc6c70c317bd7e
 codeVerifiedClaims: 4
 translatedFrom: en
 sourceHash: 14e57cee365f6729

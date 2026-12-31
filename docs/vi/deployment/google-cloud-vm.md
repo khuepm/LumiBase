@@ -6,7 +6,7 @@ translatedFrom: en
 sourceHash: 73e75428b605cbec
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:32:06.340Z
+codeVerified: 2026-12-31T07:51:59.734Z
 codeVerifiedHash: 73e75428b605cbec
 codeVerifiedClaims: 8
 ---

@@ -6,7 +6,7 @@ translatedFrom: en
 sourceHash: 2b21192edcc6732d
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-30T21:32:04.223Z
+codeVerified: 2026-12-31T07:51:58.187Z
 codeVerifiedHash: 2b21192edcc6732d
 codeVerifiedClaims: 10
 ---
