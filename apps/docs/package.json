@@ -20,11 +20,11 @@
     "@lumibase/analytics-consent": "workspace:*",
     "@lumibase/contracts": "workspace:*",
     "@lumibase/ui": "workspace:*",
-    "@shikijs/rehype": "^4.6.1",
+    "@shikijs/rehype": "^4.8.2",
     "dompurify": "^3.5.2",
     "gray-matter": "^4.0.3",
-    "lucide-react": "^1.94.0",
-    "minisearch": "^7.1.0",
+    "lucide-react": "^1.96.0",
+    "minisearch": "^7.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
@@ -33,7 +33,7 @@
     "rehype-slug": "^6.0.0",
     "remark-frontmatter": "^5.0.0",
     "remark-gfm": "^4.0.0",
-    "shiki": "^4.6.1",
+    "shiki": "^4.8.2",
     "swagger-ui-dist": "5.36.0"
   },
   "devDependencies": {
@@ -42,14 +42,14 @@
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "autoprefixer": "^10.7.1",
     "fast-check": "^4.11.0",
     "jsdom": "^31.3.0",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.6.2",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   }
 }
