@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { settings, type Database } from '@lumibase/database';
+import { cdcChangeEvents, settings, type Database } from '@lumibase/database';
 import { connectDbIntegration, hasDbIntegrationUrl } from '../../__tests__/helpers/db-harness';
 import { approvalFixture } from '../../__tests__/helpers/approval-fixture';
 import { ApprovalPolicyService } from '../approval-policy-service';
@@ -33,6 +33,16 @@ describe.skipIf(!hasDbIntegrationUrl)('ApprovalPolicyService — DB integration'
     await set(48);
     const [row] = await db.select().from(settings).where(and(eq(settings.siteId, f.SITE), eq(settings.key, 'agentApprovals')));
     expect(row!.value).toEqual({ ttlHours: 48, x: 1 });
+  });
+
+  it('announces the change once on the Change Feed, under the person who made it', async () => {
+    await db.insert(settings).values({ siteId: f.SITE, key: 'cdc_feed', value: { enabled: true }, scope: 'site' });
+    await db.delete(cdcChangeEvents).where(eq(cdcChangeEvents.siteId, f.SITE));
+    await set(12);
+    const events = await db.select().from(cdcChangeEvents).where(eq(cdcChangeEvents.siteId, f.SITE));
+    expect(events).toMatchObject([
+      { resource: 'setting', operation: 'update', itemId: 'agentApprovals', actorId: f.ADMIN, payload: { value: { ttlHours: 12 } } },
+    ]);
   });
 
   it.each([0, 1.5, 2161, '24' as unknown as number, undefined as unknown as number])('refuses %s and writes nothing', async (ttl) => {

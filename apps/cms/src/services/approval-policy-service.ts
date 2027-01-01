@@ -1,5 +1,6 @@
 import { activity, agentApprovals, settings, type Database } from '@lumibase/database';
 import { and, eq, gt, gte, isNull, lt, lte, min, or, sql, type SQL } from 'drizzle-orm';
+import { publishSettingEvent } from '../modules/cdc/change-feed/settings-events';
 
 /**
  * How long a parked approval waits for a decision, per site.
@@ -188,7 +189,7 @@ export class ApprovalPolicyService {
   /**
    * Sets the TTL for approvals parked from now on. Read-modify-write under a row
    * lock, so sibling fields survive and two concurrent changes record each
-   * other's value as `before`.
+   * other's value as `before`. Announced on the Change Feed once committed.
    */
   async setTtl(input: {
     ttlHours: number | null;
@@ -197,8 +198,8 @@ export class ApprovalPolicyService {
     reason?: string | null;
   }): Promise<ApprovalTtl> {
     if (!isValidTtl(input.ttlHours)) throw new ApprovalPolicyError(TTL_RULE);
-    const { siteId } = this.deps;
-    await this.deps.db.transaction(async (tx) => {
+    const { db, siteId } = this.deps;
+    const value = await db.transaction(async (tx) => {
       const where = and(eq(settings.siteId, siteId), eq(settings.key, APPROVAL_SETTINGS_KEY));
       await tx
         .insert(settings)
@@ -206,10 +207,8 @@ export class ApprovalPolicyService {
         .onConflictDoNothing({ target: [settings.siteId, settings.key] });
       const [row] = await tx.select({ value: settings.value }).from(settings).where(where).for('update');
       const before = parseApprovalTtl(row?.value);
-      await tx
-        .update(settings)
-        .set({ value: { ...(isRecord(row?.value) ? row.value : {}), ttlHours: input.ttlHours }, updatedAt: new Date() })
-        .where(where);
+      const next = { ...(isRecord(row?.value) ? row.value : {}), ttlHours: input.ttlHours };
+      await tx.update(settings).set({ value: next, updatedAt: new Date() }).where(where);
       await tx.insert(activity).values({
         siteId,
         action: 'approval.policy_updated',
@@ -222,7 +221,12 @@ export class ApprovalPolicyService {
           reason: input.reason ?? null,
         },
       });
+      return next;
     });
+    await publishSettingEvent(
+      { db, siteId, actor: { type: 'user', id: input.actorUserId }, source: input.approvalId ? 'agent' : 'api' },
+      { key: APPROVAL_SETTINGS_KEY, operation: 'update', value },
+    );
     return { ttlHours: input.ttlHours, source: 'site', storedInvalid: false };
   }
 }
