@@ -62,6 +62,7 @@ function fakeRecord(overrides: Partial<PipelineRecord> = {}): PipelineRecord {
     sourceConnection: 'postgresql://user:pass@db.internal:5432/app',
     sinkConnection: 'clickhouse://user:pass@ch.internal:8123/olap',
     intermediaryConnection: null,
+    connectionsReadable: true,
     replicationTables: ['public.items', 'public.orders'],
     config: {},
     lastSyncAt: null,

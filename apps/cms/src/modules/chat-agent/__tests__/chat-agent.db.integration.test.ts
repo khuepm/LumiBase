@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { and, eq, sql } from 'drizzle-orm';
 import {
   aiApprovals,
+  apiKeys,
   chatEvents,
   chatIntegrations,
   collections,
@@ -19,6 +20,7 @@ import { connectDbIntegration, hasDbIntegrationUrl } from '../../../__tests__/he
 import type { AppEnv, AuthPrincipal } from '../../../env';
 import { chatAgentPublicRouter, settleChatAgentTasks } from '../routes';
 import { chatAgentRouter } from '../admin-routes';
+import { APPROVE_ACTION } from '../slack';
 import { signSlackRequest, signWebhookRequest } from '../signatures';
 
 /**
@@ -379,6 +381,28 @@ describe.skipIf(!hasDbIntegrationUrl)('#711 chat agent — DB integration', () =
     expect(await db.select().from(collections).where(and(eq(collections.siteId, SITE), eq(collections.name, 'faq')))).toHaveLength(1);
     // Replaying the decision is refused by the approval itself.
     expect((await webhook(`/approvals/${approvalId}/decide`, { userId: 'teams-admin', decision: 'approved' })).status).toBe(403);
+  });
+
+  it('a human-only approval is not released by the generic webhook, and is by the Slack button', async () => {
+    const minted = () => db.select().from(apiKeys).where(and(eq(apiKeys.siteId, SITE), eq(apiKeys.name, 'from-chat')));
+    modelAnswers.push(toolCall('createApiKey', { name: 'from-chat' }));
+    const parked = await webhook('/messages', { userId: 'teams-admin', text: 'make a key' });
+    expect(parked.body.data).toMatchObject({ status: 'pending_approval' });
+    const approvalId = parked.body.data!['approvalId'] as string;
+
+    const refused = await webhook(`/approvals/${approvalId}/decide`, { userId: 'teams-admin', decision: 'approved' });
+    expect(refused).toMatchObject({ status: 403, body: { errors: [{ code: 'HUMAN_APPROVAL_REQUIRED' }] } });
+    expect(await minted()).toHaveLength(0);
+    expect((await db.select().from(aiApprovals).where(eq(aiApprovals.id, approvalId)))[0]!.status).toBe('pending');
+
+    await slack('interactions', new URLSearchParams({
+      payload: JSON.stringify({
+        type: 'block_actions', team: { id: TEAM }, user: { id: 'U0ADMIN' }, trigger_id: 'trig-human-only',
+        response_url: 'https://hooks.slack.com/actions/T0711/1/human',
+        actions: [{ action_id: APPROVE_ACTION, value: approvalId, action_ts: '1' }],
+      }),
+    }).toString());
+    expect(await minted()).toHaveLength(1);
   });
 
   it('a forged webhook request is refused before anything is recorded', async () => {

@@ -1,10 +1,10 @@
 ---
-version: 10
-lastUpdated: 2026-12-27T01:29:40.186Z
+version: 13
+lastUpdated: 2027-01-01T21:55:18.190Z
 sourceLang: en
-contentHash: e5cef926a408e7d9
-codeVerified: 2026-12-27T01:29:40.186Z
-codeVerifiedHash: e5cef926a408e7d9
+contentHash: de80fd07b262847b
+codeVerified: 2027-01-01T21:55:18.190Z
+codeVerifiedHash: de80fd07b262847b
 codeVerifiedClaims: 16
 ---
 
@@ -67,9 +67,12 @@ ItemService mutation ──(same request)──▶ lumibase_cdc_change_events (o
 }
 ```
 
+- `changedFields` names the fields a write touched. A change of the item itself, outside its fields, is named by column: `status`, `sort`, `publish_at`, `unpublish_at`, `editorial_state`, `parent_id`, `path`. The payload holds the fields only: read the item to get its status.
 - `payloadMode: 'reference'` (default) omits `data` — the consumer re-fetches `GET /items/:collection/:id` with its own token, so its RBAC decides what it sees. `snapshot` inlines the post-mutation record with `pii`/`phi` fields already replaced by `[masked]` **before** the event was stored.
-- **Resource kinds**: `items.*` are content-row changes (the default). Schema DDL emits `collections.*` (with `collection`/`itemId` = the collection name) and `fields.*` (`collection` = owning collection, `itemId` = field name); their `data` is the definition, stored verbatim (schema metadata carries no per-field pii/phi classification, so masking is item-only). A consumer that only wants content changes filters on the `items.` prefix.
-- **Settings events**: a write to a site setting emits `settings.create`, `settings.update` or `settings.delete`, with `collection` = `settings:site` and `itemId` = the setting key. They come from `POST`/`DELETE /api/v1/settings`, the `upsertSetting`/`deleteSetting` agent skills, and the dedicated config endpoints for upload policy, DAM, OpenAPI, preview and envelope encryption. `data` is `{ key, scope, value }`, and **the value never carries a secret**: before the event is stored, every field whose name suggests one (`secret`, `token`, `password`, any name containing `key`, hashes, salts, signatures, certificates, connection strings) is replaced by `[redacted]`, and so is any string that looks like a PEM block or a URL with embedded credentials. This is stricter than the settings read API on purpose: an event is stored for the retention window and sent to webhooks. Platform-owned keys (`environment.*`) emit the key alone. To get the current value, read `GET /api/v1/settings/:key`. An empty `collections` filter includes settings events; name `settings:site` to receive only them. Not emitted: settings written by setup, by forking a Content Environment, by a restore, and the instance-wide password policy.
+- **Resource kinds**: `items.*` are content-row changes (the default). Schema DDL emits `collections.*` (with `collection`/`itemId` = the collection name) and `fields.*` (`collection` = owning collection, `itemId` = field name); their `data` is the definition, stored verbatim (schema metadata carries no per-field pii/phi classification, so masking is item-only). Saving a full schema announces the collection when it is new or its own definition changed, and only the fields that changed. A consumer that only wants content changes filters on the `items.` prefix.
+- **Writes without a request behind them** are announced too: the scheduled publish and unpublish, retention, each step of the editorial workflow, and the items whose relation is cleared or moved when another item is deleted. A permanent delete and a crypto-shred both arrive as `items.delete`; an item that was in the trash therefore sends `items.delete` twice.
+- **Not announced per item**: reordering a list, the descendants of a moved tree node, values rewritten when a field is renamed, converted or removed (`fields.*` announces it), and the items inside a deleted collection (`collections.delete` announces it).
+- **Settings events**: a write to a site setting emits `settings.create`, `settings.update` or `settings.delete`, with `collection` = `settings:site` and `itemId` = the setting key. They come from `POST`/`DELETE /api/v1/settings`, the `upsertSetting`/`deleteSetting` agent skills, a config import (only the settings it changed), and the dedicated config endpoints for upload policy, DAM, OpenAPI, preview, envelope encryption, languages, per-site release flags, the approval deadline and agent receipt alerts. `data` is `{ key, scope, value }`, and **the value never carries a secret**: before the event is stored, every field whose name suggests one (`secret`, `token`, `password`, any name containing `key`, hashes, salts, signatures, certificates, connection strings) is replaced by `[redacted]`, and so is any string that looks like a PEM block or a URL with embedded credentials. This is stricter than the settings read API on purpose: an event is stored for the retention window and sent to webhooks. Platform-owned keys (`environment.*`) emit the key alone. To get the current value, read `GET /api/v1/settings/:key`. An empty `collections` filter includes settings events; name `settings:site` to receive only them. Not emitted: settings written by setup, by forking a Content Environment, by a restore, and the instance-wide password policy.
 - **Auth events** (`auth.user.created`, `auth.user.login`, `auth.session.revoked`, …) have `collection` = `auth:<event>` and `itemId` = the user id; `data` carries ids only, never an address or a token. They are opt-in: an empty `collections` filter means all content and schema, not these. A consumer receives them only by listing them, e.g. `collections: ["auth:user.created"]`. See [Auth events](../architecture/platform-extension-points.md#auth-events).
 - Versioning: additive fields keep `schemaVersion: 1`; renames/removals bump it, and the previous version stays serializable for at least one minor release. `EventEnvelopeSchema` in `@lumibase/contracts/schemas` is the source of truth.
 

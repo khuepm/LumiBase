@@ -79,6 +79,30 @@ async function collectionNames(db: Database, siteId: string, ids: string[]): Pro
 }
 
 /**
+ * Tell the Change Feed which items this sweep moved: it writes the rows
+ * directly, so nothing else would. Grouped by site and collection.
+ */
+async function announceStatusChanges(
+  deps: SchedulerDeps,
+  moved: ReadonlyArray<{ id: string; siteId: string; collectionId: string }>,
+): Promise<void> {
+  const bySite = new Map<string, Map<string, string[]>>();
+  for (const row of moved) {
+    const site = bySite.get(row.siteId) ?? new Map<string, string[]>();
+    site.set(row.collectionId, [...(site.get(row.collectionId) ?? []), row.id]);
+    bySite.set(row.siteId, site);
+  }
+  for (const [siteId, byCollection] of bySite) {
+    const names = await collectionNames(deps.db, siteId, [...byCollection.keys()]);
+    const svc = itemServiceForSystem({ db: deps.db, siteId, queue: deps.queue }, 'scheduler');
+    for (const [collectionId, ids] of byCollection) {
+      const name = names.get(collectionId);
+      if (name) await svc.announceDirectUpdate(name, ids, ['status']);
+    }
+  }
+}
+
+/**
  * Publish items whose `publishAt` is due (Req 7.3). Flips not-yet-published
  * items in their Publish_Window to `published` and revalidates per collection.
  * An unapproved item of an editorial-workflow collection stays as it is; reading
@@ -107,14 +131,18 @@ export async function sweepDuePublish(deps: SchedulerDeps, now = new Date()): Pr
   if (due.length === 0) return 0;
 
   const ids = due.map((d) => d.id);
+  const moved: typeof due = [];
   // Conditional flip — only rows still not published are affected (idempotent).
   for (const row of due) {
-    await deps.db
+    const flipped = await deps.db
       .update(items)
       .set({ status: 'published', editorialState: 'published', updatedAt: new Date(), version: nextItemVersion(), ...publishStampsSql() })
       // Item ids are unique per site only: match the site too.
-      .where(and(eq(items.siteId, row.siteId), eq(items.id, row.id), ne(items.status, 'published'), editorialGateClause()));
+      .where(and(eq(items.siteId, row.siteId), eq(items.id, row.id), ne(items.status, 'published'), editorialGateClause()))
+      .returning({ id: items.id });
+    if (flipped.length > 0) moved.push(row);
   }
+  await announceStatusChanges(deps, moved);
 
   // Revalidate affected collections once.
   const bySite = new Map<string, Set<string>>();
@@ -153,6 +181,7 @@ export async function sweepDueUnpublish(deps: SchedulerDeps, now = new Date()): 
   if (due.length === 0) return 0;
 
   const collIdsBySite = new Map<string, Set<string>>();
+  const moved: typeof due = [];
   for (const row of due) {
     // Resolve target per collection meta.
     const [coll] = await deps.db
@@ -161,7 +190,7 @@ export async function sweepDueUnpublish(deps: SchedulerDeps, now = new Date()): 
       .where(eq(collections.id, row.collectionId))
       .limit(1);
     const target = unpublishTarget(coll?.meta);
-    await deps.db
+    const flipped = await deps.db
       .update(items)
       .set({
         status: target,
@@ -169,10 +198,14 @@ export async function sweepDueUnpublish(deps: SchedulerDeps, now = new Date()): 
         updatedAt: new Date(),
         version: nextItemVersion(),
       })
-      .where(and(eq(items.siteId, row.siteId), eq(items.id, row.id), eq(items.status, 'published')));
+      .where(and(eq(items.siteId, row.siteId), eq(items.id, row.id), eq(items.status, 'published')))
+      .returning({ id: items.id });
+    if (flipped.length > 0) moved.push(row);
     if (!collIdsBySite.has(row.siteId)) collIdsBySite.set(row.siteId, new Set());
     collIdsBySite.get(row.siteId)!.add(row.collectionId);
   }
+
+  await announceStatusChanges(deps, moved);
 
   for (const [siteId, collIds] of collIdsBySite) {
     const names = await collectionNames(deps.db, siteId, [...collIds]);
@@ -274,6 +307,7 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
       if (due.length === 0) continue;
 
       let count = 0;
+      const archived: string[] = [];
       const searchRemoval = newSearchRemovalReport();
       for (const it of due) {
         if (policy.action === 'archive') {
@@ -282,13 +316,18 @@ export async function sweepRetention(deps: SchedulerDeps, now = new Date()): Pro
             .set({ status: 'archived', updatedAt: new Date(), version: nextItemVersion() })
             .where(and(eq(items.siteId, row.siteId), eq(items.id, it.id), ne(items.status, 'archived')))
             .returning({ id: items.id });
-          if (r.length > 0) count += 1;
+          if (r.length > 0) {
+            count += 1;
+            archived.push(it.id);
+          }
         } else if (policy.action === 'crypto_shred') {
           if (await svc.cryptoShred(policy.collection, it.id, searchRemoval)) count += 1;
         } else {
           if (await svc.hardDelete(policy.collection, it.id, searchRemoval)) count += 1;
         }
       }
+
+      await svc.announceDirectUpdate(policy.collection, archived, ['status']);
 
       if (count > 0) {
         await new AuditLogger({ db: deps.db, siteId: row.siteId }).write({

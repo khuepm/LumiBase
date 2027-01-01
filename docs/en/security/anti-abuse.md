@@ -1,10 +1,10 @@
 ---
-version: 14
-lastUpdated: 2026-12-31T08:17:01.274Z
+version: 15
+lastUpdated: 2027-01-01T22:31:26.976Z
 sourceLang: en
-contentHash: 77eaf5a9388f593f
-codeVerified: 2026-12-31T08:17:01.274Z
-codeVerifiedHash: 77eaf5a9388f593f
+contentHash: 25d4af9adc0ed77c
+codeVerified: 2027-01-01T22:31:26.976Z
+codeVerifiedHash: 25d4af9adc0ed77c
 codeVerifiedClaims: 84
 ---
 
@@ -97,7 +97,9 @@ with `Retry-After`, and never let a denied request extend the window.
   The mail `/forgot-path` sends has its own bound that does not look at the
   caller: `takeRecoveryMail` allows 3 mails per bootstrap admin per day, runs
   before the audit row and the send, and sends nothing when the limiter cannot
-  answer or counts only in the memory of one instance. The mail carries the admin path and no token.
+  answer or counts only in the memory of one instance. The answer to the caller
+  is the same `200`, so if no mail arrives check the shared counter first
+  (Redis on Docker, the `PAGEVIEW_COUNTER` binding on Workers); a backup code keeps working. The mail carries the admin path and no token.
 - **Setup brakes** — the public setup surface (mounted *before* auth, reachable
   only while uninitialized) is throttled per IP in
   `apps/cms/src/modules/setup/routes.ts`: `GET /setup/state` at 60 req / 60 s,

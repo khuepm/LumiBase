@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-31T04:33:56.329Z",
+  "generatedAt": "2027-01-01T22:28:26.249Z",
   "mode": "preserve-only",
   "effectiveMode": "preserve-only",
   "engine": "claude",
@@ -8,7 +8,7 @@
     "translated": 0,
     "preserved": 0,
     "conflicts": 0,
-    "upToDate": 238,
+    "upToDate": 240,
     "planned": 3
   },
   "actions": [
@@ -1225,6 +1225,18 @@
       "missingPlaceholders": 0
     },
     {
+      "rel": "features/agent-run-contract.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
       "rel": "features/ai-copilot.md",
       "type": "up-to-date",
       "reason": "in sync",
@@ -1586,6 +1598,18 @@
     },
     {
       "rel": "features/external-action-tools.md",
+      "type": "up-to-date",
+      "reason": "in sync",
+      "enLang": "en",
+      "viLang": "vi",
+      "sourceLocale": "en",
+      "targetLocale": "vi",
+      "willTranslate": false,
+      "preservedTo": null,
+      "missingPlaceholders": 0
+    },
+    {
+      "rel": "features/feature-lifecycle.md",
       "type": "up-to-date",
       "reason": "in sync",
       "enLang": "en",

@@ -21,6 +21,7 @@ import {
   userSites,
   users,
   type Database,
+  pageviewDaily,
 } from '@lumibase/database';
 import { MemoryCacheProvider } from '@lumibase/runtime';
 import type { AppEnv } from '../env';
@@ -470,6 +471,24 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
       expect((await itemRow(target)).status).toBe('draft');
     });
 
+    it('does not reach a release or an item of another site', async () => {
+      const admin = await as('admin');
+      const foreign = await item({ site: B });
+      const id = await release([{ id: foreign }], { siteId: B });
+      const before = await releaseRow(id);
+      for (const [method, path, body] of [
+        ['GET', `/releases/${id}`], ['GET', `/releases/${id}/validate`], ['PATCH', `/releases/${id}`, { name: 'x' }],
+        ['POST', `/releases/${id}/publish`], ['DELETE', `/releases/${id}`],
+      ] as const) {
+        expect((await call(admin, method, path, body)).status, `${method} ${path}`).toBe(404);
+      }
+      expect(await releaseRow(id)).toEqual(before);
+      const own = await release([]);
+      expect((await call(admin, 'PATCH', `/releases/${own}`, add(foreign))).status).toBe(404);
+      expect((await call(admin, 'GET', `/releases/${own}`)).data.items).toEqual([]);
+      expect((await itemRow(foreign)).status).toBe('draft');
+    });
+
     it('needs the right on every item of the release, not only on the ones named', async () => {
       const mine = await item({ title: 'own' });
       const other = await item();
@@ -908,11 +927,13 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
           prop === 'update'
             ? (table: never) => ({
                 set: (values: never) => ({
-                  where: async (where: never) => {
-                    listed = true;
-                    await target.update(items).set({ editorialState: 'draft' }).where(eq(items.id, id));
-                    return target.update(table).set(values).where(where);
-                  },
+                  where: (where: never) => ({
+                    returning: async (columns: never) => {
+                      listed = true;
+                      await target.update(items).set({ editorialState: 'draft' }).where(eq(items.id, id));
+                      return target.update(table).set(values).where(where).returning(columns);
+                    },
+                  }),
                 }),
               })
             : Reflect.get(target, prop),
@@ -934,6 +955,14 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
         expect(await call(caller, 'GET', path), who).toMatchObject({ status: 403, code: 'FORBIDDEN' });
       }
       expect((await call(await as('admin'), 'GET', path)).status).toBe(200);
+    });
+
+    it('counts the views of its own site, for the days asked', async () => {
+      const day = (siteId: string, date: string, views: number) => ({ siteId, day: date, path: '/', views, uniques: 1 });
+      await db.insert(pageviewDaily).values([day(A, '2026-01-01', 3), day(A, '2026-02-01', 5), day(B, '2026-01-01', 70)]);
+      const { data } = await call(await as('admin'), 'GET', stats('2026-01-01', '2026-01-31'));
+      expect(data).toMatchObject({ totalViews: 3 });
+      expect((await call(await as('admin'), 'GET', '/pageviews/stats')).status).toBe(400);
     });
 
     it('takes a range of at most 366 days', async () => {

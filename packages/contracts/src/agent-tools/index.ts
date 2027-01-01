@@ -7,5 +7,6 @@ export {
   hasAgentToolSchema,
   jsonSchemaFor,
   validateAgentToolInput,
+  flowNodePosition,
 } from './schemas';
 export type { AgentToolName } from './schemas';

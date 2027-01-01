@@ -44,7 +44,7 @@ describe('condition data boundary (#546)', () => {
         select: () => ({ from: () => ({ where: async () => [{ graph: graphFor(path) }] }) }),
         update: () => ({ set: (values: Record<string, unknown>) => {
           writes.push(values);
-          return { where: async () => undefined };
+          return { where: () => Object.assign(Promise.resolve(undefined), { returning: async () => [{ id: 'run' }] }) };
         } }),
       } as unknown as Database;
       if (mode === 'sync') {

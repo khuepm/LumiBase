@@ -365,7 +365,8 @@ describe('G2 regression · governed tools route through the harness', () => {
     // 27 → 37: six tools gained canonical contracts; P2 repairs the shared
     // REST gates and CDC payload mode for the remaining four candidates.
     // 37 → 39: `ask_user` / `get_user_answer` (#710, B208), harness-only.
-    expect(Object.keys(GOVERNED_TOOLS)).toHaveLength(39);
+    // 39 → 41: `propose_feature_change` / `rollback_feature_change`, harness-only.
+    expect(Object.keys(GOVERNED_TOOLS)).toHaveLength(41);
     expect(mutations.length).toBeGreaterThan(70);
 
     const byReason: Record<string, number> = {};
@@ -374,11 +375,11 @@ describe('G2 regression · governed tools route through the harness', () => {
       byReason[kind] = (byReason[kind] ?? 0) + 1;
     }
     expect(byReason).toEqual({
-      'contract-narrower-than-tool': 4,
+      'contract-narrower-than-tool': 5,
       // 45 → 49: pause_intent, resume_intent, scan_intent and
       // register_materialization change state behind a non-mutation verb and
       // were missing from the inventory (they leaked into LUMIBASE_READ_ONLY).
-      'no-skill': 49,
+      'no-skill': 48,
     });
     // run_panel and compile_intent are read-only query/preview tools.
     // The two tables partition the mutation inventory: nothing counted twice.
@@ -1048,6 +1049,14 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
      * đương, nên handler từ chối thay vì fallback.
      */
     const HARNESS_ONLY_2 = ['ask_user', 'get_user_answer'];
+    /**
+     * 7 tool của feature catalog (E01 feature-lifecycle): 5 đọc (`preflight_feature` là POST
+     * chỉ đọc), 2 ghi chỉ chạy qua harness.
+     */
+    const FEATURE_CATALOG_7 = [
+      'propose_feature_change', 'rollback_feature_change',
+      'list_features', 'get_feature', 'preflight_feature', 'verify_feature', 'list_feature_changes',
+    ];
     const READ_VIA_POST_7 = [
       'check_permission', 'check_access_conflicts', 'dry_run_access_import',
       'diff_schema', 'lookup_tm', 'query_insights', 'run_panel',
@@ -1084,6 +1093,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
       ['READ_VIA_POST_7', READ_VIA_POST_7],
       ['READ_GET_63', READ_GET_63],
       ['HARNESS_ONLY_2', HARNESS_ONLY_2],
+      ['FEATURE_CATALOG_7', FEATURE_CATALOG_7],
     ];
 
     // 1) Kích thước khai báo
@@ -1093,6 +1103,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
     expect(READ_VIA_POST_7).toHaveLength(7);
     expect(READ_GET_63).toHaveLength(63);
     expect(HARNESS_ONLY_2).toHaveLength(2);
+    expect(FEATURE_CATALOG_7).toHaveLength(7);
 
     // 2) Uniqueness trong từng tập + membership trong registry THẬT
     for (const [label, list] of sets) {
@@ -1117,7 +1128,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
     //    Trước đây nhóm 63 được lấy TỪ registry nên không khoá danh tính; giờ nó
     //    là tập khai báo, nên cả 161 tên đều có tập sở hữu.
     const classified = new Set(seen.keys());
-    expect(classified.size).toBe(41 + 48 + 2 + 7 + 63 + 2);
+    expect(classified.size).toBe(41 + 48 + 2 + 7 + 63 + 2 + 7);
 
     // 4a) registry ⊆ các tập: không tool nào của registry bị bỏ rơi.
     const unclassified = registry.filter((n) => !classified.has(n));
@@ -1129,7 +1140,7 @@ describe('G2 repro · soát ngữ nghĩa: compile_intent bị xếp sai nhóm', 
     expect(ghosts, 'không tên khai báo nào được vắng mặt trong registry').toEqual([]);
 
     expect(classified.size).toBe(registry.length);
-    expect(registry).toHaveLength(163);
+    expect(registry).toHaveLength(170);
 
     // 5) Nhóm read-GET không được chứa động từ ghi — chốt nó thật là nhóm read.
     const writeVerb = /^(create|update|delete|upsert|remove|revoke|rotate|attach|detach|assign|install|uninstall|publish|apply|restore|approve|reject|submit|register|drop|refresh|pause|resume|scan|replay|run)_/;

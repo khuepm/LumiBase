@@ -38,6 +38,18 @@ email.missing; // variables the template used but you did not pass
 - Each source is substituted once. A value that itself contains `{{x}}` stays
   literal text; it never expands into another variable.
 
+## Size limit
+
+A template can repeat a placeholder as often as its author likes, so the size
+of the result is placeholders × value length. Pass `{ maxChars }` as the fourth
+argument when templates or values come from someone else: `renderTemplate`
+throws `TemplateTooLargeError` as soon as the subject, the HTML or the text
+would pass it, before that string is built.
+
+```ts
+renderTemplate(template, layout, vars, { maxChars: 512 * 1024 });
+```
+
 **Subjects and `bodyText`.** `{{ name }}` HTML-escapes in the subject and in an
 explicit `bodyText` too, although both are plain text. Until that changes, use
 `{{{ name }}}` there for a value that may contain `&`, `<` or `>`.
@@ -46,7 +58,9 @@ explicit `bodyText` too, although both are plain text. Until that changes, use
 
 | Export | Purpose |
 |---|---|
-| `renderTemplate(template, layout, vars)` | `{ subject, html, text, missing }` |
+| `renderTemplate(template, layout, vars, limits?)` | `{ subject, html, text, missing }` |
+| `TemplateTooLargeError` | Thrown when a part would pass `limits.maxChars` |
+| `TRIPLE_RE`, `PLACEHOLDER_RE` | The placeholder patterns, e.g. to refuse `{{{ }}}` in templates you do not trust |
 | `extractVariables(...sources)` | Variable names a template references |
 | `escapeHtml(s)` | The escaping `{{ }}` applies |
 | `htmlToText(html)` | HTML to plain text |

@@ -1,5 +1,6 @@
 import {
   LANGUAGE_CATALOG,
+  LANGUAGE_REGISTRY_SETTING_KEY,
   LanguageCodeSchema,
   SiteLanguageCreateSchema,
   SiteLanguageMutableSchema,
@@ -19,6 +20,7 @@ import {
   setDefaultLanguage,
   updateLanguage,
 } from '../services/language-registry';
+import { emitSettingSaved } from '../modules/cdc/change-feed/settings-events';
 import { patchSchema } from '../utils/patch-schema';
 
 /**
@@ -67,7 +69,9 @@ languagesRouter.post('/', async (c) => {
   const parsed = SiteLanguageCreateSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return invalid(c, parsed.error);
   try {
-    return c.json({ data: await addLanguage(c.get('db'), c.get('siteId'), parsed.data) }, 201);
+    const data = await addLanguage(c.get('db'), c.get('siteId'), parsed.data);
+    await emitSettingSaved(c, LANGUAGE_REGISTRY_SETTING_KEY);
+    return c.json({ data }, 201);
   } catch (err) {
     return fail(c, err);
   }
@@ -79,7 +83,9 @@ languagesRouter.put('/order', async (c) => {
   const parsed = orderSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return invalid(c, parsed.error);
   try {
-    return c.json({ data: await reorderLanguages(c.get('db'), c.get('siteId'), parsed.data.codes) });
+    const data = await reorderLanguages(c.get('db'), c.get('siteId'), parsed.data.codes);
+    await emitSettingSaved(c, LANGUAGE_REGISTRY_SETTING_KEY);
+    return c.json({ data });
   } catch (err) {
     return fail(c, err);
   }
@@ -91,7 +97,9 @@ languagesRouter.put('/default', async (c) => {
   const parsed = defaultSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return invalid(c, parsed.error);
   try {
-    return c.json({ data: await setDefaultLanguage(c.get('db'), c.get('siteId'), parsed.data.code) });
+    const data = await setDefaultLanguage(c.get('db'), c.get('siteId'), parsed.data.code);
+    await emitSettingSaved(c, LANGUAGE_REGISTRY_SETTING_KEY);
+    return c.json({ data });
   } catch (err) {
     return fail(c, err);
   }
@@ -112,7 +120,9 @@ languagesRouter.patch('/:code', async (c) => {
   const parsed = languagePatchSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return invalid(c, parsed.error);
   try {
-    return c.json({ data: await updateLanguage(c.get('db'), c.get('siteId'), c.req.param('code'), parsed.data) });
+    const data = await updateLanguage(c.get('db'), c.get('siteId'), c.req.param('code'), parsed.data);
+    await emitSettingSaved(c, LANGUAGE_REGISTRY_SETTING_KEY);
+    return c.json({ data });
   } catch (err) {
     return fail(c, err);
   }
@@ -128,6 +138,7 @@ languagesRouter.delete('/:code', async (c) => {
     const result = await removeLanguage(c.get('db'), c.get('siteId'), c.req.param('code'), {
       confirm: c.req.query('confirm') === 'true',
     });
+    await emitSettingSaved(c, LANGUAGE_REGISTRY_SETTING_KEY);
     return c.json({ data: result.registry, meta: { usage: result.usage } });
   } catch (err) {
     return fail(c, err);

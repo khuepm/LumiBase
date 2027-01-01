@@ -656,6 +656,7 @@ export interface MaterializedEngineConnectorDeps {
 
 export class MaterializedEngineConnector implements CdcConnector {
   readonly type: CdcConnectorType = 'materialized_engine';
+  readonly simulated: boolean;
 
   private readonly admin: MaterializedPostgresAdmin;
   private readonly schemaReader: PgSchemaReader;
@@ -667,6 +668,7 @@ export class MaterializedEngineConnector implements CdcConnector {
   private readonly pipelines = new Map<string, PipelineState>();
 
   constructor(deps: MaterializedEngineConnectorDeps = {}) {
+    this.simulated = !deps.admin;
     this.admin = deps.admin ?? new InMemoryMaterializedPostgresAdmin();
     this.schemaReader = deps.schemaReader ?? new DefaultPgSchemaReader();
     this.slotManager = deps.slotManager ?? new PgReplicationSlotManager();
@@ -674,6 +676,10 @@ export class MaterializedEngineConnector implements CdcConnector {
     this.sleep =
       deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     this.onStatusChange = deps.onStatusChange;
+  }
+
+  isProvisioned(pipelineId: string): boolean {
+    return this.pipelines.has(pipelineId);
   }
 
   // ── lifecycle ──────────────────────────────────────────────────────
@@ -819,12 +825,14 @@ export class MaterializedEngineConnector implements CdcConnector {
    * required cleanup step and is retried on failure; the surfaced error
    * keeps the caller from deleting registry state while a slot still lingers.
    */
-  async destroy(pipelineId: string): Promise<void> {
-    const state = this.pipelines.get(pipelineId);
-    if (!state) {
-      // Nothing provisioned in this process — idempotent no-op.
-      return;
-    }
+  async destroy(pipelineId: string, config?: ConnectorConfig): Promise<void> {
+    const state = this.pipelines.get(pipelineId) ?? (config && {
+      // Provisioned by another process: both names follow from the id.
+      databaseName: materializedDatabaseNameFor(pipelineId),
+      slotName: slotNameFor(pipelineId),
+      config,
+    });
+    if (!state) return;
 
     // 1. Detach the MaterializedPostgreSQL database so ClickHouse stops
     //    advancing the slot.

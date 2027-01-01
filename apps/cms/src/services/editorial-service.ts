@@ -221,6 +221,11 @@ export class EditorialService {
       )
       .returning({ id: items.id });
     if (!updated) throw new EditorialError('ITEM_CHANGED', 'The item changed meanwhile. Reload it and try again.', 409);
+    // The review state is part of the change even where `status` stays the same.
+    await this.deps.caller.items.announceDirectUpdate(collectionName, [item.id], [
+      'editorial_state',
+      ...(status !== item.status ? ['status'] : []),
+    ]);
     await this.audit(collectionName, item.id, current, next, action);
     return next;
   }

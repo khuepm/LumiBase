@@ -1,0 +1,13 @@
+{
+  "epic": "E11",
+  "release": "2.8.0",
+  "status": "building",
+  "features": [], "flags": [],
+  "requirements": {
+    "4.2": { "planned": ["`preflight` and `version` on a database that is ahead print the same information as `apply` and no instruction to drop the database.", "`FORCE_MIGRATE=true` on a database that is ahead → exit 0, the ahead line, no row written."] },
+    "4.3": { "planned": ["`FORCE_MIGRATE=true` on a foreign history, executed → behaves as before the change.", "An old build and the current build migrate one database at the same moment → the old one ends in sync or ahead, never foreign; applied rows equal the journal."] },
+    "4.4": { "planned": ["`MIGRATE_TARGET` below the schema together with an edited older row → refused, exit 1."] },
+    "7.4": { "planned": ["Direction B with data of every feature that owns a table: a database at the last tag of the baseline holding pending approvals without a deadline, flows with legacy nodes, goals without an owner, API keys and settings is migrated → the rows keep their meaning (suite next to `upgrade-path.e2e.test.ts`)."] },
+    "8.7": { "planned": ["No registered skill writes `migration-policy.json`, adds an exception or requests an upgrade: a registry test lists the callers and fails on a new one."] }
+  }
+}

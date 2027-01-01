@@ -108,6 +108,8 @@ import {
   ConnectivityCheckError,
   PipelineNotFoundError,
   ReplicationSlotCleanupError,
+  PROVISIONING_STARTED_MESSAGE,
+  connectorConfigOf,
   type ConnectorResolver,
   type PipelineCreateInput,
   type PipelinePatchInput,
@@ -353,6 +355,9 @@ function errorBody(
   return { errors: [{ code, ...(message ? { message } : {}), ...(extra ?? {}) }] };
 }
 
+const UNREADABLE_CONNECTIONS_MESSAGE =
+  'The stored connections cannot be decrypted with the current ENCRYPTION_KEY. Enter them again.';
+
 /**
  * Project a {@link PipelineRecord} to the API-safe shape. Connection strings
  * (`source`/`sink`/`intermediary`) are deliberately OMITTED — they are
@@ -364,8 +369,8 @@ function serializePipeline(p: PipelineRecord) {
     siteId: p.siteId,
     pipelineName: p.pipelineName,
     connectorType: p.connectorType,
-    status: p.status,
-    statusMessage: p.statusMessage,
+    status: p.connectionsReadable === false ? 'error' : p.status,
+    statusMessage: p.connectionsReadable === false ? UNREADABLE_CONNECTIONS_MESSAGE : p.statusMessage,
     replicationTables: p.replicationTables,
     config: p.config,
     lastSyncAt: p.lastSyncAt,
@@ -955,6 +960,10 @@ export function createCdcRouter(
  * (404 otherwise), drives the resolved connector's lifecycle method, then
  * records the new status in the registry (`active` for start, `paused` for
  * stop). A missing connector → 503; a connector error → 502.
+ *
+ * A start creates the engine resources first when the connector does not hold
+ * them (Req 1.1). It is refused on a connector without a client of its engine:
+ * that one would report success while copying nothing.
  */
 async function transition(
   c: Context<AppEnv>,
@@ -984,6 +993,18 @@ async function transition(
 
   try {
     if (action === 'start') {
+      if (connector.simulated) {
+        throw new Error(`This server has no client for the "${pipeline.connectorType}" engine, so it cannot create or start the sync.`);
+      }
+      if (pipeline.connectionsReadable === false) throw new Error(UNREADABLE_CONNECTIONS_MESSAGE);
+      if (!connector.isProvisioned?.(id)) {
+        await services.registry.updateStatus(id, 'provisioning', PROVISIONING_STARTED_MESSAGE);
+        const result = await connector.provision(connectorConfigOf(pipeline));
+        if (!result.success) {
+          await services.registry.updateStatus(id, 'error', result.message);
+          throw new Error(result.message);
+        }
+      }
       await connector.start(id);
     } else {
       await connector.stop(id);

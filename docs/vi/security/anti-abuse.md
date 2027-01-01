@@ -1,14 +1,14 @@
 ---
 <!-- check-parity: allow inline-code -->
-version: 14
-lastUpdated: 2026-12-31T08:17:01.274Z
+version: 15
+lastUpdated: 2027-01-01T22:31:26.976Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 77eaf5a9388f593f
+sourceHash: 25d4af9adc0ed77c
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-31T08:17:01.274Z
-codeVerifiedHash: 77eaf5a9388f593f
+codeVerified: 2027-01-01T22:31:26.976Z
+codeVerifiedHash: 25d4af9adc0ed77c
 codeVerifiedClaims: 84
 ---
 
@@ -102,7 +102,9 @@ kèm `Retry-After`, và không bao giờ để một request bị từ chối k�
   ở ngoài chừng nào họ còn gửi: không có gì phân biệt các client như vậy. Mail mà `/forgot-path` gửi có giới hạn riêng, không phụ thuộc
   vào người gọi: `takeRecoveryMail` cho phép 3 mail cho mỗi bootstrap admin mỗi
   ngày, chạy trước dòng audit và trước khi gửi, và không gửi gì khi limiter không
-  trả lời được hoặc chỉ đếm trong bộ nhớ của một instance. Mail chứa admin path và không chứa token.
+  trả lời được hoặc chỉ đếm trong bộ nhớ của một instance. Câu trả lời cho người gọi vẫn
+  là `200` như thường, nên nếu không thấy mail thì hãy kiểm tra bộ đếm dùng chung
+  trước (Redis trên Docker, binding `PAGEVIEW_COUNTER` trên Workers); mã dự phòng vẫn dùng được. Mail chứa admin path và không chứa token.
 - **Brake cho setup** — bề mặt setup công khai (mount *trước* auth, chỉ truy cập
   được khi chưa khởi tạo) bị throttle theo IP trong
   `apps/cms/src/modules/setup/routes.ts`: `GET /setup/state` ở 60 req / 60 s, và

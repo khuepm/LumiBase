@@ -59,6 +59,7 @@ export const READ_ONLY_POST_PATHS: readonly RegExp[] = [
   /^\/access\/import\?dryRun=true$/,
   /^\/access\/conflicts\/check$/,
   /^\/agent\/intents\/compile$/,
+  /^\/system\/feature-catalog\/features\/[^/]+\/preflight$/,
 ];
 
 /** Governed JSON-RPC tool calls that only read. */

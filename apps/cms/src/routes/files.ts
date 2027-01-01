@@ -605,7 +605,7 @@ filesRouter.put('/settings', requireSiteAdmin(), async (c) => {
     const ctx = await filesContext(c);
     const next: DamSettings = { ...ctx.settings, ...patch } as DamSettings;
     const saved = await saveDamSettings(c.get('db'), ctx.siteId, next);
-    emitSettingSaved(c, DAM_SETTINGS_KEY, ctx.siteId);
+    await emitSettingSaved(c, DAM_SETTINGS_KEY, ctx.siteId);
     return c.json({ data: saved });
   } catch (err) {
     return handleError(c, err);

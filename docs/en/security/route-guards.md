@@ -1,11 +1,11 @@
 ---
-version: 10
-lastUpdated: 2026-12-30T21:21:02.965Z
+version: 11
+lastUpdated: 2026-12-31T07:58:05.799Z
 sourceLang: en
-contentHash: e0ab3efe37d66f4c
-codeVerified: 2026-12-30T21:21:02.965Z
-codeVerifiedHash: e0ab3efe37d66f4c
-codeVerifiedClaims: 32
+contentHash: a06700693964fd10
+codeVerified: 2026-12-31T07:58:05.799Z
+codeVerifiedHash: a06700693964fd10
+codeVerifiedClaims: 34
 ---
 
 # Route guards — the `/api/v1` security chain
@@ -52,6 +52,13 @@ Each layer answers one question, in order:
 4. **Dynamic dispatch surfaces (extensions, agent harness, flows) are
    control-plane.** Anything that loads and executes stored code or mutates
    agent state requires an admin principal before the handler runs.
+   One closed exception (#1116): an agent-scoped API key passes both outer
+   guards for the routes in `AGENT_SCOPED_ROUTES`
+   (`services/agent-scoped-credential.ts`), matched on method and full path,
+   while its flag is on. `agentRouter` asks the same question again. A new route
+   under `/api/v1/agent` must be listed there as open or in
+   `AGENT_SCOPE_DENIED_ROUTES` as closed; `agent-scoped-route-matrix` fails
+   otherwise. See [agent run contract](../features/agent-run-contract.md).
 5. **Admin-plane changes are audited by prefix (#988).** Every successful
    POST / PUT / PATCH / DELETE under a prefix in `ADMIN_CHANGE_AUDIT_PREFIXES`
    (`middleware/admin-change-audit.ts`) writes one `admin_change` audit row:

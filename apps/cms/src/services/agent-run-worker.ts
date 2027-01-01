@@ -17,14 +17,17 @@ import {
 import { itemServiceForPrincipal, itemServiceForSystem } from './item-service-factory';
 import { backgroundAiScope, resolveBudgetedConfiguredLLM } from './ai-provider-resolution';
 import { generationBudgetForJob } from './generation-quota';
-import type { LLMProviderEnv } from './llm-provider';
+import { meterLLM, type LLMProviderEnv } from './llm-provider';
 import { SchemaService } from './schema-service';
+import { queuedFlowAccess } from './flow-agent-tools';
+import { APPROVAL_BACKLOG_MARKER } from './approval-claim-sweeper';
 import { recordGoalDeferral } from './goal-deferral';
 import {
   emitAgentNotification,
   type AgentNotificationKind,
 } from '../modules/notifications/agent-notifications';
 import { jobDbFor } from '../platform/database';
+import { featureLifecycleToolsForJob } from '../modules/feature-catalog/tool-context';
 
 /**
  * Async agent run execution (Content OS task 3 / Req 3.2).
@@ -90,6 +93,8 @@ export interface AgentRunJobPayload {
 
 export interface AgentRunWorkerDeps {
   db: Database;
+  /** The instance's own database when `db` is a site's; set by `processAgentRunJob`. */
+  systemDb?: Database;
   /** Tenant state gate (`platform/tenant-state.ts`); ungated when absent. */
   tenantGate?: SiteWorkGate;
   cache?: CacheProvider;
@@ -193,7 +198,7 @@ async function resolveWorkerCapabilities(
 /**
  * Denials that mean "not now", not "no".
  *
- * The write-rate budget and the load guard deliberately do not fail a run: the
+ * The write-rate budget, a full approval backlog and the load guard deliberately do not fail a run: the
  * design is that the caller retries when quota or headroom returns. On the
  * synchronous path the caller is a human who can retry. On the queue path there is
  * no caller, and the run had already been moved to `running` by the claim — so
@@ -205,7 +210,7 @@ async function resolveWorkerCapabilities(
  * terminal, so dispatch can re-issue the phase, and keeps them out of the
  * repeated-failure dead-letter path — three deferrals are not three failures.
  */
-const DEFERRAL_MARKERS = ['write_budget_exceeded', 'load_guard', 'backpressure'];
+const DEFERRAL_MARKERS = ['write_budget_exceeded', APPROVAL_BACKLOG_MARKER, 'load_guard', 'backpressure'];
 
 export const DEFERRED_STOP_REASON = 'deferred';
 
@@ -249,7 +254,7 @@ export async function processAgentRunJob(
   // Before anything reads or claims the run: the site's own database, or a
   // rejection the queue retries. Never the default database by fallback.
   const db = await jobDbFor(deps.db, payload.siteId);
-  if (db !== deps.db) deps = { ...deps, db };
+  if (db !== deps.db) deps = { ...deps, db, systemDb: deps.db };
   if (!deps.runtime) return executeAgentRunJob(deps, payload);
   const source = backgroundUsageSource({ runtime: deps.runtime, db: deps.db, siteId: payload.siteId });
   return runWithUsageScope(source, () => executeAgentRunJob(deps, payload));
@@ -360,22 +365,11 @@ async function executeAgentRunJob(
     db: deps.db,
     siteId: payload.siteId,
     env: deps.env as Record<string, unknown> | undefined,
-    dataAccess: itemService.extensionDataAccess(),
   });
-  const harness = new AISecureHarness({
-    db: deps.db,
-    siteId: payload.siteId,
-    schemaService,
-    itemService,
-    externalTools,
-    extensionsService: new ExtensionsService({
-      db: deps.db, siteId: payload.siteId, userId: payload.userId,
-      permissionCtx: capabilities.permissionContext, cache: deps.cache,
-      env: { ...deps.env, LUMIBASE_ENV: deps.env?.LUMIBASE_ENV ?? 'production' },
-    }),
-    // Generation skills in a queued run are charged to the site, and to the
-    // principal when one enqueued it; reconciler runs (no principal) to the
-    // site only (F3).
+  // Generation skills in a queued run are charged to the site, and to the
+  // principal when one enqueued it; reconciler runs (no principal) to the
+  // site only (F3).
+  const meter = meterLLM({
     llm: await resolveBudgetedConfiguredLLM(
       backgroundAiScope({
         runtime: { cache: deps.cache }, env: deps.env as Record<string, unknown> | undefined,
@@ -389,21 +383,46 @@ async function executeAgentRunJob(
         env: deps.env,
       }),
     ),
+    save: (usage) => runService.recordMeteredUsage(payload.runId, usage),
+  });
+  // Zero is a measurement too: it tells "called no model" from "not metered".
+  await runService.recordMeteredUsage(payload.runId, meter.read());
+  const harness = new AISecureHarness({
+    db: deps.db,
+    siteId: payload.siteId,
+    schemaService,
+    itemService,
+    externalTools,
+    extensionsService: new ExtensionsService({
+      db: deps.db, siteId: payload.siteId, userId: payload.userId,
+      permissionCtx: capabilities.permissionContext, cache: deps.cache,
+      env: { ...deps.env, LUMIBASE_ENV: deps.env?.LUMIBASE_ENV ?? 'production' },
+    }),
+    llm: meter.llm,
     queue: deps.queue,
     // Deployment skills need the KeyProvider to decrypt target tokens; a
     // queued run must be able to do exactly what the sync path does.
     keys: deps.keys,
     cache: deps.cache,
+    flowAccess: queuedFlowAccess(deps.db, capabilities.permissionContext, payload.principal?.type === 'dev'),
     // Platform write ceilings (AGENT_MAX_WRITES_PER_MINUTE …): on Workers the
     // bindings are not in `process.env`, so the worker's env is passed through.
     env: deps.env,
+    featureLifecycle: featureLifecycleToolsForJob({
+      db: deps.db,
+      systemDb: deps.systemDb ?? deps.db,
+      siteId: payload.siteId,
+      runtime: deps.runtime,
+      env: deps.env,
+      principal: payload.principal?.type === 'dev' ? 'dev-admin' : payload.principal ? (capabilities.permissionContext ?? null) : null,
+    }),
     // A queued run that parks (an approval, or an `askUser` question, #710)
     // must reach a person the same way a request-path run does. No Durable
     // Object namespace here, so delivery is Web Push only; the inbox poll
     // remains the fallback. Best effort: a failed send never fails the run.
     notify: (input) => {
       if (!WORKER_NOTIFICATION_KINDS.has(input.kind)) return;
-      const sent = emitAgentNotification({ db: deps.db, siteId: payload.siteId, env: deps.env }, input)
+      const sent = emitAgentNotification({ db: deps.db, authorizationDb: deps.systemDb, siteId: payload.siteId, env: deps.env }, input)
         .catch((err: unknown) => {
           console.error('[agent-run-worker] notification failed', {
             siteId: payload.siteId,
@@ -471,6 +490,9 @@ async function executeAgentRunJob(
     // bound parameters, and this string is returned by `GET /agent/runs` (#584 F4).
     await runService.failRun(payload.runId, runErrorMessage(err), { stopReason: 'worker_error' });
   } finally {
+    // Again, although every model call saved its own total: a cancel writes back
+    // the metrics it had read and can drop usage recorded in between.
+    if (meter.read().modelCalls > 0) await runService.recordMeteredUsage(payload.runId, meter.read());
     // Each send already swallows its own failure.
     if (notifications.length > 0) await Promise.all(notifications);
   }

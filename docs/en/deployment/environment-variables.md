@@ -1,10 +1,10 @@
 ---
-version: 61
-lastUpdated: 2026-12-30T21:20:58.972Z
+version: 62
+lastUpdated: 2026-12-31T07:57:59.223Z
 sourceLang: en
-contentHash: 669e4267a412a16f
-codeVerified: 2026-12-30T21:20:58.972Z
-codeVerifiedHash: 669e4267a412a16f
+contentHash: 34380f1a2797fe99
+codeVerified: 2026-12-31T07:57:59.223Z
+codeVerifiedHash: 34380f1a2797fe99
 codeVerifiedClaims: 194
 ---
 
@@ -195,7 +195,7 @@ bucket's region.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `LLM_PROVIDER` | ✗ | LLM provider: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (default: `echo`) |
+| `LLM_PROVIDER` | ✗ | LLM provider: `openai`, `anthropic`, `claude`, `gemini`, `nvidia`, `vertex`, `workers-ai`, `echo` (default: `echo`, a stub that calls no model). An unknown name, or a provider without its credentials, makes each model call fail with `503 LLM_NOT_CONFIGURED` naming what is missing |
 | `OPENAI_API_KEY` | If `openai` provider | OpenAI API key |
 | `ANTHROPIC_API_KEY` | If `anthropic` / `claude` provider | Anthropic API key |
 | `GEMINI_API_KEY` | If `gemini` provider | Google Gemini API key |
@@ -258,6 +258,8 @@ Event, schedule and webhook flow runs start without a person, and a flow can tri
 | `FLOW_RUN_MAX_DEFERRALS` | ✗ | How many times one refused run is re-enqueued before it is recorded as skipped (default `10`, range 0–100). |
 | `FLOW_RUN_MAX_DEFER_SECONDS` | ✗ | Longest delay of one re-enqueue, in seconds (default `3600`, range 60–43200). |
 | `FLOW_RUN_MAX_ACTIVE_MS` | ✗ | Active-execution budget of one run, in ms; time in `sleep` nodes does not count (default `300000`, range 1000–3600000). |
+| `FLOW_MAIL_SITE_RECIPIENTS_PER_DAY` | ✗ | Recipients the Flows `mail` step may write to per site per UTC day (default `500`, range 0–1000000; `0` sends none). A site can set a lower value in `flowsMail`. |
+| `FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR` | ✗ | The same per flow per clock hour (default `60`, range 0–100000; `0` sends none). |
 
 Counters live in the runtime cache and fail closed. A graph has at most 200 nodes and a `sleep` node waits at most 60 s. The `http` step reads at most 1 MiB of a response. It follows up to 5 redirects and checks every hop. A cross-origin hop drops `Authorization`, `Cookie` and `Proxy-Authorization`, exactly as `fetch` does; other headers (an HMAC signature, an API-key header) follow. Any change of scheme, host or port is cross-origin, including `http` to `https` and `example.com` to `www.example.com`.
 

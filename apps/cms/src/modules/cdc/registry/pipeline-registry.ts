@@ -16,7 +16,7 @@ import { and, eq, count } from 'drizzle-orm';
 import { cdcPipelines, type Database } from '@lumibase/database';
 import { nanoid } from 'nanoid';
 
-import type { CdcConnector } from '../connectors/types';
+import type { CdcConnector, ConnectorConfig } from '../connectors/types';
 import { encrypt, decryptCompat } from './encryption';
 
 // ── constants ────────────────────────────────────────────────────────────
@@ -62,12 +62,39 @@ export interface PipelineRecord {
   sourceConnection: string;
   sinkConnection: string;
   intermediaryConnection: string | null;
+  /**
+   * `false` when the stored connections cannot be decrypted with the current
+   * key (it was rotated): they are empty strings then, and have to be entered
+   * again. Such a pipeline stays listed, editable and deletable.
+   */
+  connectionsReadable: boolean;
   replicationTables: string[];
   config: Record<string, unknown>;
   lastSyncAt: Date | null;
   lastSyncRecordCount: number | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** What a connector needs to provision, start or remove a stored pipeline. */
+export function connectorConfigOf(pipeline: PipelineRecord): ConnectorConfig {
+  return {
+    pipelineId: pipeline.id,
+    tenantId: pipeline.siteId,
+    sourceConnection: pipeline.sourceConnection,
+    sinkConnection: pipeline.sinkConnection,
+    ...(pipeline.intermediaryConnection ? { intermediaryConnection: pipeline.intermediaryConnection } : {}),
+    replicationTables: pipeline.replicationTables,
+    connectorSpecificConfig: pipeline.config,
+  };
+}
+
+/** Set by a start, so a delete knows that engine resources may exist. */
+export const PROVISIONING_STARTED_MESSAGE = 'Creating the engine resources.';
+
+/** No start was ever tried, so nothing was created outside this database. */
+function neverStarted(pipeline: PipelineRecord): boolean {
+  return pipeline.status === 'provisioning' && pipeline.statusMessage === null;
 }
 
 // ── error types ──────────────────────────────────────────────────────────
@@ -496,10 +523,22 @@ export class PipelineRegistry implements PipelineRegistryService {
     const connector = this.resolveConnector(existing.connectorType);
     if (connector) {
       try {
-        await connector.destroy(pipelineId);
+        if (connector.simulated) {
+          // Nothing outside this process can exist, so the source is not contacted.
+          await connector.destroy(pipelineId);
+        } else if (existing.connectionsReadable) {
+          // With the stored config, for a pipeline another process provisioned.
+          await connector.destroy(pipelineId, connectorConfigOf(existing));
+        } else if (!neverStarted(existing)) {
+          throw new Error('its stored connections cannot be decrypted. Enter them again, then delete it');
+        }
       } catch (err) {
-        const reason = err instanceof Error ? err.message : 'unknown error';
-        throw new ReplicationSlotCleanupError(pipelineId, reason);
+        // A sync nobody ever started has nothing to clean up, and its source
+        // being out of reach must not make it impossible to delete.
+        if (!neverStarted(existing)) {
+          const reason = err instanceof Error ? err.message : 'unknown error';
+          throw new ReplicationSlotCleanupError(pipelineId, reason);
+        }
       }
     }
 
@@ -587,11 +626,13 @@ export class PipelineRegistry implements PipelineRegistryService {
   /**
    * Map a raw database row to a PipelineRecord, decrypting connection
    * parameters. Uses decryptCompat so rows written before the AES-GCM
-   * migration still decrypt.
+   * migration still decrypt. A row that no key opens is returned without its
+   * connections instead of failing the whole list.
    */
   private async toRecord(
     row: typeof cdcPipelines.$inferSelect,
   ): Promise<PipelineRecord> {
+    const connections = await this.readConnections(row);
     return {
       id: row.id,
       siteId: row.siteId,
@@ -599,17 +640,10 @@ export class PipelineRegistry implements PipelineRegistryService {
       connectorType: row.connectorType as CdcConnectorType,
       status: row.status as PipelineStatus,
       statusMessage: row.statusMessage,
-      sourceConnection: await decryptCompat(
-        row.sourceConnection,
-        this.encryptionKey,
-      ),
-      sinkConnection: await decryptCompat(
-        row.sinkConnection,
-        this.encryptionKey,
-      ),
-      intermediaryConnection: row.intermediaryConnection
-        ? await decryptCompat(row.intermediaryConnection, this.encryptionKey)
-        : null,
+      sourceConnection: connections?.source ?? '',
+      sinkConnection: connections?.sink ?? '',
+      intermediaryConnection: connections?.intermediary ?? null,
+      connectionsReadable: connections !== null,
       replicationTables: row.replicationTables as string[],
       config: row.config as Record<string, unknown>,
       lastSyncAt: row.lastSyncAt,
@@ -617,5 +651,20 @@ export class PipelineRegistry implements PipelineRegistryService {
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
+  }
+
+  /** The decrypted connections, or null when the current key does not open them. */
+  private async readConnections(row: typeof cdcPipelines.$inferSelect) {
+    try {
+      return {
+        source: await decryptCompat(row.sourceConnection, this.encryptionKey),
+        sink: await decryptCompat(row.sinkConnection, this.encryptionKey),
+        intermediary: row.intermediaryConnection
+          ? await decryptCompat(row.intermediaryConnection, this.encryptionKey)
+          : null,
+      };
+    } catch {
+      return null;
+    }
   }
 }

@@ -181,7 +181,9 @@ export async function runDueScheduledFlows(deps: FlowSchedulerDeps, now = new Da
       // UPDATE re-checks the WHERE after the first commits and matches 0 rows.
       const advanced = await db
         .update(flows)
-        .set({ nextRunAt: next, updatedAt: new Date() })
+        // Not `updatedAt`: that is the version an editor or agent saves against
+        // (`FLOW_VERSION_CONFLICT`), and a tick is not an edit.
+        .set({ nextRunAt: next })
         .where(
           and(
             eq(flows.id, flow.id),
@@ -198,6 +200,9 @@ export async function runDueScheduledFlows(deps: FlowSchedulerDeps, now = new Da
           siteId: flow.siteId,
           flowId: flow.id,
           input: { trigger: 'schedule', scheduledAt: now.toISOString() },
+          // The slot, not a random id: a slot given back below after an enqueue
+          // that in fact arrived is enqueued twice and must still run once.
+          dispatchId: `slot:${(flow.nextRunAt ?? now).getTime()}`,
         });
       } catch (err) {
         // The slot was claimed but the run never reached the queue: give the
@@ -206,7 +211,7 @@ export async function runDueScheduledFlows(deps: FlowSchedulerDeps, now = new Da
         try {
           await db
             .update(flows)
-            .set({ nextRunAt: flow.nextRunAt, updatedAt: new Date() })
+            .set({ nextRunAt: flow.nextRunAt })
             .where(
               and(
                 eq(flows.id, flow.id),

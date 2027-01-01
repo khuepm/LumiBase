@@ -22,4 +22,9 @@ export interface QueueProvider {
   enqueue<T>(queueName: string, jobName: string, data: T, options?: JobOptions): Promise<string>;
   process<T>(queueName: string, handler: (job: Job<T>) => Promise<void>): void;
   getStatus(queueName: string, jobId: string): Promise<Job | null>;
+  /**
+   * Whether the queue answers, without adding a job. `false` or a rejection
+   * means it does not. Absent when the runtime has no way to tell.
+   */
+  ping?(): Promise<boolean>;
 }
