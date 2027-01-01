@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { AuditLogger } from '../modules/audit/logger';
+import { feedActorOf } from '../modules/cdc/change-feed/settings-events';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { ConfigExportService } from '../services/config-export-service';
 import { ConfigImportService } from '../services/config-import-service';
@@ -56,6 +57,8 @@ configRouter.post('/import', async (c) => {
     cache: c.get('runtime')?.cache,
     environmentLimits: environmentLimitsFromEnv(c.env as unknown as EnvironmentLimitsEnv | undefined),
     env: c.env as unknown as Record<string, unknown>,
+    queue: c.get('runtime')?.queue,
+    cdcActor: feedActorOf(c),
   });
 
   let body: unknown;

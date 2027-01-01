@@ -24,10 +24,12 @@ import type { AppEnv } from '../../env';
 import { systemDbFor } from '../../middleware/db';
 import { isSiteAdmin, requireSiteAdmin } from '../../middleware/site-admin';
 import { AuditLogger } from '../audit/logger';
+import { emitSettingSaved } from '../cdc/change-feed/settings-events';
 import { parseReleasePublicKeys } from './manifest';
 import { readPullHealth, recordAcceptedManifest } from './pull-status';
 import { releaseEnvFrom, releaseFlagStates } from './middleware';
 import { RELEASE_FLAGS } from './registry';
+import { groupSiteChanges } from './storage';
 import {
   acceptReleaseManifest,
   lastReleasePullStatus,
@@ -139,6 +141,7 @@ releaseFlagsRouter.put('/site', requireSiteAdmin(), async (c) => {
   const siteId = c.get('siteId');
   const stored = await saveSiteReleaseValues(c.get('db'), c.get('runtime')?.cache, siteId, parsed.data.flags);
   await audit(c, 'release_flags.site_updated', { changes: parsed.data.flags });
+  for (const [settingsKey] of groupSiteChanges(parsed.data.flags, RELEASE_FLAGS)) await emitSettingSaved(c, settingsKey, siteId);
   c.set('releaseFlags', undefined);
   const states = await releaseFlagStates(c);
   return c.json({

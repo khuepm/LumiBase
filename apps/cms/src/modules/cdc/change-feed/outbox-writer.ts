@@ -250,6 +250,15 @@ export class OutboxWriter {
     try {
       if (!(await this.isFeedEnabled())) return { written: false };
 
+      const sensitive = new Map<string, Set<string>>();
+      const sensitiveFieldsOf = async (collection: string) => {
+        const known = sensitive.get(collection);
+        if (known) return known;
+        const names = await this.deps.getSensitiveFields(collection);
+        sensitive.set(collection, names);
+        return names;
+      };
+
       const rows: (typeof cdcChangeEvents.$inferInsert)[] = [];
       for (const mutation of mutations) {
         const resource = mutation.resource ?? 'item';
@@ -262,7 +271,7 @@ export class OutboxWriter {
             resource === 'item'
               ? maskChangeEventPayload(
                   mutation.payload,
-                  await this.deps.getSensitiveFields(mutation.collection),
+                  await sensitiveFieldsOf(mutation.collection),
                 )
               : mutation.payload;
         }

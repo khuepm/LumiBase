@@ -366,6 +366,7 @@ export class DependentsService {
 
     const db = this.deps.db as Database & { transaction?: <T>(cb: (tx: Database) => Promise<T>) => Promise<T> };
     let affected = 0;
+    let rewritten: string[] = [];
     const run = async (tx: Database) => {
       if (action === 'set_null' || action === 'reassign') {
         const value = action === 'reassign' ? opts.newTargetId! : null;
@@ -380,6 +381,7 @@ export class DependentsService {
           .where(whereRef)
           .returning({ id: items.id });
         affected = res.length;
+        rewritten = res.map((row) => row.id);
       } else {
         // delete: delegate per-item so hooks/deindex fire; bind ItemService to tx.
         const svc = this.itemService(tx);
@@ -392,6 +394,10 @@ export class DependentsService {
     };
     if (typeof db.transaction === 'function') await db.transaction(run);
     else await run(this.deps.db);
+    // `delete` goes through ItemService, which announces itself.
+    if (rewritten.length > 0) {
+      await this.itemService().announceDirectUpdate(rel.manyCollection, rewritten, [rel.manyField]);
+    }
 
     const defaultForOnDelete: Record<string, ResolveAction | undefined> = {
       'set null': 'set_null',

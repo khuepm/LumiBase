@@ -364,14 +364,16 @@ export function buildConnectionRequest(
 
 /**
  * Resolve and validate the sync schedule + mode from a connector config.
- * Reads `connectorSpecificConfig.syncSchedule` (or the schedule fields
- * directly on `connectorSpecificConfig`), defaulting to the minimum interval
+ * Reads `connectorSpecificConfig.sync_schedule`, the key Studio submits and the
+ * API stores (or `syncSchedule`, or the schedule fields directly on
+ * `connectorSpecificConfig`), defaulting to the minimum interval
  * with incremental CDC when nothing is supplied. The resolved schedule is
  * always validated via {@link validateSyncSchedule} (Req 4.3, 4.7).
  */
 export function resolveSyncSchedule(config: ConnectorConfig): SyncSchedule {
   const specific = config.connectorSpecificConfig ?? {};
   const raw =
+    (specific.sync_schedule as unknown) ??
     (specific.syncSchedule as unknown) ??
     (('interval_seconds' in specific || 'sync_mode' in specific)
       ? {
@@ -567,6 +569,7 @@ export interface AirbyteConnectorDeps {
 
 export class AirbyteConnector implements CdcConnector {
   readonly type: CdcConnectorType = 'airbyte';
+  readonly simulated: boolean;
 
   private readonly api: AirbyteApiClient;
   private readonly clock: () => number;
@@ -578,6 +581,7 @@ export class AirbyteConnector implements CdcConnector {
   private readonly pipelines = new Map<string, PipelineState>();
 
   constructor(deps: AirbyteConnectorDeps = {}) {
+    this.simulated = !deps.api;
     this.api = deps.api ?? new InMemoryAirbyteApiClient();
     this.clock = deps.clock ?? (() => Date.now());
     this.sleep =
@@ -585,6 +589,10 @@ export class AirbyteConnector implements CdcConnector {
     this.onStatusChange = deps.onStatusChange;
     this.onSyncMetadata = deps.onSyncMetadata;
     this.provisionTimeoutMs = deps.provisionTimeoutMs ?? PROVISION_TIMEOUT_MS;
+  }
+
+  isProvisioned(pipelineId: string): boolean {
+    return this.pipelines.has(pipelineId);
   }
 
   // ── lifecycle ──────────────────────────────────────────────────────

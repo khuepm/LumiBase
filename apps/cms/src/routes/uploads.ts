@@ -73,7 +73,7 @@ uploadsRouter.put('/config', requireSiteAdmin(), async (c) => {
 
   try {
     const saved = await saveUploadPolicy({ ...deps, db: deps.db, siteId: deps.siteId }, next);
-    emitSettingSaved(c, UPLOAD_POLICY_SETTINGS_KEY, deps.siteId);
+    await emitSettingSaved(c, UPLOAD_POLICY_SETTINGS_KEY, deps.siteId);
     return c.json({
       data: {
         ...saved,

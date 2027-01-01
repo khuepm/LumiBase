@@ -387,7 +387,10 @@ describe('PipelineRegistry', () => {
 
       await registry.delete('site-1', 'pipeline-1');
 
-      expect(connector.destroy).toHaveBeenCalledWith('pipeline-1');
+      expect(connector.destroy).toHaveBeenCalledWith(
+        'pipeline-1',
+        expect.objectContaining({ pipelineId: 'pipeline-1', tenantId: 'site-1' }),
+      );
       expect(callOrder).toEqual(['destroy', 'delete']);
     });
 
@@ -441,7 +444,10 @@ describe('PipelineRegistry', () => {
       );
 
       // The record MUST NOT be removed while the slot still lingers.
-      expect(connector.destroy).toHaveBeenCalledWith('pipeline-1');
+      expect(connector.destroy).toHaveBeenCalledWith(
+        'pipeline-1',
+        expect.objectContaining({ pipelineId: 'pipeline-1', tenantId: 'site-1' }),
+      );
       expect(deleteSpy).not.toHaveBeenCalled();
     });
 

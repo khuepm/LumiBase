@@ -1,14 +1,14 @@
 ---
 title: ClickHouse CDC
-version: 2
-lastUpdated: 2026-12-15T17:29:15.679Z
+version: 3
+lastUpdated: 2026-12-31T06:11:20.638Z
 sourceLang: en
 translatedFrom: en
-sourceHash: 256bd991c3075de5
+sourceHash: 597c9da0a796a618
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-15T17:29:15.679Z
-codeVerifiedHash: 256bd991c3075de5
+codeVerified: 2026-12-31T06:11:20.638Z
+codeVerifiedHash: 597c9da0a796a618
 codeVerifiedClaims: 6
 ---
 
@@ -61,7 +61,7 @@ Mở **Settings → Tích hợp → Đồng bộ dữ liệu**. Trang này dành
 
 **Lưu đồng bộ** sẽ kiểm tra kết nối và lưu cấu hình ở dạng mã hóa. Thao tác này không thiết lập engine sao chép và không sao chép dữ liệu, nên một đồng bộ mới có trạng thái **Chờ thiết lập**.
 
-> **Hạn chế đã biết:** CMS chưa tạo các tài nguyên của engine cho một đồng bộ đã lưu. Vì vậy **Bắt đầu đồng bộ** và `POST /api/v1/cdc/pipelines/:id/start` bị từ chối với `502 CONNECTOR_ERROR`, và trạng thái vẫn là **Chờ thiết lập**. Xem [Xử lý sự cố CDC](./troubleshooting.md).
+> **Hạn chế đã biết:** phiên bản này chưa có client cho ClickHouse, Kafka hay Airbyte, nên CMS không thể tạo các tài nguyên của engine cho một đồng bộ đã lưu. Vì vậy **Bắt đầu đồng bộ** và `POST /api/v1/cdc/pipelines/:id/start` bị từ chối với `502 CONNECTOR_ERROR`, và trạng thái vẫn là **Chờ thiết lập**. Xem [Xử lý sự cố CDC](./troubleshooting.md).
 
 Các địa chỉ cũ `/cdc`, `/cdc/new` và `/cdc/<id>` chuyển hướng sang trang mới. API dưới `/api/v1/cdc` không đổi.
 
