@@ -1,10 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { sanitizeSvg, svgSanitizerFindsActiveContent } from '../svg-sanitizer';
-import { svgHasActiveContent } from '../../../middleware/file-upload-policy';
-import { ACTIVE_SVGS, EXTERNAL_SVGS, LEGIT_SVGS } from './corpus';
-
-const enc = new TextEncoder();
+import { ACTIVE_SVGS, EXTERNAL_SVGS, LEGIT_SVGS } from '../corpus';
 
 /** Tokens that must never survive sanitisation, checked case-insensitively. */
 function assertInert(svg: string): void {
@@ -22,15 +19,12 @@ describe('sanitizeSvg — legitimate SVGs are unchanged', () => {
     expect(result.findings).toEqual([]);
     expect(result.changed).toBe(false);
     expect(result.output).toBe(svg);
-    // …and the upload guard accepts it.
-    expect(svgHasActiveContent(enc.encode(svg))).toBe(false);
   });
 });
 
 describe('sanitizeSvg — XSS corpus is rejected at upload and neutralised when served', () => {
   it.each(Object.entries(ACTIVE_SVGS))('%s', (_name, svg) => {
     expect(svgSanitizerFindsActiveContent(svg)).toBe(true);
-    expect(svgHasActiveContent(enc.encode(svg))).toBe(true);
     const result = sanitizeSvg(svg);
     expect(result.changed).toBe(true);
     assertInert(result.output);

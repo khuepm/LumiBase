@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { validateUploadFilename } from '@lumibase/contracts/schemas';
 import { contentDispositionFor, dispositionTypeFor, userContentHeaders, USER_CONTENT_CSP } from '../serve-policy';
 
 describe('Content-Disposition policy', () => {
@@ -51,37 +50,5 @@ describe('Content-Disposition policy', () => {
     expect(contentDispositionFor('image/png', 'ảnh đẹp.png')).toBe(
       "inline; filename=\"_nh __p.png\"; filename*=UTF-8''%E1%BA%A3nh%20%C4%91%E1%BA%B9p.png",
     );
-  });
-});
-
-describe('upload filename validation', () => {
-  it.each([
-    ['photo.png'],
-    ['Annual Report 2026.v2.pdf'],
-    ['ảnh-đẹp.jpg'],
-    ['data.csv'],
-    ['notes.md'],
-  ])('accepts %s', (name) => {
-    expect(validateUploadFilename(name)).toBeNull();
-  });
-
-  it.each([
-    ['shell.php.png', 'dangerous_extension'],
-    ['x.html.jpg', 'dangerous_extension'],
-    ['invoice.pdf.exe', 'dangerous_extension'],
-    ['evil.PHTML.gif', 'dangerous_extension'],
-    ['payload.svgz', 'dangerous_extension'],
-    ['photo.png\u0000.php', 'control_char'],
-    ['line\nbreak.png', 'control_char'],
-    ['invoice\u202Egnp.exe', 'bidi_control'],
-    ['report\u2066fdp.js', 'bidi_control'],
-    ['../../etc/passwd.png', 'path_traversal'],
-    ['dir\\evil.png', 'path_traversal'],
-    ['shell.php.', 'trailing_dot_or_space'],
-    ['image.png ', 'trailing_dot_or_space'],
-    ['   ', 'empty'],
-    [`${'a'.repeat(300)}.png`, 'too_long'],
-  ])('rejects %j (%s)', (name, issue) => {
-    expect(validateUploadFilename(name)).toBe(issue);
   });
 });

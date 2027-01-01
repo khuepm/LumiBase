@@ -1,10 +1,10 @@
 ---
-version: 10
+version: 11
 sourceLang: en
-lastUpdated: 2026-12-23T16:29:08.190Z
-contentHash: 4b6549709a83002b
-codeVerified: 2026-12-23T16:29:08.190Z
-codeVerifiedHash: 4b6549709a83002b
+lastUpdated: 2026-12-31T08:16:59.989Z
+contentHash: 96b5db9bdb9e5e98
+codeVerified: 2026-12-31T08:16:59.989Z
+codeVerifiedHash: 96b5db9bdb9e5e98
 codeVerifiedClaims: 16
 ---
 
@@ -203,6 +203,20 @@ The checks sit on top of the existing per-site upload policy
 allowlist and size cap are applied first, unchanged. MP4, WebM and WebVTT (`.vtt`, video
 caption tracks) are in the catalogue but **off by default** — a site admin opts in, and the sniffing and
 polyglot checks then apply to them like any other type.
+
+## Using the checks outside LumiBase
+
+The sniffer, the polyglot checks, the SVG sanitiser and the serving policy are
+the `@lumibase/upload-security` npm package (`packages/upload-security`). It has
+no dependencies and runs on Node and edge runtimes, so another service can apply
+the same checks to bytes it holds:
+
+```bash
+npm install @lumibase/upload-security
+```
+
+The package covers sections 1, 2, 3 and 5 above. Filename hygiene (section 4)
+and the per-site controls stay in the CMS.
 
 ## What this is not
 

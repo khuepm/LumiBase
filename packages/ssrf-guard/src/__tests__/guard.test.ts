@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveAndValidateOutboundUrl, validateOutboundUrl } from '../ssrf-guard';
+import { isBlockedOutboundAddress, resolveAndValidateOutboundUrl, validateOutboundUrl } from '../guard';
 
 describe('validateOutboundUrl', () => {
   it('allows ordinary HTTPS URLs', () => {
@@ -93,5 +93,20 @@ describe('resolveAndValidateOutboundUrl (DNS-rebinding, CWE-918)', () => {
     const result = await resolveAndValidateOutboundUrl('http://localhost/x', { resolve });
     expect(result.allowed).toBe(false);
     expect(called).toBe(false);
+  });
+});
+
+describe('hostname normalisation', () => {
+  it('treats any number of trailing dots as the same host', () => {
+    expect(validateOutboundUrl('http://localhost./').allowed).toBe(false);
+    expect(isBlockedOutboundAddress('127.0.0.1...')).toBe(true);
+    expect(isBlockedOutboundAddress('8.8.8.8.')).toBe(false);
+  });
+
+  it('stays linear on a long run of dots that does not end the string', () => {
+    const hostile = `${'.'.repeat(200_000)}x`;
+    const started = performance.now();
+    expect(isBlockedOutboundAddress(hostile)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

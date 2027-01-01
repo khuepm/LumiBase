@@ -6,8 +6,8 @@ import {
   metadataSearchText,
   parseXmp,
   stripGpsMetadata,
-} from '../media-metadata';
-import { XMP_WITH_GPS, buildJpeg, buildPng, buildWebp, pngCrcsValid, tiffBlock } from './fixtures';
+} from '../index';
+import { XMP_WITH_GPS, buildJpeg, buildPng, buildWebp, pngCrcsValid, tiffBlock } from '../fixtures';
 
 describe('extractMediaMetadata', () => {
   it('reads EXIF, GPS, IPTC and XMP from a JPEG and merges a searchable summary', () => {
@@ -130,3 +130,46 @@ describe('stripGpsMetadata', () => {
     expect(stripGpsMetadata(text)).toBe(text);
   });
 });
+
+/**
+ * XMP arrives inside an uploaded file. Each input below made a regex-based
+ * scan quadratic (10 to 30 s at this size); the scanners must stay linear.
+ */
+describe('hostile XMP does not slow the parser down', () => {
+  const N = 40_000;
+  const enc = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff);
+  const tiff = (body: string) => enc(`II*\0\x08\0\0\0\0\0${body}`);
+  const timed = (run: () => unknown): number => {
+    const started = performance.now();
+    run();
+    return performance.now() - started;
+  };
+
+  it.each([
+    ['openings without a closing tag', '<dc:title\t'.repeat(N)],
+    ['list items without a closing tag', `<dc:subject>${'<rdf:li>a'.repeat(N)}</dc:subject>`],
+    ['a long run of NULs inside a value', `<dc:title>${'\u0000'.repeat(N * 5)}a</dc:title>`],
+  ])('parseXmp: %s', (_name, xml) => {
+    expect(timed(() => parseXmp(xml))).toBeLessThan(2_000);
+  });
+
+  it.each([
+    ['packet openings without a closing tag', '<x:xmpmeta\t'.repeat(N)],
+    ['GPS element openings without a closing tag', `<x:xmpmeta>${'<exif:GPS\t'.repeat(N)}</x:xmpmeta>`],
+    ['GPS elements that each name a different property', `<x:xmpmeta>${Array.from({ length: 8_000 }, (_, i) => `<exif:GPS${i.toString(26).replace(/\d/g, 'z')}x>`).join('')}</x:xmpmeta>`],
+    ['GPS attributes without a closing quote', `<x:xmpmeta>${'\texif:GPS='.repeat(N)}</x:xmpmeta>`],
+  ])('stripGpsMetadata and extractMediaMetadata: %s', (_name, body) => {
+    const bytes = tiff(body);
+    expect(timed(() => stripGpsMetadata(bytes))).toBeLessThan(2_000);
+    expect(timed(() => extractMediaMetadata(bytes))).toBeLessThan(2_000);
+  });
+
+  it('still blanks GPS written as attributes, elements and empty elements', () => {
+    const xmp = '<x:xmpmeta><rdf:Description exif:GPSLatitude="1,2N"><exif:GPSLongitude>3,4E</exif:GPSLongitude><exif:GPSAltitude/><dc:title>T</dc:title></rdf:Description></x:xmpmeta>';
+    const out = new TextDecoder('latin1').decode(stripGpsMetadata(tiff(xmp)));
+    expect(out).not.toContain('GPS');
+    expect(out).toContain('<dc:title>T</dc:title>');
+    expect(out.length).toBe(xmp.length + 10);
+  });
+});
+

@@ -5,7 +5,7 @@ import {
   htmlToText,
   renderTemplate,
   TemplateTooLargeError,
-} from '../render';
+} from '../index';
 
 /**
  * Render engine coverage:
@@ -178,5 +178,26 @@ describe('escapeHtml / htmlToText', () => {
     // &amp;lt; must decode to the literal "&lt;", NOT to "<".
     expect(htmlToText('&amp;lt;')).toBe('&lt;');
     expect(htmlToText('a &amp;amp; b')).toBe('a &amp; b');
+  });
+});
+
+describe('renderTemplate — variable values are never re-substituted', () => {
+  const vars = { name: '{{{token}}} {{token}}', token: '<i>SECRET</i>' };
+
+  it('keeps braces in a value literal when a layout is used', () => {
+    const out = renderTemplate({ subject: 's', bodyHtml: '<p>{{name}}</p>' }, { html: '<b>{{content}}</b>' }, vars);
+    expect(out.html).toBe('<b><p>{{{token}}} {{token}}</p></b>');
+    expect(out.html).not.toContain('SECRET');
+  });
+
+  it('renders the same body with and without a layout', () => {
+    const template = { subject: 's', bodyHtml: '<p>{{name}}</p>' };
+    const bare = renderTemplate(template, null, vars).html;
+    expect(renderTemplate(template, { html: '{{content}}' }, vars).html).toBe(bare);
+  });
+
+  it('still substitutes the layout\'s own variables around the body', () => {
+    const out = renderTemplate({ subject: 's', bodyHtml: '<p>{{name}}</p>' }, { html: '{{site}}: {{content}} / {{{content}}}' }, { name: 'A', site: 'Acme' });
+    expect(out.html).toBe('Acme: <p>A</p> / <p>A</p>');
   });
 });

@@ -61,3 +61,18 @@ describe('totp', () => {
     expect(replay.valid).toBe(false);
   });
 });
+
+describe('base32Decode padding', () => {
+  it('ignores trailing padding only', () => {
+    expect(base32Decode('MZXW6===')).toEqual(base32Decode('MZXW6'));
+    expect(() => base32Decode('MZ=XW6')).toThrow('Invalid base32 character.');
+  });
+
+  it('stays linear on a long run of padding that does not end the string', () => {
+    const hostile = `${'='.repeat(200_000)}A`;
+    const started = performance.now();
+    expect(() => base32Decode(hostile)).toThrow('Invalid base32 character.');
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+

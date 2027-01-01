@@ -95,6 +95,12 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
 - Migration `0101` adds the table `lumibase_feature_changes`. If you use `rls-policies.sql`, re-apply it after migrating.
 
 ### Added
+- **Six libraries, usable without LumiBase.** Pure parts of the CMS are now npm packages of their own, for Node and edge
+  runtimes: `@lumibase/ssrf-guard` (outbound URL validation and a redirect-safe `fetch`), `@lumibase/upload-security`
+  (content sniffing, polyglot detection, SVG sanitiser and serving headers), `@lumibase/media-metadata` (EXIF, IPTC and
+  XMP reading, GPS stripping), `@lumibase/auth-primitives` (password hashing and TOTP), `@lumibase/email-render` (the
+  `{{variable}}` email renderer) and `@lumibase/pressure-limiter` (load shedding for Node servers). The CMS uses them
+  through the same import paths as before.
 - **Flows send real mail (`flows.mail`, off by default).** The Send Mail step takes a template or its own subject and text,
   writes only to active users of the site and to `flowsMail.allowedRecipients`, stays within a budget per flow and per site,
   and sends at most once per run. New optional environment variables `FLOW_MAIL_SITE_RECIPIENTS_PER_DAY` and
@@ -192,6 +198,9 @@ Source: [github.com/khuepm/lumibase](https://github.com/khuepm/lumibase) · Webs
   earlier are not changed. CI still builds the template on Next.js 15 and 16 (#677).
 
 ### Fixed
+- **Security:** a hostile image can no longer stall an upload. A file with crafted XMP metadata could keep the metadata
+  reader busy for tens of seconds; reading and GPS stripping now take time in proportion to the file size. The same
+  applies to a TOTP secret with a long run of `=`, and to an outbound URL whose hostname is a long run of dots.
 - The health checks no longer add a job to the queue: `/health` and `/health/ready` ask the queue whether it answers. The
   worker removes the leftover `_health` queue once when it starts.
 - **Security:** flow agent skills apply the same site-admin check as the REST routes, to the caller and again to the

@@ -1,0 +1,76 @@
+{
+  "name": "@lumibase/auth-primitives",
+  "version": "2.7.0",
+  "description": "Password hashing (scrypt and PBKDF2-SHA256, with rehash-on-login policy) and RFC 6238 TOTP with recovery codes, on Web Crypto. Runs on Node and edge runtimes.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/khuepm/lumibase.git",
+    "directory": "packages/auth-primitives"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./password": "./src/password.ts",
+    "./totp": "./src/totp.ts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.cjs",
+    "module": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js",
+        "require": "./dist/index.cjs"
+      },
+      "./password": {
+        "types": "./dist/password.d.ts",
+        "import": "./dist/password.js",
+        "require": "./dist/password.cjs"
+      },
+      "./totp": {
+        "types": "./dist/totp.d.ts",
+        "import": "./dist/totp.js",
+        "require": "./dist/totp.cjs"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts src/password.ts src/totp.ts --format cjs,esm --dts --clean",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf .turbo dist"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.5.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsup": "^9.0.0",
+    "typescript": "^5.6.2",
+    "vitest": "^5.1.2"
+  },
+  "files": [
+    "dist"
+  ],
+  "homepage": "https://docs.lumibase.dev",
+  "bugs": {
+    "url": "https://github.com/khuepm/lumibase/issues"
+  },
+  "keywords": [
+    "lumibase",
+    "password",
+    "scrypt",
+    "pbkdf2",
+    "totp",
+    "2fa",
+    "mfa",
+    "webcrypto",
+    "edge"
+  ]
+}

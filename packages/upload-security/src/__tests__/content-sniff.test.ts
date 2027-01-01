@@ -21,7 +21,7 @@ import {
   realWebm,
   realWebp,
   zipArchive,
-} from './corpus';
+} from '../corpus';
 
 const LEGIT: Array<[string, string, () => Uint8Array]> = [
   ['PNG', 'image/png', realPng],

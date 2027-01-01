@@ -19,7 +19,7 @@
     "mail-policy": "apps/cms/src/services/__tests__/flow-mail-policy.test.ts",
     "tools": "apps/cms/src/routes/__tests__/flow-agent-tools.db.integration.test.ts",
     "editor": "apps/studio/src/modules/automation/__tests__/flow-editor-reliability.test.tsx",
-    "render": "apps/cms/src/services/email/__tests__/render.test.ts"
+    "render": "packages/email-render/src/__tests__/render.test.ts"
   },
   "requirements": {
     "1.1": { "tests": ["position :: POST then GET, and PATCH then GET, return the position that was sent", "tools-contract :: keeps editor coordinates (B116)", "tools-contract :: refuses coordinates that are not finite or out of range"] },

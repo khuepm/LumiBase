@@ -4,7 +4,7 @@ import {
   isPressureLimiterExcluded,
   resolvePressureLimiterConfig,
   type PressureSample,
-} from '../pressure-limiter';
+} from '../index';
 
 describe('pressure limiter', () => {
   it('uses production-safe defaults with delay checks and health/metrics exclusions', () => {
@@ -76,5 +76,14 @@ describe('pressure limiter', () => {
         },
       ],
     });
+  });
+
+  it('uses the configured message in the 503 body, and the default without one', async () => {
+    const sample: PressureSample = { overloaded: true, reason: 'event_loop_delay', eventLoopDelayMs: 1500, eventLoopUtilization: 0.5 };
+    const config = resolvePressureLimiterConfig({});
+    const custom = await buildPressureUnavailableResponse({ ...config, message: 'Busy. Retry later.' }, sample).json();
+    expect(custom.errors[0].message).toBe('Busy. Retry later.');
+    const fallback = await buildPressureUnavailableResponse(config, sample).json();
+    expect(fallback.errors[0].message).toContain('LumiBase API is temporarily unavailable');
   });
 });

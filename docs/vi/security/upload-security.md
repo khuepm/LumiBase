@@ -1,13 +1,13 @@
 ---
-version: 10
+version: 11
 sourceLang: en
 translatedFrom: en
 mtEngine: manual
 syncStatus: human-translated
-lastUpdated: 2026-12-23T16:29:08.190Z
-sourceHash: 4b6549709a83002b
-codeVerified: 2026-12-23T16:29:08.190Z
-codeVerifiedHash: 4b6549709a83002b
+lastUpdated: 2026-12-31T08:16:59.989Z
+sourceHash: 96b5db9bdb9e5e98
+codeVerified: 2026-12-31T08:16:59.989Z
+codeVerifiedHash: 96b5db9bdb9e5e98
 codeVerifiedClaims: 16
 ---
 
@@ -207,6 +207,20 @@ Các kiểm tra nằm chồng lên upload policy theo site sẵn có
 MIME và giới hạn kích thước được áp trước, không đổi. MP4, WebM và WebVTT (`.vtt`, track
 phụ đề video) có trong catalogue nhưng **tắt mặc định** — admin site chủ động bật, và khi đó các kiểm
 tra dò nội dung và polyglot áp dụng cho chúng như mọi loại khác.
+
+## Dùng các kiểm tra này ngoài LumiBase
+
+Bộ dò, các kiểm tra polyglot, bộ làm sạch SVG và chính sách phục vụ là package
+npm `@lumibase/upload-security` (`packages/upload-security`). Package không có
+dependency nào và chạy trên Node lẫn các edge runtime, nên một service khác có
+thể áp cùng các kiểm tra đó lên bytes nó đang giữ:
+
+```bash
+npm install @lumibase/upload-security
+```
+
+Package bao gồm các mục 1, 2, 3 và 5 ở trên. Vệ sinh tên file (mục 4) và các
+kiểm soát theo site vẫn nằm trong CMS.
 
 ## Những gì cơ chế này không phải
 
