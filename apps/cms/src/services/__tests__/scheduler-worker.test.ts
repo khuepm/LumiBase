@@ -36,7 +36,7 @@ function makeDb(rowsByTable: Map<unknown, Record<string, unknown>[]>) {
       return {
         set(set: Record<string, unknown>) {
           updates.push({ set });
-          return { where: () => Promise.resolve(undefined) };
+          return { where: () => ({ returning: () => Promise.resolve([{ id: 'i1' }]) }) };
         },
       };
     },

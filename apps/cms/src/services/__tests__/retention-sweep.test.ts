@@ -9,6 +9,7 @@ vi.mock('../item-service', () => ({
     return {
       hardDelete: vi.fn().mockResolvedValue(true),
       cryptoShred: vi.fn().mockResolvedValue(true),
+      announceDirectUpdate: vi.fn().mockResolvedValue(undefined),
     };
   }),
 }));

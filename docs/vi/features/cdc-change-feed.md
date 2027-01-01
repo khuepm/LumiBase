@@ -1,13 +1,13 @@
 ---
-version: 10
-lastUpdated: 2026-12-27T01:29:40.186Z
+version: 12
+lastUpdated: 2026-12-31T06:26:59.038Z
 sourceLang: en
 translatedFrom: en
-sourceHash: e5cef926a408e7d9
+sourceHash: 75290fcfd04d4e3f
 mtEngine: manual
 syncStatus: human-translated
-codeVerified: 2026-12-27T01:29:40.186Z
-codeVerifiedHash: e5cef926a408e7d9
+codeVerified: 2026-12-31T06:26:59.038Z
+codeVerifiedHash: 75290fcfd04d4e3f
 codeVerifiedClaims: 16
 ---
 
@@ -73,9 +73,12 @@ ItemService mutation ──(cùng request)──▶ lumibase_cdc_change_events (
 }
 ```
 
+- `changedFields` nêu các field mà lần ghi chạm tới. Thay đổi của chính item, nằm ngoài các field, được nêu theo tên cột: `status`, `sort`, `publish_at`, `unpublish_at`, `editorial_state`, `parent_id`, `path`. Payload chỉ chứa các field: hãy đọc item để biết status.
 - `payloadMode: 'reference'` (mặc định) bỏ `data` — consumer tự fetch lại `GET /items/:collection/:id` bằng token của chính nó, nên RBAC của nó quyết định nó thấy gì. `snapshot` nhúng thẳng record sau mutation, với các field `pii`/`phi` đã được thay bằng `[masked]` **trước khi** event được lưu.
-- **Các loại resource**: `items.*` là thay đổi ở row nội dung (mặc định). Schema DDL phát ra `collections.*` (với `collection`/`itemId` = tên collection) và `fields.*` (`collection` = collection sở hữu, `itemId` = tên field); `data` của chúng là phần định nghĩa, lưu nguyên văn (metadata schema không mang phân loại pii/phi theo từng field, nên việc mask chỉ áp cho item). Một consumer chỉ muốn thay đổi nội dung thì filter theo tiền tố `items.`.
-- **Sự kiện settings**: một lần ghi vào setting của site phát ra `settings.create`, `settings.update` hoặc `settings.delete`, với `collection` = `settings:site` và `itemId` = key của setting. Chúng đến từ `POST`/`DELETE /api/v1/settings`, các agent skill `upsertSetting`/`deleteSetting`, và các endpoint cấu hình riêng cho upload policy, DAM, OpenAPI, preview và envelope encryption. `data` là `{ key, scope, value }`, và **value không bao giờ mang secret**: trước khi event được lưu, mọi field có tên gợi ý secret (`secret`, `token`, `password`, mọi tên chứa `key`, hash, salt, chữ ký, chứng chỉ, connection string) được thay bằng `[redacted]`, và mọi chuỗi trông như một khối PEM hoặc một URL có nhúng thông tin đăng nhập cũng vậy. Quy tắc này cố ý chặt hơn API đọc settings: một event được lưu suốt thời gian retention và được gửi tới webhook. Các key do nền tảng quản lý (`environment.*`) chỉ phát ra key. Để lấy giá trị hiện tại, hãy đọc `GET /api/v1/settings/:key`. Filter `collections` rỗng bao gồm cả sự kiện settings; nêu tên `settings:site` để chỉ nhận chúng. Không phát ra: settings được ghi bởi setup, bởi việc fork một Content Environment, bởi một lần restore, và password policy toàn instance.
+- **Các loại resource**: `items.*` là thay đổi ở row nội dung (mặc định). Schema DDL phát ra `collections.*` (với `collection`/`itemId` = tên collection) và `fields.*` (`collection` = collection sở hữu, `itemId` = tên field); `data` của chúng là phần định nghĩa, lưu nguyên văn (metadata schema không mang phân loại pii/phi theo từng field, nên việc mask chỉ áp cho item). Lưu trọn một schema chỉ báo collection khi nó mới hoặc định nghĩa của chính nó thay đổi, và chỉ báo các field có thay đổi. Một consumer chỉ muốn thay đổi nội dung thì filter theo tiền tố `items.`.
+- **Các lần ghi không đến từ một request** cũng được báo: publish và unpublish theo lịch, retention, từng bước của editorial workflow, và các item có relation bị xoá trống hoặc chuyển sang item khác khi một item bị xoá. Xoá vĩnh viễn và crypto-shred đều đến dưới dạng `items.delete`; vì vậy một item đã nằm trong thùng rác sẽ gửi `items.delete` hai lần.
+- **Không báo theo từng item**: sắp xếp lại danh sách, các node con của một node cây vừa được chuyển, giá trị bị ghi lại khi một field được đổi tên, chuyển kiểu hoặc gỡ bỏ (đã có `fields.*` báo), và các item nằm trong một collection bị xoá (đã có `collections.delete` báo).
+- **Sự kiện settings**: một lần ghi vào setting của site phát ra `settings.create`, `settings.update` hoặc `settings.delete`, với `collection` = `settings:site` và `itemId` = key của setting. Chúng đến từ `POST`/`DELETE /api/v1/settings`, các agent skill `upsertSetting`/`deleteSetting`, một lần config import (chỉ các setting mà nó thay đổi), và các endpoint cấu hình riêng cho upload policy, DAM, OpenAPI, preview, envelope encryption, ngôn ngữ, release flag theo site và cảnh báo agent receipt. `data` là `{ key, scope, value }`, và **value không bao giờ mang secret**: trước khi event được lưu, mọi field có tên gợi ý secret (`secret`, `token`, `password`, mọi tên chứa `key`, hash, salt, chữ ký, chứng chỉ, connection string) được thay bằng `[redacted]`, và mọi chuỗi trông như một khối PEM hoặc một URL có nhúng thông tin đăng nhập cũng vậy. Quy tắc này cố ý chặt hơn API đọc settings: một event được lưu suốt thời gian retention và được gửi tới webhook. Các key do nền tảng quản lý (`environment.*`) chỉ phát ra key. Để lấy giá trị hiện tại, hãy đọc `GET /api/v1/settings/:key`. Filter `collections` rỗng bao gồm cả sự kiện settings; nêu tên `settings:site` để chỉ nhận chúng. Không phát ra: settings được ghi bởi setup, bởi việc fork một Content Environment, bởi một lần restore, và password policy toàn instance.
 - **Sự kiện auth** (`auth.user.created`, `auth.user.login`, `auth.session.revoked`, …) có `collection` = `auth:<event>` và `itemId` = id của user; `data` chỉ mang id, không bao giờ có địa chỉ hay token. Chúng phải được chọn rõ: filter `collections` rỗng nghĩa là mọi nội dung và schema, không gồm các sự kiện này. Consumer chỉ nhận khi liệt kê tên, ví dụ `collections: ["auth:user.created"]`. Xem [Sự kiện auth](../architecture/platform-extension-points.md#sự-kiện-auth).
 - Versioning: các field thêm vào vẫn giữ `schemaVersion: 1`; việc rename/bỏ sẽ nâng nó lên, và version trước vẫn serialize được trong ít nhất một bản minor release. `EventEnvelopeSchema` trong `@lumibase/contracts/schemas` là source of truth.
 

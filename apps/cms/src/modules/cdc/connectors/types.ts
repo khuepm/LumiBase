@@ -213,9 +213,24 @@ export interface CdcConnector {
   readonly type: CdcConnectorType;
 
   /**
+   * `true` when no client of the engine is wired in, so every call only
+   * changes this process's memory and no data would ever be copied. A sync
+   * must not be reported as running on such a connector.
+   */
+  readonly simulated?: boolean;
+
+  /**
+   * Whether this process holds the state of a provisioned pipeline. It does not
+   * after a restart, and then {@link provision} runs again before a start.
+   */
+  isProvisioned?(pipelineId: string): boolean;
+
+  /**
    * Provision infrastructure for a new pipeline.
    * Creates all necessary resources (topics, replication slots,
-   * Airbyte connections) based on the provided configuration.
+   * Airbyte connections) based on the provided configuration. Runs again for
+   * the same pipeline after a restart, so an engine client has to accept
+   * resources that already exist under the pipeline's names.
    *
    * @param config - Pipeline configuration with connection details
    * @returns Provision outcome with list of created resources
@@ -264,6 +279,9 @@ export interface CdcConnector {
    * destruction without re-provisioning.
    *
    * @param pipelineId - UUID of the pipeline to destroy
+   * @param config - The stored configuration. A process that did not provision
+   *   the pipeline (after a restart, or another replica) needs it to find what
+   *   to remove; the names of the resources follow from the pipeline id.
    */
-  destroy(pipelineId: string): Promise<void>;
+  destroy(pipelineId: string, config?: ConnectorConfig): Promise<void>;
 }

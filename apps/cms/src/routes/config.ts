@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { AuditLogger } from '../modules/audit/logger';
+import { feedActorOf } from '../modules/cdc/change-feed/settings-events';
 import { requireSiteAdmin } from '../middleware/site-admin';
 import { ConfigExportService } from '../services/config-export-service';
 import { isHumanPrincipal } from '../modules/release-flags/human-only';
@@ -61,6 +62,8 @@ configRouter.post('/import', async (c) => {
     env: c.env as unknown as Record<string, unknown>,
     humanPrincipal: isHumanPrincipal(c.get('auth')),
     localHuman: isLocalHumanDecider(approvalDeciderFromAuth(c.get('auth'))),
+    queue: c.get('runtime')?.queue,
+    cdcActor: feedActorOf(c),
   });
 
   let body: unknown;

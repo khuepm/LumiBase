@@ -7,6 +7,7 @@ import {
   type Database,
 } from '@lumibase/database';
 import {
+  AGENT_RECEIPTS_ALERTS_SETTING_KEY,
   ASK_USER_LIMITS,
   dispatchKeySchema,
   goalListQuerySchema,
@@ -83,6 +84,7 @@ import {
 } from '../services/approval-policy-service';
 import { describeApprovalPolicy } from '../modules/approvals/skills';
 import { quotaGateFor } from '../platform/quota';
+import { emitSettingSaved } from '../modules/cdc/change-feed/settings-events';
 
 export const agentRouter = new Hono<AppEnv>();
 
@@ -1040,6 +1042,7 @@ agentRouter.put('/receipts/alerts', async (c) => {
     const saved = await new AgentReceiptsService({ db: c.get('db'), siteId: c.get('siteId') }).setThresholds(
       await c.req.json().catch(() => null),
     );
+    await emitSettingSaved(c, AGENT_RECEIPTS_ALERTS_SETTING_KEY);
     return c.json({ data: saved });
   } catch (err) {
     if (err instanceof AgentReceiptsError) return c.json({ errors: [{ code: err.code, message: err.message }] }, 400);

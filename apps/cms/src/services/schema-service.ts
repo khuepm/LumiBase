@@ -826,13 +826,16 @@ export class SchemaService {
       });
     }
     await this.invalidate(collection.name);
-    await this.emitCdcSchemaEvent(
-      'field',
-      'update',
-      collection.name,
-      fieldName,
-      (row as Record<string, unknown>) ?? null,
-    );
+    // A full-schema save rewrites every field: only the ones it changed are news.
+    if (!row || definitionChanged(existing, row)) {
+      await this.emitCdcSchemaEvent(
+        'field',
+        'update',
+        collection.name,
+        fieldName,
+        (row as Record<string, unknown>) ?? null,
+      );
+    }
     return row;
   }
 
@@ -1284,6 +1287,7 @@ export class SchemaService {
     // in the same transaction rather than 404ing. This lets callers PUT a full
     // schema in one call instead of POST-then-PUT.
     let current = await this.getCollection(name);
+    const isNew = !current;
     if (!current) {
       ensureName(name, 'collection');
       assertPrimaryKeyStorageCompatible(
@@ -1331,6 +1335,10 @@ export class SchemaService {
       .returning();
     if (!updated) {
       throw new SchemaServiceError('NOT_FOUND', `Collection "${name}" not found.`, 404);
+    }
+    // Before its fields, so a consumer knows the collection when they arrive.
+    if (isNew || definitionChanged(current, updated)) {
+      await this.emitCdcSchemaEvent('collection', isNew ? 'create' : 'update', name, name, updated as Record<string, unknown>);
     }
 
     if (relationInputs) {
@@ -2274,6 +2282,11 @@ function diffObject<T extends object, U extends object>(
 function sameValue(a: unknown, b: unknown): boolean {
   if (a instanceof Date || b instanceof Date) return String(a) === String(b);
   return stableStringify(a) === stableStringify(b);
+}
+
+/** Whether a stored definition differs in anything but its `updatedAt`. */
+function definitionChanged(before: object, after: object): boolean {
+  return stableStringify({ ...before, updatedAt: null }) !== stableStringify({ ...after, updatedAt: null });
 }
 
 function stableStringify(value: unknown): string {

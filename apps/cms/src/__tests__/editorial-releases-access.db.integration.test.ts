@@ -927,11 +927,13 @@ describe.skipIf(!hasDbIntegrationUrl)('editorial, releases and pageview stats: a
           prop === 'update'
             ? (table: never) => ({
                 set: (values: never) => ({
-                  where: async (where: never) => {
-                    listed = true;
-                    await target.update(items).set({ editorialState: 'draft' }).where(eq(items.id, id));
-                    return target.update(table).set(values).where(where);
-                  },
+                  where: (where: never) => ({
+                    returning: async (columns: never) => {
+                      listed = true;
+                      await target.update(items).set({ editorialState: 'draft' }).where(eq(items.id, id));
+                      return target.update(table).set(values).where(where).returning(columns);
+                    },
+                  }),
                 }),
               })
             : Reflect.get(target, prop),

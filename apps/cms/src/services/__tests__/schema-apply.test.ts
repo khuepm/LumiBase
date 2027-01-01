@@ -235,7 +235,8 @@ describe('SchemaService schema apply', () => {
     const db = {
       insert: () => ({
         values: (values: Record<string, unknown>) => {
-          inserted = values;
+          // Later inserts are the feed's own rows, not the collection.
+          inserted ??= values;
           return {
             returning: async () => [{ ...collection, ...values, id: 'collection-notes', name: values.name }],
           };

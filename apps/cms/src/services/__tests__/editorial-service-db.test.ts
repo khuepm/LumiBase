@@ -66,6 +66,7 @@ const caller = (userId: string): ContentWorkflowCaller => ({
   items: {
     principalAccess: async () => ({ unlimited: true, appAccess: true }),
     assertMayPatch: async () => undefined,
+    announceDirectUpdate: async () => undefined,
   } as unknown as ItemService,
   principal: { type: 'user', siteId: 'site1', userId },
   isEndUser: false,
