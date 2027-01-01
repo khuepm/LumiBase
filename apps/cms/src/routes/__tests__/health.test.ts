@@ -11,6 +11,9 @@ function buildApp(options?: {
   realtimeTransport?: 'redis' | 'postgres' | 'in-process';
   /** Delay before the search probe answers; `'hang'` never answers. */
   searchDelayMs?: number | 'hang';
+  /** `unknown`: a provider that cannot tell. */
+  queue?: 'down' | 'unknown';
+  enqueue?: () => Promise<string>;
 }) {
   const app = new Hono<AppEnv>();
   app.use('*', async (c, next) => {
@@ -50,7 +53,8 @@ function buildApp(options?: {
         },
       },
       queue: {
-        enqueue: async () => (options?.unhealthy ? '' : 'job_1'),
+        enqueue: options?.enqueue ?? (async () => 'job_1'),
+        ...(options?.queue === 'unknown' ? {} : { ping: async () => !options?.unhealthy && options?.queue !== 'down' }),
       },
       ...(options?.realtimeState
         ? {
@@ -110,6 +114,20 @@ describe('health routes', () => {
     const res = await buildApp().request('/health/ready');
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ status: 'healthy' });
+  });
+
+  it('never adds a job, whether or not the queue can be pinged', async () => {
+    const enqueue = vi.fn(async () => 'job');
+    for (const app of [buildApp({ enqueue }), buildApp({ enqueue, queue: 'unknown' })]) {
+      for (let i = 0; i < 50; i++) expect((await app.request('/health/ready')).status).toBe(200);
+    }
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('a queue that does not answer makes the instance not ready', async () => {
+    const res = await buildApp({ queue: 'down' }).request('/health/ready');
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ services: { queue: 'unhealthy', database: 'healthy' } });
   });
 
   it('hides per-subsystem detail from anonymous callers when a token is configured', async () => {

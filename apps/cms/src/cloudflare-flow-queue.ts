@@ -2,6 +2,7 @@ import type { QueueProvider } from '@lumibase/runtime';
 import { z } from 'zod';
 import { ackHealthProbes, openWorkerQueueResources, principalRefSchema } from './cloudflare-queue-common';
 import type { Bindings } from './env';
+import { EmailService } from './services/email/email-service';
 import { FLOW_EVENTS_QUEUE, registerFlowEventWorker, type FlowEventJob } from './services/flow-dispatch';
 import { FLOW_RUNS_QUEUE, registerFlowRunsWorker, type FlowRunJob } from './services/flow-run-service';
 
@@ -53,6 +54,8 @@ const flowEventData = z.object({
   // Set by the run cap's delayed re-enqueue; dropping it would reset the
   // deferral bound on every redelivery.
   deferrals: z.number().int().min(0).max(1_000).optional(),
+  // Zod drops unknown keys: without this line a redelivery would run again.
+  dispatchId: z.string().min(1).max(200).optional(),
 }) satisfies z.ZodType<FlowEventJob>;
 const flowEventsMessage = z.object({ id, jobName: z.enum(['flow:event', 'flow:scheduled']), data: flowEventData });
 
@@ -113,6 +116,8 @@ export async function processCloudflareFlowRunsQueue(batch: MessageBatch<unknown
     queue,
     keys: runtime.keys,
     env: workerEnv,
+    // From the full env: `workerEnv` has no `EMAIL` binding.
+    email: EmailService.fromEnv(env),
     tenantGate,
   });
   await drain(batch, messages, queue, FLOW_RUNS_QUEUE, flowRunsMessage, 'flow-runs-queue');
@@ -131,6 +136,8 @@ export async function processCloudflareFlowEventsQueue(batch: MessageBatch<unkno
     queue,
     keys: runtime.keys,
     env: workerEnv,
+    // From the full env: `workerEnv` has no `EMAIL` binding.
+    email: EmailService.fromEnv(env),
     tenantGate,
   });
   await drain(batch, messages, queue, FLOW_EVENTS_QUEUE, flowEventsMessage, 'flow-events-queue', FLOW_EVENTS_MAX_DELIVERIES);

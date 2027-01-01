@@ -34,7 +34,17 @@ export interface DispatchResult {
 }
 
 export function chatPrincipal(target: Pick<DispatchTarget, 'userId' | 'channel'>): AuthPrincipal {
-  return { type: 'user', userId: target.userId, roles: [], raw: { via: `chat-agent:${target.channel}` } };
+  const via = `chat-agent:${target.channel}`;
+  return {
+    type: 'user',
+    userId: target.userId,
+    roles: [],
+    // Slack signs the payload and names who clicked. Any other channel only
+    // proves it holds a shared secret and states the user itself, so it cannot
+    // stand in for a person on a human-only approval.
+    ...(target.channel === 'slack' ? {} : { delegatedBy: via }),
+    raw: { via },
+  };
 }
 
 /** `method path` against the `/ai` router, as the linked user. */

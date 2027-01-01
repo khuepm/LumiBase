@@ -244,7 +244,9 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-function app(role: Role | null, opts: { apiKey?: boolean } = {}) {
+type CallerOpts = { apiKey?: boolean; session?: Record<string, unknown> };
+
+function app(role: Role | null, opts: CallerOpts = {}) {
   const a = new Hono<AppEnv>();
   a.use('*', async (c, next) => {
     c.set('siteId', 'site-a');
@@ -253,7 +255,7 @@ function app(role: Role | null, opts: { apiKey?: boolean } = {}) {
       'auth',
       (opts.apiKey
         ? { type: 'api_key', apiKeyId: `key_${role}`, roles: [] }
-        : { type: 'user', userId, email: `${role}@example.test`, roles: [] }) as never,
+        : { type: 'user', userId, email: `${role}@example.test`, roles: [], ...opts.session }) as never,
     );
     c.set('db', {} as never);
     c.set('runtime', { keys: {} } as never);
@@ -263,7 +265,7 @@ function app(role: Role | null, opts: { apiKey?: boolean } = {}) {
   return a;
 }
 
-async function call(role: Role | null, method: string, path: string, body?: unknown, opts: { apiKey?: boolean } = {}) {
+async function call(role: Role | null, method: string, path: string, body?: unknown, opts: CallerOpts = {}) {
   const res = await app(role, opts).request(`/deployments${path}`, {
     method,
     headers: { 'content-type': 'application/json' },
@@ -343,6 +345,17 @@ describe('acceptance (#743): Editor × staging / production', () => {
     const r = await call('admin', 'POST', `/approvals/${pendingId(req)}/decide`, { decision: 'approved' }, { apiKey: true });
     expect(r.status).toBe(403);
     expect(r.body.errors![0]!.code).toBe('HUMAN_APPROVER_REQUIRED');
+  });
+
+  it('a session acting as another user cannot decide; an external issuer session still can', async () => {
+    const id = pendingId(await call('editor', 'POST', '/environments/production/deploy', {}));
+    const decide = (session: Record<string, unknown>) =>
+      call('releaseManager', 'POST', `/approvals/${id}/decide`, { decision: 'approved' }, { session });
+    const refused = await decide({ raw: { act: { sub: 'support' } } });
+    expect(refused).toMatchObject({ status: 403, body: { errors: [{ code: 'HUMAN_APPROVER_REQUIRED' }] } });
+    expect(triggered).toEqual([]);
+    expect((await decide({ externalIssuer: 'https://idp.invalid', raw: {} })).status).toBe(200);
+    expect(triggered).toHaveLength(1);
   });
 
   it('rejection dispatches nothing and is audited', async () => {

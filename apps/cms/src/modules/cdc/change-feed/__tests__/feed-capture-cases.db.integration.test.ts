@@ -12,6 +12,7 @@ import { ItemService } from '../../../../services/item-service';
 import { SchemaService } from '../../../../services/schema-service';
 import { runSchedulerTick } from '../../../../services/scheduler-worker';
 import { languagesRouter } from '../../../../routes/languages';
+import { releaseFlagsRouter } from '../../../release-flags/routes';
 import { emitSettingSaved } from '../settings-events';
 
 /**
@@ -235,5 +236,26 @@ describe.skipIf(!hasDbIntegrationUrl)('Change Feed capture cases', () => {
     expect(response.status, await response.clone().text()).toBe(201);
     const events = await feed();
     expect(events.map((event) => `${event.resource}.${event.operation}`)).toEqual(['setting.update']);
+  });
+
+  it('a release flag choice reaches the feed once, and repeating it says nothing', async () => {
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('siteId', SITE);
+      c.set('db', db);
+      c.set('auth', { email: 'dev@feed.test', roles: ['admin'], raw: { dev: true } } as never);
+      c.set('runtime', {} as never);
+      await next();
+    });
+    app.route('/release-flags', releaseFlagsRouter);
+    const choose = () =>
+      app.request('/release-flags/site', {
+        method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ flags: { 'content-environments': true } }),
+      }, {});
+    const response = await choose();
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await names()).toEqual(['setting.update:release.flags']);
+    expect((await choose()).status).toBe(200);
+    expect(await names()).toEqual(['setting.update:release.flags']);
   });
 });

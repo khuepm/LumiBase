@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { LumiBaseClient } from '../client.js';
 import { registerCrud } from './_crud.js';
 import { ASK_USER_LIMITS } from '@lumibase/contracts';
-import { fail, run } from './_shared.js';
+import { harnessOnly, run } from './_shared.js';
 import { encodePathSegment, idPathSegmentSchema } from './path.js';
 
 /** Same 5-field cron gate as `intentInputSchema` and the canonical `createIntent`. */
@@ -39,6 +39,8 @@ const flowNode = z.object({
   // Accepted by REST `flowSchema` and the canonical `createFlow`; missing here,
   // so `update_flow` stripped them (#716 review).
   branches: z.record(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), z.string().nullable()).optional(),
+  // Editor coordinates (B116): stripping them moved every node on update.
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
 });
 
 const flowSchema = z.object({
@@ -104,14 +106,6 @@ export function registerAgentTools(server: McpServer, client: LumiBaseClient) {
   // Harness-only skills: `GOVERNED_TOOLS` routes both to `POST /api/v1/mcp`.
   // There is no REST route to fall back on, so when the governed endpoint is
   // unavailable these handlers refuse instead of pretending to ask.
-  const harnessOnly = (tool: string) => async () =>
-    fail(
-      new Error(
-        `${tool} runs only through the governed harness (POST /api/v1/mcp), which is unavailable: ` +
-          'enable contentOs.mcp for this site.',
-      ),
-    );
-
   server.registerTool(
     'ask_user',
     {
@@ -149,7 +143,9 @@ export function registerAgentTools(server: McpServer, client: LumiBaseClient) {
     resource: 'flow',
     namePrefix: 'flow',
     createSchema: flowSchema.shape,
-    updateSchema: flowSchema.partial().shape,
+    updateSchema: flowSchema.partial().extend({
+      baseUpdatedAt: z.iso.datetime({ offset: true }).optional().describe('`updatedAt` of the flow you read; the update is refused (409) if it changed since.'),
+    }).shape,
   });
 
   server.registerTool(

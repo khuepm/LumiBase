@@ -33,9 +33,10 @@ interface AgentApproval {
   approvalPolicy: string;
   requestedByAgent: string;
   createdAt: string;
+  expiresAt?: string | null;
   /**
-   * Why a `failed` approval is quarantined — written by the claim sweeper or
-   * by an in-process failure. The operator needs it to decide what to verify
+   * Why a `failed` approval is quarantined, or why one expired — written by
+   * the sweepers or by an in-process failure. The operator needs it to decide what to verify
    * before reopening, so it is surfaced rather than left in the database.
    */
   decisionReason?: string | null;
@@ -96,7 +97,9 @@ export function AgentHarnessPage() {
       const [nextRuns, nextTools, nextApprovals, nextArtifacts, nextMemory] = await Promise.all([
         agentRequest<AgentRun[]>('/runs'),
         agentRequest<AgentTool[]>('/tools'),
-        agentRequest<AgentApproval[]>('/approvals'),
+        // Every status: the default is `pending`, which would hide the quarantined
+        // and expired approvals this table explains.
+        agentRequest<AgentApproval[]>('/approvals?status=all'),
         agentRequest<AgentArtifact[]>('/artifacts'),
         agentRequest<AgentMemoryContext>('/memory'),
       ]);
@@ -278,14 +281,14 @@ function ApprovalsTable({ approvals, onChanged }: { approvals: AgentApproval[]; 
         <table className="w-full table-fixed text-start text-sm">
           <thead className="border-b bg-muted/50 text-xs uppercase text-muted-foreground">
             <tr>
-              {['Approval', 'Subject', 'Status', 'Policy', 'Agent', ''].map((column, index) => (
+              {['Approval', 'Subject', 'Status', 'Policy', 'Agent', 'Expires', ''].map((column, index) => (
                 <th key={column || `actions-${index}`} className="px-3 py-2 font-medium">{column}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {approvals.length === 0 ? (
-              <tr><td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">No records.</td></tr>
+              <tr><td colSpan={7} className="px-3 py-8 text-center text-muted-foreground">No records.</td></tr>
             ) : approvals.map((approval) => (
               <Fragment key={approval.id}>
                 <tr className="border-b last:border-0">
@@ -300,6 +303,7 @@ function ApprovalsTable({ approvals, onChanged }: { approvals: AgentApproval[]; 
                   </td>
                   <td className="truncate px-3 py-2" title={approval.approvalPolicy}>{approval.approvalPolicy}</td>
                   <td className="truncate px-3 py-2" title={approval.requestedByAgent}>{approval.requestedByAgent}</td>
+                  <td className="truncate px-3 py-2">{approval.expiresAt ? new Date(approval.expiresAt).toLocaleString() : '—'}</td>
                   <td className="px-3 py-2">
                     {approval.status === 'failed' && (
                       <button
@@ -312,14 +316,14 @@ function ApprovalsTable({ approvals, onChanged }: { approvals: AgentApproval[]; 
                     )}
                   </td>
                 </tr>
-                {approval.status === 'failed' && approval.decisionReason && (
+                {['failed', 'expired', 'cancelled'].includes(approval.status) && approval.decisionReason && (
                   <tr className="border-b last:border-0 bg-muted/30">
-                    <td colSpan={6} className="px-3 py-2 text-xs text-muted-foreground">{approval.decisionReason}</td>
+                    <td colSpan={7} className="px-3 py-2 text-xs text-muted-foreground">{approval.decisionReason}</td>
                   </tr>
                 )}
                 {reopening === approval.id && (
                   <tr className="border-b last:border-0 bg-muted/50">
-                    <td colSpan={6} className="px-3 py-3">
+                    <td colSpan={7} className="px-3 py-3">
                       <label className="block text-xs font-medium" htmlFor={`reopen-${approval.id}`}>
                         What did you verify? Recorded as the authorization to retry.
                       </label>

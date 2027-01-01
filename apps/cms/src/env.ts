@@ -289,6 +289,10 @@ export interface Bindings {
   FLOW_RUN_MAX_DEFER_SECONDS?: string;
   /** Active-execution budget of one flow run, ms; time in `sleep` nodes does not count. Default 300000, 1000–3600000. */
   FLOW_RUN_MAX_ACTIVE_MS?: string;
+  /** Recipients the `mail` steps of one site may address per UTC day (0–1000000, default 500). */
+  FLOW_MAIL_SITE_RECIPIENTS_PER_DAY?: string;
+  /** Recipients the `mail` steps of one flow may address per clock hour (0–100000, default 60). */
+  FLOW_MAIL_FLOW_RECIPIENTS_PER_HOUR?: string;
   /** Internal destinations outbound calls may reach although private/reserved: comma- or space-separated hostnames, `*.domain`, IPs and CIDRs. Default empty. Docker/Node only, read at startup; an invalid entry fails startup; cloud metadata addresses stay refused. */
   OUTBOUND_ALLOW_PRIVATE_HOSTS?: string;
   /** /api/v1/ai/* rate limit per client IP per site, req/min (default 300; `0` = off). Runs before auth (#564). */
@@ -541,6 +545,20 @@ export interface AuthPrincipal {
     /** OAuth client that obtained the token (`azp` / `client_id`), for audit. */
     clientId?: string;
   };
+  /**
+   * Set when another system asserted this identity and the user did not
+   * authenticate to LumiBase for this request (chat webhook). The principal
+   * keeps the user's capabilities but is not a human decider: see
+   * `approvalDeciderFromAuth`.
+   */
+  delegatedBy?: string;
+  /**
+   * The issuer, when the session is a trusted external issuer's JWT rather than
+   * a LumiBase login. Nothing tells an interactive SSO session from a machine
+   * token of the same issuer, so such a principal may not release human-only
+   * approvals or autonomy promotions: see `isLocalHumanDecider`.
+   */
+  externalIssuer?: string;
   raw: Record<string, unknown>;
 }
 

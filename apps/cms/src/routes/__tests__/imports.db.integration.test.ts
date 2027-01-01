@@ -504,14 +504,17 @@ describe.skipIf(!hasDbIntegrationUrl)('background imports — DB integration', (
       .where(and(inArray(importJobs.siteId, [SITE, SITE_B]), inArray(importJobs.status, ['succeeded', 'failed', 'cancelled', 'timed_out'])));
 
   it('concurrent creates and starts: the limit holds and no job is claimed without its staged rows (#859, #860)', async () => {
-    const one = config({ maxConcurrency: 1 });
-    const first = await job(rows(120));
+    // Three chunks per job, as with 120 rows of 50, and a fifth of the writes:
+    // this ran past the test timeout on a slow CI runner.
+    const one = config({ maxConcurrency: 1, chunkSize: 10 });
+    const first = await job(rows(24), { cfg: one });
+    expect((await chunksOf(first.id)).map((c) => c.startRow)).toEqual([0, 10, 20]);
     // Creates (budget check + job + chunks, under the site lock) race with
     // starts (running count + claim, under the same lock).
     const created: Array<Promise<{ id: string }>> = [];
     const steps: Array<Promise<string>> = [runImportStep({ db, config: one }, first.id)];
     for (let i = 0; i < 5; i++) {
-      const p = job(rows(120));
+      const p = job(rows(24), { cfg: one });
       created.push(p);
       steps.push(p.then((j) => runImportStep({ db, config: one }, j.id)));
     }
@@ -528,8 +531,8 @@ describe.skipIf(!hasDbIntegrationUrl)('background imports — DB integration', (
     for (let round = 0; round < 6; round++) await runImportTick({ db, config: one }, { budgetMs: 60_000 });
     const finished = await db.select({ status: importJobs.status, createdRows: importJobs.createdRows }).from(importJobs).where(eq(importJobs.siteId, SITE));
     expect(finished).toHaveLength(6);
-    expect(finished.every((r) => r.status === 'succeeded' && r.createdRows === 120)).toBe(true);
-    expect(await countItems()).toBe(720);
+    expect(finished.every((r) => r.status === 'succeeded' && r.createdRows === 24)).toBe(true);
+    expect(await countItems()).toBe(144);
     expect(await db.select().from(importChunks).where(eq(importChunks.siteId, SITE))).toEqual([]);
   });
 

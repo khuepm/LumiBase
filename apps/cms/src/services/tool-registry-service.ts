@@ -1,3 +1,4 @@
+import { isHumanOnlySkill } from './approval-human-only';
 import { agentToolCalls, agentTools, type Database } from '@lumibase/database';
 import { and, desc, eq, gte } from 'drizzle-orm';
 import type { SkillDefinition } from './ai-harness';
@@ -227,6 +228,18 @@ export class ToolRegistryService {
     };
   }
 
+  /**
+   * States on a listed tool whether only a person may approve it. Computed last,
+   * so a site override cannot hide it. Listing only: the harness gate decides
+   * from the registered skill, not from this.
+   */
+  private withHumanOnly(tool: AgentToolDefinition): AgentToolDefinition {
+    const humanOnly = isHumanOnlySkill(this.coreSkills[tool.name], tool.name);
+    if (!humanOnly) return { ...tool, humanOnly };
+    const level = tool.riskPolicy.level === 'blocked' ? 'blocked' : 'dangerous';
+    return { ...tool, humanOnly, riskPolicy: { ...tool.riskPolicy, level, approvalPolicy: 'human_required' } };
+  }
+
   async listTools(): Promise<AgentToolDefinition[]> {
     const coreTools = Object.entries(this.coreSkills).map(([name, skill]) => this.coreTool(name, skill));
     const overrides = await this.db
@@ -262,7 +275,7 @@ export class ToolRegistryService {
       });
     }
 
-    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return [...byName.values()].map((tool) => this.withHumanOnly(tool)).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   async evaluatePolicy(tool: AgentToolDefinition, runId: string): Promise<ToolPolicyResult> {

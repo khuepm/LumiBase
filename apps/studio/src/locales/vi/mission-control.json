@@ -13,5 +13,20 @@
       "reason": "Intent cần một collection mà site này chưa có. Hãy tạo một collection để tiếp tục.",
       "close": "Đóng phần tạo collection"
     }
+  },
+  "approvals": {
+    "humanOnly": "Chỉ con người được duyệt",
+    "deadline": "Hết hạn",
+    "expired": "đã hết hạn",
+    "ttl": {
+      "title": "Hạn chờ duyệt",
+      "description": "Một yêu cầu duyệt mới chờ quyết định trong bao lâu. Yêu cầu đang chờ giữ nguyên hạn của nó.",
+      "hours": "Số giờ",
+      "never": "Không hết hạn",
+      "save": "Lưu",
+      "saved": "Đã lưu.",
+      "loadFailed": "Không tải được hạn chờ duyệt.",
+      "saveFailed": "Lưu không thành công."
+    }
   }
 }

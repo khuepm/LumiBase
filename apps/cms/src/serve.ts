@@ -225,11 +225,13 @@ async function main() {
   let claimSweepTask: ScheduledTask | undefined;
   let staleRunSweepTask: ScheduledTask | undefined;
   let questionSweepTask: ScheduledTask | undefined;
+  let approvalExpiryTask: ScheduledTask | undefined;
   let schedulerTask: ScheduledTask | undefined;
   let retentionTask: ScheduledTask | undefined;
   let revisionRetentionTask: ScheduledTask | undefined;
   let uploadExpiryTask: ScheduledTask | undefined;
   let coeditRetentionTask: ScheduledTask | undefined;
+  let flowRunSweepTask: ScheduledTask | undefined;
   let accountFilterTask: ScheduledTask | undefined;
   let videoSweepTask: ScheduledTask | undefined;
   let malwareScanSweepTask: ScheduledTask | undefined;
@@ -397,6 +399,13 @@ async function main() {
     loadGuardTimer.unref();
   }
 
+  // Up to 2.6 every health check left a job on this queue, which nothing reads.
+  void (async () => {
+    await (runtime.queue as { removeQueue?(name: string): Promise<void> }).removeQueue?.('_health');
+  })().catch((err: unknown) => {
+    console.warn('[lumibase-cms] could not remove old health-check jobs:', err instanceof Error ? err.message : err);
+  });
+
   // ── Async agent runs (content-os task 3; Req 3.2) ────────────────────────
   //
   // Long-lived Node process consumes the `agent-runs` queue so goals created
@@ -511,6 +520,8 @@ async function main() {
   // Consumes the `flow-events` queue: ItemService enqueues one job per
   // matching active event-flow on create/update/delete; this worker executes
   // the flow and records the run. Without it, event flows never fire.
+  const { EmailService: FlowEmailService } = await import('./services/email/email-service');
+  const flowEmail = FlowEmailService.fromEnv(process.env as never);
   const { registerFlowEventWorker } = await import('./services/flow-dispatch');
   registerFlowEventWorker({
     cache: runtime.cache,
@@ -518,6 +529,7 @@ async function main() {
     queue: runtime.queue,
     keys: runtime.keys,
     env: process.env as Record<string, string | undefined>,
+    email: flowEmail,
     tenantGate,
   });
 
@@ -529,6 +541,7 @@ async function main() {
     queue: runtime.queue,
     keys: runtime.keys,
     env: process.env as Record<string, string | undefined>,
+    email: flowEmail,
     tenantGate,
   });
 
@@ -704,6 +717,40 @@ async function main() {
     ),
   );
 
+  // ── Approval deadline ──────────────────────────────────────────────────────
+  //
+  // Closes approvals nobody decided in time and fails the runs that waited only
+  // for them, so they stop counting as active. Guarded conditional updates; an
+  // overdue approval cannot be approved even before this runs.
+  const { sweepExpiredApprovals } = await import('./services/approval-claim-sweeper');
+  const { emitAgentNotification } = await import('./modules/notifications/agent-notifications');
+  approvalExpiryTask = cron.schedule(
+    '*/5 * * * *',
+    leaderLockedCallback(
+      'approval-expiry-sweep',
+      240_000,
+      async () => {
+        await perDatabase('approval-expiry-sweep', (pass) =>
+          sweepExpiredApprovals({
+            db: pass.db,
+            scope: pass.scope,
+            notify: (siteId, input) =>
+              emitAgentNotification({ db: pass.db, siteId, env: process.env as Record<string, string | undefined> }, input),
+          }),
+        )
+          .then((passes) => {
+            for (const approval of passes.flat()) {
+              console.warn('[approval-expiry-sweep] approval expired', JSON.stringify(approval));
+            }
+          })
+          .catch((err) => {
+            console.error('[approval-expiry-sweep] failed', formatSafeError(err));
+          });
+      },
+      lockOpts,
+    ),
+  );
+
   // ── Content scheduler (regulated-content-readiness task 7; Req 7.3/7.4) ──
   //
   // A 1-minute tick applies due publish/unpublish transitions. Each flip is a
@@ -852,6 +899,25 @@ async function main() {
           .catch((err) => {
             console.error('[coedit-retention] failed', formatSafeError(err));
           });
+      },
+      lockOpts,
+    ),
+  );
+
+  // Flow and AI chat runs whose worker died (B166): closed as errors, never run
+  // again. Hourly at :51.
+  const { sweepInterruptedFlowRuns } = await import('./services/flow-run-service');
+  flowRunSweepTask = cron.schedule(
+    '51 * * * *',
+    leaderLockedCallback(
+      'flow-run-sweep',
+      3_300_000,
+      async () => {
+        await perDatabase('flow-run-sweep', (pass) =>
+          sweepInterruptedFlowRuns({ db: pass.db, env: process.env, scope: pass.scope }),
+        ).catch((err) => {
+          console.error('[flow-run-sweep] failed', formatSafeError(err));
+        });
       },
       lockOpts,
     ),
@@ -1193,11 +1259,13 @@ async function main() {
     claimSweepTask?.stop();
     staleRunSweepTask?.stop();
     questionSweepTask?.stop();
+    approvalExpiryTask?.stop();
     schedulerTask?.stop();
     retentionTask?.stop();
     revisionRetentionTask?.stop();
     uploadExpiryTask?.stop();
     coeditRetentionTask?.stop();
+    flowRunSweepTask?.stop();
     accountFilterTask?.stop();
     videoSweepTask?.stop();
     malwareScanSweepTask?.stop();

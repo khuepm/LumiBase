@@ -292,7 +292,24 @@ export {
   type GraphError,
   type GraphErrorCode,
   type ValidateGraphOptions,
+  type GraphWarning,
+  type GraphWarningCode,
 } from './flow-graph';
+
+export {
+  CONDITION_UPGRADE_ACTIONS,
+  analyzeFlowUpgrade,
+  applyConditionUpgrade,
+  isConditionPathValid,
+  isLegacyCondition,
+  isLegacyMailNode,
+  resolveFlowDataPath,
+  type ConditionUpgradeAction,
+  type FlowUpgradeChoice,
+  type FlowUpgradeChoiceError,
+  type FlowUpgradeFinding,
+  type FlowUpgradeFindingCode,
+} from './flow-upgrade';
 
 export {
   PANEL_TYPES,

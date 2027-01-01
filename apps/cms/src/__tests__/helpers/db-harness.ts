@@ -206,6 +206,13 @@ export class DbIntegrationUnreachableError extends Error {
   }
 }
 
+/** The same server and credentials, another database. */
+export function withDatabaseName(raw: string, database: string): string {
+  const url = new URL(raw);
+  url.pathname = `/${database}`;
+  return url.toString();
+}
+
 /**
  * Connect for a DB integration suite, or throw.
  *
@@ -213,8 +220,11 @@ export class DbIntegrationUnreachableError extends Error {
  * as proof the server answered `SELECT 1`.
  *
  * @param label short suite name used in diagnostics, e.g. `'crypto'`
+ *
+ * `database` names another database on the same server, for a suite that created
+ * its own.
  */
-export async function connectDbIntegration(label: string): Promise<Database> {
+export async function connectDbIntegration(label: string, database?: string): Promise<Database> {
   if (dbIntegrationUrl === undefined) {
     // Unreachable through the documented usage: `describe.skipIf` gates the
     // suite before any hook runs. Reaching here means a suite forgot the gate,
@@ -226,8 +236,9 @@ export async function connectDbIntegration(label: string): Promise<Database> {
     );
   }
 
-  const target = redactConnectionString(dbIntegrationUrl);
-  const db = createDb(dbIntegrationUrl);
+  const url = database === undefined ? dbIntegrationUrl : withDatabaseName(dbIntegrationUrl, database);
+  const target = redactConnectionString(url);
+  const db = createDb(url);
 
   try {
     await db.execute(sql`SELECT 1`);

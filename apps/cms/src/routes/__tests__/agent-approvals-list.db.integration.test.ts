@@ -92,6 +92,10 @@ describe.skipIf(!hasDbIntegrationUrl)('GET /agent/approvals status filter (B209)
     expect(all.body.data!.some((r) => r.kind === 'question')).toBe(false);
   });
 
+  it('lists approvals closed with their cancelled run', async () => {
+    expect(await list('?status=cancelled')).toMatchObject({ status: 200, body: { data: [] } });
+  });
+
   it('refuses an unknown status', async () => {
     const { status, body } = await list('?status=done');
     expect(status).toBe(400);

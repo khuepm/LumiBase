@@ -2,7 +2,8 @@
 /**
  * The "newer version saved by someone else" banner: publishing bumps the item
  * version without touching its content, and must not read as a conflict; a
- * content change made elsewhere still must.
+ * content change made elsewhere still must. Also the notice of an item whose
+ * publish time passed while it waits for an approval.
  */
 import { registryOf } from '@/test/language-registry';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -111,5 +112,21 @@ describe('ItemDetailPage — stale draft banner', () => {
   it('shows when someone else changed the content', async () => {
     await openThenReceive({ ...BASE, version: 2, data: { title: { en: 'Hello there', vi: 'Xin chào' } } });
     await waitFor(() => expect(screen.getByText(BANNER)).toBeInTheDocument());
+  });
+});
+
+describe('ItemDetailPage — publish time that waits for an approval', () => {
+  const NOTICE = /publish time has passed, but this item is not approved yet/;
+
+  it('says why the item was not published, and the item stays as it was', async () => {
+    await openThenReceive({ ...BASE, publishAt: '2026-01-02T00:00:00Z', editorialState: 'in_review', publishBlockedReason: 'EDITORIAL_GATE_REQUIRED' });
+    expect(await screen.findByText(NOTICE)).toHaveAttribute('role', 'alert');
+    expect(screen.queryByRole('button', { name: 'Unpublish' })).toBeNull();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('says nothing about an item that is not held back', async () => {
+    await openThenReceive({ ...BASE, publishAt: '2099-01-02T00:00:00Z' });
+    expect(screen.queryByText(NOTICE)).toBeNull();
   });
 });
